@@ -19,6 +19,7 @@ import '../../../data/services/vjod/ma_tv_multiview.dart';
 import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_reports.dart';
 import '../../../data/services/vjod/ma_tv_sports.dart';
+import '../../../data/services/vjod/stall_memory.dart';
 import '../../../data/services/vjod/tv_sources.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/fullscreen_helper.dart';
@@ -340,7 +341,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
 
   // ---------------------------------------------------------------- adapting to the connection
   final List<DateTime> _stalls = [];
-  final Set<String> _stalledSources = {};
+  final StallMemory _stalled = StallMemory();
   DateTime? _switchedAt;
   Timer? _freezeTimer;
 
@@ -381,15 +382,16 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     if (!mounted || data == null || _channel.id != ch.id) return;
     final cur = data.current;
     if (cur != null) {
-      _stalledSources.add('${ch.id}|${cur.key}');
+      _stalled.remember(ch.id, cur.key, now);
       // The box keeps a note of what its connection held, for the next picks.
       if ((cur.kbps ?? 0) > 0) MaTvDevice.lowerTo((cur.kbps! * 0.9).round());
     }
     int weight(TvSource x) => (x.kbps ?? 0) > 0 ? x.kbps! : ((x.height ?? 0) > 0 ? x.height! * 6 : 4000);
     final curWeight = cur == null ? 1 << 30 : weight(cur);
-    final rest = data.sources
-        .where((x) => x.key != cur?.key && x.ok != false && !x.duplicate && !x.takenElsewhere && !_stalledSources.contains('${ch.id}|${x.key}'))
-        .toList();
+    // A source that stuttered rests 10 minutes; when they all rest, the one that
+    // stuttered longest ago is tried again rather than giving up.
+    final next = _stalled.candidates(ch.id, data.sources, cur?.key, now);
+    final rest = next.sources;
     if (rest.isEmpty) {
       setState(() => _status = '${_t('Ça saccade', 'Stuttering', 'Подтормаживает', '卡顿')} ($why) ${_t('et aucune autre source à essayer', 'and no other source to try', 'и других источников нет', '且没有其他片源可试')}');
       _reportFailure();
@@ -400,7 +402,9 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     // in the relay's own order; heavier ones after.
     final lighter = rest.where((x) => weight(x) <= curWeight).toList();
     final pick = lighter.isNotEmpty ? lighter.first : rest.first;
-    setState(() => _status = '${_t('Ça saccade', 'Stuttering', 'Подтормаживает', '卡顿')} ($why) : ${_t('source', 'source', 'источник', '片源')} ${pick.rank}/${data.sources.length} '
+    setState(() => _status = '${_t('Ça saccade', 'Stuttering', 'Подтормаживает', '卡顿')} ($why) : '
+        '${next.retry ? '${_t('toutes ont saccadé, on réessaie', 'all stuttered, trying again', 'все подтормаживали, пробуем снова', '都卡过，重试')} ' : ''}'
+        '${_t('source', 'source', 'источник', '片源')} ${pick.rank}/${data.sources.length} '
         '${pick.resolutionLabel.isEmpty ? pick.quality : pick.resolutionLabel}…');
     _showBanner(time: const Duration(seconds: 6));
     await _sources.prefer(data.id, pick.key);
