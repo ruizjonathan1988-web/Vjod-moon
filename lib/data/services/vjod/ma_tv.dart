@@ -493,13 +493,47 @@ class MaTvDevice {
   static int? get kbps => _kbps;
 
   /// After repeated stalls the usable rate is lower than measured.
-  static void lowerTo(int kbps) {
-    if (kbps > 0 && (_kbps == null || kbps < _kbps!)) _kbps = kbps;
+  static int? _measuredKbps;
+  static DateTime? _loweredAt;
+
+  /// How long a stutter keeps the ceiling down. On a match night it's the IPTV
+  /// servers that choke, not the connection: without this the ceiling only
+  /// went down, stutter after stutter, until everything played in 720p.
+  static const lowerFor = Duration(minutes: 15);
+
+  static void lowerTo(int kbps, {DateTime? now}) {
+    if (kbps <= 0) return;
+    final t = now ?? DateTime.now();
+    final cur = bandwidth(now: t);
+    if (cur == null || kbps < cur) {
+      _measuredKbps ??= _kbps;
+      _kbps = kbps;
+      _loweredAt = t;
+    }
+  }
+
+  /// The ceiling sent to Ma TV: lowered after a stutter, back to what was
+  /// measured [lowerFor] later.
+  static int? bandwidth({DateTime? now}) {
+    final at = _loweredAt;
+    if (at != null && (now ?? DateTime.now()).difference(at) >= lowerFor) {
+      _kbps = _measuredKbps;
+      _loweredAt = null;
+      _measuredKbps = null;
+    }
+    return _kbps;
+  }
+
+  /// For tests.
+  static void resetForTest({int? kbps}) {
+    _kbps = kbps;
+    _measuredKbps = null;
+    _loweredAt = null;
   }
 
   static String get capsSync {
     final codecs = (_hevc ?? true) ? 'h264,hevc' : 'h264';
-    final bw = _kbps;
+    final bw = bandwidth();
     return '$codecs;maxh=$maxHeight${bw == null ? '' : ';bw=$bw'}';
   }
 
@@ -528,6 +562,8 @@ class MaTvDevice {
     if (k != null) {
       _kbps = k;
       _measuredAt = DateTime.now();
+      _measuredKbps = null;
+      _loweredAt = null;
     }
   }
 }

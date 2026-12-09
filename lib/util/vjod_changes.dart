@@ -15,6 +15,10 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.22', [
+    'TV en direct, soirs de match : une source qui a saccadé est mise de côté 10 minutes seulement, puis peut être réessayée. Quand toutes ont saccadé, VJOD réessaie la plus ancienne au lieu d’afficher « aucune autre source à essayer ».',
+    'TV en direct : après des saccades, VJOD ne descend plus en 720p pour toute la soirée. C’est souvent le serveur qui sature, pas ta connexion : la qualité remonte toute seule au bout de 15 minutes.',
+  ]),
   VjodRelease('5.21', [
     'Mes demandes : le pourcentage de téléchargement est le même sur la pastille et sur la fiche. Une release encore retenue (en attente d’être lancée) ne fausse plus le calcul.',
   ]),
