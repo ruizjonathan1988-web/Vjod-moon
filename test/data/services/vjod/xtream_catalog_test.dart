@@ -5,6 +5,26 @@ import 'package:moonfin/data/services/vjod/tv_playlists.dart';
 import 'package:moonfin/data/services/vjod/xtream_catalog.dart';
 
 void main() {
+  group('nextLowerQuality', () {
+    test('steps down to the next lighter quality', () {
+      const qs = ['4K', '1080p', '720p', 'SD'];
+      expect(nextLowerQuality(qs, '4K'), '1080p');
+      expect(nextLowerQuality(qs, '1080p'), '720p');
+      expect(nextLowerQuality(qs, '720p'), 'SD');
+    });
+
+    test('returns null at the lightest or for an unknown quality', () {
+      const qs = ['1080p', '720p'];
+      expect(nextLowerQuality(qs, '720p'), isNull);
+      expect(nextLowerQuality(qs, 'SD'), isNull);
+      expect(nextLowerQuality(const [], '1080p'), isNull);
+    });
+
+    test('orders by height even when the list is unsorted', () {
+      expect(nextLowerQuality(['720p', '4K', '1080p'], '4K'), '1080p');
+    });
+  });
+
   group('splitProviderName', () {
     test('reads the usual language prefixes', () {
       expect(splitProviderName('FR - Dune (2021)'), (tag: 'FR', name: 'Dune (2021)'));

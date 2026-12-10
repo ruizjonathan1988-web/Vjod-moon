@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.22', [
+    'IPTV : un film qui reste bloqué en chargement sur une petite box (souvent un format trop lourd comme l’AV1) passe tout seul à une qualité plus légère pour démarrer quand même. S’il ne reste aucune version plus légère, un message clair remplace le chargement sans fin au lieu de tourner dix minutes dans le vide.',
+  ]),
   VjodRelease('5.21', [
     'Mes demandes : le pourcentage de téléchargement est le même sur la pastille et sur la fiche. Une release encore retenue (en attente d’être lancée) ne fausse plus le calcul.',
   ]),
