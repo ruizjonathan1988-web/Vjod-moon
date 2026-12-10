@@ -84,9 +84,11 @@ jobs:
 
       # Symbols to read this exact build's crash traces (flutter symbolize).
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: symboles-fold-${{ github.sha }}
           path: build/symbols/fold
+          if-no-files-found: warn
           retention-days: 90
 
       # The trial release (perso-beta): only the devices set to trial versions take it; « Valider » (perso-valider.yml) copies it to perso-latest for everyone.
