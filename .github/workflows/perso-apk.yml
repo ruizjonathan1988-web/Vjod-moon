@@ -69,7 +69,7 @@ jobs:
       - name: APK telephone
         run: |
           set +e
-          bash tool/retry_net.sh build-phone.txt flutter build apk --release --flavor mobile-beta --dart-define=DISTRIBUTION_CHANNEL=apk --dart-define=VJOD_SERVEUR=${{ secrets.VJOD_SERVEUR }} --dart-define=VJOD_BUILD=$(TZ=Europe/Paris date +%Y-%m-%dT%H:%M) --dart-define=VJOD_COMMIT=${GITHUB_SHA::7}
+          bash tool/retry_net.sh build-phone.txt flutter build apk --release --flavor mobile-beta --split-debug-info=build/symbols/fold --dart-define=DISTRIBUTION_CHANNEL=apk --dart-define=VJOD_SERVEUR=${{ secrets.VJOD_SERVEUR }} --dart-define=VJOD_BUILD=$(TZ=Europe/Paris date +%Y-%m-%dT%H:%M) --dart-define=VJOD_COMMIT=${GITHUB_SHA::7}
           status=$?
           if [ $status -ne 0 ]; then
             grep -E "Error|error:|\.dart:[0-9]+|FAILURE|What went wrong" -A2 build-phone.txt | head -40 | while IFS= read -r line; do echo "::error::$line"; done
@@ -81,6 +81,15 @@ jobs:
         with:
           name: moonfin-fold
           path: build/app/outputs/flutter-apk/*-release.apk
+
+      # Symbols to read this exact build's crash traces (flutter symbolize).
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: symboles-fold-${{ github.sha }}
+          path: build/symbols/fold
+          if-no-files-found: warn
+          retention-days: 90
 
       # The trial release (perso-beta): only the devices set to trial versions take it; « Valider » (perso-valider.yml) copies it to perso-latest for everyone.
       - name: Publier la release
@@ -128,7 +137,7 @@ jobs:
           MOONFIN_TEST_ID_SUFFIX: .perso
         run: |
           set +e
-          bash tool/retry_net.sh build-tv.txt flutter build apk --release --flavor androidTv --dart-define=MOONFIN_FORCE_TV=true --dart-define=DISTRIBUTION_CHANNEL=android_tv_apk --dart-define=VJOD_SERVEUR=${{ secrets.VJOD_SERVEUR }} --dart-define=VJOD_BUILD=$(TZ=Europe/Paris date +%Y-%m-%dT%H:%M) --dart-define=VJOD_COMMIT=${GITHUB_SHA::7}
+          bash tool/retry_net.sh build-tv.txt flutter build apk --release --flavor androidTv --split-debug-info=build/symbols/tv --dart-define=MOONFIN_FORCE_TV=true --dart-define=DISTRIBUTION_CHANNEL=android_tv_apk --dart-define=VJOD_SERVEUR=${{ secrets.VJOD_SERVEUR }} --dart-define=VJOD_BUILD=$(TZ=Europe/Paris date +%Y-%m-%dT%H:%M) --dart-define=VJOD_COMMIT=${GITHUB_SHA::7}
           status=$?
           if [ $status -ne 0 ]; then
             grep -E "Error|error:|\.dart:[0-9]+|FAILURE|What went wrong" -A2 build-tv.txt | head -40 | while IFS= read -r line; do echo "::error::$line"; done
@@ -153,7 +162,7 @@ jobs:
         run: |
           set +e
           rm -f build/app/outputs/flutter-apk/*-release.apk
-          bash tool/retry_net.sh build-tv32.txt flutter build apk --release --flavor androidTv --target-platform android-arm --dart-define=MOONFIN_FORCE_TV=true --dart-define=DISTRIBUTION_CHANNEL=android_tv_apk --dart-define=VJOD_SERVEUR=${{ secrets.VJOD_SERVEUR }} --dart-define=VJOD_BUILD=$(TZ=Europe/Paris date +%Y-%m-%dT%H:%M) --dart-define=VJOD_COMMIT=${GITHUB_SHA::7}
+          bash tool/retry_net.sh build-tv32.txt flutter build apk --release --flavor androidTv --target-platform android-arm --split-debug-info=build/symbols/tv32 --dart-define=MOONFIN_FORCE_TV=true --dart-define=DISTRIBUTION_CHANNEL=android_tv_apk --dart-define=VJOD_SERVEUR=${{ secrets.VJOD_SERVEUR }} --dart-define=VJOD_BUILD=$(TZ=Europe/Paris date +%Y-%m-%dT%H:%M) --dart-define=VJOD_COMMIT=${GITHUB_SHA::7}
           status=$?
           if [ $status -ne 0 ]; then
             grep -E "Error|error:|FAILURE|What went wrong" -A2 build-tv32.txt | head -20 | while IFS= read -r line; do echo "::warning::$line"; done
@@ -161,6 +170,17 @@ jobs:
           fi
           cp build/app/outputs/flutter-apk/*-release.apk moonfin-tv-arm32.apk
           ls -la moonfin-tv.apk moonfin-tv-arm32.apk
+
+      # Symbols of both TV builds (the 32-bit one may be missing if its build failed).
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: symboles-tv-${{ github.sha }}
+          path: |
+            build/symbols/tv
+            build/symbols/tv32
+          if-no-files-found: warn
+          retention-days: 90
 
       # The trial release (perso-beta): only the devices set to trial versions take it; « Valider » (perso-valider.yml) copies it to perso-latest for everyone.
       - name: Publier la release
