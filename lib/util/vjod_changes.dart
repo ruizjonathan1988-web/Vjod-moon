@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.23', [
+    'IPTV : un film qui reste bloqué en chargement sur une petite box (souvent un format trop lourd comme l’AV1) passe tout seul à une qualité plus légère pour démarrer quand même. S’il ne reste aucune version plus légère, un message clair remplace le chargement sans fin au lieu de tourner dix minutes dans le vide.',
+  ]),
   VjodRelease('5.22', [
     'TV en direct, soirs de match : une source qui a saccadé est mise de côté 10 minutes seulement, puis peut être réessayée. Quand toutes ont saccadé, VJOD réessaie la plus ancienne au lieu d’afficher « aucune autre source à essayer ».',
     'TV en direct : après des saccades, VJOD ne descend plus en 720p pour toute la soirée. C’est souvent le serveur qui sature, pas ta connexion : la qualité remonte toute seule au bout de 15 minutes.',

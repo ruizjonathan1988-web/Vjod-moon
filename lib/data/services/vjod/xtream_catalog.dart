@@ -312,6 +312,17 @@ String defaultQuality(List<String> qualities, int maxHeight) {
   return sorted.last;
 }
 
+/// The quality just below [current] among [qualities] (lighter to decode, for
+/// a box that stalls on a heavy source), or null when [current] is already the
+/// lightest or isn't in the list.
+String? nextLowerQuality(List<String> qualities, String current) {
+  final sorted = [...qualities]
+    ..sort((a, b) => (_qualityHeights[b] ?? 0).compareTo(_qualityHeights[a] ?? 0));
+  final i = sorted.indexOf(current);
+  if (i < 0 || i + 1 >= sorted.length) return null;
+  return sorted[i + 1];
+}
+
 String _str(Object? value) => value == null ? '' : value.toString().trim();
 
 int _int(Object? value, [int fallback = 0]) =>
