@@ -552,7 +552,11 @@ class ItemDetailViewModel extends ChangeNotifier {
       if (_isDisposed) return;
       _libraryHeight = library;
       notifyListeners();
-      if (!series) await _measureProviderCopies(catalog);
+      // Measured in the background: the copies are already shown above, so
+      // the page opens at once instead of waiting on Ma TV reading each file
+      // (up to tens of seconds the first time). The quality badges fill in
+      // when the measure answers.
+      if (!series) unawaited(_measureProviderCopies(catalog));
     } catch (_) {
       // The provider not answering leaves the page as it was.
     }
@@ -604,7 +608,9 @@ class ItemDetailViewModel extends ChangeNotifier {
       _providerCatalog = catalog;
       _providerCopies = orderByLanguages(copies, currentProviderLanguages());
       notifyListeners();
-      if (!state.isTv) await _measureProviderCopies(catalog);
+      // In the background, as above: the copies are shown, the page need not
+      // wait on Ma TV measuring each file.
+      if (!state.isTv) unawaited(_measureProviderCopies(catalog));
     } catch (_) {
       // A provider that doesn't answer leaves the page as Seerr built it.
     }
