@@ -63,14 +63,16 @@ const deviceGamesReadmeName = 'LISEZ-MOI.txt';
 /// Content of [deviceGamesReadmeName].
 const deviceGamesReadme = '''Dossier Jeux de VJOD
 
-VJOD cherche vos jeux dans ce dossier.
+VJOD cherche tes jeux dans ce dossier.
 
 Comment ranger :
 - un sous-dossier par console, par exemple « NES », « Super Nintendo » ou « PlayStation » ;
 - les fichiers de jeu directement dans le dossier de leur console ;
 - les fichiers BIOS, pour les consoles qui en demandent un (la PlayStation par exemple), à la racine du dossier de cette console, à côté des jeux.
 
-Vous pouvez ajouter d'autres dossiers de console ou supprimer ceux dont vous n'avez pas besoin.
+Tu peux ajouter d'autres dossiers de console ou supprimer ceux dont tu n'as pas besoin.
+
+Quand tu as ajouté des jeux, ouvre dans VJOD : Réglages › Lecture › Jeux › « Jeux sur l'appareil », puis « Rechercher de nouveaux jeux ». La bibliothèque Jeux refait aussi la recherche d'elle-même, au plus toutes les 10 minutes.
 ''';
 
 const _channel = MethodChannel('org.moonfin.vjod/device_games');
