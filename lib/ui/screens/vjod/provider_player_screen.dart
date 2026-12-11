@@ -19,6 +19,7 @@ import '../../../data/services/seerr/taste_profile.dart';
 import '../../../data/services/vjod/iptv_learning.dart';
 import '../../../data/services/vjod/iptv_next.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
+import '../../../data/services/vjod/ma_tv.dart' show MaTvDevice;
 import '../../../data/services/vjod/ma_tv_reports.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/vjod_votes.dart';
@@ -34,6 +35,7 @@ import '../../widgets/vjod/report_problem.dart';
 import '../vjod_tv/tv_engine.dart' show TvEngineChoice;
 import 'vod_engine.dart';
 import '../../../util/vjod_log.dart';
+import '../../../util/vjod_text.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../util/platform_detection.dart';
@@ -166,6 +168,8 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   Duration get _cuTotal => Duration(minutes: int.parse(_cu!.queryParameters['dur']!));
 
   String get _playUrl {
+    final override = _urlOverride;
+    if (override != null) return override;
     final u = _cu;
     if (u == null || _cuOffset == Duration.zero) return widget.url;
     final start = int.parse(u.queryParameters['start']!) + _cuOffset.inSeconds;
@@ -195,6 +199,15 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   bool _picture = false;
   bool _picked = false;
   bool _exoRetried = false;
+
+  // A source that connects then buffers without end (a film too heavy for the
+  // box, e.g. AV1 on a cheap box): after this long buffering straight, VJOD
+  // steps down to a lighter quality, then, out of lighter ones, gives up with
+  // a clear message instead of the never-ending « Chargement ».
+  static const _stallTimeout = Duration(seconds: 35);
+  Timer? _stall;
+  String? _urlOverride; // a lighter source chosen after a stall
+  String? _quality; // the movie quality in play, to step down from
   double _subScale = 1.0;
   bool _subRaised = false;
   double _subDelay = 0;
@@ -448,7 +461,15 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         if (mounted) setState(() => _playing = p);
       }),
       e.buffering.listen((b) {
-        if (mounted) setState(() => _buffering = b);
+        if (!mounted) return;
+        setState(() => _buffering = b);
+        // Buffering with no end means a stuck source: arm the step-down.
+        if (b) {
+          _stall ??= Timer(_stallTimeout, _onStall);
+        } else {
+          _stall?.cancel();
+          _stall = null;
+        }
       }),
       e.firstFrame.listen((_) {
         _picture = true;
@@ -475,6 +496,8 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     final seq = ++_openSeq;
     _picture = false;
     _noPicture?.cancel();
+    _stall?.cancel();
+    _stall = null;
     // ExoPlayer that shows nothing for a long while hands over to mpv; mpv
     // itself gets the full minute Ma TV may need to find a source.
     _noPicture = Timer(_engine is ExoVodEngine ? const Duration(seconds: 25) : _openTimeout, () {
@@ -556,6 +579,49 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     return true;
   }
 
+  /// A source stuck buffering: step down to a lighter quality if there is one,
+  /// else hand ExoPlayer to mpv, else give up with a clear message.
+  void _onStall() {
+    _stall = null;
+    // Still stuck buffering (a frame may have shown then frozen): act. The
+    // « no first frame » case is _noPicture's; this one is the endless buffer.
+    if (!mounted || _error != null || !_buffering) return;
+    if (_stepDownQuality()) return;
+    if (_fallBack()) return;
+    _failWith(vjodText(
+      context,
+      fr: 'Cette source est trop lourde pour cet appareil. Essaie une autre source, ou lis-la sur un appareil plus puissant.',
+      en: 'This source is too heavy for this device. Try another source, or play it on a more powerful device.',
+      ru: 'Этот источник слишком тяжёлый для этого устройства. Попробуй другой источник или более мощное устройство.',
+      zh: '此来源对本设备来说太吃力了。换一个来源，或用性能更强的设备播放。',
+    ));
+  }
+
+  /// Reopens a stalled film one quality lower (lighter to decode). Films only:
+  /// a recorded broadcast is a single stream, and a series steps down per
+  /// episode elsewhere. False when there is no lighter quality to try.
+  bool _stepDownQuality() {
+    final w = widget.watch;
+    if (w == null || _cu != null || w.isSeries || w.tmdb.isEmpty) return false;
+    final catalog = currentProviderCatalog();
+    if (catalog == null) return false;
+    final copies = catalog.copiesNow(XtreamKind.movie, w.tmdb);
+    if (copies.isEmpty) return false;
+    final copy = orderByLanguages(copies, currentProviderLanguages()).first;
+    _quality ??= defaultQuality(copy.qualities, MaTvDevice.maxHeight);
+    final lower = nextLowerQuality(copy.qualities, _quality ?? '');
+    if (lower == null) return false;
+    _quality = lower;
+    _urlOverride = catalog.movieUrl(copy, quality: lower);
+    if (_pos > const Duration(minutes: 1)) _resumeAt[widget.url] = _pos;
+    setState(() {
+      _loading = true;
+      _picked = false;
+    });
+    unawaited(_open());
+    return true;
+  }
+
   Future<void> _switchEngine(VodEngine next) async {
     final old = _engine;
     final at = _pos;
@@ -626,6 +692,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _hideTimer?.cancel();
     _reportFocus.dispose();
     _noPicture?.cancel();
+    _stall?.cancel();
     _saveTimer?.cancel();
     _voteTimer?.cancel();
     _nextTimer?.cancel();
