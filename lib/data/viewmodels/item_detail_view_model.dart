@@ -566,21 +566,20 @@ class ItemDetailViewModel extends ChangeNotifier {
   /// seconds the first time, kept on the seedbox afterwards).
   Future<void> _measureProviderCopies(XtreamCatalog catalog) async {
     if (!catalog.isMaTv) return;
-    final lists = await Future.wait([
-      for (final c in _providerCopies.take(4)) catalog.sourcesOf(c, measure: true),
-    ]);
-    if (_isDisposed) return;
-    var changed = false;
-    for (final (i, c) in _providerCopies.take(4).indexed) {
-      final best = lists[i]
-          .map((s) => s.height ?? 0)
-          .fold(0, (a, b) => a > b ? a : b);
+    // One copy after the other, not four at once (each measure takes provider
+    // connections on the seedbox), and none once a film starts: since 5.24
+    // the page no longer waits for the measure, so Lecture could be pressed
+    // while it ran and the film fought it for the same accounts.
+    for (final c in _providerCopies.take(4).toList()) {
+      if (_isDisposed || providerPlayRecent()) return;
+      final list = await catalog.sourcesOf(c, measure: true);
+      if (_isDisposed) return;
+      final best = list.map((s) => s.height ?? 0).fold(0, (a, b) => a > b ? a : b);
       if (best > 0 && best != _providerHeights[c.id]) {
         _providerHeights[c.id] = best;
-        changed = true;
+        notifyListeners();
       }
     }
-    if (changed) notifyListeners();
   }
 
   /// The provider those copies play from.
