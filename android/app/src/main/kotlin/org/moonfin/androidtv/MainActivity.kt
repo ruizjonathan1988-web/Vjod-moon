@@ -500,6 +500,12 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         ).setMethodCallHandler { call, result ->
             TvAppLauncher.handle(this, call, result)
         }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            DeviceGamesStorage.CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            DeviceGamesStorage.handle(this, call, result)
+        }
 
         val exitHistory = ProcessExitHistory.get(this)
         MethodChannel(

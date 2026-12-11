@@ -323,6 +323,42 @@ String? nextLowerQuality(List<String> qualities, String current) {
   return sorted[i + 1];
 }
 
+/// The provider's number of the film [url] plays (`…/movie/<user>/<key>/<id>.<ext>`),
+/// null for anything else. Used to step a stalled film down to a lighter
+/// quality of the same copy (same language, same version) and not of another.
+String? movieIdOfUrl(String url) {
+  final u = Uri.tryParse(url);
+  if (u == null) return null;
+  final segs = u.pathSegments;
+  final i = segs.lastIndexOf('movie');
+  if (i < 0 || i + 3 >= segs.length) return null;
+  final file = segs.last;
+  final dot = file.lastIndexOf('.');
+  final id = dot > 0 ? file.substring(0, dot) : file;
+  return id.isEmpty ? null : id;
+}
+
+/// When a film last started from the provider. Ma TV's measure of the files
+/// (the quality badges of a film page) takes provider connections; it waits
+/// while a film is starting so as not to take them from it.
+DateTime? _providerPlayStarted;
+
+/// A film or an episode starts from the provider now.
+void markProviderPlayStarted([DateTime? now]) => _providerPlayStarted = now ?? DateTime.now();
+
+/// True while a film started less than [providerPlayQuiet] ago: the file
+/// measure is then left for later.
+bool providerPlayRecent([DateTime? now]) {
+  final t = _providerPlayStarted;
+  return t != null && (now ?? DateTime.now()).difference(t) < providerPlayQuiet;
+}
+
+const providerPlayQuiet = Duration(minutes: 3);
+
+/// Forgets the last start (tests).
+@visibleForTesting
+void resetProviderPlayStarted() => _providerPlayStarted = null;
+
 String _str(Object? value) => value == null ? '' : value.toString().trim();
 
 int _int(Object? value, [int fallback = 0]) =>
@@ -893,7 +929,8 @@ class XtreamCatalog {
       final answer = await _maTvGet('sources', {
         'kind': copy.kind.name,
         'id': copy.id,
-        if (measure) 'measure': '1',
+        // A film starting takes priority over the quality badges.
+        if (measure && !providerPlayRecent()) 'measure': '1',
       });
       final list = answer is Map && answer['sources'] is List
           ? answer['sources'] as List
