@@ -169,6 +169,11 @@ class MaTvVodSource {
   /// measured (yet).
   final int? height;
 
+  /// Les langues audio du fichier, dans l'ordre de ses pistes (`fr`, `en`,
+  /// `multi`…), lues par Ma TV avec la mesure. Vide quand on ne sait pas
+  /// (ancienne Ma TV, fichier pas encore mesuré).
+  final List<String> langs;
+
   const MaTvVodSource({
     required this.source,
     required this.provider,
@@ -176,7 +181,12 @@ class MaTvVodSource {
     this.quality = '',
     this.extension = '',
     this.height,
+    this.langs = const [],
   });
+
+  /// Les langues audio en court pour la liste des fichiers (« VF + VO »),
+  /// vide quand on ne les connaît pas.
+  String get audioLabel => audioLanguagesLabel(langs);
 
   /// The quality to show: the one measured in the file, else the one the
   /// provider wrote in its name.
@@ -193,6 +203,7 @@ class MaTvVodSource {
     quality: _str(j['quality']),
     extension: _str(j['ext']),
     height: j['h'] is num ? (j['h'] as num).toInt() : null,
+    langs: parseAudioLangs(j['langs']),
   );
 
   /// `fournisseur.com · FILMS 4K · mkv`
@@ -201,6 +212,109 @@ class MaTvVodSource {
     if (category.isNotEmpty) category,
     if (extension.isNotEmpty) extension,
   ].join(' · ');
+}
+
+/// Lit le champ `langs` d'une source Ma TV sans jamais échouer : une liste
+/// de codes (`["fr","en"]`) donne ces codes en minuscules, dans l'ordre et
+/// sans doublon ; tout le reste (absent, nombre, objet…) donne une liste
+/// vide. Une chaîne « fr,en » est acceptée aussi.
+List<String> parseAudioLangs(Object? raw) {
+  final Iterable<Object?> items = switch (raw) {
+    final List<Object?> l => l,
+    final String s => s.split(RegExp(r'[,+/\s]+')),
+    _ => const [],
+  };
+  final out = <String>[];
+  for (final item in items) {
+    if (item is! String) continue;
+    final code = item.trim().toLowerCase();
+    if (code.isEmpty || code.length > 8 || out.contains(code)) continue;
+    out.add(code);
+  }
+  return out;
+}
+
+/// Codes à trois lettres qu'un fichier peut porter, ramenés à deux.
+const _audioCodeAliases = {
+  'fra': 'fr', 'fre': 'fr', 'eng': 'en', 'spa': 'es', 'ger': 'de',
+  'deu': 'de', 'ita': 'it', 'ara': 'ar', 'rus': 'ru', 'jpn': 'ja',
+  'por': 'pt', 'chi': 'zh', 'zho': 'zh', 'kor': 'ko', 'tur': 'tr',
+  'dut': 'nl', 'nld': 'nl', 'pol': 'pl', 'hin': 'hi',
+};
+
+/// Le nom de chaque langue tel qu'il suit « VO » (« VO anglaise »).
+const _voNames = {
+  'en': 'anglaise',
+  'es': 'espagnole',
+  'de': 'allemande',
+  'it': 'italienne',
+  'ar': 'arabe',
+  'ru': 'russe',
+  'ja': 'japonaise',
+  'zh': 'chinoise',
+  'ko': 'coréenne',
+  'pt': 'portugaise',
+  'nl': 'néerlandaise',
+  'tr': 'turque',
+  'pl': 'polonaise',
+  'hi': 'hindi',
+  'sv': 'suédoise',
+  'no': 'norvégienne',
+  'da': 'danoise',
+  'fi': 'finnoise',
+  'el': 'grecque',
+  'he': 'hébraïque',
+  'fa': 'persane',
+  'ro': 'roumaine',
+  'hu': 'hongroise',
+  'cs': 'tchèque',
+  'uk': 'ukrainienne',
+  'vi': 'vietnamienne',
+  'th': 'thaïe',
+  'sr': 'serbe',
+  'hr': 'croate',
+};
+
+/// Les codes qui ne disent rien de la langue (piste non étiquetée).
+const _unknownAudioCodes = {'und', 'unk', 'zxx', 'mis', 'mul', ''};
+
+/// Le nom français de la VO pour un code audio (`en` → `anglaise`), vide
+/// quand la langue n'est pas connue.
+String audioVoName(String code) {
+  final c = code.trim().toLowerCase();
+  return _voNames[_audioCodeAliases[c] ?? c] ?? '';
+}
+
+/// Les langues audio d'un fichier en un libellé court, pour savoir avant de
+/// lancer s'il a plusieurs pistes à choisir dans le lecteur :
+/// `[fr]` → « VF », `[fr, en]` → « VF + VO », `[fr, en, es]` → « VF + 2 VO »,
+/// `[en]` → « VO anglaise », `[en, es]` → « VO anglaise + espagnole »,
+/// `[multi]` → « Multi-langues », `[]` → rien.
+String audioLanguagesLabel(List<String> langs) {
+  final codes = <String>[];
+  for (final raw in langs) {
+    final c = raw.trim().toLowerCase();
+    final code = _audioCodeAliases[c] ?? c;
+    if (code == 'multi') return 'Multi-langues';
+    if (_unknownAudioCodes.contains(code) || codes.contains(code)) continue;
+    codes.add(code);
+  }
+  if (codes.isEmpty) return '';
+  final french = codes.remove('fr');
+  final others = codes.length;
+  if (french) {
+    return switch (others) {
+      0 => 'VF',
+      1 => 'VF + VO',
+      _ => 'VF + $others VO',
+    };
+  }
+  final names = [for (final c in codes) audioVoName(c)];
+  if (others == 1) return names.first.isEmpty ? 'VO' : 'VO ${names.first}';
+  if (others == 2 && names.every((n) => n.isNotEmpty)) {
+    return 'VO ${names[0]} + ${names[1]}';
+  }
+  return '$others langues';
 }
 
 /// One episode of a provider series.
