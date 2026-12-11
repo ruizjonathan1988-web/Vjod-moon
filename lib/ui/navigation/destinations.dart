@@ -109,6 +109,10 @@ class Destinations {
   static const gameDetail = '/game/:libraryId/:gameId';
   static const gamePlayer = '/game-player/:libraryId/:gameId';
 
+  /// Native player on a game file of this device (a `LocalGame`), no server.
+  /// Open it with `openLocalGame(context, game)`.
+  static const localGamePlayer = '/local-game-player/:localGameId';
+
   // Live TV
   static const liveTv = '/live-tv';
   static const liveTvGuide = '/live-tv/guide';
@@ -288,6 +292,21 @@ class Destinations {
     return '$base?${params.join('&')}';
   }
 
+  /// The [localGamePlayer] location for the device game [localGameId]
+  /// (`LocalGame.id`).
+  static String localGamePlayerOf(
+    String localGameId, {
+    bool startFresh = false,
+    bool hardwareRenderingEnabled = true,
+  }) {
+    final base = '/local-game-player/${Uri.encodeComponent(localGameId)}';
+    final params = <String>[
+      if (startFresh) 'fresh=1',
+      if (!hardwareRenderingEnabled) 'hw=0',
+    ];
+    return params.isEmpty ? base : '$base?${params.join('&')}';
+  }
+
   static String genre(
     String genreName, {
     required String genreId,
@@ -460,7 +479,8 @@ class Destinations {
   static bool isPlayerRoute(String path) =>
       path.startsWith('/player/') ||
       path == liveTvPlayer ||
-      path.startsWith('/game-player/');
+      path.startsWith('/game-player/') ||
+      path.startsWith('/local-game-player/');
 
   /// The video player turns Escape into leaving fullscreen and the game player
   /// turns it into its own overlay, so both need the global handlers to stand
@@ -468,7 +488,9 @@ class Destinations {
   /// treating the whole group alike leaves Escape doing nothing in a book, a
   /// photo or a trailer.
   static bool routeReadsBackKey(String path) =>
-      path == videoPlayer || path.startsWith('/game-player/');
+      path == videoPlayer ||
+      path.startsWith('/game-player/') ||
+      path.startsWith('/local-game-player/');
 
   /// The player routes that play through the shared playback manager, so
   /// opening one replaces whatever it was playing. The trailer, photo, book

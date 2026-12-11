@@ -14,8 +14,11 @@ import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../../data/services/core_download_service.dart';
+import '../../../data/services/games/local_games.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
+import '../../../playback/local_game_launch.dart';
+import '../../../playback/local_game_saves.dart';
 import '../../../playback/native_game_player.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
@@ -145,7 +148,26 @@ class NativeGamePlayerScreen extends StatefulWidget {
     this.startFresh = false,
     this.hardwareRenderingEnabled = true,
     @visibleForTesting this.player,
-  });
+  }) : localGame = null;
+
+  /// Plays [localGame], a game file on this device, with no server at all:
+  /// the ROM is read in place, its BIOS files are copied into the system
+  /// directory, and saves, states, emulator settings and controller mappings
+  /// stay on the device (`<saveDir>/local/`). Open it through
+  /// `openLocalGame(context, game)` rather than directly.
+  NativeGamePlayerScreen.local({
+    super.key,
+    required LocalGame this.localGame,
+    this.startFresh = false,
+    this.hardwareRenderingEnabled = true,
+    @visibleForTesting this.player,
+  }) : libraryId = localGameLibraryId,
+       gameId = localGameSaveId(localGame),
+       core = localGame.system,
+       gameName = localGame.title;
+
+  /// The device game being played, or null for a server game.
+  final LocalGame? localGame;
 
   final String libraryId;
   final String gameId;
@@ -168,13 +190,37 @@ class NativeGamePlayerScreen extends StatefulWidget {
 
 class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     with GameAudioOwner, WidgetsBindingObserver, ImmersiveSystemUi {
-  final MediaServerClient _client = GetIt.instance<MediaServerClient>();
+  // A getter, not a field: a device game must open even where no server
+  // client is registered, and it never reads this.
+  MediaServerClient get _client => GetIt.instance<MediaServerClient>();
+
+  /// Set once [_prepareLocal] knows the save directory; device games keep
+  /// every save through it instead of the server.
+  LocalDeviceGamesApi? _localGamesApi;
+
+  bool get _isLocalGame => widget.localGame != null;
+
+  /// Where saves, settings and mappings go: the device for a device game, the
+  /// server otherwise.
+  GamesApi? get _gamesApi =>
+      _isLocalGame ? _localGamesApi : _client.gamesApi;
   late final NativeGamePlayer _player;
   late final CoreDownloadService _cores = CoreDownloadService(
     GetIt.instance<PreferenceStore>(),
   );
 
-  String get _stateKey => gameStateKey(widget.gameId, widget.core);
+  String get _stateKey {
+    final local = widget.localGame;
+    return local != null
+        ? localGameStateKey(local)
+        : gameStateKey(widget.gameId, widget.core);
+  }
+
+  /// The stored save state. Server games also migrate off the legacy keys;
+  /// device games have only ever had the one key.
+  Future<List<int>?> _readSavedState(GamesApi games) => _isLocalGame
+      ? games.getSave(_stateKey)
+      : loadGameStateWithMigration(games, widget.gameId, widget.core);
 
   String? _error;
   String _status = '';
@@ -928,9 +974,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   Future<void> _prepare() async {
+    final local = widget.localGame;
+    if (local != null) return _prepareLocal(local);
     // Every failure path releases the block, so a retry has to take it again.
     _acquireGameplayArtworkBlock();
-    final games = _client.gamesApi;
+    final games = _gamesApi;
     if (games == null) {
       _releaseGameplayArtworkBlock();
       setState(() => _error = 'This server does not support games.');
@@ -1069,62 +1117,14 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         return;
       }
 
-      Map<String, String>? settingsJson;
-      try {
-        settingsJson = await _loadSettings(games, coreId);
-        _coreOptionsReadable = true;
-      } catch (_) {
-        // Unreachable is not the same as absent. Starting on defaults is
-        // recoverable; persisting those defaults over settings we never
-        // managed to read is not, so writes stay disabled for this session.
-        _coreOptionsReadable = false;
-      }
-      // Preserve stored values while filling missing options with app defaults.
-      settingsJson = withCoreOptionDefaults(coreId, settingsJson);
-      // Last check before starting the one-per-process native session: if the
-      // screen was unmounted while settings were loading, starting it now
-      // would leave a session running with nothing left to tear it down.
-      if (!mounted) return;
-      final info = await _player.load(
-        core: coreId,
+      await _launch(
+        games: games,
+        coreId: coreId,
         corePath: corePath,
-        romPath: contentPath,
+        contentPath: contentPath,
         systemDir: systemDir.path,
         saveDir: saveDir.path,
-        gameId: widget.gameId,
-        options: settingsJson,
-        hardwareRenderingEnabled: widget.hardwareRenderingEnabled,
       );
-      if (!mounted) {
-        await _player.stop();
-        return;
-      }
-      _aspect = info.aspect > 0 ? info.aspect : 4 / 3;
-      _controllers = await _player.controllerCount();
-      _notifiedNavigationOnly = false;
-      await _loadControllerTypes(coreId, games);
-      if (usesOnScreenControls) {
-        await _applyTouchPadType(coreId);
-        await _refreshAnalogPorts();
-        // The host only knows a port is analog once the core has read a
-        // stick, a couple of frames in, so ask again once the game is running.
-        Timer(const Duration(seconds: 1), () {
-          if (mounted) unawaited(_refreshAnalogPorts());
-        });
-      }
-
-      await _player.start();
-      if (!widget.startFresh) {
-        final save = await loadGameStateWithMigration(
-          games,
-          widget.gameId,
-          widget.core,
-        );
-        if (save != null && save.isNotEmpty) {
-          await _player.loadState(Uint8List.fromList(save));
-        }
-      }
-      if (mounted) setState(() => _textureId = info.textureId);
     } catch (e) {
       _releaseGameplayArtworkBlock();
       // load() may have succeeded before this threw, leaving the host, audio
@@ -1137,6 +1137,303 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           unawaited(_checkCoreOptionsAvailable());
         }
       }
+    }
+  }
+
+  /// The part of a launch shared by server and device games, once the core,
+  /// the content and the folders are ready: emulator settings, the native
+  /// session, controller types, then the saved state. Throws on failure; the
+  /// caller's catch shows the error.
+  Future<void> _launch({
+    required GamesApi games,
+    required String coreId,
+    required String? corePath,
+    required String contentPath,
+    required String systemDir,
+    required String saveDir,
+  }) async {
+    Map<String, String>? settingsJson;
+    try {
+      settingsJson = await _loadSettings(games, coreId);
+      _coreOptionsReadable = true;
+    } catch (_) {
+      // Unreachable is not the same as absent. Starting on defaults is
+      // recoverable; persisting those defaults over settings we never
+      // managed to read is not, so writes stay disabled for this session.
+      _coreOptionsReadable = false;
+    }
+    // Preserve stored values while filling missing options with app defaults.
+    settingsJson = withCoreOptionDefaults(coreId, settingsJson);
+    // Last check before starting the one-per-process native session: if the
+    // screen was unmounted while settings were loading, starting it now
+    // would leave a session running with nothing left to tear it down.
+    if (!mounted) return;
+    final info = await _player.load(
+      core: coreId,
+      corePath: corePath,
+      romPath: contentPath,
+      systemDir: systemDir,
+      saveDir: saveDir,
+      gameId: widget.gameId,
+      options: settingsJson,
+      hardwareRenderingEnabled: widget.hardwareRenderingEnabled,
+    );
+    if (!mounted) {
+      await _player.stop();
+      return;
+    }
+    _aspect = info.aspect > 0 ? info.aspect : 4 / 3;
+    _controllers = await _player.controllerCount();
+    _notifiedNavigationOnly = false;
+    await _loadControllerTypes(coreId, games);
+    if (usesOnScreenControls) {
+      await _applyTouchPadType(coreId);
+      await _refreshAnalogPorts();
+      // The host only knows a port is analog once the core has read a
+      // stick, a couple of frames in, so ask again once the game is running.
+      Timer(const Duration(seconds: 1), () {
+        if (mounted) unawaited(_refreshAnalogPorts());
+      });
+    }
+
+    await _player.start();
+    if (!widget.startFresh) {
+      final save = await _readSavedState(games);
+      if (save != null && save.isNotEmpty) {
+        await _player.loadState(Uint8List.fromList(save));
+      }
+    }
+    if (mounted) setState(() => _textureId = info.textureId);
+  }
+
+  /// [_prepare] for a game file on this device: no server call at all. The
+  /// core comes from the game's system, the ROM is read where it is (a .zip
+  /// is unpacked into the cache like a downloaded one), the BIOS files next to
+  /// the games are copied into the system directory, and every save goes to
+  /// the device through [LocalDeviceGamesApi].
+  Future<void> _prepareLocal(LocalGame game) async {
+    // Every failure path releases the block, so a retry has to take it again.
+    _acquireGameplayArtworkBlock();
+    void fail(String message) {
+      _releaseGameplayArtworkBlock();
+      if (mounted) setState(() => _error = message);
+    }
+
+    final choice = chooseLocalGameCore(
+      game.system,
+      platform: currentLocalCorePlatform(),
+    );
+    final coreId = choice.coreId;
+    if (coreId == null) {
+      fail(choice.error ?? 'Ce jeu ne peut pas être lancé sur cet appareil.');
+      return;
+    }
+    try {
+      final saveRoot = await GameStorage.saveDir();
+      final games = _localGamesApi ??= LocalDeviceGamesApi(saveRoot.path);
+      // Same isolation as the server path: a corrupt mapping file must not
+      // stop the game from starting.
+      try {
+        await _loadControllerMappings(games);
+      } catch (e) {
+        debugPrint(
+          '[NativeGamePlayerScreen] Ignoring bad controller mapping data: $e',
+        );
+        _controllerDevices = const [];
+        _controllerMappings = const {};
+      }
+
+      final gameFile = File(game.path);
+      if (!await gameFile.exists()) {
+        fail(
+          'Le fichier de ce jeu est introuvable (${game.path}). Vérifie que '
+          'la carte SD ou le dossier de tes jeux est toujours là, puis '
+          'relance la recherche des jeux.',
+        );
+        return;
+      }
+
+      // tvOS and macOS bundle their cores. Android, Windows and Linux load a
+      // downloaded file, fetched here the first time it is needed.
+      String? corePath;
+      if (!bundlesGameCores) {
+        corePath = await installedCorePath(coreId);
+        if (corePath == null || !_cores.isInstalled(coreId)) {
+          corePath = await _downloadCoreForLocalGame(coreId);
+          if (corePath == null) return;
+        }
+      }
+
+      await GameStorage.migrateOffCache();
+      if (!await _installSupportFiles(coreId)) return;
+      final systemDir = await GameStorage.systemDir();
+      final saveDir = Directory(localGameSaveDirPath(saveRoot.path));
+      await saveDir.create(recursive: true);
+      if (!mounted) return;
+      setState(() {
+        _status = 'Préparation du jeu…';
+        _progress = null;
+      });
+
+      await _copyLocalBios(game, systemDir);
+      // What the core will see: the system directory after the copy. A BIOS
+      // next to the games that could not be copied does not count.
+      final missing = localMissingBiosMessage(
+        game.system,
+        game.path,
+        await _fileNamesIn(systemDir),
+      );
+      if (missing != null) {
+        fail(missing);
+        return;
+      }
+
+      final cacheDir = await GameStorage.romDir(localGameLibraryId, game.id);
+      await GameStorage.writeMeta(cacheDir, game.title, game.system);
+      await _forgetStaleExtraction(cacheDir, gameFile);
+      if (!mounted) return;
+      setState(() => _status = 'Démarrage…');
+      final contentPath = await _extractIfArchive(
+        gameFile,
+        cacheDir,
+        preserveArchive: isArcadeFamilyCore(game.system),
+      );
+      if (contentPath == null) {
+        // Extraction may already have reported something more specific.
+        if (_error == null) {
+          fail(
+            "Ce format d'archive n'est pas pris en charge (seul le .zip "
+            "l'est). Décompresse le jeu dans son dossier puis relance la "
+            'recherche des jeux.',
+          );
+        } else {
+          _releaseGameplayArtworkBlock();
+        }
+        return;
+      }
+
+      await _launch(
+        games: games,
+        coreId: coreId,
+        corePath: corePath,
+        contentPath: contentPath,
+        systemDir: systemDir.path,
+        saveDir: saveDir.path,
+      );
+    } catch (e) {
+      _releaseGameplayArtworkBlock();
+      // Same teardown as the server path: load() may have succeeded first.
+      await _player.stop();
+      if (mounted) {
+        setState(() => _error = _startFailureMessage(e));
+        if (GameLoadError.of(e) == GameLoadError.loadFailed) {
+          unawaited(_checkCoreOptionsAvailable());
+        }
+      }
+    }
+  }
+
+  /// Downloads the core a device game needs, with the same service as the
+  /// emulator cores settings screen. Returns its path, or null once an error
+  /// is on screen.
+  Future<String?> _downloadCoreForLocalGame(String coreId) async {
+    if (!supportsCoreDownloads || !_cores.isAvailable(coreId)) {
+      _releaseGameplayArtworkBlock();
+      if (mounted) {
+        setState(
+          () => _error =
+              "L'émulateur de cette console n'existe pas pour cet appareil.",
+        );
+      }
+      return null;
+    }
+    if (!mounted) return null;
+    setState(() {
+      _status = "Téléchargement de l'émulateur…";
+      _progress = 0;
+    });
+    try {
+      await _cores.download(
+        coreId,
+        onProgress: (value) {
+          if (mounted) setState(() => _progress = value);
+        },
+      );
+    } catch (e) {
+      debugPrint('[NativeGamePlayerScreen] Core download failed: $e');
+      _releaseGameplayArtworkBlock();
+      if (mounted) {
+        setState(
+          () => _error =
+              "L'émulateur de cette console n'a pas pu être téléchargé. "
+              'Vérifie la connexion internet et réessaie.',
+        );
+      }
+      return null;
+    }
+    if (mounted) setState(() => _progress = null);
+    final path = await installedCorePath(coreId);
+    if (path == null) {
+      _releaseGameplayArtworkBlock();
+      if (mounted) {
+        setState(
+          () => _error =
+              "L'émulateur de cette console n'a pas pu être installé.",
+        );
+      }
+    }
+    return mounted ? path : null;
+  }
+
+  /// Copies a device game's BIOS files into the system directory under the
+  /// names its core looks for. A file already there with the same size is
+  /// left alone; a failed copy is only logged, since the missing-BIOS check
+  /// that follows reports what actually matters.
+  Future<void> _copyLocalBios(LocalGame game, Directory systemDir) async {
+    for (final copy in localBiosCopyPlan(game)) {
+      try {
+        final source = File(copy.source);
+        if (!await source.exists()) continue;
+        final target = File(p.join(systemDir.path, copy.target));
+        if (await target.exists() &&
+            await target.length() == await source.length()) {
+          continue;
+        }
+        await target.parent.create(recursive: true);
+        await source.copy(target.path);
+      } catch (e) {
+        debugPrint('[NativeGamePlayerScreen] Could not copy a BIOS: $e');
+      }
+    }
+  }
+
+  static Future<List<String>> _fileNamesIn(Directory dir) async {
+    final names = <String>[];
+    try {
+      await for (final entry in dir.list(followLinks: false)) {
+        if (entry is File) names.add(p.basename(entry.path));
+      }
+    } on FileSystemException {
+      // Whatever was listed is all that can be relied on.
+    }
+    return names;
+  }
+
+  /// A device game's file can change under the same path (a new dump in place
+  /// of the old one). The ROM unpacked from its .zip is then out of date, so
+  /// the marker that points at it is dropped and the zip is unpacked again.
+  static Future<void> _forgetStaleExtraction(
+    Directory cacheDir,
+    File gameFile,
+  ) async {
+    final marker = File(p.join(cacheDir.path, '.extracted'));
+    try {
+      if (!await marker.exists()) return;
+      final extractedAt = await marker.lastModified();
+      final changedAt = await gameFile.lastModified();
+      if (changedAt.isAfter(extractedAt)) await marker.delete();
+    } on FileSystemException {
+      // Worst case the previous extraction is reused.
     }
   }
 
@@ -1659,8 +1956,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// libretro gives no way to tell the two classes apart, so the whole
   /// document stays local rather than guessing wrong in the harmful direction.
   String _gameOptionsSaveId(String coreId) {
-    final deviceId = _client.deviceInfo.id;
     final base = 'moonfin-native-$coreId-${widget.gameId}';
+    // Device games keep their settings on the device, so they are already
+    // per device.
+    if (_isLocalGame) return base;
+    final deviceId = _client.deviceInfo.id;
     return deviceId.isEmpty ? base : '$base-$deviceId';
   }
 
@@ -1707,7 +2007,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   Future<void> _persistOptions() async {
-    final games = _client.gamesApi;
+    final games = _gamesApi;
     final coreId = libretroCoreId(widget.core);
     if (games == null || coreId == null || _options.isEmpty) return;
     if (!_coreOptionsReadable) {
@@ -1731,7 +2031,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
   /// True only when the state actually reached the server.
   Future<bool> _persistState() async {
-    final games = _client.gamesApi;
+    final games = _gamesApi;
     final bytes = await _player.saveState();
     if (bytes == null || bytes.isEmpty || games == null) return false;
     await games.putSave(_stateKey, bytes);
@@ -1773,10 +2073,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
   Future<void> _loadState() async {
     try {
-      final games = _client.gamesApi;
-      final save = games == null
-          ? null
-          : await loadGameStateWithMigration(games, widget.gameId, widget.core);
+      final games = _gamesApi;
+      final save = games == null ? null : await _readSavedState(games);
       if (save != null && save.isNotEmpty) {
         await _player.loadState(Uint8List.fromList(save));
       }
@@ -1965,7 +2263,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       // A later edit still deserves a chance to reach the native registry.
     }
     await _syncControllerAssignments(assignments);
-    final games = _client.gamesApi;
+    final games = _gamesApi;
     if (games != null) {
       if (!_controllerAssignmentsReachable) {
         // An empty fallback after a failed read is not the stored truth. Keep
@@ -2118,7 +2416,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   Future<void> _refreshControllerMappings({GamesApi? games}) async {
     final generation = ++_controllerRefreshGeneration;
     try {
-      final api = games ?? _client.gamesApi;
+      final api = games ?? _gamesApi;
       if (api == null) return;
       final devices = await _remappableDevices();
       final profileIds = devices.map((device) => device.id).toSet();
@@ -2327,7 +2625,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     String deviceId,
     NativeControllerMapping mapping,
   ) async {
-    final games = _client.gamesApi;
+    final games = _gamesApi;
     if (games == null) return;
     // Applied to the session first, so the panel's display and what the core
     // receives agree; only the write is refused.
@@ -2354,7 +2652,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   Future<void> _updateControllerType(String deviceId, int deviceType) async {
-    final games = _client.gamesApi;
+    final games = _gamesApi;
     final coreId = libretroCoreId(widget.core);
     if (games == null || coreId == null) return;
     final device = _controllerDevices
@@ -2395,7 +2693,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   Future<void> _copyControllerMapping(String sourceDeviceId) async {
-    final games = _client.gamesApi;
+    final games = _gamesApi;
     final coreId = libretroCoreId(widget.core);
     if (games == null || coreId == null) return;
     final sourceDevice = _controllerDevices.firstWhere(
@@ -2496,7 +2794,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   Future<void> _exit({bool stateSaved = false}) async {
     if (_exiting) return;
     _exiting = true;
-    final games = _client.gamesApi;
+    final games = _gamesApi;
     try {
       if (_textureId != null && games != null) {
         if (!_savingForExit) setState(() => _savingForExit = true);
