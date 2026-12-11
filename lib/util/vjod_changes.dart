@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.24', [
+    'Fiche d’un film : elle s’ouvre tout de suite au lieu d’attendre que Ma TV ait mesuré la vraie qualité des sources (jusqu’à une trentaine de secondes la première fois). Les sources s’affichent aussitôt et leur qualité se précise ensuite toute seule.',
+  ]),
   VjodRelease('5.23', [
     'IPTV : un film qui reste bloqué en chargement sur une petite box (souvent un format trop lourd comme l’AV1) passe tout seul à une qualité plus légère pour démarrer quand même. S’il ne reste aucune version plus légère, un message clair remplace le chargement sans fin au lieu de tourner dix minutes dans le vide.',
   ]),
