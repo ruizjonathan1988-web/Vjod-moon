@@ -36,6 +36,7 @@ import 'ma_tv_recordings_screen.dart';
 import 'ma_tv_widgets.dart';
 import 'tv_engine.dart';
 import '../../../playback/media3_fallback.dart';
+import '../../../playback/iptv_exo_policy.dart';
 
 enum _Overlay { none, guide, list, sources, replay }
 
@@ -90,7 +91,8 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   TvEngine? _apple;
   late TvEngine _engine;
   final Set<String> _mpvChannels = {};
-  static const _exoGiveUp = Duration(seconds: 9);
+  // Since when ExoPlayer plays the sound of the channel open without a picture.
+  DateTime? _exoSoundSince;
   final List<StreamSubscription<Object?>> _subs = [];
 
   late List<MaTvChannel> _list;
@@ -306,7 +308,15 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _subs.add(e.errors.listen((_) {
       if (!identical(e, _engine) || !mounted) return;
       final wasPlaying = _picture;
-      if (!wasPlaying && e is ExoTvEngine && _fallBackToMpv()) return;
+      // Before the picture, mpv only when ExoPlayer itself is at fault (decoder,
+      // format), or after a retry for an error that tells nothing; a source
+      // that doesn't answer is retried by the watchdog, then the next source.
+      if (!wasPlaying &&
+          e is ExoTvEngine &&
+          IptvExoPolicy.onExoError(e.lastTrouble, retried: _retried) == IptvStep.toMpv &&
+          _fallBackToMpv()) {
+        return;
+      }
       setState(() => _status = wasPlaying ? _t('Lecture interrompue, reconnexion…', 'Playback interrupted, reconnecting…', 'Воспроизведение прервано, переподключение…', '播放中断，正在重连…') : _t('Le flux ne démarre pas, nouvel essai…', 'The stream won’t start, trying again…', 'Поток не запускается, новая попытка…', '流无法启动，正在重试…'));
       if (wasPlaying) {
         // Back to no picture: a recovery before the reconnect delay sets it
@@ -577,6 +587,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _openedCh = ch;
     _retried = retry;
     _openedAt = DateTime.now();
+    _exoSoundSince = null;
     _playingId = ch.id;
     final engine = _engineFor(ch);
     if (!identical(engine, _engine)) {
@@ -611,7 +622,21 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       return;
     }
     final waited = DateTime.now().difference(_openedAt ?? DateTime.now());
-    if (_engine is ExoTvEngine && waited > _exoGiveUp && _fallBackToMpv()) return;
+    // A slow source is not ExoPlayer's fault: it keeps the channel (retry, then
+    // the next source, as mpv would). It hands over only when it plays the
+    // sound without a picture.
+    final engine = _engine;
+    if (engine is ExoTvEngine) {
+      final now = DateTime.now();
+      _exoSoundSince = engine.isPlaying ? (_exoSoundSince ?? now) : null;
+      final since = _exoSoundSince;
+      final step = IptvExoPolicy.onNoPicture(
+        onExo: true,
+        waited: waited,
+        soundFor: since == null ? Duration.zero : now.difference(since),
+      );
+      if (step == IptvStep.toMpv && _fallBackToMpv()) return;
+    }
     if (!_retried && waited > _noPictureRetry) {
       setState(() => _status = _t('Pas d’image, nouvel essai…', 'No picture, trying again…', 'Нет картинки, новая попытка…', '无画面，正在重试…'));
       unawaited(_open(ch, uri, retry: true));

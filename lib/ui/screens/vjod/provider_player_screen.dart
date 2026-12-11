@@ -43,6 +43,7 @@ import '../../../util/platform_detection.dart';
 import '../../../platform/pip_service.dart';
 import '../../../data/services/vjod/background_playback.dart';
 import '../../../playback/media3_fallback.dart';
+import '../../../playback/iptv_exo_policy.dart';
 
 /// Where each film was left, for this run of the app, so leaving by mistake
 /// and coming back picks up there.
@@ -109,8 +110,9 @@ class ProviderPlayerScreen extends StatefulWidget {
 
 class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     with ImmersiveSystemUi {
-  // Ma TV may try several sources before one answers.
-  static const _openTimeout = Duration(seconds: 60);
+  // Ma TV may try several sources before one answers: ExoPlayer and mpv get
+  // the same time for the first picture (see iptv_exo_policy.dart).
+  static const _openTimeout = IptvExoPolicy.firstPictureWait;
   static const _subSizes = [('Petit', 0.75), ('Moyen', 1.0), ('Grand', 1.3), ('Très grand', 1.6)];
 
   late VodEngine _engine;
@@ -486,7 +488,14 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       }),
       e.errors.listen((msg) {
         if (!mounted || _picture) return;
-        if (_fallBack()) return;
+        final exo = _engine;
+        if (exo is ExoVodEngine) {
+          final step = IptvExoPolicy.onExoError(exo.lastTrouble, retried: _exoRetried);
+          vjodLogError('Lecteur IPTV : erreur ExoPlayer', '${exo.lastTrouble.name} → ${step.name}');
+          if (_apply(step)) return;
+          _failWith(_noSourceMessage);
+          return;
+        }
         // The web engine's messages are already a full French sentence.
         _failWith(_engine is WebVodEngine ? msg : 'Lecture impossible : $msg');
       }),
@@ -501,12 +510,34 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _noPicture?.cancel();
     _stall?.cancel();
     _stall = null;
-    // ExoPlayer that shows nothing for a long while hands over to mpv; mpv
-    // itself gets the full minute Ma TV may need to find a source.
-    _noPicture = Timer(_engine is ExoVodEngine ? const Duration(seconds: 25) : _openTimeout, () {
-      if (!mounted || seq != _openSeq || _picture) return;
-      if (_fallBack()) return;
-      _failWith('Aucune source n\'a répondu à temps. Réessaie dans un moment.');
+    // Both engines get the full minute Ma TV may need to find a source: a
+    // slow start is the server's, not ExoPlayer's. ExoPlayer only hands over
+    // to mpv early when it plays the sound without a picture.
+    final openedAt = DateTime.now();
+    DateTime? soundSince;
+    _noPicture = Timer.periodic(const Duration(seconds: 2), (t) {
+      if (!mounted || seq != _openSeq || _picture || _error != null) {
+        t.cancel();
+        return;
+      }
+      final now = DateTime.now();
+      if (_playing && !_buffering) {
+        soundSince ??= now;
+      } else {
+        soundSince = null;
+      }
+      final since = soundSince;
+      final step = IptvExoPolicy.onNoPicture(
+        onExo: _engine is ExoVodEngine,
+        waited: now.difference(openedAt),
+        soundFor: since == null ? Duration.zero : now.difference(since),
+        limit: _openTimeout,
+      );
+      if (step == IptvStep.wait) return;
+      t.cancel();
+      vjodLogError('Lecteur IPTV : pas d\'image', '${_engine.name} → ${step.name}');
+      if (_apply(step)) return;
+      _failWith(_noSourceMessage);
     });
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted || seq != _openSeq) return;
@@ -542,10 +573,12 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       if (mounted && (_engine is MpvVodEngine || _engine is WebVodEngine)) setState(() => _loading = false);
     } catch (e) {
       if (!mounted || seq != _openSeq) return;
-      if (_fallBack()) return;
-      _failWith(e is TimeoutException
-          ? 'Aucune source n\'a répondu à temps. Réessaie dans un moment.'
-          : 'Lecture impossible : $e');
+      if (_engine is ExoVodEngine) {
+        // A timeout is the source's (Ma TV still looking); anything else, as before.
+        final trouble = e is TimeoutException ? ExoTrouble.source : ExoTrouble.unknown;
+        if (_apply(IptvExoPolicy.onExoError(trouble, retried: _exoRetried))) return;
+      }
+      _failWith(e is TimeoutException ? _noSourceMessage : 'Lecture impossible : $e');
     }
   }
 
@@ -569,17 +602,28 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     );
   }
 
-  /// ExoPlayer brought no picture: once more (Ma TV may still be looking for
-  /// a source), then mpv. False when already on mpv.
-  bool _fallBack() {
+  static const _noSourceMessage = 'Aucune source n\'a répondu à temps. Réessaie dans un moment.';
+
+  /// Does what [IptvExoPolicy] decided for ExoPlayer: open it once more (Ma TV
+  /// may still be looking for a source), or hand over to mpv when ExoPlayer
+  /// itself is at fault. False when there is nothing left to try (give up, or
+  /// already on mpv): the caller shows its message.
+  bool _apply(IptvStep step) {
     if (_engine is! ExoVodEngine) return false;
-    if (!_exoRetried) {
-      _exoRetried = true;
-      unawaited(_open());
-      return true;
+    switch (step) {
+      case IptvStep.wait:
+        return true;
+      case IptvStep.retryExo:
+        _exoRetried = true;
+        if (_pos > const Duration(minutes: 1)) _resumeAt[widget.url] = _pos;
+        unawaited(_open());
+        return true;
+      case IptvStep.toMpv:
+        unawaited(_switchEngine(MpvVodEngine()));
+        return true;
+      case IptvStep.giveUp:
+        return false;
     }
-    unawaited(_switchEngine(MpvVodEngine()));
-    return true;
   }
 
   /// A source stuck buffering: step down to a lighter quality if there is one,
@@ -589,9 +633,17 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     // Still stuck buffering (a frame may have shown then frozen): act. The
     // « no first frame » case is _noPicture's; this one is the endless buffer.
     if (!mounted || _error != null || !_buffering) return;
+    final exo = _engine;
+    final step = exo is ExoVodEngine
+        ? IptvExoPolicy.onExoStall(picture: _picture, bufferedAhead: exo.bufferedAhead, retried: _exoRetried)
+        : IptvStep.giveUp;
+    // No picture yet and little data: Ma TV is still looking for a source,
+    // the first-picture wait deals with it.
+    if (step == IptvStep.wait) return;
+    // A real stall: counted for the learnt quality ceiling (4K that stutters).
     unawaited(MaTvCeiling.stalled(filmHeight(_engine.videoHeight, _urlOverride ?? widget.url)));
     if (_stepDownQuality()) return;
-    if (_fallBack()) return;
+    if (_apply(step)) return;
     _failWith(vjodText(
       context,
       fr: 'Cette source est trop lourde pour cet appareil. Essaie une autre source, ou lis-la sur un appareil plus puissant.',

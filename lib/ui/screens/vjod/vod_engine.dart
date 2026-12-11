@@ -21,6 +21,7 @@ import '../../../data/services/vjod/ma_tv_ceiling.dart';
 import '../../../data/services/vjod/web_iptv.dart';
 import '../../../playback/aether_backend.dart';
 import '../../../playback/html_video_backend.dart';
+import '../../../playback/iptv_exo_policy.dart';
 import '../../../playback/media3_player_backend.dart';
 import '../../../playback/subtitle_style.dart';
 import '../../../playback/web_playback_capabilities.dart';
@@ -228,9 +229,28 @@ class ExoVodEngine implements VodEngine {
   ExoVodEngine() : _backend = GetIt.instance<Media3PlayerBackend>() {
     _subs.add(_backend.firstFrameStream.listen((_) => _first.add(null)));
     _subs.add(_backend.errorStream.listen((e) {
+      // Media3 annonce un échec deux fois : « playerError » (avec le genre
+      // de problème) puis « error ». Le second ne doit pas compter pour une
+      // deuxième erreur (il ferait passer sur mpv après la nouvelle tentative).
+      final now = DateTime.now();
+      final last = _lastPlayerError;
+      final echo = e['event'] == 'error' && last != null && now.difference(last) < const Duration(seconds: 2);
+      _lastPlayerError = e['event'] == 'playerError' ? now : null;
+      if (echo) return;
+      lastTrouble = IptvExoPolicy.classify(e);
       _errors.add((e['message'] ?? e['error'] ?? e['code'] ?? 'erreur ExoPlayer').toString());
     }));
     _subs.add(_backend.tracksChangedStream.listen((_) => _changed.add(null)));
+  }
+
+  /// Ce que dit la dernière erreur (voir [IptvExoPolicy.classify]).
+  ExoTrouble lastTrouble = ExoTrouble.unknown;
+  DateTime? _lastPlayerError;
+
+  /// Ce qu'ExoPlayer a en réserve devant la position.
+  Duration get bufferedAhead {
+    final ahead = _backend.buffer - _backend.position;
+    return ahead.isNegative ? Duration.zero : ahead;
   }
 
   final Media3PlayerBackend _backend;
