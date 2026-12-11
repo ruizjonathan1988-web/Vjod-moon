@@ -798,6 +798,27 @@ class LocalGamesStore extends ChangeNotifier {
     return future.whenComplete(() => _rescanning = null);
   }
 
+  /// How old the last scan may be before [rescanIfStale] scans again.
+  static const Duration staleAfter = Duration(minutes: 10);
+
+  /// Whether a folder is set and its last scan is missing or older than
+  /// [maxAge] at [now].
+  bool scanIsStale({DateTime? now, Duration maxAge = staleAfter}) {
+    if (_rootPath == null) return false;
+    final last = _lastScan;
+    if (last == null) return true;
+    return (now ?? DateTime.now()).difference(last) > maxAge;
+  }
+
+  /// Loads the store, then scans again when [scanIsStale]. Called when the
+  /// games library opens, so new games show without a trip to Settings.
+  /// Returns null when no scan was needed.
+  Future<LocalGamesScan?> rescanIfStale({DateTime? now}) async {
+    await load();
+    if (!scanIsStale(now: now)) return null;
+    return rescan();
+  }
+
   Future<LocalGamesScan?> _rescan() async {
     await load();
     final root = _rootPath;

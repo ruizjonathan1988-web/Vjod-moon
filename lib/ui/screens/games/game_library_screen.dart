@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
 
+import '../../../data/services/games/local_games.dart';
 import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import '../../../data/services/retro_artwork/retro_artwork_cache.dart';
 import '../../../data/services/retro_artwork/retro_artwork_transport.dart';
@@ -50,6 +51,8 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   void initState() {
     super.initState();
     unawaited(_initializePreviewArtwork());
+    // The one place device games are scanned again on their own.
+    unawaited(LocalGamesStore.instance.rescanIfStale());
     _load();
   }
 
