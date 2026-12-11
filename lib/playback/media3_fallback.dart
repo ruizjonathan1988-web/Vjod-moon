@@ -12,6 +12,8 @@
 import 'package:playback_core/playback_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../util/vjod_build.dart';
+
 class Media3Fallback {
   Media3Fallback._();
 
@@ -31,10 +33,45 @@ class Media3Fallback {
   /// plays on mpv in « Auto ». IPTV streams say little of their format, so
   /// the whole of it moves, not one format.
   static const iptvAvoidKey = 'vjod_media3_iptv_avoid';
+
+  /// Quand ExoPlayer a planté en IPTV (millisecondes), et sous quelle version
+  /// de VJOD : « Auto » ne l'évite plus pour toujours, il le réessaie au bout
+  /// de [iptvRetryAfter] ou à la version suivante. S'il replante, c'est noté
+  /// de nouveau : au plus un plantage tous les 3 jours, jamais une boucle.
+  static const iptvAvoidAtKey = 'vjod_media3_iptv_avoid_at';
+  static const iptvAvoidVersionKey = 'vjod_media3_iptv_avoid_version';
+  static const iptvRetryAfter = Duration(days: 3);
+
   bool _iptvAvoided = false;
+  int? _iptvAvoidedAt;
+  String? _iptvAvoidedVersion;
 
   /// Whether IPTV skips ExoPlayer on this device (see [iptvAvoidKey]).
-  bool get iptvAvoidsExo => _iptvAvoided;
+  bool get iptvAvoidsExo => iptvStillAvoided(
+    crashed: _iptvAvoided,
+    crashedAtMs: _iptvAvoidedAt,
+    crashedVersion: _iptvAvoidedVersion,
+    nowMs: DateTime.now().millisecondsSinceEpoch,
+    currentVersion: VjodBuild.version,
+  );
+
+  /// Si l'IPTV évite encore ExoPlayer : un plantage noté, de moins de
+  /// [retryAfter], sous la même version de VJOD. Un plantage noté avant que
+  /// la date et la version soient gardées compte pour une autre version.
+  static bool iptvStillAvoided({
+    required bool crashed,
+    required int? crashedAtMs,
+    required String? crashedVersion,
+    required int nowMs,
+    required String currentVersion,
+    Duration retryAfter = iptvRetryAfter,
+  }) {
+    if (!crashed) return false;
+    if (crashedVersion == null || crashedVersion != currentVersion) return false;
+    if (crashedAtMs == null) return false;
+    final age = nowMs - crashedAtMs;
+    return age >= 0 && age < retryAfter.inMilliseconds;
+  }
 
   /// At most this many formats are remembered; the oldest go first.
   static const maxRemembered = 30;
@@ -56,6 +93,8 @@ class Media3Fallback {
       final prefs = await SharedPreferences.getInstance();
       _avoided = {...?prefs.getStringList(avoidKey)};
       _iptvAvoided = prefs.getBool(iptvAvoidKey) ?? false;
+      _iptvAvoidedAt = prefs.getInt(iptvAvoidAtKey);
+      _iptvAvoidedVersion = prefs.getString(iptvAvoidVersionKey);
       _loaded = true;
     } catch (_) {}
   }
@@ -105,7 +144,12 @@ class Media3Fallback {
       if (key == null || key.isEmpty) return null;
       if (key == iptvMark) {
         _iptvAvoided = true;
+        final at = DateTime.now().millisecondsSinceEpoch;
+        _iptvAvoidedAt = at;
+        _iptvAvoidedVersion = VjodBuild.version;
         await prefs.setBool(iptvAvoidKey, true);
+        await prefs.setInt(iptvAvoidAtKey, at);
+        await prefs.setString(iptvAvoidVersionKey, VjodBuild.version);
         return 'IPTV';
       }
       await avoid(key);
