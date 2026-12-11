@@ -172,7 +172,13 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   Future<List<LocalGame>> _loadDeviceGames() async {
     try {
       final store = LocalGamesStore.instance;
-      await store.load();
+      // Only the device-only library waits for the first read; the server's
+      // systems never wait on the device's storage.
+      if (_localOnly) {
+        await store.load();
+      } else if (!store.loaded) {
+        unawaited(store.load().catchError((Object _) {}));
+      }
       return store.games;
     } catch (_) {
       return const [];

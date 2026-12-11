@@ -28,11 +28,14 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
        _providedSystemName = systemName?.trim(),
        _localGames = localGames ?? _storeLocalGames;
 
-  /// The device games, from [LocalGamesStore]. Never throws.
+  /// The device games, from [LocalGamesStore]. Never throws, never waits
+  /// for the store's first read: the menus start it when the app opens, and
+  /// the server's games mustn't wait on it ([load] awaits it only for the
+  /// device-only library).
   static Future<List<LocalGame>> _storeLocalGames() async {
     try {
       final store = LocalGamesStore.instance;
-      await store.load();
+      if (!store.loaded) unawaited(store.load().catchError((Object _) {}));
       return store.games;
     } catch (_) {
       return const [];
@@ -129,6 +132,11 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
     error = null;
     _notify();
 
+    if (isLocalGamesLibrary(libraryId)) {
+      try {
+        await LocalGamesStore.instance.load();
+      } catch (_) {}
+    }
     final deviceGames = await _deviceGamesOfSystem();
     final localOnly = isLocalGamesLibrary(libraryId);
     final api = localOnly ? null : _gamesApi;
