@@ -5,6 +5,9 @@ import 'package:server_core/server_core.dart';
 
 import '../../util/game_browse_filter.dart';
 import '../../util/game_library.dart';
+import '../../util/games/merged_game_library.dart';
+import '../services/games/local_game_thumbnails.dart';
+import '../services/games/local_games.dart';
 
 enum GameSystemBrowseError { unsupported, loadFailed }
 
@@ -19,8 +22,22 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
     required this.libraryId,
     required this.systemId,
     String? systemName,
+    Future<List<LocalGame>> Function()? localGames,
+    this.originFilter = GameOriginFilter.all,
   }) : _gamesApi = gamesApi,
-       _providedSystemName = systemName?.trim();
+       _providedSystemName = systemName?.trim(),
+       _localGames = localGames ?? _storeLocalGames;
+
+  /// The device games, from [LocalGamesStore]. Never throws.
+  static Future<List<LocalGame>> _storeLocalGames() async {
+    try {
+      final store = LocalGamesStore.instance;
+      await store.load();
+      return store.games;
+    } catch (_) {
+      return const [];
+    }
+  }
 
   static const searchDebounceDuration = Duration(milliseconds: 150);
   // Descriptions should feel immediate while still ignoring a pointer merely
@@ -34,6 +51,14 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
   final String libraryId;
   final String systemId;
   final String? _providedSystemName;
+  final Future<List<LocalGame>> Function() _localGames;
+
+  /// Tous · Serveur · Appareil.
+  GameOriginFilter originFilter;
+
+  /// Every game of the system, server and device merged, by grid id.
+  Map<String, MergedGameEntry> entries = const {};
+  bool _hasDeviceGames = false;
 
   bool loading = true;
   GameSystemBrowseError? error;
@@ -56,15 +81,58 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
 
   String get displaySystemName => _providedSystemName?.isNotEmpty == true
       ? _providedSystemName!
-      : (resolvedSystemName ?? systemId);
+      : (resolvedSystemName ??
+            (isLocalGamesLibrary(libraryId)
+                ? localGameSystemLabel(systemId)
+                : systemId));
+
+  /// The merged entry behind a grid game.
+  MergedGameEntry? entryFor(String gameId) => entries[gameId];
+
+  /// Some games come from the server and some from the device, so the origin
+  /// filter is worth showing.
+  bool get hasBothOrigins =>
+      entries.values.any((entry) => entry.hasServerVersion) &&
+      entries.values.any((entry) => entry.hasDeviceVersion);
+
+  /// The origin badge to draw on [gameId]'s card, null when no badge is
+  /// needed (no device game in this system: everything is on the server).
+  GameOrigin? badgeOriginFor(String gameId) {
+    if (!_hasDeviceGames) return null;
+    final entry = entries[gameId];
+    if (entry == null) return null;
+    return entry.badgeOrigin(originFilter);
+  }
+
+  void setOriginFilter(GameOriginFilter filter) {
+    if (filter == originFilter) return;
+    originFilter = filter;
+    _rebuildVisibleGames();
+    _notify();
+  }
+
+  Future<List<LocalGame>> _deviceGamesOfSystem() async {
+    try {
+      final all = await _localGames();
+      final key = systemId.toLowerCase();
+      return [
+        for (final game in all)
+          if (game.system.toLowerCase() == key) game,
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
 
   Future<void> load() async {
     loading = true;
     error = null;
     _notify();
 
-    final api = _gamesApi;
-    if (api == null) {
+    final deviceGames = await _deviceGamesOfSystem();
+    final localOnly = isLocalGamesLibrary(libraryId);
+    final api = localOnly ? null : _gamesApi;
+    if (api == null && !localOnly && deviceGames.isEmpty) {
       loading = false;
       error = GameSystemBrowseError.unsupported;
       _notify();
@@ -72,12 +140,31 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
     }
 
     try {
-      final systemNameFuture = _providedSystemName?.isNotEmpty == true
+      final systemNameFuture =
+          api == null || _providedSystemName?.isNotEmpty == true
           ? null
           : _resolveSystemName(api);
-      final loadedGames = List<GameSummary>.of(
-        await api.getGames(libraryId, system: systemId),
+      var serverGames = const <GameSummary>[];
+      if (api != null) {
+        try {
+          serverGames = await api.getGames(libraryId, system: systemId);
+        } catch (exception) {
+          // Offline: the device games still play.
+          if (deviceGames.isEmpty) rethrow;
+          debugPrint(
+            '[GameSystemBrowseViewModel] Server games unavailable, showing '
+            'device games: $exception',
+          );
+        }
+      }
+      final merged = mergeGames(
+        serverGames: serverGames,
+        localGames: deviceGames,
+        system: systemId,
       );
+      entries = {for (final entry in merged) entry.id: entry};
+      _hasDeviceGames = merged.any((entry) => entry.hasDeviceVersion);
+      final loadedGames = [for (final entry in merged) entry.toSummary()];
       final loadedDisplayTitles = {
         for (final game in loadedGames)
           game.id: gameDisplayTitle(game.title, game.fileName),
@@ -185,14 +272,16 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
 
   void _rebuildVisibleGames() {
     final queryWords = gameBrowseQueryWords(appliedSearchQuery);
+    final filter = originFilter;
     visibleGames = games
         .where(
           (game) =>
-              _browseIndexes[game.id]?.matches(
+              (entries[game.id]?.matches(filter) ?? true) &&
+              (_browseIndexes[game.id]?.matches(
                 queryWords: queryWords,
                 letter: selectedLetter,
               ) ??
-              true,
+              true),
         )
         .toList(growable: false);
     final activeId = activeGame?.id;
@@ -230,6 +319,11 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
   }
 
   Future<GameDetail?> _loadGameDetails(GameSummary game) {
+    if (isLocalGameId(game.id)) {
+      final detail = _deviceGameDetail(game.id);
+      if (detail != null) _cacheDetail(detail);
+      return Future.value(detail);
+    }
     final cached = gameDetails.remove(game.id);
     if (cached != null) {
       // Map preserves insertion order, so reinsert cache hits to maintain LRU.
@@ -251,6 +345,34 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
     });
     _detailRequests[game.id] = request;
     return request;
+  }
+
+  /// What the focused-game header shows for a device game: its gamelist
+  /// description, system and size. Nothing is asked of the server.
+  GameDetail? _deviceGameDetail(String gameId) {
+    final local = entries[gameId]?.local;
+    if (local == null) return null;
+    final description = local.description?.trim();
+    return GameDetail(
+      id: local.id,
+      title: local.title,
+      system: local.system,
+      core: entries[gameId]?.server?.core ?? '',
+      fileName: local.fileName,
+      sizeBytes: local.sizeBytes,
+      bios: const [],
+      overview: description == null || description.isEmpty
+          ? null
+          : description,
+    );
+  }
+
+  void _cacheDetail(GameDetail detail) {
+    gameDetails.remove(detail.id);
+    gameDetails[detail.id] = detail;
+    if (gameDetails.length > detailCacheCapacity) {
+      gameDetails.remove(gameDetails.keys.first);
+    }
   }
 
   Future<GameDetail?> _fetchGameDetails(GamesApi api, GameSummary game) async {

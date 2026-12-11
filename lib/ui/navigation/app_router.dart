@@ -47,6 +47,9 @@ import '../screens/detail/item_detail_screen.dart';
 import '../screens/games/game_library_screen.dart';
 import '../screens/games/game_system_screen.dart';
 import '../screens/games/game_detail_screen.dart';
+import '../screens/games/local_game_detail_screen.dart';
+import '../../data/services/games/local_games.dart';
+import '../../util/games/merged_game_library.dart';
 import '../screens/playback/game_emulator_screen.dart';
 import '../screens/playback/native_game_player_screen.dart';
 import '../screens/detail/item_list_screen.dart';
@@ -118,7 +121,24 @@ bool _isOfflineBlocked(String path) {
   return path.startsWith('/live-tv') ||
       path.startsWith('/seerr') ||
       path.startsWith('/admin') ||
-      path.startsWith('/games');
+      (path.startsWith('/games') && !_isLocalGamesPath(path));
+}
+
+/// The device games library plays without the server.
+bool _isLocalGamesPath(String path) =>
+    path == '/games/$localGamesLibraryId' ||
+    path.startsWith('/games/$localGamesLibraryId/');
+
+/// Offline, a server games library falls back to the games of the device
+/// when there are some.
+String _offlineFallback(String path) {
+  try {
+    if (path.startsWith('/games') &&
+        LocalGamesStore.instance.games.isNotEmpty) {
+      return Destinations.gamesLibrary(localGamesLibraryId);
+    }
+  } catch (_) {}
+  return Destinations.home;
 }
 
 bool _shouldRedirectVideoToExternalPlayer(String path) {
@@ -217,7 +237,7 @@ final appRouter = GoRouter(
 
     final connectivity = GetIt.instance<ConnectivityService>();
     if (!connectivity.canReachServer && _isOfflineBlocked(path)) {
-      return Destinations.home;
+      return _offlineFallback(path);
     }
 
     if (_shouldRedirectVideoToExternalPlayer(path)) {
@@ -530,6 +550,14 @@ final appRouter = GoRouter(
       builder: (context, state) {
         final libraryId = state.pathParameters['libraryId']!;
         final gameId = state.pathParameters['gameId']!;
+        if (isLocalGameId(gameId)) {
+          return LocalGameDetailScreen(
+            key: ValueKey('game-$gameId'),
+            libraryId: libraryId,
+            gameId: gameId,
+            serverGameId: state.uri.queryParameters['server'],
+          );
+        }
         return GameDetailScreen(
           key: ValueKey('game-$gameId'),
           libraryId: libraryId,
