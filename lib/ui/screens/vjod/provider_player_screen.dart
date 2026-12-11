@@ -20,6 +20,7 @@ import '../../../data/services/vjod/iptv_learning.dart';
 import '../../../data/services/vjod/iptv_next.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
 import '../../../data/services/vjod/ma_tv.dart' show MaTvDevice;
+import '../../../data/services/vjod/ma_tv_ceiling.dart';
 import '../../../data/services/vjod/ma_tv_reports.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/vjod_votes.dart';
@@ -588,6 +589,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     // Still stuck buffering (a frame may have shown then frozen): act. The
     // « no first frame » case is _noPicture's; this one is the endless buffer.
     if (!mounted || _error != null || !_buffering) return;
+    unawaited(MaTvCeiling.stalled(filmHeight(_engine.videoHeight, _urlOverride ?? widget.url)));
     if (_stepDownQuality()) return;
     if (_fallBack()) return;
     _failWith(vjodText(

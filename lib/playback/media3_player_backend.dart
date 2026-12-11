@@ -119,6 +119,10 @@ class Media3PlayerBackend extends PlayerBackend
   Duration _buffer = Duration.zero;
   bool _isPlaying = false;
   bool _isBuffering = false;
+
+  /// Hauteur de l'image décodée (dernier « videoSizeChanged »), null avant ;
+  /// le lecteur IPTV la remet à null à chaque ouverture.
+  int? videoHeight;
   double _playbackSpeed = 1.0;
   Duration? _liveEdge;
   double _volume = 100.0;
@@ -565,6 +569,7 @@ class Media3PlayerBackend extends PlayerBackend
           level: map['level'] == 'error' ? LogLevel.error : LogLevel.warning,
         );
       case 'videoSizeChanged':
+        videoHeight = _toInt(map['height']);
         _diag(
           'Media3: video size ${_toInt(map['width'])}x${_toInt(map['height'])}',
         );
