@@ -494,6 +494,8 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
 
   Future<void> _open() async {
     final seq = ++_openSeq;
+    // Ma TV's file measure (film page badges) leaves the accounts to us.
+    markProviderPlayStarted();
     _picture = false;
     _noPicture?.cancel();
     _stall?.cancel();
@@ -607,7 +609,11 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     if (catalog == null) return false;
     final copies = catalog.copiesNow(XtreamKind.movie, w.tmdb);
     if (copies.isEmpty) return false;
-    final copy = orderByLanguages(copies, currentProviderLanguages()).first;
+    // The copy playing now (same language, same version), not the first one
+    // of the list: 5.23 could switch a French film to another copy.
+    final playing = movieIdOfUrl(_urlOverride ?? widget.url);
+    final copy = copies.where((c) => c.id == playing).firstOrNull ??
+        orderByLanguages(copies, currentProviderLanguages()).first;
     _quality ??= defaultQuality(copy.qualities, MaTvDevice.maxHeight);
     final lower = nextLowerQuality(copy.qualities, _quality ?? '');
     if (lower == null) return false;

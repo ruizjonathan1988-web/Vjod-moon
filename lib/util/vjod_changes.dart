@@ -15,6 +15,10 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.25', [
+    'IPTV : un film lancé tout de suite depuis sa fiche n’est plus gêné par la mesure de la qualité des sources. Ma TV la mettait en route au même moment et prenait les mêmes comptes du fournisseur, d’où des démarrages ratés et des saccades depuis la 5.24. La mesure se fait maintenant une source après l’autre et s’arrête dès que tu appuies sur Lecture.',
+    'IPTV : quand un film bloque et que VJOD passe à une qualité plus légère, il garde la même version du film (même langue) au lieu de prendre la première de la liste.',
+  ]),
   VjodRelease('5.24', [
     'Fiche d’un film : elle s’ouvre tout de suite au lieu d’attendre que Ma TV ait mesuré la vraie qualité des sources (jusqu’à une trentaine de secondes la première fois). Les sources s’affichent aussitôt et leur qualité se précise ensuite toute seule.',
   ]),
