@@ -5,6 +5,26 @@ import 'package:moonfin/data/services/vjod/tv_playlists.dart';
 import 'package:moonfin/data/services/vjod/xtream_catalog.dart';
 
 void main() {
+  group('5.25 — film qui saccade et mesure des sources', () {
+    test('movieIdOfUrl lit le numéro du film dans l’adresse Ma TV', () {
+      expect(movieIdOfUrl('https://h/tv/xc/movie/u/k/12345.mkv?q=4K&src=3'), '12345');
+      expect(movieIdOfUrl('http://h:8080/movie/user/pass/987.mp4'), '987');
+      expect(movieIdOfUrl('https://h/tv/replay/1?start=1&dur=60'), isNull);
+      expect(movieIdOfUrl('https://h/series/u/k/5.mkv'), isNull);
+      expect(movieIdOfUrl('pas une adresse'), isNull);
+    });
+
+    test('la mesure des fichiers attend quand un film démarre', () {
+      resetProviderPlayStarted();
+      final t0 = DateTime(2026, 12, 12, 0, 0);
+      expect(providerPlayRecent(t0), isFalse);
+      markProviderPlayStarted(t0);
+      expect(providerPlayRecent(t0.add(const Duration(seconds: 30))), isTrue);
+      expect(providerPlayRecent(t0.add(providerPlayQuiet)), isFalse);
+      resetProviderPlayStarted();
+    });
+  });
+
   group('nextLowerQuality', () {
     test('steps down to the next lighter quality', () {
       const qs = ['4K', '1080p', '720p', 'SD'];
