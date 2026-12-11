@@ -4,59 +4,59 @@ import 'package:moonfin/data/services/vjod/xtream_catalog.dart';
 void main() {
   group('Libellé des langues audio', () {
     test('français seul : VF', () {
-      expect(audioLanguagesLabel(['fr']), 'VF');
+      expect(iptvAudioLabel(['fr']), 'VF');
     });
 
     test('français et une autre langue : VF + VO', () {
-      expect(audioLanguagesLabel(['fr', 'en']), 'VF + VO');
-      expect(audioLanguagesLabel(['en', 'fr']), 'VF + VO');
+      expect(iptvAudioLabel(['fr', 'en']), 'VF + VO');
+      expect(iptvAudioLabel(['en', 'fr']), 'VF + VO');
     });
 
     test('français et plusieurs autres : VF + 2 VO', () {
-      expect(audioLanguagesLabel(['fr', 'en', 'es']), 'VF + 2 VO');
+      expect(iptvAudioLabel(['fr', 'en', 'es']), 'VF + 2 VO');
     });
 
     test('une seule langue étrangère : nommée en français', () {
-      expect(audioLanguagesLabel(['en']), 'VO anglaise');
-      expect(audioLanguagesLabel(['es']), 'VO espagnole');
-      expect(audioLanguagesLabel(['de']), 'VO allemande');
-      expect(audioLanguagesLabel(['it']), 'VO italienne');
-      expect(audioLanguagesLabel(['ar']), 'VO arabe');
-      expect(audioLanguagesLabel(['ru']), 'VO russe');
-      expect(audioLanguagesLabel(['ja']), 'VO japonaise');
+      expect(iptvAudioLabel(['en']), 'VO anglaise');
+      expect(iptvAudioLabel(['es']), 'VO espagnole');
+      expect(iptvAudioLabel(['de']), 'VO allemande');
+      expect(iptvAudioLabel(['it']), 'VO italienne');
+      expect(iptvAudioLabel(['ar']), 'VO arabe');
+      expect(iptvAudioLabel(['ru']), 'VO russe');
+      expect(iptvAudioLabel(['ja']), 'VO japonaise');
     });
 
     test('deux langues étrangères connues', () {
-      expect(audioLanguagesLabel(['en', 'es']), 'VO anglaise + espagnole');
+      expect(iptvAudioLabel(['en', 'es']), 'VO anglaise + espagnole');
     });
 
     test('langue inconnue ou trop nombreuses', () {
-      expect(audioLanguagesLabel(['xx']), 'VO');
-      expect(audioLanguagesLabel(['en', 'xx']), '2 langues');
-      expect(audioLanguagesLabel(['en', 'es', 'de']), '3 langues');
+      expect(iptvAudioLabel(['xx']), 'VO');
+      expect(iptvAudioLabel(['en', 'xx']), '2 langues');
+      expect(iptvAudioLabel(['en', 'es', 'de']), '3 langues');
     });
 
     test('multi : Multi-langues', () {
-      expect(audioLanguagesLabel(['multi']), 'Multi-langues');
-      expect(audioLanguagesLabel(['fr', 'multi']), 'Multi-langues');
+      expect(iptvAudioLabel(['multi']), 'Multi-langues');
+      expect(iptvAudioLabel(['fr', 'multi']), 'Multi-langues');
     });
 
     test('vide ou pistes non étiquetées : rien', () {
-      expect(audioLanguagesLabel(const []), '');
-      expect(audioLanguagesLabel(['und']), '');
-      expect(audioLanguagesLabel(['fr', 'und']), 'VF');
+      expect(iptvAudioLabel(const []), '');
+      expect(iptvAudioLabel(['und']), '');
+      expect(iptvAudioLabel(['fr', 'und']), 'VF');
     });
 
     test('codes à trois lettres, majuscules et doublons tolérés', () {
-      expect(audioLanguagesLabel(['FRE', 'eng']), 'VF + VO');
-      expect(audioLanguagesLabel(['fr', 'FR']), 'VF');
+      expect(iptvAudioLabel(['FRE', 'eng']), 'VF + VO');
+      expect(iptvAudioLabel(['fr', 'FR']), 'VF');
     });
 
     test('aucun mot anglais dans les libellés', () {
       for (final l in [
         ['fr'], ['fr', 'en'], ['en'], ['multi'], ['en', 'es', 'de'],
       ]) {
-        final label = audioLanguagesLabel(l);
+        final label = iptvAudioLabel(l);
         expect(label.toLowerCase(), isNot(contains('english')));
         expect(label.toLowerCase(), isNot(contains('language')));
       }

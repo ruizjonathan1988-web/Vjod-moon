@@ -186,7 +186,7 @@ class MaTvVodSource {
 
   /// Les langues audio en court pour la liste des fichiers (« VF + VO »),
   /// vide quand on ne les connaît pas.
-  String get audioLabel => audioLanguagesLabel(langs);
+  String get audioLabel => iptvAudioLabel(langs);
 
   /// The quality to show: the one measured in the file, else the one the
   /// provider wrote in its name.
@@ -290,7 +290,7 @@ String audioVoName(String code) {
 /// `[fr]` → « VF », `[fr, en]` → « VF + VO », `[fr, en, es]` → « VF + 2 VO »,
 /// `[en]` → « VO anglaise », `[en, es]` → « VO anglaise + espagnole »,
 /// `[multi]` → « Multi-langues », `[]` → rien.
-String audioLanguagesLabel(List<String> langs) {
+String iptvAudioLabel(List<String> langs) {
   final codes = <String>[];
   for (final raw in langs) {
     final c = raw.trim().toLowerCase();

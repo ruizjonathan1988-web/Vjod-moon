@@ -6017,7 +6017,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     final langs = file.langs.isNotEmpty
         ? file.langs
         : viewModel.providerLangsOf(copy, file.source);
-    final label = audioLanguagesLabel(langs);
+    final label = iptvAudioLabel(langs);
     return label.isEmpty ? null : label;
   }
 
