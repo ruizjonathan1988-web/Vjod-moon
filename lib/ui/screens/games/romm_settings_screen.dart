@@ -40,7 +40,10 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
     final config = await RommStore.load();
     if (!mounted) return;
     setState(() {
-      _address.text = config.address;
+      // VJOD : l'adresse de RomM est proposée d'office.
+      _address.text = config.address.isNotEmpty
+          ? config.address
+          : RommStore.suggestedAddress;
       _user.text = config.userName;
       _connected = RommStore.configured;
       _loading = false;

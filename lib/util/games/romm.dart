@@ -39,6 +39,31 @@ const List<String> rommTokenScopes = [
 /// Le dossier « émulateur » sous lequel RomM range les parties de VJOD.
 const String rommEmulatorFolder = 'vjod';
 
+/// L'adresse de RomM donnée à la compilation des APK (secret GitHub
+/// facultatif VJOD_ROMM, comme VJOD_SERVEUR), pour la proposer d'office.
+/// Vide quand le secret manque. Aucune clé RomM n'est jamais intégrée : les
+/// APK sont publiques.
+const String rommBuiltInAddressDefine = String.fromEnvironment('VJOD_ROMM');
+
+/// L'adresse de RomM intégrée : [romm] s'il est donné, sinon celle du
+/// serveur Jellyfin [jellyfin] avec `/romm` à la place de `/jellyfin` (RomM
+/// est installé à côté, sur la même seedbox). '' si rien n'est utilisable.
+String rommBuiltInAddress({required String romm, required String jellyfin}) {
+  if (rommBaseUri(romm) != null) return romm.trim();
+  final base = rommBaseUri(jellyfin);
+  if (base == null) return '';
+  var path = base.path;
+  if (path.toLowerCase().endsWith('/jellyfin')) {
+    path = path.substring(0, path.length - '/jellyfin'.length);
+  }
+  return base.replace(path: '$path/romm').toString();
+}
+
+/// Le propriétaire d'une partie sur le compte RomM partagé : l'utilisateur
+/// Jellyfin, réduit à des caractères sûrs pour un nom de fichier.
+String rommOwnerTag(String jellyfinUserId) =>
+    jellyfinUserId.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
+
 /// Ce que VJOD garde de RomM : son adresse et le compte utilisé. Le jeton est
 /// rangé à part, dans le coffre de l'appareil ; le mot de passe n'est jamais
 /// gardé.
@@ -416,10 +441,13 @@ int? rommRomIdFromSaveKey(String key) {
 }
 
 /// Le nom du fichier d'état que VJOD range dans RomM pour [key]. Toujours le
-/// même pour un jeu et un émulateur : RomM remplace l'ancien au lieu d'en
-/// ajouter un.
-String rommStateFileName(String key) =>
-    '${key.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')}.state';
+/// même pour un jeu, un émulateur et une personne : RomM remplace l'ancien
+/// au lieu d'en ajouter un. Sur le compte partagé, [owner] (voir
+/// [rommOwnerTag]) sépare les parties de chacun.
+String rommStateFileName(String key, {String owner = ''}) {
+  final safe = key.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+  return owner.isEmpty ? '$safe.state' : '$safe--$owner.state';
+}
 
 /// Un état rangé dans RomM.
 class RommState {
@@ -450,8 +478,12 @@ List<RommState> parseRommStates(String body) {
 }
 
 /// L'état de [key] parmi [states], le plus récent s'il y en a plusieurs.
-RommState? rommStateFor(List<RommState> states, String key) {
-  final name = rommStateFileName(key);
+RommState? rommStateFor(
+  List<RommState> states,
+  String key, {
+  String owner = '',
+}) {
+  final name = rommStateFileName(key, owner: owner);
   RommState? best;
   for (final state in states) {
     if (state.fileName != name) continue;
@@ -483,6 +515,12 @@ String rommTooOldMessage(String version) =>
     'Ce RomM${version.isEmpty ? '' : ' ($version)'} est trop ancien : il ne '
     'connaît pas les jetons d\'application dont VJOD a besoin. Mets RomM à '
     'jour vers une version récente.';
+
+/// Le message quand le compte RomM a déjà toutes ses clés (25 au plus, une
+/// par appareil branché).
+const String rommTooManyTokensMessage =
+    'Ce compte RomM a déjà 25 appareils branchés, le maximum. Supprime les '
+    'anciennes clés « VJOD » dans le profil RomM, puis réessaie.';
 
 /// Un message clair pour une erreur HTTP de RomM.
 String rommErrorMessage(int? status) => switch (status) {
