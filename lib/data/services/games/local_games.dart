@@ -740,7 +740,14 @@ class LocalGamesStore extends ChangeNotifier {
   LocalGame? byId(String id) => _byId[id];
 
   /// Reads the JSON file. Later calls wait for the first one.
-  Future<void> load() => _loading ??= _load();
+  Future<void> load() =>
+      _loading ??= _load().whenComplete(() => _loaded = true);
+
+  /// Whether [load] has finished: [games] is then the saved list. Screens
+  /// that also show the server's games don't wait for it (a slow storage
+  /// read must not hold the server's list back); they take [games] as it is.
+  bool get loaded => _loaded;
+  bool _loaded = false;
 
   Future<void> _load() async {
     try {
@@ -796,6 +803,27 @@ class LocalGamesStore extends ChangeNotifier {
     final future = _rescan();
     _rescanning = future;
     return future.whenComplete(() => _rescanning = null);
+  }
+
+  /// How old the last scan may be before [rescanIfStale] scans again.
+  static const Duration staleAfter = Duration(minutes: 10);
+
+  /// Whether a folder is set and its last scan is missing or older than
+  /// [maxAge] at [now].
+  bool scanIsStale({DateTime? now, Duration maxAge = staleAfter}) {
+    if (_rootPath == null) return false;
+    final last = _lastScan;
+    if (last == null) return true;
+    return (now ?? DateTime.now()).difference(last) > maxAge;
+  }
+
+  /// Loads the store, then scans again when [scanIsStale]. Called when the
+  /// games library opens, so new games show without a trip to Settings.
+  /// Returns null when no scan was needed.
+  Future<LocalGamesScan?> rescanIfStale({DateTime? now}) async {
+    await load();
+    if (!scanIsStale(now: now)) return null;
+    return rescan();
   }
 
   Future<LocalGamesScan?> _rescan() async {

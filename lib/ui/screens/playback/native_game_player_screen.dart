@@ -23,6 +23,7 @@ import '../../../playback/native_game_player.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/game_cores.dart';
+import '../../../util/games/game_cleanup.dart';
 import '../../../util/touch_gamepad_layout.dart';
 import 'touch_gamepad.dart';
 import '../settings/emulator_core_settings_screen.dart';
@@ -260,7 +261,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   bool _controllerMappingOpen = false;
   bool _confirmingExit = false;
   bool _confirmingControllerMappingExit = false;
-  String _controllerMappingExitLeaveLabel = 'Leave anyway';
+  String _controllerMappingExitLeaveLabel = 'Quitter quand même';
   String _controllerMappingExitWarning = '';
   int _selected = 0;
   int _settingsSelected = 0;
@@ -367,7 +368,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     claimGameAudio();
     _events = _player.events.listen(
       _onEvent,
-      onError: (Object error) => _setFatalError('Playback error: $error'),
+      onError: (Object error) => _setFatalError('Erreur de lecture : $error'),
     );
     if (_readsGamepadsInDart) {
       _gamepadEvents = Gamepads.normalizedEvents.listen(_onGamepadEvent);
@@ -485,7 +486,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             !usesOnScreenControls) {
           _notifiedNavigationOnly = true;
           _showInputNotice(
-            'No game controller connected — playing with the remote.',
+            'Aucune manette connectée : tu joues avec la télécommande.',
           );
         }
       case 'menuPressed':
@@ -512,7 +513,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       case 'coreMessage':
         _showCoreMessage(event['message']?.toString());
       case 'error':
-        _setFatalError(event['message']?.toString() ?? 'Error');
+        _setFatalError(event['message']?.toString() ?? 'Erreur');
     }
   }
 
@@ -846,14 +847,14 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     if (_controllerDevices.any((d) => d.port == 0)) {
       _showTransientMessage(
-        'Saved. A connected controller holds port 1, so its type stays.',
+        'Enregistré. Une manette connectée occupe le port 1 : son type ne change pas.',
       );
       return;
     }
     try {
       await _player.setControllerType(0, next);
     } catch (_) {
-      _showTransientMessage('Controller type not supported by this core.');
+      _showTransientMessage('Ce type de manette n\'est pas pris en charge par cet émulateur.');
       return;
     }
     if (!mounted) return;
@@ -981,13 +982,13 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     final games = _gamesApi;
     if (games == null) {
       _releaseGameplayArtworkBlock();
-      setState(() => _error = 'This server does not support games.');
+      setState(() => _error = 'Ce serveur ne gère pas les jeux.');
       return;
     }
     final coreId = libretroCoreId(widget.core);
     if (coreId == null || !nativeCanPlay(widget.core)) {
       _releaseGameplayArtworkBlock();
-      setState(() => _error = 'This system is not supported yet.');
+      setState(() => _error = 'Cette console n\'est pas encore prise en charge.');
       return;
     }
     try {
@@ -1013,7 +1014,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           _releaseGameplayArtworkBlock();
           if (mounted) {
             setState(
-              () => _error = 'This system is not supported on this device.',
+              () => _error = 'Cette console n\'est pas prise en charge sur cet appareil.',
             );
           }
           return;
@@ -1024,7 +1025,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           if (mounted) {
             setState(
               () => _error =
-                  'The core for this system is not installed. Add it in Settings > Playback > Emulator Cores.',
+                  'L\'émulateur de cette console n\'est pas installé. Ajoute-le dans Réglages › Lecture › Émulateurs.',
             );
           }
           return;
@@ -1034,7 +1035,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       final detail = await games.getGame(widget.libraryId, widget.gameId);
       if (detail == null || !mounted) {
         _releaseGameplayArtworkBlock();
-        if (mounted) setState(() => _error = 'Game not found.');
+        if (mounted) setState(() => _error = 'Jeu introuvable.');
         return;
       }
 
@@ -1053,7 +1054,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       // torn-down screen.
       if (!mounted) return;
 
-      setState(() => _status = 'Downloading...');
+      setState(() => _status = 'Téléchargement…');
       // The server names these files; a traversal or absolute path here means
       // the server is hostile or compromised. Reject rather than sanitize
       // (same decision as the native host's lh_load game_id guard) and
@@ -1064,7 +1065,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         romFileName = sanitizeDownloadFileName(detail.fileName);
       } on FormatException catch (e) {
         _setFatalError(
-          'This game has an invalid file name and cannot be downloaded. (${e.message})',
+          'Le nom du fichier de ce jeu n\'est pas valide : impossible de le télécharger. (${e.message})',
         );
         return;
       }
@@ -1088,7 +1089,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           biosFileName = sanitizeDownloadFileName(bios.fileName);
         } on FormatException catch (e) {
           _setFatalError(
-            'A required BIOS file has an invalid name and cannot be downloaded. (${e.message})',
+            'Le nom d\'un fichier BIOS nécessaire n\'est pas valide : impossible de le télécharger. (${e.message})',
           );
           return;
         }
@@ -1100,7 +1101,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       if (!mounted) return;
 
       setState(() {
-        _status = 'Starting...';
+        _status = 'Démarrage…';
         _progress = null;
       });
       final contentPath = await _extractIfArchive(
@@ -1112,7 +1113,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _releaseGameplayArtworkBlock();
         // Extraction may already have reported something more specific than this.
         if (mounted && _error == null) {
-          setState(() => _error = 'This archive format is not supported.');
+          setState(() => _error = 'Ce format d\'archive n\'est pas pris en charge.');
         }
         return;
       }
@@ -1445,7 +1446,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (await coreSupportFilesInstalled(coreId)) return true;
     if (!mounted) return false;
     setState(() {
-      _status = 'Installing system files...';
+      _status = 'Installation des fichiers système…';
       _progress = 0;
     });
     try {
@@ -1459,7 +1460,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       if (mounted) {
         setState(
           () => _error =
-              'The system files for this core could not be installed. Check your connection and try again.',
+              'Impossible d\'installer les fichiers système de cet émulateur. Vérifie ta connexion et réessaie.',
         );
       }
       return false;
@@ -1536,12 +1537,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     switch (GameLoadError.of(error)) {
       case GameLoadError.coreMissing:
         // TODO: Localize this.
-        return 'The core for this system is not included in this build.';
+        return 'L\'émulateur de cette console n\'est pas inclus dans cette version de VJOD.';
       case GameLoadError.loadFailed:
         // TODO: Localize this.
-        return 'The native emulator core for this game is not starting.';
+        return 'L\'émulateur de ce jeu ne démarre pas.';
       case GameLoadError.unknown:
-        return 'Could not start this game. ($error)';
+        return 'Impossible de lancer ce jeu. ($error)';
     }
   }
 
@@ -1596,7 +1597,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         );
       } on FormatException {
         _setFatalError(
-          'The downloaded archive contains an unusable file name.',
+          'L\'archive téléchargée contient un nom de fichier inutilisable.',
         );
         return null;
       }
@@ -1693,7 +1694,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (_confirmingControllerMappingExit) {
       return [
         _OverlayAction(
-          'Keep editing',
+          'Continuer les réglages',
           _cancelControllerMappingExitConfirmation,
         ),
         _OverlayAction(
@@ -1707,23 +1708,23 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   List<_OverlayAction> _mainActions() => [
-    _OverlayAction('Resume', _closeOverlay),
-    _OverlayAction('Press Start', () => _pressButton(3)),
-    _OverlayAction('Press Select', () => _pressButton(2)),
-    _OverlayAction('Save state', _saveState),
-    _OverlayAction('Load state', _loadState),
+    _OverlayAction('Reprendre', _closeOverlay),
+    _OverlayAction('Appuyer sur Start', () => _pressButton(3)),
+    _OverlayAction('Appuyer sur Select', () => _pressButton(2)),
+    _OverlayAction('Sauvegarder la partie', _saveState),
+    _OverlayAction('Charger la sauvegarde', _loadState),
     _OverlayAction(
-      _fastForward > 1 ? 'Fast-forward: On' : 'Fast-forward: Off',
+      _fastForward > 1 ? 'Avance rapide : activée' : 'Avance rapide : désactivée',
       _toggleFastForward,
     ),
-    _OverlayAction('Restart', _restart),
+    _OverlayAction('Recommencer', _restart),
     // Hidden when nothing was found to remap, which covers both the Apple
     // platforms (no remapping at all) and a desktop session with no controller
     // plugged in, where the panel would open onto an empty list.
     if (_controllerDevices.isNotEmpty)
-      _OverlayAction('Controller mapping', _openControllerMapping),
-    _OverlayAction('Emulator settings', _openSettings),
-    _OverlayAction('Reset emulator settings', _resetEmulatorSettings),
+      _OverlayAction('Touches de la manette', _openControllerMapping),
+    _OverlayAction('Réglages de l\'émulateur', _openSettings),
+    _OverlayAction('Réinitialiser les réglages de l\'émulateur', _resetEmulatorSettings),
     // Phone-only rows go last so the rows above keep their index on every
     // platform.
     if (usesOnScreenControls)
@@ -1733,11 +1734,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       ),
     if (_hasTouchPadType)
       _OverlayAction(
-        'Touch pad type: '
+        'Manette tactile : '
         '${_touchPadType == pcsxDualShockDeviceType ? 'DualShock' : 'Standard'}',
         _cycleTouchPadType,
       ),
-    _OverlayAction('Exit', _requestExit),
+    _OverlayAction('Quitter', _requestExit),
   ];
 
   /// Asks before ending a running session.
@@ -2012,7 +2013,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (games == null || coreId == null || _options.isEmpty) return;
     if (!_coreOptionsReadable) {
       _showTransientMessage(
-        'Saved settings could not be read; not overwriting them.',
+        'Impossible de lire les réglages enregistrés : ils ne sont pas remplacés.',
       );
       return;
     }
@@ -2025,7 +2026,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     } catch (_) {
       // The option is live in the core either way, but it will be back to its
       // old value next launch, and only the user can decide to redo it.
-      _showTransientMessage('Setting applied for now, but not saved.');
+      _showTransientMessage('Réglage appliqué pour cette partie, mais pas enregistré.');
     }
   }
 
@@ -2042,7 +2043,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     try {
       await _persistState();
     } catch (_) {
-      _showTransientMessage('Could not save state.');
+      _showTransientMessage('Impossible de sauvegarder la partie.');
     } finally {
       if (mounted) _closeOverlay();
     }
@@ -2079,7 +2080,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         await _player.loadState(Uint8List.fromList(save));
       }
     } catch (_) {
-      _showTransientMessage('Could not load state.');
+      _showTransientMessage('Impossible de charger la sauvegarde.');
     } finally {
       if (mounted) _closeOverlay();
     }
@@ -2098,11 +2099,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     } on PlatformException catch (e) {
       _showTransientMessage(
         e.code == 'restart_unavailable'
-            ? 'Restart is not available for this core.'
-            : 'Could not restart.',
+            ? 'Cet émulateur ne permet pas de recommencer.'
+            : 'Impossible de recommencer.',
       );
     } catch (_) {
-      _showTransientMessage('Could not restart.');
+      _showTransientMessage('Impossible de recommencer.');
     } finally {
       if (mounted) _closeOverlay();
     }
@@ -2133,7 +2134,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       await _persistOptions();
       await _player.restart();
     } catch (_) {
-      _showTransientMessage('Could not reset emulator settings.');
+      _showTransientMessage('Impossible de réinitialiser les réglages de l\'émulateur.');
     } finally {
       if (mounted) _closeOverlay();
     }
@@ -2160,7 +2161,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     try {
       options = await _player.getOptions();
     } catch (_) {
-      if (mounted) _showTransientMessage('Could not load emulator settings.');
+      if (mounted) _showTransientMessage('Impossible de charger les réglages de l\'émulateur.');
       return;
     }
     if (!mounted) return;
@@ -2193,7 +2194,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         .map(
           (pad) => NativeControllerDevice(
             id: desktopControllerDeviceId(pad.id),
-            name: pad.name.isEmpty ? 'Gamepad ${pad.id}' : pad.name,
+            name: pad.name.isEmpty ? 'Manette ${pad.id}' : pad.name,
             connectionId: desktopControllerDeviceId(pad.id),
           ),
         )
@@ -2269,7 +2270,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         // An empty fallback after a failed read is not the stored truth. Keep
         // the native assignment live, but never replace pins we could not see.
         _showTransientMessage(
-          'Saved player assignments could not be read; not overwriting them.',
+          'Impossible de lire l\'attribution des joueurs : elle n\'est pas remplacée.',
         );
       } else {
         try {
@@ -2283,7 +2284,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             '[NativeGamePlayerScreen] Could not save player assignment: $error',
           );
           _showTransientMessage(
-            'Player assignment applied for now, but not saved to the server.',
+            'Attribution des joueurs appliquée pour cette partie, mais pas enregistrée sur le serveur.',
           );
         }
       }
@@ -2319,8 +2320,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       );
       if (!mounted || !_controllerMappingOpen) return;
       _showControllerMappingExitConfirmation(
-        'Could not verify whether Player 1 currently has a connected '
-        'controller.',
+        'Impossible de vérifier si le joueur 1 a une manette '
+        'connectée.',
       );
       return;
     }
@@ -2348,10 +2349,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     // Say what WILL happen, not only what is missing: a remote does play as
     // Player 1, just poorly, and that is the part worth knowing.
     final fallback = switch ((hasRemote, hasKeyboard)) {
-      (true, _) => 'The remote will play as Player 1, which is very limited.',
+      (true, _) => 'La télécommande jouera en joueur 1, ce qui est très limité.',
       (false, true) =>
-        'The keyboard will play as Player 1, which is very limited.',
-      (false, false) => 'Player 1 will have no input at all.',
+        'Le clavier jouera en joueur 1, ce qui est très limité.',
+      (false, false) => 'Le joueur 1 n\'aura aucune commande.',
     };
     _controllerDevices = devices;
     final warning = switch (reason) {
@@ -2359,21 +2360,21 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         "Player 1's assigned controller is not connected, but another "
             'gamepad is.',
       PlayerOneWarning.gamepadNotAssigned =>
-        'You have a gamepad connected, but none is assigned to Player 1.',
+        'Une manette est connectée, mais aucune n\'est attribuée au joueur 1.',
     };
     _showControllerMappingExitConfirmation(
       '$warning $fallback',
       leaveLabel: hasRemote
-          ? 'Use the remote for Player 1'
+          ? 'Télécommande pour le joueur 1'
           : hasKeyboard
-          ? 'Use the keyboard for Player 1'
-          : 'Leave with Player 1 vacant',
+          ? 'Clavier pour le joueur 1'
+          : 'Quitter sans joueur 1',
     );
   }
 
   void _showControllerMappingExitConfirmation(
     String warning, {
-    String leaveLabel = 'Leave anyway',
+    String leaveLabel = 'Quitter quand même',
   }) {
     if (!mounted) return;
     setState(() {
@@ -2619,7 +2620,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       !_unreadableMappingProfiles.contains(deviceId);
 
   static const String _unreadableMappingMessage =
-      'Saved mapping could not be read; not overwriting it.';
+      'Impossible de lire les touches enregistrées : elles ne sont pas remplacées.';
 
   Future<void> _updateControllerMapping(
     String deviceId,
@@ -2647,7 +2648,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     } catch (_) {
       // The mapping is active for this session, but it will not survive the
       // exit, and only the user can decide whether to redo it later.
-      _showTransientMessage('Button saved for now, but not to the server.');
+      _showTransientMessage('Touche enregistrée pour cette partie, mais pas sur le serveur.');
     }
   }
 
@@ -2662,7 +2663,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       try {
         await _player.setControllerType(device!.port!, deviceType);
       } catch (_) {
-        _showTransientMessage('Controller type not supported by this core.');
+        _showTransientMessage('Ce type de manette n\'est pas pris en charge par cet émulateur.');
         return;
       }
     }
@@ -2687,7 +2688,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       // The layout stays applied for this session; say so rather than let the
       // user find it reverted at the next launch.
       _showTransientMessage(
-        'Controller type applied for now, but not saved to the server.',
+        'Type de manette appliqué pour cette partie, mais pas enregistré sur le serveur.',
       );
     }
   }
@@ -2771,9 +2772,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (failed > 0) {
       _showTransientMessage(
         failed == writable.length
-            ? 'Copied for now, but not saved to the server.'
-            : 'Copied, but $failed of ${writable.length} pads were not saved '
-                  'to the server.',
+            ? 'Copié pour cette partie, mais pas enregistré sur le serveur.'
+            : 'Copié, mais $failed manette(s) sur ${writable.length} '
+                  'non enregistrée(s) sur le serveur.',
       );
     }
   }
@@ -2795,6 +2796,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (_exiting) return;
     _exiting = true;
     final games = _gamesApi;
+    // VJOD : true once this session's progress is safely on the server.
+    var progressOnServer = stateSaved;
     try {
       if (_textureId != null && games != null) {
         if (!_savingForExit) setState(() => _savingForExit = true);
@@ -2802,6 +2805,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           final state = await _player.saveState();
           if (state != null && state.isNotEmpty) {
             await games.putSave(_stateKey, state);
+            progressOnServer = true;
           }
         }
         final options = await _player.getCurrentOptions();
@@ -2828,10 +2832,28 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         // The route must still be escapable when native teardown fails or stalls.
       }
     }
+    if (shouldForgetServerGameFile(
+      isLocalGame: _isLocalGame,
+      progressOnServer: progressOnServer,
+    )) {
+      unawaited(_forgetServerGameFile());
+    }
     try {
       await _restoreSystemUi();
     } finally {
       _leave();
+    }
+  }
+
+  /// VJOD : drops the cached file of the server game just left, as a film
+  /// leaves nothing behind. The next start fetches it again and restores the
+  /// save state from the server.
+  Future<void> _forgetServerGameFile() async {
+    try {
+      final dir = await GameStorage.romDir(widget.libraryId, widget.gameId);
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (e) {
+      debugPrint('[NativeGamePlayerScreen] Could not drop the game file: $e');
     }
   }
 
@@ -2977,8 +2999,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                     if (_coreOptionsAvailable == true) ...[
                       const SizedBox(height: 16),
                       const Text(
-                        'The emulator settings may be reached below. You can reset to defaults and/or '
-                        'change them to try and fix it (e.g. RDP Plugin setting).',
+                        'Les réglages de l\'émulateur sont accessibles ci-dessous. Tu peux les remettre '
+                        'par défaut ou les changer pour corriger le problème (par exemple le réglage RDP Plugin).',
                         textAlign: TextAlign.center,
                         style: _errorAdviceStyle,
                       ),
@@ -2990,12 +3012,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                           FilledButton.icon(
                             onPressed: _openCoreSettings,
                             icon: const Icon(Icons.tune),
-                            label: const Text('Emulator settings'),
+                            label: const Text('Réglages de l\'émulateur'),
                           ),
                           OutlinedButton.icon(
                             onPressed: _retryAfterSettings,
                             icon: const Icon(Icons.refresh),
-                            label: const Text('Try again'),
+                            label: const Text('Réessayer'),
                           ),
                         ],
                       ),
@@ -3005,8 +3027,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                       if (emulatorJsAvailable) ...[
                         const SizedBox(height: 20),
                         const Text(
-                          'If that does not help, open the game\'s details '
-                          'screen and switch it to "EmulatorJS (WebView)".',
+                          'Si ça ne suffit pas, ouvre la fiche du jeu '
+                          'et choisis « EmulatorJS (WebView) ».',
                           textAlign: TextAlign.center,
                           style: _errorAdviceStyle,
                         ),
@@ -3015,12 +3037,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                       const SizedBox(height: 16),
                       Text(
                         emulatorJsAvailable
-                            ? 'This core\'s settings cannot be changed on this '
-                                'device. Open the game\'s details screen and '
-                                'switch it to "EmulatorJS (WebView)".'
-                            : 'This core\'s settings cannot be changed on this '
-                                'device, and this game has no other player '
-                                'here.',
+                            ? 'Les réglages de cet émulateur ne peuvent pas être changés sur cet '
+                                'appareil. Ouvre la fiche du jeu et '
+                                'choisis « EmulatorJS (WebView) ».'
+                            : 'Les réglages de cet émulateur ne peuvent pas être changés sur cet '
+                                'appareil, et ce jeu n\'a pas d\'autre lecteur '
+                                'ici.',
                         textAlign: TextAlign.center,
                         style: _errorAdviceStyle,
                       ),
@@ -3030,8 +3052,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                       // to load.
                       const SizedBox(height: 16),
                       const Text(
-                        'Open the game\'s details screen and switch it to '
-                        '"EmulatorJS (WebView)" if this keeps failing.',
+                        'Si ça continue d\'échouer, ouvre la fiche du jeu et '
+                        'choisis « EmulatorJS (WebView) ».',
                         textAlign: TextAlign.center,
                         style: _errorAdviceStyle,
                       ),
@@ -3049,7 +3071,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
               color: Colors.black87,
               alignment: Alignment.center,
               child: const Text(
-                'Connect a Bluetooth game controller to play.',
+                'Connecte une manette Bluetooth pour jouer.',
                 style: TextStyle(color: Colors.white, fontSize: 26),
               ),
             ),
@@ -3228,9 +3250,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     final showBack = _settingsOpen || _pickerOpen || _controllerMappingOpen;
     final String title;
     if (_confirmingControllerMappingExit) {
-      title = 'Player 1 unavailable';
+      title = 'Joueur 1 indisponible';
     } else if (_controllerMappingOpen) {
-      title = 'Controller mapping';
+      title = 'Touches de la manette';
     } else if (_pickerOpen) {
       title = _options[_pickerOption!].label;
     } else if (_settingsOpen) {
@@ -3390,7 +3412,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
               child: Text(
-                'Exit this game? Progress since the last save will be lost.',
+                'Quitter ce jeu ? La progression depuis la dernière sauvegarde sera perdue.',
                 style: TextStyle(color: Colors.white70, fontSize: 18),
               ),
             ),

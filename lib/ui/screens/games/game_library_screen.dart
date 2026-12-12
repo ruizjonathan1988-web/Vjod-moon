@@ -7,6 +7,8 @@ import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
 
+import '../../../data/services/games/local_game_thumbnails.dart';
+import '../../../data/services/games/local_games.dart';
 import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import '../../../data/services/retro_artwork/retro_artwork_cache.dart';
 import '../../../data/services/retro_artwork/retro_artwork_transport.dart';
@@ -14,10 +16,14 @@ import '../../../l10n/app_localizations.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/grid_focus_node_mixin.dart';
+import '../../../util/games/game_pc_service.dart';
+import '../../../util/games/merged_game_library.dart';
 import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
 import '../../navigation/route_lifecycle_observer.dart';
 import '../../widgets/game/game_system_card.dart';
+import '../../widgets/games/game_origin_filter_bar.dart';
+import '../../widgets/games/game_pc_card.dart';
 import '../../widgets/media_card.dart';
 
 /// Displays the platforms in a retro-game library. Selecting a platform opens
@@ -34,12 +40,31 @@ class GameLibraryScreen extends StatefulWidget {
 
 class _GameLibraryScreenState extends State<GameLibraryScreen>
     with GridFocusNodeMixin<GameLibraryScreen>, RouteAware {
-  final MediaServerClient _client = GetIt.instance<MediaServerClient>();
+  final MediaServerClient? _client =
+      GetIt.instance.isRegistered<MediaServerClient>()
+      ? GetIt.instance<MediaServerClient>()
+      : null;
   final UserPreferences _prefs = GetIt.instance<UserPreferences>();
 
   bool _loading = true;
   bool _hasError = false;
-  List<GameSystem> _systems = const [];
+
+  /// Server systems and device systems, merged.
+  List<MergedGameSystem> _merged = const [];
+  GameOriginFilter _filter = readGameOriginFilter();
+
+  bool get _localOnly => isLocalGamesLibrary(widget.libraryId);
+
+  /// Both the server and the device have games here, so the filter shows.
+  bool get _showFilter =>
+      !_localOnly &&
+      _merged.any((system) => system.hasServerGames) &&
+      _merged.any((system) => system.hasDeviceGames);
+
+  /// The systems on screen.
+  List<MergedGameSystem> get _systems => _showFilter
+      ? filterSystemsByOrigin(_merged, _filter)
+      : _merged;
   RetroArtworkActivityGate? _retroArtworkActivityGate;
   RetroArtworkTransport? _retroArtworkTransport;
   String? _retroArtworkServerIdentity;
@@ -50,11 +75,32 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   void initState() {
     super.initState();
     unawaited(_initializePreviewArtwork());
+    // The one place device games are scanned again on their own.
+    unawaited(LocalGamesStore.instance.rescanIfStale());
+    unawaited(_loadGamePc());
     _load();
   }
 
+  /// Le PC de jeu d'un ami est réglé : sa carte se met en tête, sous « Tous ».
+  bool _gamePc = GamePcStore.configured;
+
+  Future<void> _loadGamePc() async {
+    await GamePcStore.preload();
+    if (mounted && GamePcStore.configured != _gamePc) {
+      setState(() => _gamePc = GamePcStore.configured);
+    }
+  }
+
+  /// La carte du PC ne se range sous aucune console : elle n'apparaît que
+  /// sous « Tous » (ou sans filtre).
+  bool get _showGamePc =>
+      _gamePc && (!_showFilter || _filter == GameOriginFilter.all);
+
   Future<void> _initializePreviewArtwork() async {
-    if (!GetIt.instance.isRegistered<RetroArtworkByteCache>() ||
+    final client = _client;
+    if (_localOnly ||
+        client == null ||
+        !GetIt.instance.isRegistered<RetroArtworkByteCache>() ||
         !GetIt.instance.isRegistered<RetroArtworkActivityGate>()) {
       // Widget tests and stripped-down embeddings can still use protocol 1.
       return;
@@ -64,12 +110,12 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     final gate = GetIt.instance<RetroArtworkActivityGate>();
     _retroArtworkActivityGate = gate;
     _retroArtworkTransport = RetroArtworkTransport.forServer(
-      client: _client,
+      client: client,
       cache: cache,
       activityGate: gate,
     );
     _retroArtworkServerIdentity = normalizeRetroArtworkServerIdentity(
-      _client.baseUrl,
+      client.baseUrl,
     );
     if (mounted && !_routeIsCovered) setState(() {});
   }
@@ -109,8 +155,14 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
       _loading = true;
       _hasError = false;
     });
-    final games = _client.gamesApi;
+    final deviceGames = await _loadDeviceGames();
+    if (!mounted) return;
+    final games = _localOnly ? null : _client?.gamesApi;
     if (games == null) {
+      if (_localOnly || deviceGames.isNotEmpty) {
+        _showSystems(const [], deviceGames);
+        return;
+      }
       setState(() {
         _loading = false;
         _hasError = true;
@@ -121,21 +173,93 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     try {
       final systems = await games.getSystems(widget.libraryId);
       if (!mounted) return;
-      setState(() {
-        _systems = systems;
-        _loading = false;
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) cleanupGridFocusNodes(systems.length);
-      });
+      _showSystems(systems, deviceGames);
     } catch (e) {
       debugPrint('[GameLibraryScreen] Failed to load systems: $e');
       if (!mounted) return;
+      // Offline: the device games still play.
+      if (deviceGames.isNotEmpty) {
+        _showSystems(const [], deviceGames);
+        return;
+      }
       setState(() {
         _loading = false;
         _hasError = true;
       });
     }
+  }
+
+  Future<List<LocalGame>> _loadDeviceGames() async {
+    try {
+      final store = LocalGamesStore.instance;
+      // Only the device-only library waits for the first read; the server's
+      // systems never wait on the device's storage.
+      if (_localOnly) {
+        await store.load();
+      } else if (!store.loaded) {
+        unawaited(store.load().catchError((Object _) {}));
+      }
+      return store.games;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  void _showSystems(List<GameSystem> serverSystems, List<LocalGame> local) {
+    final merged = mergeGameSystems(
+      serverSystems: serverSystems,
+      localGames: local,
+      labelFor: localGameSystemLabel,
+    );
+    setState(() {
+      _merged = merged;
+      _loading = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) cleanupGridFocusNodes(_systems.length);
+    });
+    unawaited(_countDuplicates(local));
+  }
+
+  /// Compares the server list of every system that has games on both sides,
+  /// so « Tous » counts a game on both sides once. Only those systems are
+  /// fetched; a failure keeps the plain sum.
+  Future<void> _countDuplicates(List<LocalGame> local) async {
+    final games = _localOnly ? null : _client?.gamesApi;
+    if (games == null || local.isEmpty) return;
+    for (final system in List.of(_merged)) {
+      if (!system.needsDuplicateCheck) continue;
+      try {
+        final serverGames = await games.getGames(
+          widget.libraryId,
+          system: system.id,
+        );
+        final duplicates = countDuplicateGames(
+          serverGames: serverGames,
+          localGames: local,
+          system: system.id,
+        );
+        if (!mounted) return;
+        if (duplicates == 0) continue;
+        setState(() {
+          _merged = [
+            for (final s in _merged)
+              s.id == system.id ? s.withDuplicates(duplicates) : s,
+          ];
+        });
+      } catch (e) {
+        debugPrint('[GameLibraryScreen] Duplicate count failed: $e');
+      }
+    }
+  }
+
+  void _selectFilter(GameOriginFilter filter) {
+    if (filter == _filter) return;
+    setState(() => _filter = filter);
+    saveGameOriginFilter(filter);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) cleanupGridFocusNodes(_systems.length);
+    });
   }
 
   @override
@@ -148,7 +272,10 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         // leaves nothing to pop and takes the back button the bar infers with
         // it. Asking for home instead gives every platform a way out.
         leading: BackButton(onPressed: () => context.popOrHome()),
-        title: Text(widget.title ?? l10n.games),
+        title: Text(
+          widget.title ??
+              (_localOnly && !_gamePc ? 'Jeux de l\'appareil' : l10n.games),
+        ),
       ),
       body: _buildBody(),
     );
@@ -174,7 +301,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         ),
       );
     }
-    if (_systems.isEmpty) {
+    if (_merged.isEmpty && !_showGamePc) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -183,6 +310,39 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
       );
     }
 
+    final grid = _buildGrid();
+    if (!_showFilter && !_showGamePc) return grid;
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final layoutScale = compact
+        ? 1.0
+        : _prefs.get(UserPreferences.desktopUiScale).scaleFactor;
+    final side = compact ? 16.0 : 48.0 * layoutScale;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_showFilter)
+          Padding(
+            padding: EdgeInsets.fromLTRB(side, 12 * layoutScale, side, 0),
+            child: GameOriginFilterBar(
+              selected: _filter,
+              onChanged: _selectFilter,
+            ),
+          ),
+        if (_showGamePc)
+          Padding(
+            padding: EdgeInsets.fromLTRB(side, 14 * layoutScale, side, 0),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 520 * layoutScale),
+              child: GamePcCard(scale: layoutScale),
+            ),
+          ),
+        Expanded(child: grid),
+      ],
+    );
+  }
+
+  Widget _buildGrid() {
+    final systems = _systems;
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 600;
@@ -232,18 +392,22 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             mainAxisSpacing: spacing,
             crossAxisSpacing: spacing,
           ),
-          itemCount: _systems.length,
+          itemCount: systems.length,
           itemBuilder: (context, index) {
-            final system = _systems[index];
+            final merged = systems[index];
+            final system = merged.toGameSystem(
+              _showFilter ? _filter : GameOriginFilter.all,
+            );
+            // Device-only systems have no server artwork.
+            final serverArt = !_routeIsCovered && merged.server != null;
             return GameSystemCard(
+              key: ValueKey('game-system-${merged.id}'),
               system: system,
               gameCount: system.gameCount,
-              retroArtworkTransport: _routeIsCovered
-                  ? null
-                  : _retroArtworkTransport,
-              retroArtworkActivityGate: _routeIsCovered
-                  ? null
-                  : _retroArtworkActivityGate,
+              retroArtworkTransport: serverArt ? _retroArtworkTransport : null,
+              retroArtworkActivityGate: serverArt
+                  ? _retroArtworkActivityGate
+                  : null,
               libraryId: widget.libraryId,
               serverIdentity: _retroArtworkServerIdentity,
               autofocus: PlatformDetection.isTV && index == 0,
@@ -255,7 +419,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
                 if (event.isActionable && event.logicalKey.isRightKey) {
                   final isLastColumn =
                       (index % crossAxisCount) == crossAxisCount - 1;
-                  final isLastItem = index == _systems.length - 1;
+                  final isLastItem = index == systems.length - 1;
                   if (isLastColumn || isLastItem) {
                     return KeyEventResult.handled;
                   }

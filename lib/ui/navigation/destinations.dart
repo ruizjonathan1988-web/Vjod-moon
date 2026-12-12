@@ -85,6 +85,9 @@ class Destinations {
   ).toString();
   static const explorer = '/explorer';
 
+  /// Le PC de jeu d'un ami, joué avec Moonlight.
+  static const gamePc = '/pc-de-jeu';
+
   /// VJOD 4.30: the Replay tab.
   static const replay = '/replay';
   static const providerSeriesPath = '/provider-series';
@@ -252,8 +255,18 @@ class Destinations {
     return params.isEmpty ? base : '$base?${params.join('&')}';
   }
 
-  static String gameDetailOf(String libraryId, String gameId) =>
-      '/game/${Uri.encodeComponent(libraryId)}/${Uri.encodeComponent(gameId)}';
+  /// [serverGameId] is given for a device game the server also has, so its
+  /// page can offer the server copy (saves kept on the server).
+  static String gameDetailOf(
+    String libraryId,
+    String gameId, {
+    String? serverGameId,
+  }) {
+    final base =
+        '/game/${Uri.encodeComponent(libraryId)}/${Uri.encodeComponent(gameId)}';
+    if (serverGameId == null || serverGameId.isEmpty) return base;
+    return '$base?server=${Uri.encodeQueryComponent(serverGameId)}';
+  }
   static String gamePlayerOf(
     String libraryId,
     String gameId, {

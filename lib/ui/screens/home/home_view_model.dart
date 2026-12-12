@@ -80,6 +80,9 @@ import '../../../util/seasonal_country.dart';
 import '../../../util/seerr_genre_art.dart';
 import '../../util/home_row_title_localizer.dart';
 import '../../../util/vjod_light.dart';
+import '../../../data/services/games/local_games.dart';
+import '../../../util/games/game_pc_service.dart';
+import '../../../util/games/local_games_nav.dart';
 
 class HomeViewModel extends ChangeNotifier {
   /// Cards in a merged row, matching what a single library row shows.
@@ -2177,8 +2180,9 @@ class HomeViewModel extends ChangeNotifier {
                 ),
         ];
       case HomeSectionType.libraryTilesSmall:
+        await _loadLocalGamesQuickly();
         return [
-          _multiServerEnabled
+          withLocalGamesTile(_multiServerEnabled
               ? await _multiServerRepo.getAggregatedLibraryTiles(
                   rowType: HomeRowType.libraryTiles,
                 )
@@ -2186,10 +2190,12 @@ class HomeViewModel extends ChangeNotifier {
                   _serverId,
                   HomeRowType.libraryTiles,
                 ),
+          ),
         ];
       case HomeSectionType.libraryButtons:
+        await _loadLocalGamesQuickly();
         return [
-          _multiServerEnabled
+          withLocalGamesTile(_multiServerEnabled
               ? await _multiServerRepo.getAggregatedLibraryTiles(
                   rowType: HomeRowType.libraryTilesSmall,
                 )
@@ -2197,6 +2203,7 @@ class HomeViewModel extends ChangeNotifier {
                   _serverId,
                   HomeRowType.libraryTilesSmall,
                 ),
+          ),
         ];
       case HomeSectionType.liveTv:
         try {
@@ -6397,4 +6404,16 @@ class SeasonalRowData {
     required this.owned,
     required this.suggestions,
   });
+}
+
+/// Reads the device games list before « Mes médias » is built, so its
+/// « Jeux » tile shows on the first load. Never holds the row back long.
+Future<void> _loadLocalGamesQuickly() async {
+  try {
+    await Future.wait([
+      LocalGamesStore.instance.load(),
+      // Le PC de jeu d'un ami fait aussi apparaître la tuile « Jeux ».
+      GamePcStore.preload(),
+    ]).timeout(const Duration(seconds: 2));
+  } catch (_) {}
 }

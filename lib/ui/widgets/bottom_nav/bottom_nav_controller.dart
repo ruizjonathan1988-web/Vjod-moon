@@ -8,6 +8,7 @@ import '../../../auth/repositories/server_repository.dart';
 import '../../../auth/repositories/session_repository.dart';
 import '../../../auth/repositories/user_repository.dart';
 import '../../../data/models/aggregated_library.dart';
+import '../../../data/services/games/local_games.dart';
 import '../../../data/repositories/multi_server_repository.dart';
 import '../../../data/repositories/user_views_repository.dart';
 import '../../../data/services/achievements_service.dart';
@@ -43,6 +44,13 @@ class BottomNavController extends ChangeNotifier {
     _multiServer = _prefs.get(UserPreferences.enableMultiServerLibraries);
     _loadUser();
     _loadLibraries();
+    // VJOD: device games add a « Jeux » entry when the server has none.
+    LocalGamesStore.instance.addListener(_onLocalGamesChanged);
+    unawaited(LocalGamesStore.instance.load());
+  }
+
+  void _onLocalGamesChanged() {
+    if (!_disposed) notifyListeners();
   }
 
   final _prefs = GetIt.instance<UserPreferences>();
@@ -265,6 +273,7 @@ class BottomNavController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    LocalGamesStore.instance.removeListener(_onLocalGamesChanged);
     _prefs.removeListener(_onPrefsChanged);
     try {
       _viewsRepo.removeListener(_scheduleLibrariesReload);

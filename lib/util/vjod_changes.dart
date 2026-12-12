@@ -15,6 +15,16 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.27', [
+    'Jeux : les jeux rangés sur l’appareil (box, téléphone, clé USB) se mêlent à ceux du serveur dans une seule bibliothèque, avec un badge « Serveur » ou « Appareil » et un filtre Tous · Serveur · Appareil.',
+    'Jeux : nouveau réglage « Jeux sur l’appareil » (Réglages › Lecture) pour choisir le dossier de jeux, donner l’accès aux fichiers et rechercher de nouveaux jeux. Sur les box sans cet accès, VJOD propose son propre dossier, lisible sans autorisation.',
+    'Jeux : sous « Tous », un jeu présent à la fois sur le serveur et sur l’appareil ne compte plus deux fois.',
+    'Accueil : une tuile « Jeux » apparaît dans « Mes médias » quand l’appareil a des jeux.',
+    'Jeux : sur une petite box, les gros jeux du serveur (300 Mo et plus) affichent « Mieux sur l’appareil » : copiés dans le dossier Jeux, ils démarrent bien plus vite.',
+    'Jeux : nouveau « PC de jeu » (dans Explorer et en tête de la bibliothèque Jeux) pour jouer aux jeux du PC d’un ami avec Moonlight, en voyant s’il est libre.',
+    'Jeux : le lecteur de jeux et la fiche d’un jeu sont maintenant en français.',
+    'Jeux du serveur : ils se lancent comme un film. Le fichier est chargé pour la partie puis effacé quand tu quittes, et ta partie reste sur le serveur pour reprendre plus tard.',
+  ]),
   VjodRelease('5.26', [
     'IPTV : les films et les chaînes restent sur ExoPlayer (plus fluide) quand le serveur met du temps à trouver une source. mpv ne prend le relais que si ExoPlayer ne sait vraiment pas lire, et après un plantage, ExoPlayer est réessayé au bout de 3 jours ou à la mise à jour suivante.',
     'Films IPTV : la liste « Choisir le fichier » indique les langues de chaque fichier (VF, VF + VO, VO anglaise…), pour savoir avant de lancer où l’on pourra changer de langue.',
