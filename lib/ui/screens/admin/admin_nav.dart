@@ -156,6 +156,16 @@ final List<AdminGroup> adminGroups = [
         title: (l) => l.adminDrawerLibraries,
         description: (l) => l.adminPageDescLibraries,
       ),
+      // VJOD : les jeux du serveur se règlent ici plutôt que dans Jellyfin.
+      AdminPage(
+        id: 'server-games',
+        route: Destinations.adminServerGames,
+        icon: Icons.sports_esports_outlined,
+        title: (_) => 'Jeux du serveur',
+        description: (_) =>
+            'Dossier des jeux, médiathèque et Moonbase, sans passer par Jellyfin',
+        servers: const {ServerType.jellyfin},
+      ),
       AdminPage(
         id: 'display',
         route: Destinations.adminSettingsDisplay,

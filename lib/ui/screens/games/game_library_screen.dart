@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
 
+import '../../../auth/repositories/user_repository.dart';
 import '../../../data/services/games/local_game_thumbnails.dart';
 import '../../../data/services/games/local_games.dart';
 import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
@@ -262,6 +263,18 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     });
   }
 
+  /// Compte administrateur sur un serveur Jellyfin.
+  bool _canSetUpServerGames() {
+    final getIt = GetIt.instance;
+    if (!getIt.isRegistered<UserRepository>() ||
+        !getIt.isRegistered<MediaServerClient>()) {
+      return false;
+    }
+    final user = getIt<UserRepository>().currentUser;
+    return (user?.isAdministrator ?? false) &&
+        getIt<MediaServerClient>().serverType == ServerType.jellyfin;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -276,6 +289,16 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
           widget.title ??
               (_localOnly && !_gamePc ? 'Jeux de l\'appareil' : l10n.games),
         ),
+        actions: [
+          // VJOD : un administrateur règle les jeux du serveur d'ici.
+          if (_canSetUpServerGames())
+            IconButton(
+              tooltip: 'Jeux du serveur',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: () =>
+                  context.navigateTopLevel(Destinations.adminServerGames),
+            ),
+        ],
       ),
       body: _buildBody(),
     );
