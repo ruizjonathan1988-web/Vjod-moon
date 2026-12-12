@@ -212,6 +212,7 @@ class MergedGameSystem {
     required this.serverCount,
     required this.localCount,
     this.server,
+    this.duplicateCount = 0,
   });
 
   /// Server id when the server has it, otherwise the device system key.
@@ -223,14 +224,35 @@ class MergedGameSystem {
   /// The server system, when the server has this system.
   final GameSystem? server;
 
+  /// Games present both on the server and on the device, once the server
+  /// list of this system has been compared (see [countDuplicateGames]).
+  final int duplicateCount;
+
+  /// Whether the « Tous » count may hold doubles that a comparison with the
+  /// server list would remove.
+  bool get needsDuplicateCheck => hasServerGames && hasDeviceGames;
+
+  /// This system with [duplicates] games known on both sides.
+  MergedGameSystem withDuplicates(int duplicates) => MergedGameSystem(
+    id: id,
+    name: name,
+    serverCount: serverCount,
+    localCount: localCount,
+    server: server,
+    duplicateCount: duplicates,
+  );
+
   bool get hasServerGames => server != null && serverCount > 0;
   bool get hasDeviceGames => localCount > 0;
 
-  /// Number of games shown for [filter]. Games present on both sides may be
-  /// counted twice under [GameOriginFilter.all]: the server list is not
-  /// loaded at this level.
+  /// Number of games shown for [filter]. Under [GameOriginFilter.all] a game
+  /// on both sides counts once, as in the system's grid.
   int countFor(GameOriginFilter filter) => switch (filter) {
-    GameOriginFilter.all => serverCount + localCount,
+    GameOriginFilter.all => mergedGameCount(
+      serverCount: serverCount,
+      localCount: localCount,
+      duplicateCount: duplicateCount,
+    ),
     GameOriginFilter.server => serverCount,
     GameOriginFilter.device => localCount,
   };
@@ -253,6 +275,30 @@ class MergedGameSystem {
         : server?.previewArtwork,
   );
 }
+
+/// Number of games under « Tous »: each side, minus the games on both.
+/// Never below the bigger side, whatever [duplicateCount] says.
+int mergedGameCount({
+  required int serverCount,
+  required int localCount,
+  required int duplicateCount,
+}) {
+  final total = serverCount + localCount - (duplicateCount < 0 ? 0 : duplicateCount);
+  final floor = serverCount > localCount ? serverCount : localCount;
+  return total < floor ? floor : total;
+}
+
+/// Number of games of [system] present both in [serverGames] and on the
+/// device, recognized the same way as [mergeGames].
+int countDuplicateGames({
+  required List<GameSummary> serverGames,
+  required List<LocalGame> localGames,
+  required String system,
+}) => mergeGames(
+  serverGames: serverGames,
+  localGames: localGames,
+  system: system,
+).where((entry) => entry.isDuplicate).length;
 
 /// Merges the server systems with the systems of the device games.
 ///
