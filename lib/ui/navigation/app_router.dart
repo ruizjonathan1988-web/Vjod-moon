@@ -45,6 +45,8 @@ import '../screens/browse/music_library_screen.dart';
 import '../../data/models/tmdb_item_ref.dart';
 import '../screens/detail/item_detail_screen.dart';
 import '../screens/games/game_pc_screen.dart';
+import '../screens/games/romm_settings_screen.dart';
+import '../../util/games/romm.dart';
 import '../screens/games/game_library_screen.dart';
 import '../screens/games/game_system_screen.dart';
 import '../screens/games/game_detail_screen.dart';
@@ -128,10 +130,13 @@ bool _isOfflineBlocked(String path) {
       (path.startsWith('/games') && !_isLocalGamesPath(path));
 }
 
-/// The device games library plays without the server.
+/// The device games library plays without the server. RomM is a server of
+/// its own: it does not need Jellyfin either.
 bool _isLocalGamesPath(String path) =>
     path == '/games/$localGamesLibraryId' ||
-    path.startsWith('/games/$localGamesLibraryId/');
+    path.startsWith('/games/$localGamesLibraryId/') ||
+    path == '/games/$rommLibraryId' ||
+    path.startsWith('/games/$rommLibraryId/');
 
 /// Offline, a server games library falls back to the games of the device
 /// when there are some.
@@ -397,6 +402,10 @@ final appRouter = GoRouter(
       builder: (context, state) => const GamePcScreen(),
     ),
     GoRoute(
+      path: Destinations.rommSettings,
+      builder: (context, state) => const RommSettingsScreen(),
+    ),
+    GoRoute(
       path: Destinations.replay,
       builder: (context, state) => const MaTvReplayPageScreen(),
     ),
@@ -589,7 +598,10 @@ final appRouter = GoRouter(
           // backend works (tvOS and Linux native), the user's choice elsewhere,
           // and per game where native can't play the system but the WebView can
           // (a PSP or N64 title on the bundled Apple targets).
-          child: !forceEmulatorJs && usesNativeGameBackendFor(core)
+          // RomM only plays in the native player (no EmulatorJS shell).
+          child:
+              isRommLibrary(libraryId) ||
+                  (!forceEmulatorJs && usesNativeGameBackendFor(core))
               ? NativeGamePlayerScreen(
                   libraryId: libraryId,
                   gameId: gameId,

@@ -31,6 +31,7 @@ import '../../../data/services/retro_artwork/retro_artwork_cache.dart';
 import '../../../data/services/retro_artwork/retro_artwork_data_source.dart';
 import '../../../data/services/retro_artwork/retro_artwork_transport.dart';
 import '../../../util/game_artwork_cache.dart';
+import '../../../util/games/romm.dart';
 import '../../../util/game_cores.dart';
 import '../../../util/device_performance.dart';
 import '../../../util/game_library.dart';
@@ -173,7 +174,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
   }
 
   Future<void> _initializeArtworkDataSource(GameDetail game) async {
-    final games = _client.gamesApi;
+    final games = gamesApiForLibrary(widget.libraryId);
     if (games == null || _retroArtworkDataSource != null) return;
 
     final debugDataSource = widget.debugArtworkDataSource;
@@ -194,7 +195,9 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     // Tests and minimal app embeddings may not register the protocol-2
     // transport foundations. The legacy adapter still preserves established
     // Thumb URLs and screen-lifetime missing suppression in that case.
-    if (!GetIt.instance.isRegistered<RetroArtworkByteCache>() ||
+    // VJOD : les jaquettes de RomM sont de simples adresses publiques.
+    if (isRommLibrary(widget.libraryId) ||
+        !GetIt.instance.isRegistered<RetroArtworkByteCache>() ||
         !GetIt.instance.isRegistered<RetroArtworkActivityGate>()) {
       final dataSource = LegacyArtworkAdapter(gamesApi: games);
       dataSource.addSnapshotListener(_onArtworkChanged);
@@ -259,7 +262,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
   }
 
   Future<void> _load() async {
-    final games = _client.gamesApi;
+    final games = gamesApiForLibrary(widget.libraryId);
     if (games == null) {
       setState(() {
         _loading = false;
@@ -356,7 +359,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
   }
 
   void _retrySaveCheck() {
-    final games = _client.gamesApi;
+    final games = gamesApiForLibrary(widget.libraryId);
     final game = _game;
     if (games == null || game == null) return;
     unawaited(_loadSave(games, game));
@@ -460,7 +463,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     }
     if (selection == null) return;
 
-    final games = _client.gamesApi;
+    final games = gamesApiForLibrary(widget.libraryId);
     if (games == null) return;
     var updated = game;
     var didUpdate = false;
