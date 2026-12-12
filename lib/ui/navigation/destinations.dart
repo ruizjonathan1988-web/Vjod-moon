@@ -85,6 +85,9 @@ class Destinations {
   ).toString();
   static const explorer = '/explorer';
 
+  /// Le PC de jeu d'un ami, joué avec Moonlight.
+  static const gamePc = '/pc-de-jeu';
+
   /// VJOD 4.30: the Replay tab.
   static const replay = '/replay';
   static const providerSeriesPath = '/provider-series';
