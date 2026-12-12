@@ -3,7 +3,23 @@ import '../../data/models/aggregated_library.dart';
 import '../../data/models/home_row.dart';
 import '../../data/services/games/local_games.dart';
 import '../game_library.dart';
+import 'game_pc_service.dart';
 import 'merged_game_library.dart';
+
+/// Des jeux à montrer sans bibliothèque de jeux sur le serveur : ceux de
+/// l'appareil, ou le PC de jeu d'un ami (réglé dans « PC de jeu »).
+///
+/// [hasLocalGames] vaut par défaut « [LocalGamesStore.instance] a des jeux »,
+/// [hasGamePc] « [GamePcStore.configured] ».
+bool _hasGames(bool? hasLocalGames, bool? hasGamePc) {
+  bool local;
+  try {
+    local = hasLocalGames ?? LocalGamesStore.instance.games.isNotEmpty;
+  } catch (_) {
+    local = false;
+  }
+  return local || (hasGamePc ?? GamePcStore.configured);
+}
 
 /// Name of the entry that opens the device games when the server has no
 /// games library.
@@ -18,14 +34,9 @@ const String localGamesNavName = 'Jeux';
 List<AggregatedLibrary> withLocalGamesLibrary(
   List<AggregatedLibrary> libraries, {
   bool? hasLocalGames,
+  bool? hasGamePc,
 }) {
-  bool local;
-  try {
-    local = hasLocalGames ?? LocalGamesStore.instance.games.isNotEmpty;
-  } catch (_) {
-    local = false;
-  }
-  if (!local) return libraries;
+  if (!_hasGames(hasLocalGames, hasGamePc)) return libraries;
   for (final library in libraries) {
     if (library.id == localGamesLibraryId) return libraries;
     if (isGameLibrary(library.id, library.collectionType, library.name)) {
@@ -49,18 +60,16 @@ List<AggregatedLibrary> withLocalGamesLibrary(
 /// is already a games library. Other rows come back untouched.
 ///
 /// [hasLocalGames] defaults to [LocalGamesStore.instance] having games.
-HomeRow withLocalGamesTile(HomeRow row, {bool? hasLocalGames}) {
+HomeRow withLocalGamesTile(
+  HomeRow row, {
+  bool? hasLocalGames,
+  bool? hasGamePc,
+}) {
   if (row.rowType != HomeRowType.libraryTiles &&
       row.rowType != HomeRowType.libraryTilesSmall) {
     return row;
   }
-  bool local;
-  try {
-    local = hasLocalGames ?? LocalGamesStore.instance.games.isNotEmpty;
-  } catch (_) {
-    local = false;
-  }
-  if (!local) return row;
+  if (!_hasGames(hasLocalGames, hasGamePc)) return row;
   for (final item in row.items) {
     if (item.id == localGamesLibraryId) return row;
     if (isGameLibrary(
