@@ -1400,7 +1400,7 @@ class _ActionRow extends StatelessWidget {
               onPressed: onRestart,
               child: const _ActionLabel(
                 icon: Icons.refresh,
-                label: 'Recommencer',
+                label: 'Rejouer',
                 color: Colors.white,
               ),
             ),
@@ -1442,7 +1442,7 @@ class _ActionRow extends StatelessWidget {
     final restart = OutlinedButton.icon(
       onPressed: onRestart,
       icon: const Icon(Icons.refresh),
-      label: const Text('Recommencer'),
+      label: const Text('Rejouer'),
     );
     final core = FilledButton.icon(
       onPressed: onSelectCore,
