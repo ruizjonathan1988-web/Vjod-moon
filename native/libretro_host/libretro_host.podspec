@@ -7,7 +7,7 @@ Pod::Spec.new do |s|
   s.license          = { :type => 'MIT' }
   s.author           = 'Moonfin'
   s.source           = { :path => '.' }
-  s.source_files     = 'libretro_host.c', 'libretro_host.h', 'libretro.h'
+  s.source_files     = 'libretro_host.c', 'libretro_host.h', 'libretro.h', 'lh_netplay.c', 'lh_netplay.h'
   s.public_header_files = 'libretro_host.h'
   s.ios.deployment_target = '16.0'
   s.osx.deployment_target = '11.0'

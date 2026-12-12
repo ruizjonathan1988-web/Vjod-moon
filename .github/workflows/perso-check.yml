@@ -67,6 +67,15 @@ jobs:
           tail -5 tests.txt
           exit $status
 
+      # Le moteur des jeux (hôte libretro en C) et le jeu en réseau à deux,
+      # compilés et testés tels quels avec un cœur d'essai.
+      - name: Tests du moteur de jeux
+        if: always()
+        run: |
+          cmake -S native/libretro_host -B build/moteur-jeux -DLIBRETRO_HOST_TESTS=ON > /dev/null
+          cmake --build build/moteur-jeux -j4 2>&1 | grep -E "error|warning" || true
+          ctest --test-dir build/moteur-jeux --output-on-failure --timeout 180
+
       # Draws VJOD's screens to pictures and keeps them on the captures
       # branch, to be compared with the mock-up. Never fails the check.
       - name: Captures VJOD

@@ -32,6 +32,13 @@ static retro_input_state_t input_state_cb;
 // use a shorter pitch and leave the tail unused.
 static uint8_t framebuffer[STUB_WIDTH * STUB_HEIGHT * 4];
 static int32_t frame_counter;
+// Partie à deux : quand le nom du jeu contient « netplay », chaque image
+// mélange les manettes des ports 0 et 1 dans ce cumul, gardé dans l'état.
+// Deux appareils qui ont vu les mêmes manettes ont le même cumul.
+static int netplay_mode;
+static uint32_t netplay_acc;
+// Le cumul pris à l'image 120, pour comparer deux appareils à image égale.
+static uint32_t netplay_acc_120;
 static int32_t speed_fast;
 static int32_t pattern_mode;
 static enum retro_pixel_format pixel_fmt;
@@ -605,6 +612,9 @@ static void write_pixel(uint8_t *dst, enum retro_pixel_format fmt, unsigned r,
 bool retro_load_game(const struct retro_game_info *game) {
   tid_load = stub_thread_id();
   shutdown_frame = 0;
+  netplay_mode = game && game->path && strstr(game->path, "netplay") != NULL;
+  netplay_acc = 0;
+  netplay_acc_120 = 0;
   did_shutdown = 0;
   // Before any early return: the stub stays mapped between loads, so these
   // statics would otherwise carry a previous session's hardware state into a
@@ -858,6 +868,17 @@ void retro_run(void) {
     geo.aspect_ratio = (float)STUB_WIDTH / (float)STUB_HEIGHT;
     env_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geo);
   }
+  if (netplay_mode) {
+    uint16_t p2 = (uint16_t)input_state_cb(1, RETRO_DEVICE_JOYPAD, 0,
+                                           RETRO_DEVICE_ID_JOYPAD_MASK);
+    int16_t lx = input_state_cb(1, RETRO_DEVICE_ANALOG,
+                                RETRO_DEVICE_INDEX_ANALOG_LEFT,
+                                RETRO_DEVICE_ID_ANALOG_X);
+    netplay_acc = netplay_acc * 31u + (uint16_t)mask;
+    netplay_acc = netplay_acc * 31u + p2;
+    netplay_acc = netplay_acc * 31u + (uint16_t)lx;
+    if (frame_counter == 119) netplay_acc_120 = netplay_acc;
+  }
   frame_counter += speed_fast ? 2 : 1;
 
   int bpp = pixel_fmt == RETRO_PIXEL_FORMAT_XRGB8888 ? 4 : 2;
@@ -934,12 +955,14 @@ void retro_reset(void) { frame_counter = 0; }
 
 size_t retro_serialize_size(void) {
   tid_job = stub_thread_id();
-  return sizeof(frame_counter) * 4;
+  return sizeof(frame_counter) * 6;
 }
 
 bool retro_serialize(void *data, size_t size) {
-  if (size < sizeof(frame_counter) * 4) return false;
+  if (size < sizeof(frame_counter) * 6) return false;
   int32_t *state = data;
+  state[4] = (int32_t)netplay_acc;
+  state[5] = (int32_t)netplay_acc_120;
   state[0] = frame_counter;
   state[1] = speed_fast;
   state[2] = stash_recheck;
@@ -953,6 +976,10 @@ bool retro_unserialize(const void *data, size_t size) {
   frame_counter = state[0];
   speed_fast = state[1];
   stash_recheck = state[2];
+  if (size >= sizeof(frame_counter) * 6) {
+    netplay_acc = (uint32_t)state[4];
+    netplay_acc_120 = (uint32_t)state[5];
+  }
   return true;
 }
 
