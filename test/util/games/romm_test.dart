@@ -346,4 +346,58 @@ void main() {
       );
     });
   });
+
+  group('RomM 8 — compte partagé entre amis', () {
+    test('l\'adresse proposée vient du serveur de la maison', () {
+      expect(
+        rommBuiltInAddress(romm: '', jellyfin: 'https://moi.usbx.me/jellyfin'),
+        'https://moi.usbx.me/romm',
+      );
+      expect(
+        rommBuiltInAddress(
+          romm: 'https://autre.fr/romm',
+          jellyfin: 'https://moi.usbx.me/jellyfin',
+        ),
+        'https://autre.fr/romm',
+      );
+      expect(rommBuiltInAddress(romm: '', jellyfin: ''), '');
+    });
+
+    test('les parties portent le nom de l\'utilisateur Jellyfin', () {
+      expect(rommOwnerTag('4f1c-9A_b'), '4f1c9ab');
+      expect(rommStateFileName('lr-snes-42', owner: 'abc'), 'lr-snes-42--abc.state');
+      final states = parseRommStates(
+        jsonEncode([
+          {'id': 1, 'file_name': 'lr-snes-42--abc.state', 'updated_at': '2026-12-01'},
+          {'id': 2, 'file_name': 'lr-snes-42--xyz.state', 'updated_at': '2026-12-02'},
+        ]),
+      );
+      expect(rommStateFor(states, 'lr-snes-42', owner: 'abc')?.id, 1);
+      expect(rommStateFor(states, 'lr-snes-42', owner: 'xyz')?.id, 2);
+      // Personne d'autre ne récupère la partie d'un ami.
+      expect(rommStateFor(states, 'lr-snes-42', owner: 'new'), isNull);
+      expect(rommStateFor(states, 'lr-snes-42'), isNull);
+    });
+
+    test('25 appareils sur le même compte : message clair', () async {
+      final fake = _FakeRomm(
+        (_) => _json({'detail': 'Maximum of 25 tokens per user reached'}, 400),
+      );
+      await expectLater(
+        RommGamesApi.createToken(
+          address: 'https://h/romm',
+          user: 'amis',
+          password: 'x',
+          dio: _dio(fake),
+        ),
+        throwsA(
+          isA<RommException>().having(
+            (e) => e.message,
+            'message',
+            rommTooManyTokensMessage,
+          ),
+        ),
+      );
+    });
+  });
 }

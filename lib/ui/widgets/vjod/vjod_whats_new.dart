@@ -40,9 +40,11 @@ Future<void> maybeShowVjodWhatsNew(BuildContext context) async {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.6),
+        // Takes only the room the OK button leaves, so the button stays on
+        // screen however many versions are listed.
+        Flexible(
           child: SingleChildScrollView(
+            key: vjodWhatsNewListKey,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -67,6 +69,7 @@ Future<void> maybeShowVjodWhatsNew(BuildContext context) async {
         Align(
           alignment: Alignment.centerRight,
           child: FilledButton(
+            key: vjodWhatsNewOkKey,
             autofocus: true,
             onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('OK'),
@@ -76,3 +79,7 @@ Future<void> maybeShowVjodWhatsNew(BuildContext context) async {
     ),
   );
 }
+
+/// The « ce qui change » dialog's list and OK button, found by the tests.
+const vjodWhatsNewListKey = Key('vjod-whats-new-list');
+const vjodWhatsNewOkKey = Key('vjod-whats-new-ok');

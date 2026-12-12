@@ -19,8 +19,9 @@ class GameRequestsConfigScreen extends StatefulWidget {
 class _GameRequestsConfigScreenState extends State<GameRequestsConfigScreen> {
   late final GameRequestsPreferences _prefs =
       GetIt.instance<GameRequestsPreferences>();
+  // VJOD : l'adresse est proposée d'office (SeerrNG à côté de Jellyfin).
   late final TextEditingController _url = TextEditingController(
-    text: _prefs.baseUrl,
+    text: _prefs.baseUrl.isNotEmpty ? _prefs.baseUrl : _prefs.suggestedUrl,
   );
   // La clé n'est jamais réaffichée : on montre seulement qu'il y en a une.
   final TextEditingController _key = TextEditingController();
@@ -115,7 +116,7 @@ class _GameRequestsConfigScreenState extends State<GameRequestsConfigScreen> {
               autocorrect: false,
               decoration: const InputDecoration(
                 labelText: 'Adresse de SeerrNG',
-                hintText: 'https://utilisateur.serveur.usbx.me/seerrng',
+                hintText: 'Ex. : https://…/seerrng',
               ),
             ),
             const SizedBox(height: 16),

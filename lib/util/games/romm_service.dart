@@ -3,11 +3,16 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../auth/repositories/server_repository.dart';
+import '../../auth/repositories/session_repository.dart';
+import '../../auth/repositories/user_repository.dart';
 import '../../playback/local_game_saves.dart';
 import '../game_storage.dart';
+import '../vjod_home_server.dart';
 import 'romm.dart';
 
 /// Une erreur de RomM, avec un message à montrer tel quel.
@@ -52,7 +57,7 @@ class RommStore {
       final config = RommConfig.decode(prefs.getString(_key));
       final token = config.isSet ? await _readToken() : '';
       _api = config.isSet && isRommToken(token)
-          ? RommGamesApi(config.address, token)
+          ? RommGamesApi(config.address, token, owner: _jellyfinUserId)
           : null;
       return config;
     } catch (_) {
@@ -91,7 +96,7 @@ class RommStore {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_key, config.encode());
     await _vault.write(key: _tokenKey, value: token);
-    _api = RommGamesApi(config.address, token);
+    _api = RommGamesApi(config.address, token, owner: _jellyfinUserId);
   }
 
   /// Débranche RomM sur cet appareil. Le jeton reste visible dans le profil
@@ -106,6 +111,42 @@ class RommStore {
     } catch (_) {}
     _api = null;
   }
+
+  /// L'adresse de RomM proposée d'office : celle de la compilation, sinon
+  /// celle du serveur de la maison avec /romm, sinon celle du serveur
+  /// Jellyfin où l'on est connecté. '' si aucune. Aucune clé n'est jamais
+  /// intégrée : les APK sont publiques.
+  static String get suggestedAddress => kIsWeb
+      ? ''
+      : rommBuiltInAddress(
+          romm: rommBuiltInAddressDefine,
+          jellyfin: homeOrActiveJellyfin(_activeJellyfinAddress()),
+        );
+
+  static String _activeJellyfinAddress() {
+    try {
+      final getIt = GetIt.instance;
+      if (!getIt.isRegistered<SessionRepository>() ||
+          !getIt.isRegistered<ServerRepository>()) {
+        return '';
+      }
+      final serverId = getIt<SessionRepository>().activeServerId;
+      if (serverId == null) return '';
+      return getIt<ServerRepository>().getServer(serverId)?.address ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static String _jellyfinUserId() {
+    try {
+      final getIt = GetIt.instance;
+      if (!getIt.isRegistered<UserRepository>()) return '';
+      return getIt<UserRepository>().currentUser?.id ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
 }
 
 /// La bibliothèque RomM vue comme une source de jeux de VJOD : les écrans de
@@ -115,9 +156,24 @@ class RommStore {
 /// où RomM ne répond pas) ; les réglages des émulateurs et des manettes
 /// restent sur l'appareil.
 class RommGamesApi extends GamesApi {
-  RommGamesApi(this.address, String token, {Dio? dio})
+  RommGamesApi(this.address, String token, {Dio? dio, this.owner})
     : _token = token,
       _dio = dio ?? _newDio();
+
+  /// L'utilisateur Jellyfin qui joue : ses parties portent son nom (voir
+  /// [rommOwnerTag]), pour qu'un compte RomM partagé entre amis ne mélange
+  /// jamais les parties de deux personnes. Null : parties sans nom.
+  final String Function()? owner;
+
+  /// Le nom à mettre sur une partie ('' : sans nom, personne n'est
+  /// connecté à Jellyfin).
+  String _ownerOf() {
+    final read = owner;
+    return read == null ? '' : rommOwnerTag(read());
+  }
+
+  static String _deviceKey(String key, String owner) =>
+      owner.isEmpty ? key : '$key--$owner';
 
   final String address;
   final String _token;
@@ -190,6 +246,10 @@ class RommGamesApi extends GamesApi {
       return token;
     } on DioException catch (e) {
       final status = e.response?.statusCode;
+      // Un compte partagé entre amis : chaque appareil a sa clé, 25 au plus.
+      if (status == 400 && '${e.response?.data}'.contains('Maximum')) {
+        throw RommException(rommTooManyTokensMessage, status);
+      }
       // La route des jetons manque : RomM répond-il quand même ? Alors il
       // est trop ancien, ce n'est pas l'adresse.
       if (status == 404 || status == 405) {
@@ -359,27 +419,32 @@ class RommGamesApi extends GamesApi {
   @override
   Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async {
     final device = await _device();
-    final romId = kind == 'state' ? rommRomIdFromSaveKey(gameId) : null;
-    if (romId == null) return device.getSave(gameId, kind: kind);
+    if (kind != 'state') return device.getSave(gameId, kind: kind);
+    final owner = _ownerOf();
+    final local = _deviceKey(gameId, owner);
+    final romId = rommRomIdFromSaveKey(gameId);
+    if (romId == null) {
+      return device.getSave(local, kind: kind);
+    }
     try {
       final states = parseRommStates(
         await _getText('/states', {'rom_id': '$romId'}),
       );
-      final state = rommStateFor(states, gameId);
-      if (state == null) return await device.getSave(gameId, kind: kind);
+      final state = rommStateFor(states, gameId, owner: owner);
+      if (state == null) return await device.getSave(local, kind: kind);
       final response = await _dio.getUri<List<int>>(
         _uri('/states/${state.id}/content'),
         options: Options(headers: _auth, responseType: ResponseType.bytes),
       );
       final bytes = response.data;
       if (bytes == null || bytes.isEmpty) {
-        return await device.getSave(gameId, kind: kind);
+        return await device.getSave(local, kind: kind);
       }
       return bytes;
     } catch (e) {
       // RomM ne répond pas : la copie de l'appareil, si elle existe.
       debugPrint('[RomM] Lecture de la partie impossible : $e');
-      return device.getSave(gameId, kind: kind);
+      return device.getSave(local, kind: kind);
     }
   }
 
@@ -390,8 +455,10 @@ class RommGamesApi extends GamesApi {
     String kind = 'state',
   }) async {
     final device = await _device();
-    await device.putSave(gameId, data, kind: kind);
-    final romId = kind == 'state' ? rommRomIdFromSaveKey(gameId) : null;
+    if (kind != 'state') return device.putSave(gameId, data, kind: kind);
+    final owner = _ownerOf();
+    await device.putSave(_deviceKey(gameId, owner), data, kind: kind);
+    final romId = rommRomIdFromSaveKey(gameId);
     if (romId == null) return;
     try {
       await _dio.postUri<String>(
@@ -399,7 +466,7 @@ class RommGamesApi extends GamesApi {
         data: FormData.fromMap({
           'stateFile': MultipartFile.fromBytes(
             data,
-            filename: rommStateFileName(gameId),
+            filename: rommStateFileName(gameId, owner: owner),
           ),
         }),
         options: Options(headers: _auth, responseType: ResponseType.plain),
