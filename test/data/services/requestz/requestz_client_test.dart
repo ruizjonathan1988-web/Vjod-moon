@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/data/services/requestz/requestz_client.dart';
+import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/data/services/requestz/requestz_models.dart';
 import 'package:moonfin/preference/requestz_preferences.dart';
 import 'package:moonfin/ui/screens/requestz/game_request_detail_screen.dart';
@@ -272,7 +273,12 @@ void main() {
       );
 
       await tester.pumpWidget(
-        MaterialApp(home: GameRequestsScreen(client: client)),
+        MaterialApp(
+          locale: const Locale('fr'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: GameRequestsScreen(client: client),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -313,7 +319,12 @@ void main() {
         dio: Dio()..httpClientAdapter = _FakeRequestz(),
       );
       await tester.pumpWidget(
-        MaterialApp(home: GameRequestsScreen(client: client)),
+        MaterialApp(
+          locale: const Locale('fr'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: GameRequestsScreen(client: client),
+        ),
       );
       await tester.pumpAndSettle();
       expect(find.text('Relier G.G. Requestz'), findsOneWidget);
