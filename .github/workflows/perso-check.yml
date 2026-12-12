@@ -72,7 +72,7 @@ jobs:
       - name: Captures VJOD
         if: always()
         run: |
-          flutter test test/vjod/vjod_preview_test.dart --update-goldens > captures.txt 2>&1 || true
+          flutter test test/vjod/vjod_preview_test.dart test/vjod/requestz_captures_test.dart --update-goldens > captures.txt 2>&1 || true
           tail -15 captures.txt
           # A failure here never fails the check, so it is at least shown.
           grep -E -A3 "\[E\]|EXCEPTION CAUGHT|was thrown|overflowed by" captures.txt | grep -v "^--$\|^ *$" | head -30 | while IFS= read -r line; do
