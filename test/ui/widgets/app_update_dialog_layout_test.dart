@@ -1,0 +1,125 @@
+// La fenêtre « VJOD 5.x est disponible » et « ce qui change » : quelle que
+// soit la longueur des nouveautés, le texte défile et les boutons restent à
+// l'écran et touchables (téléphone, Fold plié ou ouvert, box TV).
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:jellyfin_preference/jellyfin_preference.dart';
+import 'package:moonfin/data/services/app_update_service.dart';
+import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/preference/user_preferences.dart';
+import 'package:moonfin/ui/widgets/app_update_dialog.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_whats_new.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+// Une nouveauté aussi longue que celles de la 5.29.
+const _long =
+    'Jeux : RomM devient une source de jeux. Bouton « RomM » en haut de la '
+    'bibliothèque Jeux : adresse, identifiant et mot de passe une seule fois, '
+    'puis la carte « RomM » montre tes consoles et tes jeux avec leurs '
+    'jaquettes. Ils se lancent dans le lecteur intégré, et ta partie est '
+    'gardée dans RomM pour la reprendre sur un autre appareil.';
+
+final _update = DesktopUpdateInfo(
+  version: '2026.12.12-1600',
+  downloadUri: Uri.parse('https://example.invalid/moonfin-fold.apk'),
+  releaseNotesUrl: 'https://example.invalid/notes',
+  builtAt: DateTime(2026, 12, 12, 16),
+  vjodVersion: '5.29',
+  vjodChanges: List.filled(8, _long),
+);
+
+// Écrans : téléphone, Fold plié (haut et étroit), Fold ouvert, box TV.
+const _screens = {
+  'téléphone': Size(360, 640),
+  'Fold plié': Size(344, 780),
+  'Fold ouvert': Size(700, 760),
+  'box TV': Size(960, 540),
+};
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() async {
+    await GetIt.instance.reset();
+    SharedPreferences.setMockInitialValues({});
+    final store = PreferenceStore();
+    await store.init();
+    GetIt.instance.registerSingleton<UserPreferences>(UserPreferences(store));
+  });
+
+  tearDown(() => GetIt.instance.reset());
+
+  Future<void> open(
+    WidgetTester tester,
+    Size size,
+    Future<void> Function(BuildContext) show,
+  ) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('fr'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => show(context),
+              child: const Text('ouvrir'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('ouvrir'));
+    await tester.pumpAndSettle();
+  }
+
+  void expectOnScreen(WidgetTester tester, Finder finder, Size size) {
+    expect(finder.hitTestable(), findsOneWidget);
+    final rect = tester.getRect(finder);
+    expect(rect.top >= 0 && rect.bottom <= size.height, isTrue,
+        reason: 'bouton hors de l’écran : $rect');
+  }
+
+  for (final entry in _screens.entries) {
+    testWidgets('fenêtre de mise à jour, ${entry.key} : installer reste touchable',
+        (tester) async {
+      await open(tester, entry.value, (c) => showAppUpdateDialog(c, _update));
+
+      // Aucun débordement (le texte passait par-dessus les boutons).
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(appUpdateChangesKey), findsOneWidget);
+      expectOnScreen(tester, find.byKey(appUpdateDownloadKey), entry.value);
+      expectOnScreen(tester, find.text('Annuler'), entry.value);
+
+      // Le texte défile jusqu'à la dernière nouveauté.
+      await tester.drag(find.byKey(appUpdateChangesKey), const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expectOnScreen(tester, find.byKey(appUpdateDownloadKey), entry.value);
+
+      await tester.tap(find.text('Annuler'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(appUpdateDownloadKey), findsNothing);
+    });
+  }
+
+  testWidgets('« ce qui change » après plusieurs versions : OK reste touchable',
+      (tester) async {
+    // Un appareil resté en 4.1 voit toutes les versions depuis.
+    SharedPreferences.setMockInitialValues({'vjod_seen_version': '4.1'});
+    const size = Size(344, 780);
+    await open(tester, size, maybeShowVjodWhatsNew);
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(vjodWhatsNewListKey), findsOneWidget);
+    expectOnScreen(tester, find.byKey(vjodWhatsNewOkKey), size);
+
+    await tester.tap(find.byKey(vjodWhatsNewOkKey));
+    await tester.pumpAndSettle();
+    expect(find.byKey(vjodWhatsNewOkKey), findsNothing);
+  });
+}
