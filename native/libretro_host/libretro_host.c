@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "libretro.h"
+#include "lh_netplay.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -526,6 +527,25 @@ struct lh_host {
   // read input at all.
   atomic_uint input_read_seen;
   atomic_uint input_read_frames;
+
+  // Jeu en réseau à deux. netplay n'est touché que par le fil d'émulation ;
+  // les autres fils passent par netplay_pending et netplay_stop, et lisent
+  // l'état recopié dans les np_* atomiques.
+  lh_np *netplay;
+  _Atomic(lh_np *) netplay_pending;
+  atomic_int netplay_stop;
+  atomic_int np_active;
+  atomic_int np_state;
+  atomic_int np_reason;
+  atomic_int np_is_host;
+  atomic_int np_delay;
+  atomic_int np_ping;
+  atomic_int np_resyncs;
+  atomic_int np_waiting_ms;
+  atomic_uint np_frame;
+  // L'invité joue avec la mémoire de sauvegarde de l'hôte : elle ne doit pas
+  // remplacer la sienne. Reste posé jusqu'à la fin de la session.
+  atomic_int sram_locked;
 };
 
 // libretro's callbacks carry no user pointer, so the single live host is global.
@@ -2172,6 +2192,9 @@ static void RETRO_CALLCONV input_poll_cb(void) {
   if (!h) return;
   atomic_store(&h->input_poll_thread, current_thread_id());
   atomic_store(&h->input_poll_thread_known, 1);
+  // En partie à deux, les manettes de l'image sont fixées avant retro_run et
+  // identiques sur les deux appareils : rien ne doit les rafraîchir.
+  if (atomic_load_explicit(&h->np_active, memory_order_relaxed)) return;
   latch_analog(h);
 }
 
@@ -2426,6 +2449,7 @@ static void sram_load(struct lh_host *h) {
 
 static void sram_flush(struct lh_host *h) {
   h->last_sram_flush_ns = now_ns();
+  if (atomic_load(&h->sram_locked)) return;
   if (!h->sram_path || !h->core.get_memory_size || !h->core.get_memory_data) {
     return;
   }
@@ -2460,6 +2484,111 @@ static void wait_for_start(struct lh_host *h) {
 
 // Runs on the emulation thread once the load succeeded, and owns the core from
 // here to its unload.
+// ---------------------------------------------------------------------------
+// Jeu en réseau à deux (lh_netplay). Tout ici tourne sur le fil d'émulation,
+// entre deux images, là où sauvegarder et charger un état est permis.
+// ---------------------------------------------------------------------------
+
+static size_t np_state_size(void *user) {
+  struct lh_host *h = (struct lh_host *)user;
+  return h->core.serialize_size ? h->core.serialize_size() : 0;
+}
+
+static int np_save_state(void *user, void *dst, size_t size) {
+  struct lh_host *h = (struct lh_host *)user;
+  return h->core.serialize && h->core.serialize(dst, size) ? 0 : -1;
+}
+
+static int np_load_state(void *user, const void *src, size_t size) {
+  struct lh_host *h = (struct lh_host *)user;
+  return h->core.unserialize && h->core.unserialize(src, size) ? 0 : -1;
+}
+
+static void np_publish(struct lh_host *h) {
+  lh_np_status st;
+  lh_np_get_status(h->netplay, &st);
+  atomic_store(&h->np_state, st.state);
+  atomic_store(&h->np_reason, st.end_reason);
+  atomic_store(&h->np_is_host, st.is_host);
+  atomic_store(&h->np_delay, st.delay);
+  atomic_store(&h->np_ping, st.ping_ms);
+  atomic_store(&h->np_resyncs, st.resyncs);
+  atomic_store(&h->np_waiting_ms, st.waiting_ms);
+  atomic_store(&h->np_frame, st.frame);
+}
+
+// Ferme la partie à deux ; le dernier état reste lisible par lh_netplay_status.
+static void np_close(struct lh_host *h) {
+  if (!h->netplay) return;
+  np_publish(h);
+  if (atomic_load(&h->np_state) != LH_NP_ENDED) {
+    atomic_store(&h->np_state, LH_NP_ENDED);
+  }
+  lh_np_destroy(h->netplay);
+  h->netplay = NULL;
+  atomic_store(&h->np_active, 0);
+  // Les manettes reviennent au chemin habituel, sans touche fantôme.
+  reset_digital_input(h);
+}
+
+// Prend une partie à deux préparée par un autre fil, ou en ferme une.
+static void np_adopt(struct lh_host *h) {
+  if (atomic_exchange(&h->netplay_stop, 0)) np_close(h);
+  lh_np *pending = atomic_exchange(&h->netplay_pending, NULL);
+  if (!pending) return;
+  np_close(h);
+  h->netplay = pending;
+  atomic_store(&h->np_active, 1);
+  np_publish(h);
+}
+
+// Manettes de l'image suivante. 1 : l'image peut tourner, avec les deux
+// manettes publiées sur les ports 0 (hôte) et 1 (invité). 0 : attendre
+// l'autre. Sur une fin de partie à deux, on continue seul (retour 1).
+static int np_step(struct lh_host *h) {
+  // Ce joueur tient toujours la manette du port 0 de son appareil. Un appui
+  // plus court qu'une image compte quand même.
+  unsigned queued = atomic_exchange(&h->input_transitions[0], 0u);
+  lh_np_pad local;
+  local.buttons = (uint16_t)((atomic_load(&h->input_level[0]) | queued) &
+                             LH_INPUT_MASK);
+  uint32_t left = atomic_load(&h->analog_level[0][0]);
+  uint32_t right = atomic_load(&h->analog_level[0][1]);
+  uint32_t trig = atomic_load(&h->trigger_level[0]);
+  local.lx = unpack_x(left);
+  local.ly = unpack_y(left);
+  local.rx = unpack_x(right);
+  local.ry = unpack_y(right);
+  local.l2 = (uint16_t)unpack_x(trig);
+  local.r2 = (uint16_t)unpack_y(trig);
+
+  lh_np_pad pads[2];
+  int r = lh_np_frame(h->netplay, &local, pads);
+  np_publish(h);
+  if (r < 0) {
+    if (h->cb.message) h->cb.message(h->cb.user, "Partie à deux terminée");
+    np_close(h);
+    latch_input(h);
+    return 1;
+  }
+  if (r == 0) return 0;
+  for (int p = 0; p < 2; p++) {
+    atomic_store_explicit(&h->input_frame[p],
+                          pack_input_frame(pads[p].buttons, 0),
+                          memory_order_release);
+    atomic_store_explicit(&h->analog_frame[p][0],
+                          pack_axes(pads[p].lx, pads[p].ly),
+                          memory_order_release);
+    atomic_store_explicit(&h->analog_frame[p][1],
+                          pack_axes(pads[p].rx, pads[p].ry),
+                          memory_order_release);
+    atomic_store_explicit(&h->trigger_frame[p],
+                          pack_axes((int16_t)pads[p].l2, (int16_t)pads[p].r2),
+                          memory_order_release);
+  }
+  return 1;
+}
+
 static void run_loop(struct lh_host *h) {
   wait_for_start(h);
   const uint64_t frame_ns =
@@ -2492,12 +2621,22 @@ static void run_loop(struct lh_host *h) {
       continue;
     }
     apply_resume_request(h);
+    np_adopt(h);
     if (atomic_load(&h->paused)) {
+      // En pause, la liaison reste vivante : l'autre attend sans croire
+      // qu'on est parti.
+      if (h->netplay) {
+        lh_np_pad unused[2];
+        if (lh_np_frame(h->netplay, NULL, unused) < 0) np_close(h);
+        else np_publish(h);
+      }
       sleep_ns(16000000);
       drain_jobs(h);
       continue;
     }
-    int iterations = h->fast_forward;
+    // Pas d'avance rapide à deux : les deux appareils vont au même pas.
+    int iterations = h->netplay ? 1 : h->fast_forward;
+    int np_waiting = 0;
     for (int i = 0; i < iterations && h->running; i++) {
       // Latch here rather than trusting the core to call input_poll.
       //
@@ -2520,11 +2659,25 @@ static void run_loop(struct lh_host *h) {
       // This is the only digital latch for the frame. A compliant core's
       // input_poll callback may refresh analog state, but it must not consume
       // another queued digital transition inside the same retro_run.
-      latch_input(h);
+      if (h->netplay) {
+        if (!np_step(h)) {
+          np_waiting = 1;
+          break;
+        }
+      } else {
+        latch_input(h);
+      }
       if (h->core.run) h->core.run();
     }
     drain_jobs(h);
     if (!h->running) break;
+    if (np_waiting) {
+      // La manette de l'autre n'est pas encore là : on réessaie très vite,
+      // et la cadence repart de maintenant.
+      sleep_ns(1000000);
+      next = now_ns();
+      continue;
+    }
     if (now_ns() - h->last_sram_flush_ns > 30000000000ull) sram_flush(h);
 
     if (h->audio_paced) {
@@ -2559,6 +2712,9 @@ static void run_loop(struct lh_host *h) {
       }
     }
   }
+
+  np_close(h);
+  lh_np_destroy(atomic_exchange(&h->netplay_pending, NULL));
 
   // Close the queue before touching the core, so a job that arrives while this
   // thread is unloading is refused rather than run against a freed library.
@@ -3060,6 +3216,7 @@ int lh_load(lh_host *h, const char *core_path, const char *rom_path,
   h->save_dir = lh_strdup(save_dir);
   h->core_path = lh_strdup(core_path);
   h->rom_path = lh_strdup(rom_path);
+  atomic_store(&h->sram_locked, 0);
   size_t sram_len = strlen(save_dir) + strlen(game_id) + 6;
   h->sram_path = malloc(sram_len);
   // FIX 4: lh_strdup/malloc can all return NULL under memory pressure. The
@@ -3548,4 +3705,65 @@ int lh_set_controller_type(lh_host *h, int port, unsigned device) {
   job.device = device;
   if (run_job(h, &job) != 0 || !job.result_ok) return -1;
   return fallback ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Jeu en réseau à deux : API publique.
+// ---------------------------------------------------------------------------
+
+static lh_np_ops np_ops_for(lh_host *h) {
+  lh_np_ops ops = {h, np_state_size, np_save_state, np_load_state};
+  return ops;
+}
+
+int lh_netplay_host(lh_host *h, int port, int delay) {
+  if (!h || !h->rom_path) return -1;
+  char id[64];
+  if (lh_np_content_id(h->rom_path, id, sizeof(id)) != 0) return -1;
+  lh_np *np = lh_np_host(port, id, delay, np_ops_for(h));
+  if (!np) {
+    atomic_store(&h->np_state, LH_NP_ENDED);
+    atomic_store(&h->np_reason, LH_NP_END_LISTEN_FAILED);
+    return -1;
+  }
+  atomic_store(&h->np_is_host, 1);
+  atomic_store(&h->np_state, LH_NP_WAITING);
+  atomic_store(&h->np_reason, LH_NP_END_NONE);
+  lh_np_destroy(atomic_exchange(&h->netplay_pending, np));
+  return 0;
+}
+
+int lh_netplay_join(lh_host *h, const char *address, int port) {
+  if (!h || !h->rom_path || !address) return -1;
+  char id[64];
+  if (lh_np_content_id(h->rom_path, id, sizeof(id)) != 0) return -1;
+  lh_np *np = lh_np_join(address, port, id, np_ops_for(h));
+  if (!np) return -1;
+  atomic_store(&h->sram_locked, 1);
+  atomic_store(&h->np_is_host, 0);
+  atomic_store(&h->np_state, LH_NP_CONNECTING);
+  atomic_store(&h->np_reason, LH_NP_END_NONE);
+  lh_np_destroy(atomic_exchange(&h->netplay_pending, np));
+  return 0;
+}
+
+void lh_netplay_stop(lh_host *h) {
+  if (!h) return;
+  lh_np_destroy(atomic_exchange(&h->netplay_pending, NULL));
+  atomic_store(&h->netplay_stop, 1);
+}
+
+int lh_netplay_status(lh_host *h, lh_netplay_info *out) {
+  if (!h || !out) return -1;
+  out->state = atomic_load(&h->np_state);
+  out->end_reason = atomic_load(&h->np_reason);
+  out->is_host = atomic_load(&h->np_is_host);
+  out->delay = atomic_load(&h->np_delay);
+  out->ping_ms = atomic_load(&h->np_ping);
+  out->resyncs = atomic_load(&h->np_resyncs);
+  out->waiting_ms = atomic_load(&h->np_waiting_ms);
+  out->frame = atomic_load(&h->np_frame);
+  out->active = atomic_load(&h->np_active) ||
+                atomic_load(&h->netplay_pending) != NULL;
+  return 0;
 }

@@ -7,7 +7,7 @@ project(libretro_host C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-add_library(libretro_host STATIC libretro_host.c)
+add_library(libretro_host STATIC libretro_host.c lh_netplay.c)
 target_include_directories(libretro_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # MSVC keeps C11 atomics behind an opt-in flag, so stdatomic.h errors out
@@ -84,4 +84,19 @@ if(LIBRETRO_HOST_TESTS)
   add_test(
     NAME libretro_host_test
     COMMAND libretro_host_test $<TARGET_FILE:stub_core> ${CMAKE_CURRENT_BINARY_DIR})
+
+  # Jeu en réseau à deux : deux joueurs simulés sur une liaison TCP locale.
+  add_executable(libretro_host_netplay_test test/test_netplay.c)
+  target_link_libraries(libretro_host_netplay_test PRIVATE libretro_host)
+  add_test(
+    NAME libretro_host_netplay_test
+    COMMAND libretro_host_netplay_test ${CMAKE_CURRENT_BINARY_DIR})
+  if(NOT WIN32)
+    # De bout en bout : deux processus, le vrai hôte et le cœur d'essai.
+    add_executable(libretro_host_netplay_e2e test/test_netplay_host.c)
+    target_link_libraries(libretro_host_netplay_e2e PRIVATE libretro_host)
+    add_test(
+      NAME libretro_host_netplay_e2e
+      COMMAND libretro_host_netplay_e2e $<TARGET_FILE:stub_core> ${CMAKE_CURRENT_BINARY_DIR})
+  endif()
 endif()

@@ -689,6 +689,50 @@ JNI(jboolean, nativeLoadState)(JNIEnv *env, jobject thiz, jbyteArray data) {
   return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+// Jeu en réseau à deux. Après nativeLoad ; l'hôte attend son ami avant la
+// première image.
+JNI(jint, nativeNetplayHost)(JNIEnv *env, jobject thiz, jint port, jint delay) {
+  (void)env;
+  (void)thiz;
+  if (!g_ctx.host) return -1;
+  return lh_netplay_host(g_ctx.host, (int)port, (int)delay);
+}
+
+JNI(jint, nativeNetplayJoin)(JNIEnv *env, jobject thiz, jstring address,
+                             jint port) {
+  (void)thiz;
+  if (!g_ctx.host || !address) return -1;
+  const char *addr = (*env)->GetStringUTFChars(env, address, NULL);
+  if (!addr) {
+    (*env)->ExceptionClear(env);
+    return -1;
+  }
+  int rc = lh_netplay_join(g_ctx.host, addr, (int)port);
+  (*env)->ReleaseStringUTFChars(env, address, addr);
+  return rc;
+}
+
+JNI(void, nativeNetplayStop)(JNIEnv *env, jobject thiz) {
+  (void)env;
+  (void)thiz;
+  if (g_ctx.host) lh_netplay_stop(g_ctx.host);
+}
+
+// [active, state, end_reason, is_host, delay, ping_ms, resyncs, waiting_ms,
+// frame], ou NULL sans partie chargée.
+JNI(jintArray, nativeNetplayStatus)(JNIEnv *env, jobject thiz) {
+  (void)thiz;
+  if (!g_ctx.host) return NULL;
+  lh_netplay_info info;
+  if (lh_netplay_status(g_ctx.host, &info) != 0) return NULL;
+  jint values[9] = {info.active,  info.state,      info.end_reason,
+                    info.is_host, info.delay,      info.ping_ms,
+                    info.resyncs, info.waiting_ms, (jint)info.frame};
+  jintArray result = (*env)->NewIntArray(env, 9);
+  if (result) (*env)->SetIntArrayRegion(env, result, 0, 9, values);
+  return result;
+}
+
 // Packs [host]'s options into the tab-joined Array<String> Kotlin decodes.
 static jobjectArray options_array(JNIEnv *env, lh_host *host) {
   jclass string_cls = (*env)->FindClass(env, "java/lang/String");

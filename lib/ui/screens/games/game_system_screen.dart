@@ -26,6 +26,7 @@ import '../../../preference/user_preferences.dart';
 import '../../../util/game_artwork_cache.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/merged_game_library.dart';
+import '../../../util/games/romm.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/grid_focus_node_mixin.dart';
 import '../../../util/platform_detection.dart';
@@ -148,10 +149,7 @@ class _GameSystemScreenState extends State<GameSystemScreen>
     _activateArtworkScope();
     _restoreGridCellAspect();
     _browse = GameSystemBrowseViewModel(
-      gamesApi: isLocalGamesLibrary(widget.libraryId) ||
-              !GetIt.instance.isRegistered<MediaServerClient>()
-          ? null
-          : GetIt.instance<MediaServerClient>().gamesApi,
+      gamesApi: gamesApiForLibrary(widget.libraryId),
       libraryId: widget.libraryId,
       systemId: widget.systemId,
       systemName: widget.systemName,
@@ -259,6 +257,17 @@ class _GameSystemScreenState extends State<GameSystemScreen>
       _retroArtworkTransport = widget.debugArtworkTransport;
       _retroArtworkDataSource = debugDataSource;
       if (_routeIsCovered) debugDataSource.onRouteCovered();
+      return;
+    }
+    // VJOD : les jaquettes de RomM sont de simples adresses publiques.
+    final romm = isRommLibrary(widget.libraryId)
+        ? gamesApiForLibrary(widget.libraryId)
+        : null;
+    if (romm != null) {
+      final dataSource = LegacyArtworkAdapter(gamesApi: romm)
+        ..addSnapshotListener(_onArtworkSnapshotChanged);
+      _retroArtworkDataSource = dataSource;
+      if (_routeIsCovered) dataSource.onRouteCovered();
       return;
     }
     if (!GetIt.instance.isRegistered<RetroArtworkByteCache>() ||

@@ -88,6 +88,9 @@ class Destinations {
   /// Le PC de jeu d'un ami, joué avec Moonlight.
   static const gamePc = '/pc-de-jeu';
 
+  /// Brancher RomM (adresse et compte).
+  static const rommSettings = '/romm';
+
   /// VJOD 4.30: the Replay tab.
   static const replay = '/replay';
   static const providerSeriesPath = '/provider-series';
@@ -283,6 +286,7 @@ class Destinations {
     bool startFresh = false,
     bool forceEmulatorJs = false,
     bool hardwareRenderingEnabled = true,
+    Map<String, String> netplay = const {},
   }) {
     final base =
         '/game-player/${Uri.encodeComponent(libraryId)}/${Uri.encodeComponent(gameId)}';
@@ -297,6 +301,8 @@ class Destinations {
       if (startFresh) 'fresh=1',
       if (forceEmulatorJs) 'backend=emulatorjs',
       if (!hardwareRenderingEnabled) 'hw=0',
+      for (final e in netplay.entries)
+        '${e.key}=${Uri.encodeQueryComponent(e.value)}',
     ];
     return '$base?${params.join('&')}';
   }
@@ -307,11 +313,14 @@ class Destinations {
     String localGameId, {
     bool startFresh = false,
     bool hardwareRenderingEnabled = true,
+    Map<String, String> netplay = const {},
   }) {
     final base = '/local-game-player/${Uri.encodeComponent(localGameId)}';
     final params = <String>[
       if (startFresh) 'fresh=1',
       if (!hardwareRenderingEnabled) 'hw=0',
+      for (final e in netplay.entries)
+        '${e.key}=${Uri.encodeQueryComponent(e.value)}',
     ];
     return params.isEmpty ? base : '$base?${params.join('&')}';
   }

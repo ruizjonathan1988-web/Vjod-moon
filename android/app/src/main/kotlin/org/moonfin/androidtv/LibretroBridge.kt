@@ -233,6 +233,38 @@ class LibretroBridge(
         result.success(null)
       }
       "analogStickPorts" -> result.success(analogStickPorts())
+      // Jeu en réseau à deux (voir native/libretro_host/lh_netplay.h).
+      "netplayHost" -> result.success(
+        nativeNetplayHost((args["port"] as? Int) ?: 0, (args["delay"] as? Int) ?: 0) == 0,
+      )
+      "netplayJoin" -> {
+        val address = args["address"] as? String
+        result.success(
+          address != null && address.isNotBlank() &&
+            nativeNetplayJoin(address.trim(), (args["port"] as? Int) ?: 0) == 0,
+        )
+      }
+      "netplayStop" -> { nativeNetplayStop(); result.success(null) }
+      "netplayStatus" -> {
+        val v = nativeNetplayStatus()
+        result.success(
+          if (v == null || v.size < 9) {
+            null
+          } else {
+            mapOf(
+              "active" to (v[0] != 0),
+              "state" to v[1],
+              "endReason" to v[2],
+              "isHost" to (v[3] != 0),
+              "delay" to v[4],
+              "pingMs" to v[5],
+              "resyncs" to v[6],
+              "waitingMs" to v[7],
+              "frame" to v[8],
+            )
+          },
+        )
+      }
       else -> result.notImplemented()
     }
   }
@@ -805,6 +837,10 @@ class LibretroBridge(
   private external fun nativeSetPadState(
     port: Int, mask: Int, lx: Int, ly: Int, rx: Int, ry: Int, l2: Int, r2: Int)
   private external fun nativeReadAudio(buffer: ShortArray, frames: Int): Int
+  private external fun nativeNetplayHost(port: Int, delay: Int): Int
+  private external fun nativeNetplayJoin(address: String, port: Int): Int
+  private external fun nativeNetplayStop()
+  private external fun nativeNetplayStatus(): IntArray?
   private external fun nativeSaveState(): ByteArray?
   private external fun nativeLoadState(data: ByteArray): Boolean
   private external fun nativeOptions(): Array<String>
