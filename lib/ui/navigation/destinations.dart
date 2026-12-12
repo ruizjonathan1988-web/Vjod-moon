@@ -193,6 +193,10 @@ class Destinations {
   static const seerrPersonDetail = '/seerr/person/:personId';
   static const seerrCollectionDetail = '/seerr/collection/:collectionId';
 
+  /// VJOD : demander un jeu à G.G. Requestz et suivre ses demandes.
+  /// Hors de « /games » : ce préfixe a ses propres règles hors ligne.
+  static const gameRequests = '/game-requests';
+
   static String library(
     String libraryId, {
     List<String>? includeItemTypes,

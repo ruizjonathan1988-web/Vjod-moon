@@ -28,6 +28,7 @@ import '../screens/web_diagnostics_screen.dart';
 import '../screens/browse/all_genres_screen.dart';
 import '../screens/browse/collection_screen.dart';
 import '../screens/browse/favorites_screen.dart';
+import '../screens/requestz/game_requests_screen.dart';
 import '../screens/seerr/en_route_screen.dart';
 import '../screens/seerr/bientot_screen.dart';
 import '../screens/vjod/catalogue_screen.dart';
@@ -126,6 +127,7 @@ bool _adminAvailable() => !PlatformDetection.isTV && adminServerSupported();
 bool _isOfflineBlocked(String path) {
   return path.startsWith('/live-tv') ||
       path.startsWith('/seerr') ||
+      path.startsWith(Destinations.gameRequests) ||
       path.startsWith('/admin') ||
       (path.startsWith('/games') && !_isLocalGamesPath(path));
 }
@@ -803,6 +805,11 @@ final appRouter = GoRouter(
       builder: (context, state) => const SettingsSidePanel(),
     ),
 
+    // VJOD : demandes de jeux (G.G. Requestz)
+    GoRoute(
+      path: Destinations.gameRequests,
+      builder: (context, state) => const GameRequestsScreen(),
+    ),
     // Seerr
     GoRoute(
       path: Destinations.seerrDiscover,

@@ -21,6 +21,7 @@ import '../../data/services/library_scope_service.dart';
 import '../../data/services/media_server_client_factory.dart';
 import '../../data/repositories/seerr_repository.dart';
 import '../../data/services/betaseries/betaseries_client.dart';
+import '../../data/services/requestz/requestz_client.dart';
 import '../../data/services/trakt/trakt_account.dart';
 import '../../data/services/trakt/trakt_client.dart';
 import '../../data/services/seerr/seerr_age_gate.dart';
@@ -64,6 +65,7 @@ import '../../data/viewmodels/seerr_discover_view_model.dart';
 import '../../playback/current_playing_item.dart';
 import '../../playback/external_player_service.dart';
 import '../../preference/seerr_preferences.dart';
+import '../../preference/requestz_preferences.dart';
 import '../../preference/trakt_preferences.dart';
 import '../../preference/user_preferences.dart';
 import '../../ui/navigation/app_router.dart';
@@ -247,6 +249,20 @@ void registerAppModule() {
   // whoever is signed in, so they last as long as the app. The same goes
   // for the charts' sources.
   _getIt.registerLazySingleton(TraktClient.new);
+  // VJOD : demandes de jeux. Le client relit l'adresse et la clé à chaque
+  // appel, pour l'utilisateur connecté.
+  _getIt.registerLazySingleton(
+    () => RequestzPreferences(
+      _getIt<PreferenceStore>(),
+      _getIt<SessionRepository>(),
+    ),
+  );
+  _getIt.registerLazySingleton(
+    () => RequestzClient(() {
+      final prefs = _getIt<RequestzPreferences>();
+      return RequestzConfig(baseUrl: prefs.baseUrl, apiKey: prefs.apiKey);
+    }),
+  );
   _getIt.registerLazySingleton(
     () => TraktAccount(_getIt<TraktClient>(), _getIt<TraktPreferences>()),
   );
