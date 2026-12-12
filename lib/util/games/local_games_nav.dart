@@ -4,10 +4,11 @@ import '../../data/models/home_row.dart';
 import '../../data/services/games/local_games.dart';
 import '../game_library.dart';
 import 'game_pc_service.dart';
+import 'romm_service.dart';
 import 'merged_game_library.dart';
 
 /// Des jeux à montrer sans bibliothèque de jeux sur le serveur : ceux de
-/// l'appareil, ou le PC de jeu d'un ami (réglé dans « PC de jeu »).
+/// l'appareil, le PC de jeu d'un ami (réglé dans « PC de jeu ») ou RomM.
 ///
 /// [hasLocalGames] vaut par défaut « [LocalGamesStore.instance] a des jeux »,
 /// [hasGamePc] « [GamePcStore.configured] ».
@@ -18,7 +19,8 @@ bool _hasGames(bool? hasLocalGames, bool? hasGamePc) {
   } catch (_) {
     local = false;
   }
-  return local || (hasGamePc ?? GamePcStore.configured);
+  return local ||
+      (hasGamePc ?? (GamePcStore.configured || RommStore.configured));
 }
 
 /// Name of the entry that opens the device games when the server has no

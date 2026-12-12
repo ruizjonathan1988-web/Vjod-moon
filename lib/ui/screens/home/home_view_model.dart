@@ -82,6 +82,7 @@ import '../../util/home_row_title_localizer.dart';
 import '../../../util/vjod_light.dart';
 import '../../../data/services/games/local_games.dart';
 import '../../../util/games/game_pc_service.dart';
+import '../../../util/games/romm_service.dart';
 import '../../../util/games/local_games_nav.dart';
 
 class HomeViewModel extends ChangeNotifier {
@@ -6414,6 +6415,8 @@ Future<void> _loadLocalGamesQuickly() async {
       LocalGamesStore.instance.load(),
       // Le PC de jeu d'un ami fait aussi apparaître la tuile « Jeux ».
       GamePcStore.preload(),
+      // RomM aussi.
+      RommStore.preload(),
     ]).timeout(const Duration(seconds: 2));
   } catch (_) {}
 }
