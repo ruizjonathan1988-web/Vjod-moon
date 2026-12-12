@@ -1,4 +1,6 @@
+import '../../data/models/aggregated_item.dart';
 import '../../data/models/aggregated_library.dart';
+import '../../data/models/home_row.dart';
 import '../../data/services/games/local_games.dart';
 import '../game_library.dart';
 import 'merged_game_library.dart';
@@ -39,4 +41,50 @@ List<AggregatedLibrary> withLocalGamesLibrary(
       serverId: '',
     ),
   ];
+}
+
+/// The « Mes médias » row of the home screen with a « Jeux » tile for the
+/// games stored on the device, under the same rule as
+/// [withLocalGamesLibrary]: only when there are some and no tile of [row]
+/// is already a games library. Other rows come back untouched.
+///
+/// [hasLocalGames] defaults to [LocalGamesStore.instance] having games.
+HomeRow withLocalGamesTile(HomeRow row, {bool? hasLocalGames}) {
+  if (row.rowType != HomeRowType.libraryTiles &&
+      row.rowType != HomeRowType.libraryTilesSmall) {
+    return row;
+  }
+  bool local;
+  try {
+    local = hasLocalGames ?? LocalGamesStore.instance.games.isNotEmpty;
+  } catch (_) {
+    local = false;
+  }
+  if (!local) return row;
+  for (final item in row.items) {
+    if (item.id == localGamesLibraryId) return row;
+    if (isGameLibrary(
+      item.id,
+      item.rawData['CollectionType'] as String?,
+      item.name,
+    )) {
+      return row;
+    }
+  }
+  return row.copyWith(
+    totalCount: row.totalCount + 1,
+    items: [
+      ...row.items,
+      const AggregatedItem(
+        id: localGamesLibraryId,
+        serverId: '',
+        rawData: {
+          'Id': localGamesLibraryId,
+          'Name': localGamesNavName,
+          'CollectionType': 'games',
+          'Type': 'CollectionFolder',
+        },
+      ),
+    ],
+  );
 }
