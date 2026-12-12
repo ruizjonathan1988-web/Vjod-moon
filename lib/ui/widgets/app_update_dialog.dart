@@ -70,19 +70,43 @@ Future<void> showAppUpdateDialog(
     showCancel: true,
     builder: (ctx) => Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // What the new version brings, as the build wrote it on the release.
-        for (final change in update.vjodChanges.take(8))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Text('• $change', style: Theme.of(ctx).textTheme.bodyMedium),
+        // The list scrolls in the room left by the buttons, which stay on
+        // screen however long it is (a Fold folded is tall and narrow).
+        if (update.vjodChanges.isNotEmpty)
+          Flexible(
+            child: Scrollbar(
+              child: SingleChildScrollView(
+                key: appUpdateChangesKey,
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final change in update.vjodChanges.take(8))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          '• $change',
+                          style: Theme.of(ctx).textTheme.bodyMedium,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           ),
-        if (update.vjodChanges.isNotEmpty) const SizedBox(height: 8),
+        if (update.vjodChanges.isNotEmpty)
+          Container(height: 1, color: Colors.white.withValues(alpha: 0.08)),
         if (!PlatformDetection.isTV || _installsApkInApp(update))
           _UpdateOption(
+            key: appUpdateDownloadKey,
             icon: Icons.download_rounded,
             label: l10n.download,
             value: 'download',
+            // The remote lands on the install, not on the text above it.
+            autofocus: true,
           ),
         _UpdateOption(
           icon: Icons.article_outlined,
@@ -169,7 +193,9 @@ Future<void> showInstallRightDialog(BuildContext context) async {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
+        Flexible(
+          child: SingleChildScrollView(
+            child: Text(
           vjodText(
             ctx,
             fr: 'Pour se mettre à jour toute seule, VJOD doit avoir le droit d\u2019installer des applis. '
@@ -184,6 +210,8 @@ Future<void> showInstallRightDialog(BuildContext context) async {
                 'Fire TV：设置 → 我的 Fire TV → 开发者选项 → 安装未知应用 → VJOD：开启。',
           ),
           style: Theme.of(ctx).textTheme.bodyMedium,
+            ),
+          ),
         ),
         const SizedBox(height: 14),
         _UpdateOption(
@@ -364,20 +392,29 @@ bool _installsApkInApp(DesktopUpdateInfo update) =>
     update.downloadUri.isScheme('https') &&
     update.downloadUri.path.toLowerCase().endsWith('.apk');
 
+/// The update dialog's scrolling list of changes and its install button,
+/// found by the tests.
+const appUpdateChangesKey = Key('app-update-changes');
+const appUpdateDownloadKey = Key('app-update-download');
+
 class _UpdateOption extends StatelessWidget {
   final IconData icon;
   final String label;
   final String value;
+  final bool autofocus;
 
   const _UpdateOption({
+    super.key,
     required this.icon,
     required this.label,
     required this.value,
+    this.autofocus = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
+      autofocus: autofocus,
       onTap: () => Navigator.of(context).pop(value),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
@@ -385,9 +422,12 @@ class _UpdateOption extends StatelessWidget {
           children: [
             Icon(icon, size: 22, color: Colors.white70),
             const SizedBox(width: 16),
-            Text(
-              label,
-              style: const TextStyle(fontSize: 15, color: Colors.white),
+            // A long label wraps instead of running off a narrow screen.
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(fontSize: 15, color: Colors.white),
+              ),
             ),
           ],
         ),
