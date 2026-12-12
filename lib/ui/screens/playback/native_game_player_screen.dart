@@ -17,6 +17,7 @@ import '../../../data/services/core_download_service.dart';
 import '../../../data/services/games/local_games.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
+import '../../../playback/game_netplay.dart';
 import '../../../playback/local_game_launch.dart';
 import '../../../playback/local_game_saves.dart';
 import '../../../playback/native_game_player.dart';
@@ -148,6 +149,7 @@ class NativeGamePlayerScreen extends StatefulWidget {
     this.gameName,
     this.startFresh = false,
     this.hardwareRenderingEnabled = true,
+    this.netplay,
     @visibleForTesting this.player,
   }) : localGame = null;
 
@@ -161,6 +163,7 @@ class NativeGamePlayerScreen extends StatefulWidget {
     required LocalGame this.localGame,
     this.startFresh = false,
     this.hardwareRenderingEnabled = true,
+    this.netplay,
     @visibleForTesting this.player,
   }) : libraryId = localGameLibraryId,
        gameId = localGameSaveId(localGame),
@@ -178,6 +181,10 @@ class NativeGamePlayerScreen extends StatefulWidget {
 
   /// Whether Android should register its experimental EGL backend.
   final bool hardwareRenderingEnabled;
+
+  /// Jeu en réseau à deux : créer la partie ou rejoindre celle d'un ami.
+  /// null pour jouer seul.
+  final NetplaySetup? netplay;
 
   /// Test-only seam: a fake [NativeGamePlayer] widget tests can drive
   /// through load/event lifecycles without a native runner. Always null in
@@ -228,6 +235,20 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   double? _progress;
   String? _coreMessage;
   Timer? _coreMessageTimer;
+
+  // Jeu en réseau à deux.
+  final GameNetplay _netplay = GameNetplay();
+  Timer? _netplayTimer;
+  NetplayStatus? _netplayStatus;
+  List<String> _netplayInvite = const [];
+  // Le message de fin reste affiché quelques secondes, puis disparaît.
+  bool _netplayEndShown = false;
+  bool _netplayEndHidden = false;
+
+  /// L'invité joue la partie de l'hôte : sa propre sauvegarde n'est ni
+  /// chargée au départ ni remplacée en quittant.
+  bool get _isNetplayGuest =>
+      widget.netplay != null && !widget.netplay!.isHost;
   String? _inputNotice;
   Timer? _inputNoticeTimer;
   int? _textureId;
@@ -428,6 +449,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _gamepadEvents?.cancel();
     _startHoldTimer?.cancel();
     _coreMessageTimer?.cancel();
+    _netplayTimer?.cancel();
     _inputNoticeTimer?.cancel();
     _overlayScroll.dispose();
     _settingsScroll.dispose();
@@ -1198,13 +1220,88 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
 
     await _player.start();
-    if (!widget.startFresh) {
+    if (!widget.startFresh && !_isNetplayGuest) {
       final save = await _readSavedState(games);
       if (save != null && save.isNotEmpty) {
         await _player.loadState(Uint8List.fromList(save));
       }
     }
+    // Après la sauvegarde : c'est cette partie-là que l'hôte envoie à son ami.
+    final netplay = widget.netplay;
+    if (netplay != null) await _beginNetplay(netplay);
     if (mounted) setState(() => _textureId = info.textureId);
+  }
+
+  Future<void> _beginNetplay(NetplaySetup setup) async {
+    if (setup.isHost) {
+      final invite = await netplayInviteAddresses();
+      _netplayInvite = [for (final a in invite) a.address];
+    }
+    final ok = await _netplay.begin(setup);
+    if (!mounted) return;
+    if (!ok) {
+      _showTransientMessage(
+        setup.isHost
+            ? 'Impossible d\'ouvrir la partie à deux : tu joues seul.'
+            : 'Adresse de ton ami illisible : tu joues seul.',
+      );
+      return;
+    }
+    await _pollNetplay();
+    _netplayTimer = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => unawaited(_pollNetplay()),
+    );
+  }
+
+  Future<void> _pollNetplay() async {
+    final status = await _netplay.status();
+    if (!mounted || status == null) return;
+    if (status.phase == NetplayPhase.ended && !_netplayEndShown) {
+      _netplayEndShown = true;
+      _netplayTimer?.cancel();
+      Timer(const Duration(seconds: 8), () {
+        if (mounted) setState(() => _netplayEndHidden = true);
+      });
+    }
+    setState(() => _netplayStatus = status);
+  }
+
+  Widget _buildNetplayBadge(Rect pictureRect) {
+    final status = _netplayStatus!;
+    final label = netplayLabel(status, invite: _netplayInvite);
+    final alert = status.phase != NetplayPhase.playing || status.stalled;
+    return Positioned(
+      left: 16,
+      right: 16,
+      top: pictureRect.top + 8,
+      child: IgnorePointer(
+        child: SafeArea(
+          bottom: false,
+          child: Align(
+            alignment: alert ? Alignment.topCenter : Alignment.topLeft,
+            child: Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: alert ? 16 : 10,
+                vertical: alert ? 10 : 4,
+              ),
+              decoration: BoxDecoration(
+                color: alert ? Colors.black87 : Colors.black45,
+                borderRadius: BorderRadius.circular(alert ? 10 : 6),
+              ),
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: alert ? Colors.white : Colors.white70,
+                  fontSize: alert ? 16 : 12,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /// [_prepare] for a game file on this device: no server call at all. The
@@ -2801,7 +2898,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     try {
       if (_textureId != null && games != null) {
         if (!_savingForExit) setState(() => _savingForExit = true);
-        if (!stateSaved) {
+        // L'invité jouait la partie de son ami : sa sauvegarde reste la sienne.
+        if (!stateSaved && !_isNetplayGuest) {
           final state = await _player.saveState();
           if (state != null && state.isNotEmpty) {
             await games.putSave(_stateKey, state);
@@ -3114,6 +3212,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                 ),
               ),
             ),
+          if (_netplayStatus != null && _error == null && !_netplayEndHidden)
+            _buildNetplayBadge(pictureRect),
           if (_coreMessage != null && _error == null)
             Positioned(
               left: 24,

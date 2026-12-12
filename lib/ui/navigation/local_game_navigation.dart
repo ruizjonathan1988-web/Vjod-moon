@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/services/games/local_games.dart';
+import '../../playback/game_netplay.dart';
 import '../screens/playback/native_game_player_screen.dart';
 import 'destinations.dart';
 
@@ -27,11 +28,13 @@ Future<void> openLocalGame(
   LocalGame game, {
   bool startFresh = false,
   bool hardwareRenderingEnabled = true,
+  NetplaySetup? netplay,
 }) => context.push<void>(
   Destinations.localGamePlayerOf(
     game.id,
     startFresh: startFresh,
     hardwareRenderingEnabled: hardwareRenderingEnabled,
+    netplay: netplay?.toQuery() ?? const {},
   ),
   extra: game,
 );
@@ -46,12 +49,14 @@ class LocalGamePlayerRoute extends StatelessWidget {
     this.game,
     this.startFresh = false,
     this.hardwareRenderingEnabled = true,
+    this.netplay,
   });
 
   final String localGameId;
   final LocalGame? game;
   final bool startFresh;
   final bool hardwareRenderingEnabled;
+  final NetplaySetup? netplay;
 
   @override
   Widget build(BuildContext context) {
@@ -108,5 +113,6 @@ class LocalGamePlayerRoute extends StatelessWidget {
     localGame: game,
     startFresh: startFresh,
     hardwareRenderingEnabled: hardwareRenderingEnabled,
+    netplay: netplay,
   );
 }
