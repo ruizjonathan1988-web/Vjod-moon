@@ -175,7 +175,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       _prepare().catchError((Object error, StackTrace stackTrace) {
         _releaseGameplayArtworkBlock();
         if (mounted) {
-          setState(() => _error = 'Could not start this game. ($error)');
+          setState(() => _error = 'Impossible de lancer ce jeu. ($error)');
         }
       }),
     );
@@ -260,7 +260,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     final games = _client.gamesApi;
     if (games == null) {
       _releaseGameplayArtworkBlock();
-      setState(() => _error = 'This server does not support games.');
+      setState(() => _error = 'Ce serveur ne gère pas les jeux.');
       return;
     }
 
@@ -691,7 +691,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
         ),
         // Not localized yet: adding an .arb key regenerates every locale file,
         // so this matches the native player's untranslated exit actions.
-        _OverlayItem(Icons.save_outlined, 'Save & exit', null, _saveAndExit),
+        _OverlayItem(Icons.save_outlined, 'Sauvegarder et quitter', null, _saveAndExit),
         _OverlayItem(Icons.close, l?.exit ?? 'Exit', null, _exit, danger: true),
       ];
     }
@@ -724,7 +724,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       _OverlayItem(
         Icons.fast_forward,
         l?.gameFastForward ?? 'Fast-forward',
-        _fastForward ? 'On' : 'Off',
+        _fastForward ? 'Activée' : 'Désactivée',
         _toggleFastForward,
       ),
       if (usesOnScreenControls)
@@ -736,7 +736,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
         ),
       _OverlayItem(
         Icons.gamepad_outlined,
-        'Controller settings',
+        'Réglages de la manette',
         null,
         _openControllerSettings,
       ),
@@ -802,8 +802,8 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       // page answered. Only the second is actually a stale server.
       _showTransientMessage(
         result == null
-            ? 'Could not reach the game to open controller settings.'
-            : 'Controller settings need a newer version of the server emulator player.',
+            ? 'Impossible de joindre le jeu pour ouvrir les réglages de la manette.'
+            : 'Les réglages de la manette demandent une version plus récente du lecteur d\'émulation du serveur.',
       );
       return;
     }
@@ -1097,7 +1097,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     try {
       await _saveState();
     } catch (_) {
-      _showTransientMessage('Could not save state.');
+      _showTransientMessage('Impossible de sauvegarder la partie.');
     }
     _closeOverlay();
   }
@@ -1116,7 +1116,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       await _exit(stateAlreadySaved: true);
       return;
     }
-    if (mounted) _showTransientMessage('Could not save state. Still playing.');
+    if (mounted) _showTransientMessage('Impossible de sauvegarder la partie. Le jeu continue.');
   }
 
   Future<void> _loadAction() async {
@@ -1141,7 +1141,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
           );
         }
       } catch (_) {
-        _showTransientMessage('Could not load state.');
+        _showTransientMessage('Impossible de charger la sauvegarde.');
       }
     }
     _closeOverlay();
@@ -1160,7 +1160,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
         ),
       );
     } catch (_) {
-      _showTransientMessage('Could not restart.');
+      _showTransientMessage('Impossible de recommencer.');
     }
     _closeOverlay();
   }
@@ -1405,11 +1405,11 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
                     onRenderProcessGone: (controller, detail) {
                       _setFatalError(
                         detail.didCrash == true
-                            ? 'The emulator stopped unexpectedly. This game may '
-                                  'be too demanding for this device.'
-                            : 'The emulator ran out of memory on this device. '
-                                  'Try a less demanding system, or close other '
-                                  'apps and retry.',
+                            ? 'L\'émulateur s\'est arrêté. Ce jeu est peut-être '
+                                  'trop lourd pour cet appareil.'
+                            : 'L\'émulateur manque de mémoire sur cet appareil. '
+                                  'Essaie une console moins exigeante, ou ferme les autres '
+                                  'applis et réessaie.',
                       );
                     },
                     onReceivedError: (controller, request, error) {
@@ -1417,14 +1417,14 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
                       // main-frame failure means the player itself never came up.
                       if (request.isForMainFrame == true) {
                         _setFatalError(
-                          'Could not load the emulator. (${error.description})',
+                          'Impossible de charger l\'émulateur. (${error.description})',
                         );
                       }
                     },
                     onReceivedHttpError: (controller, request, response) {
                       if (request.isForMainFrame == true) {
                         _setFatalError(
-                          'Could not load the emulator. '
+                          'Impossible de charger l\'émulateur. '
                           '(HTTP ${response.statusCode})',
                         );
                       }
@@ -1577,7 +1577,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
                     padding: const EdgeInsets.all(24),
                     child: Text(
                       _l10n?.gameNoCoreOptions ??
-                          'This core has no adjustable options.',
+                          'Cet émulateur n\'a aucun réglage modifiable.',
                       style: const TextStyle(
                         color: Colors.white54,
                         fontSize: 13,

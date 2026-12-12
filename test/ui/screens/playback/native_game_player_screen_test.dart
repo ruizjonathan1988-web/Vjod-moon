@@ -760,14 +760,14 @@ void main() {
 
       // Exit sits below the fold in the action list at the test window size.
       await tester.scrollUntilVisible(
-        find.text('Exit'),
+        find.text('Quitter'),
         200,
         scrollable: find.byType(Scrollable).last,
       );
       await tester.pumpAndSettle();
-      expect(find.text('Exit'), findsOneWidget);
+      expect(find.text('Quitter'), findsOneWidget);
 
-      await tester.tap(find.text('Exit'));
+      await tester.tap(find.text('Quitter'));
       await tester.pumpAndSettle();
       expect(find.text('Keep playing'), findsOneWidget);
       expect(find.text('Save & exit'), findsOneWidget);
@@ -837,12 +837,12 @@ void main() {
       player.emitMenuPressed();
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('Exit'),
+        find.text('Quitter'),
         200,
         scrollable: find.byType(Scrollable).last,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Exit'));
+      await tester.tap(find.text('Quitter'));
       await tester.pumpAndSettle();
 
       final pending = Completer<Uint8List?>();
@@ -913,12 +913,12 @@ void main() {
       player.emitMenuPressed();
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('Emulator settings'),
+        find.text('Réglages de l\'émulateur'),
         200,
         scrollable: find.byType(Scrollable).last,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Emulator settings'));
+      await tester.tap(find.text('Réglages de l\'émulateur'));
       await tester.pumpAndSettle();
 
       for (var i = 0; i < 6; i++) {
@@ -1009,12 +1009,12 @@ void main() {
         player.emitMenuPressed();
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
-          find.text('Exit'),
+          find.text('Quitter'),
           200,
           scrollable: find.byType(Scrollable).last,
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Exit'));
+        await tester.tap(find.text('Quitter'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Exit game'));
         await tester.pumpAndSettle();
@@ -1239,13 +1239,13 @@ void main() {
         player.emitControllersChanged(0, navigationOnly: true);
         await tester.pump();
 
-        expect(find.textContaining('playing with the remote'), findsOneWidget);
+        expect(find.textContaining('tu joues avec la télécommande'), findsOneWidget);
 
         // Still up at two seconds, gone after its own three-second timer.
         await tester.pump(const Duration(seconds: 2));
-        expect(find.textContaining('playing with the remote'), findsOneWidget);
+        expect(find.textContaining('tu joues avec la télécommande'), findsOneWidget);
         await tester.pump(const Duration(seconds: 2));
-        expect(find.textContaining('playing with the remote'), findsNothing);
+        expect(find.textContaining('tu joues avec la télécommande'), findsNothing);
 
         // A second navigationOnly event (e.g. the remote's Bluetooth link
         // napping and waking) must not re-show the notice for this session.
@@ -1254,7 +1254,7 @@ void main() {
         player.emitControllersChanged(0, navigationOnly: true);
         await tester.pump();
 
-        expect(find.textContaining('playing with the remote'), findsNothing);
+        expect(find.textContaining('tu joues avec la télécommande'), findsNothing);
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
@@ -1296,7 +1296,7 @@ void main() {
         player.emitCoreMessage('SET_ROTATION rot=1');
         await tester.pump();
 
-        expect(find.textContaining('playing with the remote'), findsOneWidget);
+        expect(find.textContaining('tu joues avec la télécommande'), findsOneWidget);
         expect(find.text('SET_ROTATION rot=1'), findsOneWidget);
       } finally {
         debugDefaultTargetPlatformOverride = null;
@@ -1345,7 +1345,7 @@ void main() {
         player.emitControllersChanged(0, navigationOnly: true);
         await tester.pump();
 
-        expect(find.textContaining('playing with the remote'), findsNothing);
+        expect(find.textContaining('tu joues avec la télécommande'), findsNothing);
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
@@ -1433,8 +1433,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(find.text('Keep editing'), findsOneWidget);
-      expect(find.text('Leave with Player 1 vacant'), findsOneWidget);
+      expect(find.text('Continuer les réglages'), findsOneWidget);
+      expect(find.text('Quitter sans joueur 1'), findsOneWidget);
 
       // The regression under test: the mapping screen is unmounted while
       // confirming (see _buildOverlayBody), so routing these presses to it
@@ -1448,12 +1448,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('Leave with Player 1 vacant'),
+        find.text('Quitter sans joueur 1'),
         findsNothing,
         reason: 'confirming must resolve the dialog, not leave it stranded',
       );
       expect(
-        tester.widget<Text>(find.text('Controller mapping')).style?.color,
+        tester.widget<Text>(find.text('Touches de la manette')).style?.color,
         Colors.black,
       );
       final position = tester
