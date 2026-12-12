@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
+import '../../../util/games/freebox_service.dart';
+import '../../../util/games/freebox_wol.dart';
 import '../../../util/games/game_pc.dart';
 import '../../../util/games/game_pc_service.dart';
 import '../../../util/platform_detection.dart';
@@ -32,6 +34,10 @@ class _GamePcScreenState extends State<GamePcScreen> {
   final Map<int, Future<Uint8List?>> _covers = {};
   Timer? _poll;
 
+  /// La Freebox de l'ami, pour allumer le PC à distance.
+  FreeboxLink _freebox = const FreeboxLink();
+  bool _waking = false;
+
   @override
   void initState() {
     super.initState();
@@ -50,8 +56,10 @@ class _GamePcScreenState extends State<GamePcScreen> {
     final config = await GamePcStore.load();
     final password = await GamePcStore.password();
     final moonlight = await MoonlightLauncher.isInstalled();
+    final freebox = await FreeboxStore.load();
     if (!mounted) return;
     setState(() {
+      _freebox = freebox;
       _config = config;
       _password = password;
       _moonlight = moonlight;
@@ -148,6 +156,46 @@ class _GamePcScreenState extends State<GamePcScreen> {
     if (!ok) _toast('Impossible d\'ouvrir Moonlight.');
   }
 
+  Future<void> _openFreebox() async {
+    final link = await showDialog<FreeboxLink>(
+      context: context,
+      builder: (_) => _FreeboxDialog(link: _freebox),
+    );
+    if (link == null || !mounted) return;
+    setState(() => _freebox = link);
+  }
+
+  /// Demande à la Freebox de réveiller le PC, puis surveille le voyant
+  /// jusqu'à ce qu'il s'allume (3 minutes au plus).
+  Future<void> _wake() async {
+    if (_waking) return;
+    setState(() => _waking = true);
+    final token = await FreeboxStore.token();
+    final outcome = await FreeboxClient.wake(_freebox, token);
+    if (!mounted) return;
+    if (!outcome.ok) {
+      setState(() => _waking = false);
+      _toast(freeboxErrorText(outcome.error));
+      return;
+    }
+    _toast('Signal envoyé : le PC démarre, compte une à deux minutes.');
+    for (var i = 0; i < 36 && mounted; i++) {
+      await Future<void>.delayed(const Duration(seconds: 5));
+      if (!mounted) return;
+      final status = await GamePcSunshine.status(_config);
+      if (!mounted) return;
+      if (status.state != GamePcState.offline) {
+        setState(() => _waking = false);
+        await _refresh();
+        return;
+      }
+    }
+    if (!mounted) return;
+    setState(() => _waking = false);
+    _toast('Le PC ne répond toujours pas. Vérifie son réglage de réveil '
+        'par le réseau et qu\'il est branché en câble.');
+  }
+
   void _toast(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -204,11 +252,22 @@ class _GamePcScreenState extends State<GamePcScreen> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _statusPill(s),
+            if (_status.state == GamePcState.offline &&
+                !_checking &&
+                _freebox.ready)
+              _button(
+                Icons.power_settings_new_rounded,
+                _waking ? 'Démarrage…' : 'Allumer le PC',
+                s,
+                autofocus: true,
+                onTap: _waking ? null : _wake,
+              ),
             _button(Icons.refresh_rounded, 'Actualiser', s,
                 onTap: _checking ? null : _refresh),
             _button(Icons.grid_view_rounded, 'Ouvrir Moonlight', s,
                 onTap: () => _play(null)),
             _button(Icons.settings_rounded, 'Réglages', s, onTap: _openSettings),
+            _button(Icons.router_rounded, 'Freebox', s, onTap: _openFreebox),
           ],
         ))
         ..add(SizedBox(height: 10 * s));
@@ -490,6 +549,259 @@ class _GamePcSettingsDialogState extends State<_GamePcSettingsDialog> {
           )),
           child: const Text('Enregistrer'),
         ),
+      ],
+    );
+  }
+}
+
+/// L'association avec la Freebox de l'ami et le choix du PC à réveiller.
+/// Rend le lien mis à jour, ou null si rien n'a changé.
+class _FreeboxDialog extends StatefulWidget {
+  final FreeboxLink link;
+
+  const _FreeboxDialog({required this.link});
+
+  @override
+  State<_FreeboxDialog> createState() => _FreeboxDialogState();
+}
+
+class _FreeboxDialogState extends State<_FreeboxDialog> {
+  late FreeboxLink _link = widget.link;
+  late final _mac = TextEditingController(text: widget.link.mac);
+  bool _busy = false;
+  String? _info;
+  String? _error;
+  List<FreeboxHost>? _hosts;
+  bool _cancelled = false;
+
+  @override
+  void dispose() {
+    _cancelled = true;
+    _mac.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pair() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _info = 'Recherche de la Freebox…';
+    });
+    final access = await FreeboxClient.discoverLocal();
+    if (!mounted) return;
+    if (access == null) {
+      setState(() {
+        _busy = false;
+        _info = null;
+        _error = freeboxErrorText('not_local');
+      });
+      return;
+    }
+    final asked = await FreeboxClient.authorize(access, 'VJOD');
+    if (!mounted) return;
+    if (!asked.ok) {
+      setState(() {
+        _busy = false;
+        _info = null;
+        _error = freeboxErrorText(asked.error);
+      });
+      return;
+    }
+    setState(() => _info =
+        'Sur l\'écran de la Freebox, ton ami valide l\'accès de VJOD '
+        '(flèche de droite puis OK).');
+    var grant = FreeboxGrant.pending;
+    for (var i = 0; i < 60 && grant == FreeboxGrant.pending; i++) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (_cancelled) return;
+      grant = await FreeboxClient.grantStatus(access, asked.value!.trackId);
+    }
+    if (!mounted) return;
+    if (grant != FreeboxGrant.granted) {
+      setState(() {
+        _busy = false;
+        _info = null;
+        _error = grant == FreeboxGrant.denied
+            ? 'Accès refusé sur la Freebox.'
+            : 'Pas de validation sur la Freebox : recommence.';
+      });
+      return;
+    }
+    await FreeboxStore.setToken(asked.value!.token);
+    _link = _link.copyWith(access: access);
+    await FreeboxStore.save(_link);
+    if (!mounted) return;
+    if (access.remoteBase == null) {
+      _error = 'Associée. Active l\'accès à distance dans Freebox OS pour '
+          'allumer le PC depuis chez toi.';
+    }
+    await _loadHosts();
+  }
+
+  Future<void> _loadHosts() async {
+    final access = _link.access;
+    if (access == null) return;
+    setState(() {
+      _busy = true;
+      _info = 'Liste des appareils de la Freebox…';
+    });
+    final token = await FreeboxStore.token();
+    final hosts = await FreeboxClient.hosts(access, token);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _info = null;
+      if (hosts.ok) {
+        _hosts = hosts.value;
+      } else {
+        _error = hosts.error == 'unreachable'
+            ? 'La liste des appareils ne se lit que depuis chez ton ami. Tu '
+                'peux aussi taper l\'adresse MAC du PC.'
+            : freeboxErrorText(hosts.error);
+      }
+    });
+  }
+
+  Future<void> _pick(FreeboxHost host) async {
+    _link = _link.copyWith(mac: host.mac, hostName: host.name);
+    _mac.text = host.mac;
+    await FreeboxStore.save(_link);
+    if (mounted) Navigator.of(context).pop(_link);
+  }
+
+  Future<void> _saveMac() async {
+    final mac = normalizeMac(_mac.text);
+    if (mac == null) {
+      setState(() => _error = 'Adresse MAC invalide (exemple : a1:b2:c3:d4:e5:f6).');
+      return;
+    }
+    _link = _link.copyWith(mac: mac, hostName: mac == _link.mac ? _link.hostName : '');
+    await FreeboxStore.save(_link);
+    if (mounted) Navigator.of(context).pop(_link);
+  }
+
+  Future<void> _forget() async {
+    await FreeboxStore.forget();
+    if (mounted) Navigator.of(context).pop(const FreeboxLink());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hint = TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 14);
+    final hosts = _hosts;
+    return AlertDialog(
+      backgroundColor: AppColorScheme.surface,
+      title: Text('Allumer le PC par la Freebox', style: TextStyle(color: vjodInk)),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!_link.paired) ...[
+                Text(
+                  'Une seule fois, depuis la Wi-Fi de ton ami : associe VJOD '
+                  'à sa Freebox, il valide sur l\'écran de la Freebox. Il '
+                  'active aussi l\'accès à distance dans Freebox OS.',
+                  style: hint,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Sur le PC : réveil par le réseau activé dans le BIOS, '
+                  'démarrage rapide de Windows désactivé, câble réseau '
+                  'branché à la Freebox.',
+                  style: hint,
+                ),
+              ] else
+                Text(
+                  _link.ready
+                      ? 'Freebox associée. PC à réveiller : '
+                          '${_link.hostName.isEmpty ? _link.mac : _link.hostName}.'
+                      : 'Freebox associée. Choisis le PC à réveiller.',
+                  style: hint,
+                ),
+              if (_info != null) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    if (_busy)
+                      const Padding(
+                        padding: EdgeInsets.only(right: 10),
+                        child: SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    Expanded(child: Text(_info!, style: TextStyle(color: vjodInk))),
+                  ],
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!, style: TextStyle(color: vjodRed)),
+              ],
+              if (hosts != null) ...[
+                const SizedBox(height: 12),
+                if (hosts.isEmpty)
+                  Text('La Freebox ne voit aucun appareil.', style: hint)
+                else
+                  for (final h in hosts)
+                    ListTile(
+                      dense: true,
+                      leading: Icon(
+                        Icons.computer_rounded,
+                        color: h.reachable
+                            ? const Color(0xFF3DDC84)
+                            : vjodInk.withValues(alpha: 0.4),
+                      ),
+                      title: Text(h.name, style: TextStyle(color: vjodInk)),
+                      subtitle: Text(h.mac, style: hint),
+                      onTap: () => _pick(h),
+                    ),
+              ],
+              if (_link.paired) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _mac,
+                  autocorrect: false,
+                  style: TextStyle(color: vjodInk),
+                  decoration: InputDecoration(
+                    labelText: 'Adresse MAC du PC',
+                    labelStyle: TextStyle(color: vjodInk.withValues(alpha: 0.6)),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        if (_link.paired)
+          TextButton(
+            onPressed: _busy ? null : _forget,
+            child: const Text('Oublier la Freebox'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Fermer'),
+        ),
+        if (!_link.paired)
+          TextButton(
+            onPressed: _busy ? null : _pair,
+            child: const Text('Associer la Freebox'),
+          )
+        else ...[
+          TextButton(
+            onPressed: _busy ? null : _loadHosts,
+            child: const Text('Choisir le PC'),
+          ),
+          TextButton(
+            onPressed: _busy ? null : _saveMac,
+            child: const Text('Enregistrer'),
+          ),
+        ],
       ],
     );
   }
