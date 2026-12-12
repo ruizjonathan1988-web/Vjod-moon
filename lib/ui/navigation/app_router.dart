@@ -44,6 +44,7 @@ import '../screens/browse/book_library_screen.dart';
 import '../screens/browse/music_library_screen.dart';
 import '../../data/models/tmdb_item_ref.dart';
 import '../screens/detail/item_detail_screen.dart';
+import '../screens/games/game_pc_screen.dart';
 import '../screens/games/game_library_screen.dart';
 import '../screens/games/game_system_screen.dart';
 import '../screens/games/game_detail_screen.dart';
@@ -369,6 +370,10 @@ final appRouter = GoRouter(
     GoRoute(
       path: Destinations.explorer,
       builder: (context, state) => const ExplorerScreen(),
+    ),
+    GoRoute(
+      path: Destinations.gamePc,
+      builder: (context, state) => const GamePcScreen(),
     ),
     GoRoute(
       path: Destinations.replay,

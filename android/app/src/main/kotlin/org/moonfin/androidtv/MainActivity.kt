@@ -502,6 +502,12 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
+            GamePcLauncher.CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            GamePcLauncher.handle(this, call, result)
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
             DeviceGamesStorage.CHANNEL,
         ).setMethodCallHandler { call, result ->
             DeviceGamesStorage.handle(this, call, result)
