@@ -17,6 +17,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:moonfin_native_video/moonfin_native_video.dart';
 
 import '../../../data/services/vjod/iptv_cast.dart';
+import '../../../data/services/vjod/ma_tv_ceiling.dart';
 import '../../../data/services/vjod/web_iptv.dart';
 import '../../../playback/aether_backend.dart';
 import '../../../playback/html_video_backend.dart';
@@ -53,6 +54,9 @@ abstract class VodEngine {
 
   /// Null when subtitles are off.
   String? get subtitleId;
+
+  /// Hauteur de l'image vue par le lecteur, null quand elle n'est pas connue.
+  int? get videoHeight;
 
   Future<void> open(String url, Map<String, String> headers, {Duration start = Duration.zero});
   Future<void> seek(Duration position);
@@ -103,6 +107,8 @@ class MpvVodEngine implements VodEngine {
 
   @override
   String get name => 'mpv';
+  @override
+  int? get videoHeight => knownHeight(_player.state.height);
   @override
   Stream<Duration> get position => _player.stream.position;
   @override
@@ -266,6 +272,8 @@ class ExoVodEngine implements VodEngine {
   @override
   String get name => 'ExoPlayer';
   @override
+  int? get videoHeight => knownHeight(_backend.videoHeight);
+  @override
   Stream<Duration> get position => _backend.positionStream;
   @override
   Stream<Duration> get duration => _backend.durationStream;
@@ -290,6 +298,7 @@ class ExoVodEngine implements VodEngine {
 
   @override
   Future<void> open(String url, Map<String, String> headers, {Duration start = Duration.zero}) async {
+    _backend.videoHeight = null;
     final ready = _viewReady;
     if (ready != null && !ready.isCompleted) {
       await ready.future.timeout(const Duration(seconds: 3), onTimeout: () {});
@@ -398,6 +407,8 @@ class AetherVodEngine implements VodEngine {
 
   @override
   String get name => 'Apple';
+  @override
+  int? get videoHeight => null;
   @override
   Stream<Duration> get position => _backend.positionStream;
   @override
@@ -565,6 +576,8 @@ class WebVodEngine implements VodEngine {
 
   @override
   String get name => 'Navigateur';
+  @override
+  int? get videoHeight => null;
   @override
   Stream<Duration> get position => _backend.positionStream.map((p) => p + _offset);
   @override

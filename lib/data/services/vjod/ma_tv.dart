@@ -24,6 +24,7 @@ import '../../../preference/seerr_preferences.dart';
 import '../../../util/platform_detection.dart';
 import 'jellyfin_vjod_config.dart';
 import 'ma_tv_alerts.dart';
+import 'ma_tv_ceiling.dart';
 import 'vjod_snapshots.dart';
 import 'ma_tv_sports.dart';
 import 'tv_sources.dart';
@@ -464,19 +465,40 @@ class MaTvDevice {
     return getIt.isRegistered<SeerrPreferences>() ? getIt<SeerrPreferences>().maTvQuality : 'auto';
   }
 
-  static String get qualityLabel => qualities.firstWhere((q) => q.$1 == quality, orElse: () => qualities.first).$2;
+  static String get qualityLabel =>
+      labelFor(quality, learnedCap: quality == 'auto' && _learnedBelow(_screenHeight, MaTvCeiling.learned()));
+
+  /// Le libellé du choix de qualité ; en « Auto », dit quand l'appareil a
+  /// appris que la 4K y saccadait.
+  static String labelFor(String quality, {bool learnedCap = false}) {
+    if (quality == 'auto' && learnedCap) return 'Auto (1080p : la 4K saccadait sur cet appareil)';
+    return qualities.firstWhere((q) => q.$1 == quality, orElse: () => qualities.first).$2;
+  }
 
   static Future<void> nextQuality() async {
     final getIt = GetIt.instance;
     if (!getIt.isRegistered<SeerrPreferences>()) return;
     final i = qualities.indexWhere((q) => q.$1 == quality);
-    await getIt<SeerrPreferences>().setMaTvQuality(qualities[(i + 1) % qualities.length].$1);
+    final next = qualities[(i + 1) % qualities.length].$1;
+    await getIt<SeerrPreferences>().setMaTvQuality(next);
+    // Choisir soi-même la 4K efface ce que l'appareil avait appris.
+    if (next == '2160') await MaTvCeiling.forget();
   }
 
-  /// The tallest picture worth sending: the viewer's ceiling, else the screen's.
-  static int get maxHeight {
+  /// The tallest picture worth sending: the viewer's ceiling, else the
+  /// screen's, lowered to what this device learned it plays smoothly.
+  static int get maxHeight => heightFor(quality, _screenHeight, MaTvCeiling.learned());
+
+  /// Un choix manuel gagne toujours ; en « Auto », min(écran, plafond appris).
+  static int heightFor(String quality, int screen, int? learned) {
     final q = int.tryParse(quality);
     if (q != null) return q;
+    return _learnedBelow(screen, learned) ? learned! : screen;
+  }
+
+  static bool _learnedBelow(int screen, int? learned) => learned != null && learned < screen;
+
+  static int get _screenHeight {
     try {
       final view = WidgetsBinding.instance.platformDispatcher.views.first;
       final size = view.physicalSize;

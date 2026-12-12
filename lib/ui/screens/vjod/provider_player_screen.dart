@@ -20,6 +20,7 @@ import '../../../data/services/vjod/iptv_learning.dart';
 import '../../../data/services/vjod/iptv_next.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
 import '../../../data/services/vjod/ma_tv.dart' show MaTvDevice;
+import '../../../data/services/vjod/ma_tv_ceiling.dart';
 import '../../../data/services/vjod/ma_tv_reports.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/vjod_votes.dart';
@@ -639,6 +640,8 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     // No picture yet and little data: Ma TV is still looking for a source,
     // the first-picture wait deals with it.
     if (step == IptvStep.wait) return;
+    // A real stall: counted for the learnt quality ceiling (4K that stutters).
+    unawaited(MaTvCeiling.stalled(filmHeight(_engine.videoHeight, _urlOverride ?? widget.url)));
     if (_stepDownQuality()) return;
     if (_apply(step)) return;
     _failWith(vjodText(
