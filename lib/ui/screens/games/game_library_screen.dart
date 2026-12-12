@@ -198,6 +198,39 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) cleanupGridFocusNodes(_systems.length);
     });
+    unawaited(_countDuplicates(local));
+  }
+
+  /// Compares the server list of every system that has games on both sides,
+  /// so « Tous » counts a game on both sides once. Only those systems are
+  /// fetched; a failure keeps the plain sum.
+  Future<void> _countDuplicates(List<LocalGame> local) async {
+    final games = _localOnly ? null : _client?.gamesApi;
+    if (games == null || local.isEmpty) return;
+    for (final system in List.of(_merged)) {
+      if (!system.needsDuplicateCheck) continue;
+      try {
+        final serverGames = await games.getGames(
+          widget.libraryId,
+          system: system.id,
+        );
+        final duplicates = countDuplicateGames(
+          serverGames: serverGames,
+          localGames: local,
+          system: system.id,
+        );
+        if (!mounted) return;
+        if (duplicates == 0) continue;
+        setState(() {
+          _merged = [
+            for (final s in _merged)
+              s.id == system.id ? s.withDuplicates(duplicates) : s,
+          ];
+        });
+      } catch (e) {
+        debugPrint('[GameLibraryScreen] Duplicate count failed: $e');
+      }
+    }
   }
 
   void _selectFilter(GameOriginFilter filter) {

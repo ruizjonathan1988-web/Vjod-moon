@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/data/models/aggregated_item.dart';
 import 'package:moonfin/data/models/aggregated_library.dart';
+import 'package:moonfin/data/models/home_row.dart';
 import 'package:moonfin/data/services/games/local_games.dart';
 import 'package:moonfin/ui/widgets/games/game_origin_badge.dart';
 import 'package:moonfin/ui/widgets/game/game_poster_card.dart';
@@ -197,6 +199,59 @@ void main() {
     });
   });
 
+  group('compteurs sous Tous', () {
+    test('un jeu présent des deux côtés ne compte qu\'une fois', () {
+      final systems = mergeGameSystems(
+        serverSystems: [_system('snes', 'Super Nintendo', 3)],
+        localGames: [
+          _local('Zelda (France).sfc', 'snes', title: 'Zelda (France)'),
+          _local('Mario.sfc', 'snes'),
+        ],
+      );
+      final snes = systems.single;
+      expect(snes.needsDuplicateCheck, isTrue);
+      expect(snes.countFor(GameOriginFilter.all), 5);
+      final duplicates = countDuplicateGames(
+        serverGames: [
+          _server('1', 'Zelda', 'snes'),
+          _server('2', 'Metroid', 'snes'),
+          _server('3', 'F-Zero', 'snes'),
+        ],
+        localGames: [
+          _local('Zelda (France).sfc', 'snes', title: 'Zelda (France)'),
+          _local('Mario.sfc', 'snes'),
+          _local('Zelda.gba', 'gba'),
+        ],
+        system: 'snes',
+      );
+      expect(duplicates, 1);
+      final fixed = snes.withDuplicates(duplicates);
+      expect(fixed.countFor(GameOriginFilter.all), 4);
+      expect(fixed.toGameSystem(GameOriginFilter.all).gameCount, 4);
+      expect(fixed.countFor(GameOriginFilter.server), 3);
+      expect(fixed.countFor(GameOriginFilter.device), 2);
+    });
+
+    test('le total ne descend jamais sous le plus grand côté', () {
+      expect(
+        mergedGameCount(serverCount: 3, localCount: 2, duplicateCount: 9),
+        3,
+      );
+      expect(
+        mergedGameCount(serverCount: 3, localCount: 2, duplicateCount: -4),
+        5,
+      );
+    });
+
+    test('pas de vérification sans jeux des deux côtés', () {
+      final systems = mergeGameSystems(
+        serverSystems: [_system('snes', 'Super Nintendo', 3)],
+        localGames: [_local('a.gba', 'gba')],
+      );
+      expect(systems.any((s) => s.needsDuplicateCheck), isFalse);
+    });
+  });
+
   group('entrée Jeux sans bibliothèque serveur', () {
     const movies = AggregatedLibrary(
       id: 'movies',
@@ -230,6 +285,70 @@ void main() {
             .map((l) => l.id),
         ['movies', 'retro'],
       );
+    });
+  });
+
+  group('tuile Jeux dans Mes médias', () {
+    AggregatedItem tile(String id, String name, String type) => AggregatedItem(
+      id: id,
+      serverId: 's',
+      rawData: {'Id': id, 'Name': name, 'CollectionType': type},
+    );
+    HomeRow row(List<AggregatedItem> items, {HomeRowType? type}) => HomeRow(
+      id: 'libraryTiles',
+      title: 'Mes médias',
+      items: items,
+      rowType: type ?? HomeRowType.libraryTiles,
+      totalCount: items.length,
+    );
+
+    test('ajoutée en dernier quand l\'appareil a des jeux', () {
+      final result = withLocalGamesTile(
+        row([tile('movies', 'Films', 'movies')]),
+        hasLocalGames: true,
+      );
+      expect(result.items.map((i) => i.id), ['movies', localGamesLibraryId]);
+      expect(result.items.last.name, 'Jeux');
+      expect(result.totalCount, 2);
+      expect(
+        isGameLibrary(
+          result.items.last.id,
+          result.items.last.rawData['CollectionType'] as String?,
+          result.items.last.name,
+        ),
+        isTrue,
+      );
+    });
+
+    test('aussi dans la version en boutons', () {
+      final result = withLocalGamesTile(
+        row([tile('movies', 'Films', 'movies')], type: HomeRowType.libraryTilesSmall),
+        hasLocalGames: true,
+      );
+      expect(result.items.last.id, localGamesLibraryId);
+    });
+
+    test('absente sans jeux, ou si le serveur a déjà une tuile de jeux', () {
+      final plain = row([tile('movies', 'Films', 'movies')]);
+      expect(withLocalGamesTile(plain, hasLocalGames: false).items.length, 1);
+      final withGames = row([
+        tile('movies', 'Films', 'movies'),
+        tile('retro', 'Games', 'mixed'),
+      ]);
+      expect(
+        withLocalGamesTile(withGames, hasLocalGames: true).items.map((i) => i.id),
+        ['movies', 'retro'],
+      );
+    });
+
+    test('jamais deux fois, et les autres rangées ne bougent pas', () {
+      final once = withLocalGamesTile(
+        row([tile('movies', 'Films', 'movies')]),
+        hasLocalGames: true,
+      );
+      expect(withLocalGamesTile(once, hasLocalGames: true).items.length, 2);
+      final other = row([tile('a', 'A', 'movies')], type: HomeRowType.resume);
+      expect(withLocalGamesTile(other, hasLocalGames: true).items.length, 1);
     });
   });
 
