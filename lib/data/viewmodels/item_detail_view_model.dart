@@ -489,6 +489,12 @@ class ItemDetailViewModel extends ChangeNotifier {
   final Map<String, int> _providerHeights = {};
   int providerHeightOf(XtreamTitle copy) => _providerHeights[copy.id] ?? 0;
 
+  /// Les langues audio que Ma TV a lues dans chaque fichier en le mesurant
+  /// (par copie et numéro de source), pour la liste « Choisir le fichier ».
+  final Map<String, List<String>> _providerLangs = {};
+  List<String> providerLangsOf(XtreamTitle copy, int source) =>
+      _providerLangs['${copy.id}#$source'] ?? const [];
+
   /// The library file's picture height, 0 when unknown.
   int _libraryHeight = 0;
   int get libraryHeight => _libraryHeight;
@@ -574,6 +580,9 @@ class ItemDetailViewModel extends ChangeNotifier {
       if (_isDisposed || providerPlayRecent()) return;
       final list = await catalog.sourcesOf(c, measure: true);
       if (_isDisposed) return;
+      for (final s in list) {
+        if (s.langs.isNotEmpty) _providerLangs['${c.id}#${s.source}'] = s.langs;
+      }
       final best = list.map((s) => s.height ?? 0).fold(0, (a, b) => a > b ? a : b);
       if (best > 0 && best != _providerHeights[c.id]) {
         _providerHeights[c.id] = best;

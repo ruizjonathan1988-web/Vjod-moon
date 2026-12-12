@@ -188,6 +188,11 @@ class SeerrPreferences {
   String get maTvQuality => _store.getString('matv_quality') ?? 'auto';
   Future<void> setMaTvQuality(String value) => _store.setString('matv_quality', value);
 
+  /// Plafond de qualité appris sur cet appareil (la 4K qui saccade), en JSON ;
+  /// vide quand rien n'est appris. Voir MaTvCeiling.
+  String get maTvCeiling => _store.getString('matv_ceiling') ?? '';
+  Future<void> setMaTvCeiling(String value) => _store.setString('matv_ceiling', value);
+
   /// Ma TV picture engine on this device: auto (ExoPlayer, else mpv), exo or mpv.
   String get maTvEngine => _store.getString('matv_engine') ?? 'auto';
   Future<void> setMaTvEngine(String value) => _store.setString('matv_engine', value);

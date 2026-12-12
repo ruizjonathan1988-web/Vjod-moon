@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 
 import '../../../data/services/vjod/ma_tv.dart';
+import '../../../data/services/vjod/ma_tv_ceiling.dart';
 import '../../../platform/pip_service.dart';
 import '../../../data/services/vjod/background_playback.dart';
 import '../../../data/services/vjod/ma_tv_multiview.dart';
@@ -35,6 +36,7 @@ import 'ma_tv_recordings_screen.dart';
 import 'ma_tv_widgets.dart';
 import 'tv_engine.dart';
 import '../../../playback/media3_fallback.dart';
+import '../../../playback/iptv_exo_policy.dart';
 
 enum _Overlay { none, guide, list, sources, replay }
 
@@ -89,7 +91,8 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   TvEngine? _apple;
   late TvEngine _engine;
   final Set<String> _mpvChannels = {};
-  static const _exoGiveUp = Duration(seconds: 9);
+  // Since when ExoPlayer plays the sound of the channel open without a picture.
+  DateTime? _exoSoundSince;
   final List<StreamSubscription<Object?>> _subs = [];
 
   late List<MaTvChannel> _list;
@@ -283,6 +286,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _subs.add(e.firstFrame.listen((_) {
       if (!identical(e, _engine) || _picture) return;
       _picture = true;
+      _armSmooth(false);
       final opened = _openedAt;
       if (!mounted) return;
       // How long the picture took, shown a moment: the number to compare
@@ -304,7 +308,15 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _subs.add(e.errors.listen((_) {
       if (!identical(e, _engine) || !mounted) return;
       final wasPlaying = _picture;
-      if (!wasPlaying && e is ExoTvEngine && _fallBackToMpv()) return;
+      // Before the picture, mpv only when ExoPlayer itself is at fault (decoder,
+      // format), or after a retry for an error that tells nothing; a source
+      // that doesn't answer is retried by the watchdog, then the next source.
+      if (!wasPlaying &&
+          e is ExoTvEngine &&
+          IptvExoPolicy.onExoError(e.lastTrouble, retried: _retried) == IptvStep.toMpv &&
+          _fallBackToMpv()) {
+        return;
+      }
       setState(() => _status = wasPlaying ? _t('Lecture interrompue, reconnexion…', 'Playback interrupted, reconnecting…', 'Воспроизведение прервано, переподключение…', '播放中断，正在重连…') : _t('Le flux ne démarre pas, nouvel essai…', 'The stream won’t start, trying again…', 'Поток не запускается, новая попытка…', '流无法启动，正在重试…'));
       if (wasPlaying) {
         // Back to no picture: a recovery before the reconnect delay sets it
@@ -356,6 +368,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   void _onBuffering(bool b) {
     _freezeTimer?.cancel();
     _freezeTimer = null;
+    _armSmooth(b);
     if (!b || _replaying != null || _delay > Duration.zero) return;
     final now = DateTime.now();
     _stalls
@@ -371,6 +384,28 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     });
   }
 
+  /// Plafond appris : [_smoothFor] d'image sans saccade sur une source 4K
+  /// comptent comme une lecture 4K fluide (le compteur repart à zéro).
+  Timer? _smoothTimer;
+  static const _smoothFor = Duration(minutes: 10);
+
+  void _armSmooth(bool stalled) {
+    _smoothTimer?.cancel();
+    _smoothTimer = null;
+    if (stalled || _replaying != null || _delay > Duration.zero) return;
+    _smoothTimer = Timer(_smoothFor, () {
+      _smoothTimer = null;
+      unawaited(_countSmooth());
+    });
+  }
+
+  Future<void> _countSmooth() async {
+    final ch = _channel;
+    final data = await _sources.channel(ch.number);
+    if (!mounted || data == null || _channel.id != ch.id || !_picture) return;
+    await MaTvCeiling.smooth(data.current?.height);
+  }
+
   Future<void> _switchForStalls(String why) async {
     final now = DateTime.now();
     final last = _switchedAt;
@@ -383,6 +418,8 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     final cur = data.current;
     if (cur != null) {
       _stalled.remember(ch.id, cur.key, now);
+      // Plafond appris : une saccade de plus sur une source 4K de cet appareil.
+      unawaited(MaTvCeiling.stalled(cur.height));
       // The box keeps a note of what its connection held, for the next picks.
       if ((cur.kbps ?? 0) > 0) MaTvDevice.lowerTo((cur.kbps! * 0.9).round());
     }
@@ -476,7 +513,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _stopPip();
     unawaited(VjodBackgroundPlayback.stop(this));
     _screensaver(false);
-    for (final t in [_clock, _zapTimer, _bannerTimer, _watchdog, _summaryTimer, _numberTimer, _refreshTimer, _seekTimer, _freezeTimer, _sportsTimer, _flashTimer, _sportSoon]) {
+    for (final t in [_clock, _zapTimer, _bannerTimer, _watchdog, _summaryTimer, _numberTimer, _refreshTimer, _seekTimer, _freezeTimer, _smoothTimer, _sportsTimer, _flashTimer, _sportSoon]) {
       t?.cancel();
     }
     for (final s in _subs) {
@@ -550,6 +587,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _openedCh = ch;
     _retried = retry;
     _openedAt = DateTime.now();
+    _exoSoundSince = null;
     _playingId = ch.id;
     final engine = _engineFor(ch);
     if (!identical(engine, _engine)) {
@@ -584,7 +622,21 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       return;
     }
     final waited = DateTime.now().difference(_openedAt ?? DateTime.now());
-    if (_engine is ExoTvEngine && waited > _exoGiveUp && _fallBackToMpv()) return;
+    // A slow source is not ExoPlayer's fault: it keeps the channel (retry, then
+    // the next source, as mpv would). It hands over only when it plays the
+    // sound without a picture.
+    final engine = _engine;
+    if (engine is ExoTvEngine) {
+      final now = DateTime.now();
+      _exoSoundSince = engine.isPlaying ? (_exoSoundSince ?? now) : null;
+      final since = _exoSoundSince;
+      final step = IptvExoPolicy.onNoPicture(
+        onExo: true,
+        waited: waited,
+        soundFor: since == null ? Duration.zero : now.difference(since),
+      );
+      if (step == IptvStep.toMpv && _fallBackToMpv()) return;
+    }
     if (!_retried && waited > _noPictureRetry) {
       setState(() => _status = _t('Pas d’image, nouvel essai…', 'No picture, trying again…', 'Нет картинки, новая попытка…', '无画面，正在重试…'));
       unawaited(_open(ch, uri, retry: true));
