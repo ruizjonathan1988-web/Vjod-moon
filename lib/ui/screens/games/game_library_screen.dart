@@ -73,6 +73,8 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   void initState() {
     super.initState();
     unawaited(_initializePreviewArtwork());
+    // The one place device games are scanned again on their own.
+    unawaited(LocalGamesStore.instance.rescanIfStale());
     _load();
   }
 
