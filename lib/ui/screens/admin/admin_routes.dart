@@ -26,6 +26,7 @@ import 'libraries/admin_library_display_screen.dart';
 import 'libraries/admin_library_edit_screen.dart';
 import 'libraries/admin_library_metadata_screen.dart';
 import 'libraries/admin_library_nfo_screen.dart';
+import 'libraries/admin_server_games_screen.dart';
 import 'livetv/admin_live_tv_screen.dart';
 import 'logs/admin_log_viewer_screen.dart';
 import 'logs/admin_logs_screen.dart';
@@ -89,6 +90,10 @@ final adminShellRoute = ShellRoute(
     ),
     _page(Destinations.adminLibraries, (_) => const AdminLibrariesScreen()),
     _page(Destinations.adminLibrariesAdd, (_) => const AdminLibraryAddScreen()),
+    _page(
+      Destinations.adminServerGames,
+      (_) => const AdminServerGamesScreen(),
+    ),
     _page(
       Destinations.adminLibrariesEdit,
       (s) => AdminLibraryEditScreen(libraryId: s.pathParameters['libraryId']!),
