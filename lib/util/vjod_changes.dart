@@ -21,8 +21,9 @@ const vjodReleases = <VjodRelease>[
     'Jeux : sous « Tous », un jeu présent à la fois sur le serveur et sur l’appareil ne compte plus deux fois.',
     'Accueil : une tuile « Jeux » apparaît dans « Mes médias » quand l’appareil a des jeux.',
     'Jeux : sur une petite box, les gros jeux du serveur (300 Mo et plus) affichent « Mieux sur l’appareil » : copiés dans le dossier Jeux, ils démarrent bien plus vite.',
-    'Jeux : nouvel écran « PC de jeu » dans Explorer, pour jouer aux jeux du PC d’un ami avec Moonlight.',
+    'Jeux : nouveau « PC de jeu » (dans Explorer et en tête de la bibliothèque Jeux) pour jouer aux jeux du PC d’un ami avec Moonlight, en voyant s’il est libre.',
     'Jeux : le lecteur de jeux et la fiche d’un jeu sont maintenant en français.',
+    'Jeux du serveur : ils se lancent comme un film. Le fichier est chargé pour la partie puis effacé quand tu quittes, et ta partie reste sur le serveur pour reprendre plus tard.',
   ]),
   VjodRelease('5.26', [
     'IPTV : les films et les chaînes restent sur ExoPlayer (plus fluide) quand le serveur met du temps à trouver une source. mpv ne prend le relais que si ExoPlayer ne sait vraiment pas lire, et après un plantage, ExoPlayer est réessayé au bout de 3 jours ou à la mise à jour suivante.',
