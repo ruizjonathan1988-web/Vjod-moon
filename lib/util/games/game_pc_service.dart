@@ -16,10 +16,24 @@ class GamePcStore {
     mOptions: MacOsOptions(usesDataProtectionKeychain: false),
   );
 
+  static bool _configured = false;
+
+  /// Le PC est réglé (adresse valable), d'après la dernière lecture. Sert à
+  /// afficher la tuile « Jeux » sans attendre : voir [preload].
+  static bool get configured => _configured;
+
+  /// Lit la configuration une fois, pour que [configured] soit juste dès le
+  /// premier affichage de l'accueil.
+  static Future<void> preload() async {
+    await load();
+  }
+
   static Future<GamePcConfig> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      return GamePcConfig.decode(prefs.getString(_key));
+      final config = GamePcConfig.decode(prefs.getString(_key));
+      _configured = config.isSet;
+      return config;
     } catch (_) {
       return const GamePcConfig();
     }
@@ -28,6 +42,7 @@ class GamePcStore {
   static Future<void> save(GamePcConfig config) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_key, config.encode());
+    _configured = config.isSet;
   }
 
   static Future<String> password() async {

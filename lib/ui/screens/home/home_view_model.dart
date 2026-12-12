@@ -81,6 +81,7 @@ import '../../../util/seerr_genre_art.dart';
 import '../../util/home_row_title_localizer.dart';
 import '../../../util/vjod_light.dart';
 import '../../../data/services/games/local_games.dart';
+import '../../../util/games/game_pc_service.dart';
 import '../../../util/games/local_games_nav.dart';
 
 class HomeViewModel extends ChangeNotifier {
@@ -6409,6 +6410,10 @@ class SeasonalRowData {
 /// « Jeux » tile shows on the first load. Never holds the row back long.
 Future<void> _loadLocalGamesQuickly() async {
   try {
-    await LocalGamesStore.instance.load().timeout(const Duration(seconds: 2));
+    await Future.wait([
+      LocalGamesStore.instance.load(),
+      // Le PC de jeu d'un ami fait aussi apparaître la tuile « Jeux ».
+      GamePcStore.preload(),
+    ]).timeout(const Duration(seconds: 2));
   } catch (_) {}
 }

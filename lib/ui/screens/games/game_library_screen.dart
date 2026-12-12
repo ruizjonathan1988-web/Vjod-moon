@@ -16,12 +16,14 @@ import '../../../l10n/app_localizations.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/grid_focus_node_mixin.dart';
+import '../../../util/games/game_pc_service.dart';
 import '../../../util/games/merged_game_library.dart';
 import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
 import '../../navigation/route_lifecycle_observer.dart';
 import '../../widgets/game/game_system_card.dart';
 import '../../widgets/games/game_origin_filter_bar.dart';
+import '../../widgets/games/game_pc_card.dart';
 import '../../widgets/media_card.dart';
 
 /// Displays the platforms in a retro-game library. Selecting a platform opens
@@ -75,8 +77,24 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     unawaited(_initializePreviewArtwork());
     // The one place device games are scanned again on their own.
     unawaited(LocalGamesStore.instance.rescanIfStale());
+    unawaited(_loadGamePc());
     _load();
   }
+
+  /// Le PC de jeu d'un ami est réglé : sa carte se met en tête, sous « Tous ».
+  bool _gamePc = GamePcStore.configured;
+
+  Future<void> _loadGamePc() async {
+    await GamePcStore.preload();
+    if (mounted && GamePcStore.configured != _gamePc) {
+      setState(() => _gamePc = GamePcStore.configured);
+    }
+  }
+
+  /// La carte du PC ne se range sous aucune console : elle n'apparaît que
+  /// sous « Tous » (ou sans filtre).
+  bool get _showGamePc =>
+      _gamePc && (!_showFilter || _filter == GameOriginFilter.all);
 
   Future<void> _initializePreviewArtwork() async {
     final client = _client;
@@ -255,7 +273,8 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         // it. Asking for home instead gives every platform a way out.
         leading: BackButton(onPressed: () => context.popOrHome()),
         title: Text(
-          widget.title ?? (_localOnly ? 'Jeux de l\'appareil' : l10n.games),
+          widget.title ??
+              (_localOnly && !_gamePc ? 'Jeux de l\'appareil' : l10n.games),
         ),
       ),
       body: _buildBody(),
@@ -282,7 +301,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         ),
       );
     }
-    if (_merged.isEmpty) {
+    if (_merged.isEmpty && !_showGamePc) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -292,26 +311,31 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     }
 
     final grid = _buildGrid();
-    if (!_showFilter) return grid;
+    if (!_showFilter && !_showGamePc) return grid;
     final compact = MediaQuery.sizeOf(context).width < 600;
     final layoutScale = compact
         ? 1.0
         : _prefs.get(UserPreferences.desktopUiScale).scaleFactor;
+    final side = compact ? 16.0 : 48.0 * layoutScale;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            compact ? 16.0 : 48.0 * layoutScale,
-            12 * layoutScale,
-            compact ? 16.0 : 48.0 * layoutScale,
-            0,
+        if (_showFilter)
+          Padding(
+            padding: EdgeInsets.fromLTRB(side, 12 * layoutScale, side, 0),
+            child: GameOriginFilterBar(
+              selected: _filter,
+              onChanged: _selectFilter,
+            ),
           ),
-          child: GameOriginFilterBar(
-            selected: _filter,
-            onChanged: _selectFilter,
+        if (_showGamePc)
+          Padding(
+            padding: EdgeInsets.fromLTRB(side, 14 * layoutScale, side, 0),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 520 * layoutScale),
+              child: GamePcCard(scale: layoutScale),
+            ),
           ),
-        ),
         Expanded(child: grid),
       ],
     );
