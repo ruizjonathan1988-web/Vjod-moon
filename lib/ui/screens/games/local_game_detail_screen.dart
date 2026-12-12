@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../playback/game_netplay.dart';
+import '../../navigation/local_game_navigation.dart';
+import 'netplay_sheet.dart';
 import '../../../data/services/games/local_game_thumbnails.dart';
 import '../../../data/services/games/local_games.dart';
 import '../../../util/game_library.dart';
@@ -70,6 +73,14 @@ class _LocalGameDetailScreenState extends State<LocalGameDetailScreen> {
     final game = _game;
     if (game == null) return;
     await localGameOpener(context, game);
+  }
+
+  Future<void> _playTogether() async {
+    final game = _game;
+    if (game == null) return;
+    final setup = await showNetplaySheet(context);
+    if (setup == null || !mounted) return;
+    await openLocalGame(context, game, netplay: setup);
   }
 
   void _playServerCopy() {
@@ -143,6 +154,10 @@ class _LocalGameDetailScreenState extends State<LocalGameDetailScreen> {
           _LocalPills(game: game, hasServerCopy: hasServerCopy),
           const SizedBox(height: 20),
           actions,
+          if (netplaySupportedFor(game.system)) ...[
+            const SizedBox(height: 12),
+            NetplayButton(onPressed: _playTogether),
+          ],
           if ((game.description ?? '').trim().isNotEmpty) ...[
             const SizedBox(height: 22),
             _LocalSection(

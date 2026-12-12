@@ -18,13 +18,17 @@ import '../../../preference/user_preferences.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/grid_focus_node_mixin.dart';
 import '../../../util/games/game_pc_service.dart';
+import '../../../util/game_library.dart';
 import '../../../util/games/merged_game_library.dart';
+import '../../../util/games/romm.dart';
+import '../../../util/games/romm_service.dart';
 import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
 import '../../navigation/route_lifecycle_observer.dart';
 import '../../widgets/game/game_system_card.dart';
 import '../../widgets/games/game_origin_filter_bar.dart';
 import '../../widgets/games/game_pc_card.dart';
+import '../../widgets/games/romm_card.dart';
 import '../../widgets/media_card.dart';
 
 /// Displays the platforms in a retro-game library. Selecting a platform opens
@@ -56,6 +60,9 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
 
   bool get _localOnly => isLocalGamesLibrary(widget.libraryId);
 
+  /// VJOD : la bibliothèque RomM (ses jeux seuls, sans ceux de l'appareil).
+  bool get _romm => isRommLibrary(widget.libraryId);
+
   /// Both the server and the device have games here, so the filter shows.
   bool get _showFilter =>
       !_localOnly &&
@@ -79,6 +86,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     // The one place device games are scanned again on their own.
     unawaited(LocalGamesStore.instance.rescanIfStale());
     unawaited(_loadGamePc());
+    unawaited(_loadRomm());
     _load();
   }
 
@@ -92,14 +100,37 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     }
   }
 
+  /// RomM est branché : sa carte se met en tête, sous « Tous ».
+  bool _rommReady = RommStore.configured;
+
+  Future<void> _loadRomm() async {
+    await RommStore.preload();
+    if (!mounted) return;
+    if (RommStore.configured != _rommReady) {
+      setState(() => _rommReady = RommStore.configured);
+    }
+    // La bibliothèque RomM s'ouvre avant la lecture des réglages : la
+    // relancer une fois RomM prêt.
+    if (_romm && _hasError && RommStore.configured) _load();
+  }
+
+  bool get _showRomm =>
+      !_romm && _rommReady && (!_showFilter || _filter == GameOriginFilter.all);
+
+  Future<void> _openRommSettings() async {
+    await context.push(Destinations.rommSettings);
+    if (mounted) unawaited(_loadRomm());
+  }
+
   /// La carte du PC ne se range sous aucune console : elle n'apparaît que
   /// sous « Tous » (ou sans filtre).
   bool get _showGamePc =>
-      _gamePc && (!_showFilter || _filter == GameOriginFilter.all);
+      !_romm && _gamePc && (!_showFilter || _filter == GameOriginFilter.all);
 
   Future<void> _initializePreviewArtwork() async {
     final client = _client;
     if (_localOnly ||
+        _romm ||
         client == null ||
         !GetIt.instance.isRegistered<RetroArtworkByteCache>() ||
         !GetIt.instance.isRegistered<RetroArtworkActivityGate>()) {
@@ -158,7 +189,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     });
     final deviceGames = await _loadDeviceGames();
     if (!mounted) return;
-    final games = _localOnly ? null : _client?.gamesApi;
+    final games = _localOnly ? null : gamesApiForLibrary(widget.libraryId);
     if (games == null) {
       if (_localOnly || deviceGames.isNotEmpty) {
         _showSystems(const [], deviceGames);
@@ -191,6 +222,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   }
 
   Future<List<LocalGame>> _loadDeviceGames() async {
+    if (_romm) return const [];
     try {
       final store = LocalGamesStore.instance;
       // Only the device-only library waits for the first read; the server's
@@ -226,7 +258,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   /// so « Tous » counts a game on both sides once. Only those systems are
   /// fetched; a failure keeps the plain sum.
   Future<void> _countDuplicates(List<LocalGame> local) async {
-    final games = _localOnly ? null : _client?.gamesApi;
+    final games = _localOnly ? null : gamesApiForLibrary(widget.libraryId);
     if (games == null || local.isEmpty) return;
     for (final system in List.of(_merged)) {
       if (!system.needsDuplicateCheck) continue;
@@ -265,6 +297,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
 
   /// Compte administrateur sur un serveur Jellyfin.
   bool _canSetUpServerGames() {
+    if (_romm) return false;
     final getIt = GetIt.instance;
     if (!getIt.isRegistered<UserRepository>() ||
         !getIt.isRegistered<MediaServerClient>()) {
@@ -287,9 +320,25 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         leading: BackButton(onPressed: () => context.popOrHome()),
         title: Text(
           widget.title ??
-              (_localOnly && !_gamePc ? 'Jeux de l\'appareil' : l10n.games),
+              (_romm
+                  ? 'RomM'
+                  : (_localOnly && !_gamePc
+                        ? 'Jeux de l\'appareil'
+                        : l10n.games)),
         ),
         actions: [
+          // VJOD : demander un jeu (SeerrNG), comme on demande un film.
+          IconButton(
+            tooltip: 'Demander un jeu',
+            icon: const Icon(Icons.add_circle_outline),
+            onPressed: () => context.push(Destinations.gameRequests),
+          ),
+          // VJOD : brancher ou régler RomM.
+          IconButton(
+            tooltip: 'RomM',
+            icon: const Icon(Icons.dns_outlined),
+            onPressed: _openRommSettings,
+          ),
           // VJOD : un administrateur règle les jeux du serveur d'ici.
           if (_canSetUpServerGames())
             IconButton(
@@ -324,7 +373,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         ),
       );
     }
-    if (_merged.isEmpty && !_showGamePc) {
+    if (_merged.isEmpty && !_showGamePc && !_showRomm) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -334,7 +383,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     }
 
     final grid = _buildGrid();
-    if (!_showFilter && !_showGamePc) return grid;
+    if (!_showFilter && !_showGamePc && !_showRomm) return grid;
     final compact = MediaQuery.sizeOf(context).width < 600;
     final layoutScale = compact
         ? 1.0
@@ -357,6 +406,14 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: 520 * layoutScale),
               child: GamePcCard(scale: layoutScale),
+            ),
+          ),
+        if (_showRomm)
+          Padding(
+            padding: EdgeInsets.fromLTRB(side, 14 * layoutScale, side, 0),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 520 * layoutScale),
+              child: RommCard(scale: layoutScale),
             ),
           ),
         Expanded(child: grid),

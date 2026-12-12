@@ -4,6 +4,8 @@ import 'package:server_core/server_core.dart';
 
 import '../ui/navigation/destinations.dart';
 import 'games/merged_game_library.dart';
+import 'games/romm.dart';
+import 'games/romm_service.dart';
 
 /// Shared helpers for recognizing and navigating to retro-game (ROM) libraries so every
 /// entry point (home tiles, sidebar, top navbar, bottom nav) treats them consistently.
@@ -62,6 +64,8 @@ class GameLibraryRegistry {
 bool isGameLibrary(String id, String? collectionType, String? name) {
   // VJOD: the device games library, shown when the server has none.
   if (id == localGamesLibraryId) return true;
+  // VJOD : la bibliothèque RomM.
+  if (isRommLibrary(id)) return true;
   if (GetIt.instance.isRegistered<GameLibraryRegistry>()) {
     final registry = GetIt.instance<GameLibraryRegistry>();
     if (registry.loaded) return registry.contains(id);
@@ -116,8 +120,17 @@ const IconData gameLibraryIcon = Icons.sports_esports;
 /// on the server then serves every client. [kind] is `boxart`, `snap` or `title`. A URL comes
 /// back even when the game has no art, so callers still need their error fallback.
 String? gameThumbUrl(String libraryId, String gameId, {String kind = 'boxart'}) {
-  final api = GetIt.instance<MediaServerClient>().gamesApi;
+  final api = gamesApiForLibrary(libraryId);
   return api?.thumbUrl(libraryId: libraryId, gameId: gameId, kind: kind);
+}
+
+/// La source des jeux d'une bibliothèque : RomM pour la bibliothèque RomM,
+/// le serveur (Moonbase) pour les autres, rien pour celle de l'appareil.
+GamesApi? gamesApiForLibrary(String libraryId) {
+  if (isRommLibrary(libraryId)) return RommStore.api;
+  if (isLocalGamesLibrary(libraryId)) return null;
+  if (!GetIt.instance.isRegistered<MediaServerClient>()) return null;
+  return GetIt.instance<MediaServerClient>().gamesApi;
 }
 
 String _fileStem(String fileName) {

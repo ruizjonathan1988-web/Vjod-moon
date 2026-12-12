@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,12 +16,15 @@ import '../../../data/services/core_download_service.dart';
 import '../../../data/services/games/local_games.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
+import '../../../playback/game_archive.dart';
+import '../../../playback/game_netplay.dart';
 import '../../../playback/local_game_launch.dart';
 import '../../../playback/local_game_saves.dart';
 import '../../../playback/native_game_player.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/game_cores.dart';
+import '../../../util/game_library.dart';
 import '../../../util/games/game_cleanup.dart';
 import '../../../util/touch_gamepad_layout.dart';
 import 'touch_gamepad.dart';
@@ -148,6 +150,7 @@ class NativeGamePlayerScreen extends StatefulWidget {
     this.gameName,
     this.startFresh = false,
     this.hardwareRenderingEnabled = true,
+    this.netplay,
     @visibleForTesting this.player,
   }) : localGame = null;
 
@@ -161,6 +164,7 @@ class NativeGamePlayerScreen extends StatefulWidget {
     required LocalGame this.localGame,
     this.startFresh = false,
     this.hardwareRenderingEnabled = true,
+    this.netplay,
     @visibleForTesting this.player,
   }) : libraryId = localGameLibraryId,
        gameId = localGameSaveId(localGame),
@@ -178,6 +182,10 @@ class NativeGamePlayerScreen extends StatefulWidget {
 
   /// Whether Android should register its experimental EGL backend.
   final bool hardwareRenderingEnabled;
+
+  /// Jeu en réseau à deux : créer la partie ou rejoindre celle d'un ami.
+  /// null pour jouer seul.
+  final NetplaySetup? netplay;
 
   /// Test-only seam: a fake [NativeGamePlayer] widget tests can drive
   /// through load/event lifecycles without a native runner. Always null in
@@ -204,7 +212,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// Where saves, settings and mappings go: the device for a device game, the
   /// server otherwise.
   GamesApi? get _gamesApi =>
-      _isLocalGame ? _localGamesApi : _client.gamesApi;
+      _isLocalGame ? _localGamesApi : gamesApiForLibrary(widget.libraryId);
   late final NativeGamePlayer _player;
   late final CoreDownloadService _cores = CoreDownloadService(
     GetIt.instance<PreferenceStore>(),
@@ -228,6 +236,20 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   double? _progress;
   String? _coreMessage;
   Timer? _coreMessageTimer;
+
+  // Jeu en réseau à deux.
+  final GameNetplay _netplay = GameNetplay();
+  Timer? _netplayTimer;
+  NetplayStatus? _netplayStatus;
+  List<String> _netplayInvite = const [];
+  // Le message de fin reste affiché quelques secondes, puis disparaît.
+  bool _netplayEndShown = false;
+  bool _netplayEndHidden = false;
+
+  /// L'invité joue la partie de l'hôte : sa propre sauvegarde n'est ni
+  /// chargée au départ ni remplacée en quittant.
+  bool get _isNetplayGuest =>
+      widget.netplay != null && !widget.netplay!.isHost;
   String? _inputNotice;
   Timer? _inputNoticeTimer;
   int? _textureId;
@@ -428,6 +450,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _gamepadEvents?.cancel();
     _startHoldTimer?.cancel();
     _coreMessageTimer?.cancel();
+    _netplayTimer?.cancel();
     _inputNoticeTimer?.cancel();
     _overlayScroll.dispose();
     _settingsScroll.dispose();
@@ -1070,7 +1093,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         return;
       }
       final romFile = File(p.join(cacheDir.path, romFileName));
-      if (!await romFile.exists()) {
+      // VJOD : une archive déjà extraite a laissé son marqueur et son .zip a
+      // été effacé pour libérer la place : rien à télécharger.
+      final extracted = isArcadeFamilyCore(widget.core)
+          ? null
+          : await reusableGameExtraction(cacheDir);
+      if (extracted == null && !await romFile.exists()) {
         await games.downloadRom(
           widget.libraryId,
           widget.gameId,
@@ -1104,11 +1132,15 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _status = 'Démarrage…';
         _progress = null;
       });
-      final contentPath = await _extractIfArchive(
-        romFile,
-        cacheDir,
-        preserveArchive: isArcadeFamilyCore(widget.core),
-      );
+      final contentPath =
+          extracted ??
+          await _extractIfArchive(
+            romFile,
+            cacheDir,
+            preserveArchive: isArcadeFamilyCore(widget.core),
+            // Le .zip est dans le cache du jeu : effacé une fois extrait.
+            removeArchive: true,
+          );
       if (contentPath == null) {
         _releaseGameplayArtworkBlock();
         // Extraction may already have reported something more specific than this.
@@ -1198,13 +1230,88 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
 
     await _player.start();
-    if (!widget.startFresh) {
+    if (!widget.startFresh && !_isNetplayGuest) {
       final save = await _readSavedState(games);
       if (save != null && save.isNotEmpty) {
         await _player.loadState(Uint8List.fromList(save));
       }
     }
+    // Après la sauvegarde : c'est cette partie-là que l'hôte envoie à son ami.
+    final netplay = widget.netplay;
+    if (netplay != null) await _beginNetplay(netplay);
     if (mounted) setState(() => _textureId = info.textureId);
+  }
+
+  Future<void> _beginNetplay(NetplaySetup setup) async {
+    if (setup.isHost) {
+      final invite = await netplayInviteAddresses();
+      _netplayInvite = [for (final a in invite) a.address];
+    }
+    final ok = await _netplay.begin(setup);
+    if (!mounted) return;
+    if (!ok) {
+      _showTransientMessage(
+        setup.isHost
+            ? 'Impossible d\'ouvrir la partie à deux : tu joues seul.'
+            : 'Adresse de ton ami illisible : tu joues seul.',
+      );
+      return;
+    }
+    await _pollNetplay();
+    _netplayTimer = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => unawaited(_pollNetplay()),
+    );
+  }
+
+  Future<void> _pollNetplay() async {
+    final status = await _netplay.status();
+    if (!mounted || status == null) return;
+    if (status.phase == NetplayPhase.ended && !_netplayEndShown) {
+      _netplayEndShown = true;
+      _netplayTimer?.cancel();
+      Timer(const Duration(seconds: 8), () {
+        if (mounted) setState(() => _netplayEndHidden = true);
+      });
+    }
+    setState(() => _netplayStatus = status);
+  }
+
+  Widget _buildNetplayBadge(Rect pictureRect) {
+    final status = _netplayStatus!;
+    final label = netplayLabel(status, invite: _netplayInvite);
+    final alert = status.phase != NetplayPhase.playing || status.stalled;
+    return Positioned(
+      left: 16,
+      right: 16,
+      top: pictureRect.top + 8,
+      child: IgnorePointer(
+        child: SafeArea(
+          bottom: false,
+          child: Align(
+            alignment: alert ? Alignment.topCenter : Alignment.topLeft,
+            child: Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: alert ? 16 : 10,
+                vertical: alert ? 10 : 4,
+              ),
+              decoration: BoxDecoration(
+                color: alert ? Colors.black87 : Colors.black45,
+                borderRadius: BorderRadius.circular(alert ? 10 : 6),
+              ),
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: alert ? Colors.white : Colors.white70,
+                  fontSize: alert ? 16 : 12,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /// [_prepare] for a game file on this device: no server call at all. The
@@ -1546,11 +1653,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
   }
 
-  /// Returns the playable content path: the file itself, the ROM extracted
-  /// from a .zip next to it, or (when [preserveArchive] is true) the zip
-  /// path unmodified. Arcade cores (FBNeo/MAME) identify a machine by the
-  /// zip's own name and expect every chip inside it, so extracting "the
-  /// largest file" like every other system does would destroy the set.
+  /// Returns the playable content path: the file itself, the launch file of
+  /// a .zip extracted next to it (see [extractGameArchive]), or (when
+  /// [preserveArchive] is true) the zip path unmodified. Arcade cores
+  /// (FBNeo/MAME) identify a machine by the zip's own name and expect every
+  /// chip inside it, so they get the archive itself.
   /// 7z is not readable here yet.
   ///
   /// The file's signature decides, not its name: a server unpacks a single-ROM
@@ -1560,6 +1667,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     File file,
     Directory cacheDir, {
     bool preserveArchive = false,
+    bool removeArchive = false,
   }) async {
     if (preserveArchive) return file.path;
 
@@ -1567,48 +1675,19 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (_is7zSignature(signature)) return null;
     if (!_isZipSignature(signature)) return file.path;
 
-    final marker = File('${cacheDir.path}/.extracted');
-    if (await marker.exists()) {
-      final existing = await marker.readAsString();
-      if (existing.isNotEmpty && await File(existing).exists()) {
-        return existing;
-      }
-    }
-
-    final input = InputFileStream(file.path);
+    // VJOD : toute l'archive est extraite (jeux en plusieurs fichiers, CD
+    // en .cue + .bin, plusieurs disques) et le bon fichier est choisi, dans
+    // un isolat : l'écran de chargement reste vivant. Un fichier de
+    // l'appareil (lu en place) n'est jamais effacé.
     try {
-      final archive = ZipDecoder().decodeStream(input);
-      ArchiveFile? best;
-      for (final entry in archive) {
-        if (!entry.isFile) continue;
-        if (best == null || entry.size > best.size) best = entry;
-      }
-      if (best == null) return null;
-      // The archive came from the server, so its entry names are as untrusted
-      // as the download file names. Split on either separator before taking the
-      // last segment: the zip format specifies forward slashes, but nothing
-      // enforces it, and a hostile archive can use backslashes precisely to
-      // slip past a '/'-only split on Windows. Whatever survives still has to
-      // pass the same single-segment rejection.
-      final String entryName;
-      try {
-        entryName = sanitizeDownloadFileName(
-          best.name.split(RegExp(r'[/\\]')).last,
-        );
-      } on FormatException {
-        _setFatalError(
-          'L\'archive téléchargée contient un nom de fichier inutilisable.',
-        );
-        return null;
-      }
-      final outPath = p.join(cacheDir.path, entryName);
-      final output = OutputFileStream(outPath);
-      best.writeContent(output);
-      await output.close();
-      await marker.writeAsString(outPath);
-      return outPath;
-    } finally {
-      await input.close();
+      return await extractGameArchive(
+        file,
+        cacheDir,
+        removeArchive: removeArchive,
+      );
+    } on GameArchiveException catch (e) {
+      _setFatalError(e.message);
+      return null;
     }
   }
 
@@ -2801,7 +2880,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     try {
       if (_textureId != null && games != null) {
         if (!_savingForExit) setState(() => _savingForExit = true);
-        if (!stateSaved) {
+        // L'invité jouait la partie de son ami : sa sauvegarde reste la sienne.
+        if (!stateSaved && !_isNetplayGuest) {
           final state = await _player.saveState();
           if (state != null && state.isNotEmpty) {
             await games.putSave(_stateKey, state);
@@ -3114,6 +3194,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                 ),
               ),
             ),
+          if (_netplayStatus != null && _error == null && !_netplayEndHidden)
+            _buildNetplayBadge(pictureRect),
           if (_coreMessage != null && _error == null)
             Positioned(
               left: 24,

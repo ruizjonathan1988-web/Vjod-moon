@@ -285,6 +285,31 @@ void lh_set_fast_forward(lh_host *host, int factor);
 void lh_stop(lh_host *host);
 void lh_destroy(lh_host *host);
 
+// Jeu en réseau à deux (voir lh_netplay.h). Après lh_load, avant ou après
+// lh_start. L'hôte écoute sur [port] (0 = port par défaut) et attend son ami
+// avant de faire tourner la première image ; l'invité se connecte à
+// [address]. Les deux doivent avoir chargé le même fichier de jeu. Le joueur
+// de chaque appareil tient le port 0 de cet appareil ; dans la partie,
+// l'hôte est le joueur 1 et l'invité le joueur 2. 0 si réussi.
+int lh_netplay_host(lh_host *host, int port, int delay);
+int lh_netplay_join(lh_host *host, const char *address, int port);
+// Revient au jeu seul. Sans effet s'il n'y a pas de partie à deux.
+void lh_netplay_stop(lh_host *host);
+
+typedef struct {
+  int active;      // une partie à deux est en cours ou se prépare
+  int state;       // lh_np_state : 0 attente, 1 connexion, 2 en jeu, 3 finie
+  int end_reason;  // lh_np_end
+  int is_host;
+  int delay;
+  int ping_ms;
+  int resyncs;
+  int waiting_ms;
+  unsigned frame;
+} lh_netplay_info;
+
+int lh_netplay_status(lh_host *host, lh_netplay_info *out);
+
 // Register or clear a backend before lh_load. The table is copied; user must
 // remain valid for the host lifetime. Returns 0 on success.
 int lh_set_hw_backend(lh_host *host, const lh_hw_backend *backend, void *user);

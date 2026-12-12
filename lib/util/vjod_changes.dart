@@ -15,6 +15,15 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.29', [
+    'Jeux : on peut demander un jeu comme on demande un film. Relie ton serveur SeerrNG (Réglages › Intégrations › Demandes de jeux), choisis la console, puis parcours « Demander un jeu » : grand fond, jeux populaires en affiches, recherche par nom.',
+    'Jeux : la fiche d’un jeu (captures, résumé) a le même bouton « Demander » que les films. Le serveur récupère le jeu et il apparaît tout seul dans la bibliothèque Jeux.',
+    'Jeux : la rangée « Demandes » montre où en est chaque jeu avec les mêmes pastilles que les films (Demandé, En route avec le pourcentage, Prêt). Une demande en attente se retire, un téléchargement en cours s’arrête.',
+    'Jeux : RomM devient une source de jeux. Bouton « RomM » en haut de la bibliothèque Jeux : adresse, identifiant et mot de passe une seule fois, puis la carte « RomM » montre tes consoles et tes jeux avec leurs jaquettes. Ils se lancent dans le lecteur intégré, et ta partie est gardée dans RomM pour la reprendre sur un autre appareil.',
+    'Jeux : jouer à deux en ligne, chacun chez soi. Sur la fiche d’un jeu, « Jouer à deux en ligne » : l’un crée la partie, l’autre la rejoint avec son code. NES, Super Nintendo, Mega Drive, PS1, N64, PC Engine, arcade et Atari 2600/7800.',
+    'Jeux : les jeux en plusieurs fichiers (CD avec .cue, jeux sur plusieurs disques) se lancent correctement, et le changement de disque marche. L’archive est ouverte sans figer l’écran, puis effacée du cache pour ne pas prendre deux fois la place.',
+    'PC de jeu : si le PC de l’ami est éteint, un bouton « Allumer le PC » le réveille à distance par sa Freebox (à associer une seule fois depuis chez lui).',
+  ]),
   VjodRelease('5.28', [
     'Jeux du serveur : un administrateur règle tout depuis VJOD (bouton ⚙ de la bibliothèque Jeux, ou Administration › Jeux du serveur). On choisit le dossier des jeux, VJOD montre les consoles trouvées, puis crée la médiathèque, la coche dans Moonbase et lance l’analyse, sans passer par Jellyfin ni le redémarrer.',
     'Jeux du serveur : un interrupteur par médiathèque pour dire si c’est une bibliothèque de jeux, et un bouton pour relancer son analyse.',

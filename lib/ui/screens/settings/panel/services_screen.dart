@@ -75,6 +75,14 @@ class _ServicesScreenState extends State<_ServicesScreen> {
               onTap: () =>
                   context.pushSettingsScreen(const SeerrConfigScreen()),
             ),
+            // VJOD : demandes de jeux, l'équivalent de Seerr pour les jeux.
+            _TvSettingsListTile(
+              leading: const Icon(Icons.sports_esports_outlined),
+              title: const Text('Demandes de jeux'),
+              subtitle: const Text('SeerrNG'),
+              onTap: () =>
+                  context.pushSettingsScreen(const GameRequestsConfigScreen()),
+            ),
             if (achievements.available)
               _TvSettingsListTile(
                 leading: const Icon(

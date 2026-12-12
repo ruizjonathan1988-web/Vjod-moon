@@ -3,3 +3,11 @@
 Future<String?> gamePcGetText(Uri uri, {String? auth}) async => null;
 
 Future<List<int>?> gamePcGetBytes(Uri uri, {String? auth}) async => null;
+
+Future<String?> gamePcSendJson(
+  String method,
+  Uri uri, {
+  Map<String, String> headers = const {},
+  Object? body,
+}) async =>
+    null;

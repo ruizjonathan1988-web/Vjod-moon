@@ -40,3 +40,37 @@ Future<String?> gamePcGetText(Uri uri, {String? auth}) async {
     return null;
   }
 }
+
+/// Envoie une requête JSON (Freebox) et rend le texte de la réponse, même
+/// en cas d'erreur HTTP : la Freebox y met son code d'erreur. Null si rien
+/// n'a répondu. Même règle de certificat que [gamePcGetBytes].
+Future<String?> gamePcSendJson(
+  String method,
+  Uri uri, {
+  Map<String, String> headers = const {},
+  Object? body,
+}) async {
+  final client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 5)
+    ..badCertificateCallback =
+        (cert, host, port) => host == uri.host && port == uri.port;
+  try {
+    final request =
+        await client.openUrl(method, uri).timeout(const Duration(seconds: 6));
+    headers.forEach(request.headers.set);
+    if (body != null) {
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(body));
+    }
+    final response =
+        await request.close().timeout(const Duration(seconds: 8));
+    return await response
+        .transform(utf8.decoder)
+        .join()
+        .timeout(const Duration(seconds: 8));
+  } catch (_) {
+    return null;
+  } finally {
+    client.close(force: true);
+  }
+}

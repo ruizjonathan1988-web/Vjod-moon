@@ -1,0 +1,494 @@
+import 'dart:convert';
+
+import 'package:server_core/server_core.dart';
+
+import '../../data/services/games/local_games.dart';
+
+/// RomM, le gestionnaire de bibliothèque de jeux que Jon installe sur sa
+/// seedbox : VJOD le lit comme une source de jeux de plus, à côté du serveur
+/// Jellyfin (Moonbase), de l'appareil et du PC de jeu.
+///
+/// VJOD ne fait que lire la bibliothèque : il liste les consoles et les jeux,
+/// met un jeu en cache pour y jouer, et range la partie (état) dans RomM.
+///
+/// Ce fichier ne contient que de la logique pure, testée dans
+/// `test/util/games/romm_test.dart`. Vérifié sur le code de RomM 5.4.1.
+
+/// L'identifiant de la bibliothèque RomM dans les adresses de VJOD
+/// (`/games/romm`, `/game/romm/<id>`…).
+const String rommLibraryId = 'romm';
+
+/// Si [libraryId] est la bibliothèque RomM.
+bool isRommLibrary(String libraryId) => libraryId == rommLibraryId;
+
+/// Le nom donné au jeton que VJOD crée dans RomM (visible dans le profil
+/// RomM, où on peut le révoquer).
+const String rommTokenName = 'VJOD';
+
+/// Ce que le jeton de VJOD a le droit de faire : lire les consoles et les
+/// jeux, lire et écrire les parties. Rien d'autre (pas d'envoi de jeu, pas
+/// d'administration).
+const List<String> rommTokenScopes = [
+  'me.read',
+  'platforms.read',
+  'roms.read',
+  'assets.read',
+  'assets.write',
+];
+
+/// Le dossier « émulateur » sous lequel RomM range les parties de VJOD.
+const String rommEmulatorFolder = 'vjod';
+
+/// Ce que VJOD garde de RomM : son adresse et le compte utilisé. Le jeton est
+/// rangé à part, dans le coffre de l'appareil ; le mot de passe n'est jamais
+/// gardé.
+class RommConfig {
+  final String address;
+  final String userName;
+
+  const RommConfig({this.address = '', this.userName = ''});
+
+  /// L'adresse est valable.
+  bool get isSet => rommBaseUri(address) != null;
+
+  String encode() => jsonEncode({'address': address, 'userName': userName});
+
+  /// Un texte abîmé ou vide redonne une configuration vide, jamais d'erreur.
+  static RommConfig decode(String? raw) {
+    if (raw == null || raw.isEmpty) return const RommConfig();
+    try {
+      final json = jsonDecode(raw);
+      if (json is! Map) return const RommConfig();
+      return RommConfig(
+        address: json['address'] is String ? json['address'] as String : '',
+        userName: json['userName'] is String ? json['userName'] as String : '',
+      );
+    } catch (_) {
+      return const RommConfig();
+    }
+  }
+}
+
+/// L'adresse de base de RomM, sans « / » final, ou null si elle n'est pas
+/// valable. Sans schéma, HTTPS est pris. Un chemin est gardé : RomM installé
+/// sous `/romm/` sur la seedbox donne `https://hote/romm`.
+Uri? rommBaseUri(String address) {
+  var text = address.trim();
+  if (text.isEmpty || text.contains(' ')) return null;
+  if (!text.contains('://')) text = 'https://$text';
+  final uri = Uri.tryParse(text);
+  if (uri == null || uri.host.isEmpty) return null;
+  if (uri.scheme != 'https' && uri.scheme != 'http') return null;
+  var path = uri.path;
+  while (path.endsWith('/')) {
+    path = path.substring(0, path.length - 1);
+  }
+  // Une adresse collée depuis l'API (…/api) revient à la racine.
+  if (path.endsWith('/api')) path = path.substring(0, path.length - 4);
+  return Uri(
+    scheme: uri.scheme,
+    host: uri.host,
+    port: uri.hasPort ? uri.port : null,
+    path: path,
+  );
+}
+
+/// L'adresse d'une route de l'API : [route] commence par « / » (`/platforms`).
+Uri? rommApiUri(
+  String address,
+  String route, [
+  Map<String, String>? query,
+]) {
+  final base = rommBaseUri(address);
+  if (base == null) return null;
+  return base.replace(
+    path: '${base.path}/api$route',
+    queryParameters: query == null || query.isEmpty ? null : query,
+  );
+}
+
+/// L'en-tête d'un appel avec le jeton.
+String rommBearer(String token) => 'Bearer $token';
+
+/// L'en-tête d'un appel avec l'identifiant et le mot de passe (utilisé une
+/// seule fois, pour créer le jeton).
+String rommBasicAuth(String user, String password) =>
+    'Basic ${base64Encode(utf8.encode('$user:$password'))}';
+
+/// Un jeton de client RomM commence par « rmm_ ».
+bool isRommToken(String token) =>
+    token.startsWith('rmm_') && token.length > 8 && !token.contains(' ');
+
+/// Le jeton dans la réponse de `POST /api/client-tokens`, ou null.
+String? parseRommCreatedToken(String body) {
+  try {
+    final json = jsonDecode(body);
+    if (json is! Map) return null;
+    final token = json['raw_token'] ?? json['token'];
+    return token is String && isRommToken(token) ? token : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Les noms de dossier RomM que [localGameSystemForFolder] ne connaît pas.
+const Map<String, String> _extraSystems = {
+  'genesisslashmegadrive': 'segaMD',
+  'segacd': '',
+  'ps': 'psx',
+  'turbografx16slashpcengine': 'pce',
+  'turbografx16': 'pce',
+  'neogeopocketcolor': 'ngp',
+  'wonderswancolor': 'ws',
+};
+
+String _letters(String value) =>
+    value.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '');
+
+/// La console VJOD (la clé des émulateurs : `snes`, `psx`, `segaMD`…) d'une
+/// plateforme RomM, d'après son dossier puis son nom IGDB. Null quand VJOD ne
+/// sait pas l'émuler.
+String? rommSystemFor({required String fsSlug, String slug = ''}) {
+  for (final candidate in [fsSlug, slug]) {
+    if (candidate.trim().isEmpty) continue;
+    final extra = _extraSystems[_letters(candidate)];
+    if (extra != null) return extra.isEmpty ? null : extra;
+    final system = localGameSystemForFolder(candidate);
+    if (system != null) return system;
+  }
+  return null;
+}
+
+int _int(Object? value) => value is num ? value.toInt() : 0;
+String _str(Object? value) => value is String ? value : '';
+
+/// Une plateforme de RomM.
+class RommPlatform {
+  final int id;
+  final String name;
+  final String fsSlug;
+  final String slug;
+  final int romCount;
+
+  const RommPlatform({
+    required this.id,
+    required this.name,
+    required this.fsSlug,
+    this.slug = '',
+    this.romCount = 0,
+  });
+
+  /// La console VJOD, ou null si VJOD ne sait pas l'émuler.
+  String? get system => rommSystemFor(fsSlug: fsSlug, slug: slug);
+
+  factory RommPlatform.fromJson(Map<String, dynamic> json) {
+    final custom = _str(json['custom_name']);
+    final display = _str(json['display_name']);
+    return RommPlatform(
+      id: _int(json['id']),
+      name: custom.isNotEmpty
+          ? custom
+          : (display.isNotEmpty ? display : _str(json['name'])),
+      fsSlug: _str(json['fs_slug']),
+      slug: _str(json['slug']),
+      romCount: _int(json['rom_count']),
+    );
+  }
+}
+
+/// Les plateformes de `GET /api/platforms`.
+List<RommPlatform> parseRommPlatforms(String body) {
+  try {
+    final json = jsonDecode(body);
+    if (json is! List) return const [];
+    return [
+      for (final item in json)
+        if (item is Map) RommPlatform.fromJson(item.cast<String, dynamic>()),
+    ];
+  } catch (_) {
+    return const [];
+  }
+}
+
+/// Les consoles à montrer : celles que VJOD sait émuler et qui ont des jeux,
+/// triées par nom. L'identifiant d'une console est celui de la plateforme
+/// RomM ; son cœur est la console VJOD.
+List<GameSystem> rommGameSystems(List<RommPlatform> platforms) {
+  final systems = <GameSystem>[
+    for (final platform in platforms)
+      if (platform.romCount > 0 && platform.system != null)
+        GameSystem(
+          id: '${platform.id}',
+          name: platform.name.isNotEmpty ? platform.name : platform.fsSlug,
+          core: platform.system!,
+          gameCount: platform.romCount,
+        ),
+  ];
+  systems.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  return systems;
+}
+
+/// Un jeu de RomM.
+class RommRom {
+  final int id;
+  final int platformId;
+  final String platformFsSlug;
+  final String platformSlug;
+  final String name;
+  final String fsName;
+  final String fsNameNoExt;
+  final int sizeBytes;
+  final bool multipleFiles;
+  final String coverPath;
+  final String summary;
+  final List<String> genres;
+  final List<String> developers;
+  final List<String> publishers;
+  final List<String> regions;
+
+  /// Date de première sortie, en millisecondes (IGDB), si connue.
+  final int? firstReleaseMs;
+
+  const RommRom({
+    required this.id,
+    required this.platformId,
+    required this.fsName,
+    this.platformFsSlug = '',
+    this.platformSlug = '',
+    this.name = '',
+    this.fsNameNoExt = '',
+    this.sizeBytes = 0,
+    this.multipleFiles = false,
+    this.coverPath = '',
+    this.summary = '',
+    this.genres = const [],
+    this.developers = const [],
+    this.publishers = const [],
+    this.regions = const [],
+    this.firstReleaseMs,
+  });
+
+  /// La console VJOD.
+  String? get system =>
+      rommSystemFor(fsSlug: platformFsSlug, slug: platformSlug);
+
+  /// Le titre affiché : celui trouvé par RomM, sinon le nom du fichier.
+  String get title => name.trim().isNotEmpty
+      ? name.trim()
+      : (fsNameNoExt.isNotEmpty ? fsNameNoExt : fsName);
+
+  /// Le fichier que VJOD met en cache. Un jeu en plusieurs fichiers (CD en
+  /// .cue + .bin, dossier) arrive de RomM en une archive .zip, que le lecteur
+  /// ouvre déjà.
+  String get fileName => multipleFiles ? '$fsName.zip' : fsName;
+
+  /// Le nom à mettre dans l'adresse de téléchargement.
+  String get contentName => fileName;
+
+  factory RommRom.fromJson(Map<String, dynamic> json) {
+    final metadata = json['metadatum'] is Map
+        ? (json['metadatum'] as Map).cast<String, dynamic>()
+        : const <String, dynamic>{};
+    List<String> list(Object? value) => value is List
+        ? value.whereType<String>().toList(growable: false)
+        : const [];
+    final date = metadata['first_release_date'];
+    return RommRom(
+      id: _int(json['id']),
+      platformId: _int(json['platform_id']),
+      platformFsSlug: _str(json['platform_fs_slug']),
+      platformSlug: _str(json['platform_slug']),
+      name: _str(json['name']),
+      fsName: _str(json['fs_name']),
+      fsNameNoExt: _str(json['fs_name_no_ext']),
+      sizeBytes: _int(json['fs_size_bytes']),
+      multipleFiles: json['has_multiple_files'] == true,
+      coverPath: _str(json['path_cover_small']).isNotEmpty
+          ? _str(json['path_cover_small'])
+          : _str(json['path_cover_large']),
+      summary: _str(json['summary']),
+      genres: list(metadata['genres']),
+      developers: list(metadata['developers']),
+      publishers: list(metadata['publishers']),
+      regions: list(json['regions']),
+      firstReleaseMs: date is num ? date.toInt() : null,
+    );
+  }
+
+  GameSummary toSummary() => GameSummary(
+    id: '$id',
+    title: title,
+    system: '$platformId',
+    core: system ?? '',
+    fileName: fileName,
+  );
+
+  GameDetail toDetail() {
+    final year = firstReleaseMs == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(firstReleaseMs!, isUtc: true).year;
+    return GameDetail(
+      id: '$id',
+      title: title,
+      system: '$platformId',
+      core: system ?? '',
+      fileName: fileName,
+      sizeBytes: sizeBytes,
+      // Les BIOS restent ceux déjà présents sur l'appareil.
+      bios: const [],
+      genre: genres.isEmpty ? null : genres.join(', '),
+      developer: developers.isEmpty ? null : developers.first,
+      publisher: publishers.isEmpty ? null : publishers.first,
+      region: regions.isEmpty ? null : regions.join(', '),
+      year: year,
+      overview: summary.isEmpty ? null : summary,
+      // La note de RomM n'est pas sur la même échelle que celle de la
+      // fiche (sur 5) : elle n'est pas montrée.
+    );
+  }
+}
+
+/// Une page de `GET /api/roms` : les jeux et le total.
+class RommRomPage {
+  final List<RommRom> items;
+  final int total;
+
+  const RommRomPage(this.items, this.total);
+}
+
+/// Lit une page de `GET /api/roms` (objet `items`/`total`), ou une simple
+/// liste pour les anciennes versions de RomM.
+RommRomPage parseRommRomPage(String body) {
+  try {
+    final json = jsonDecode(body);
+    final List raw;
+    int total;
+    if (json is Map) {
+      raw = json['items'] is List ? json['items'] as List : const [];
+      total = _int(json['total']);
+    } else if (json is List) {
+      raw = json;
+      total = json.length;
+    } else {
+      return const RommRomPage([], 0);
+    }
+    final items = [
+      for (final item in raw)
+        if (item is Map) RommRom.fromJson(item.cast<String, dynamic>()),
+    ];
+    if (total < items.length) total = items.length;
+    return RommRomPage(items, total);
+  } catch (_) {
+    return const RommRomPage([], 0);
+  }
+}
+
+/// Un jeu seul, de `GET /api/roms/{id}`, ou null.
+RommRom? parseRommRom(String body) {
+  try {
+    final json = jsonDecode(body);
+    if (json is! Map) return null;
+    final rom = RommRom.fromJson(json.cast<String, dynamic>());
+    return rom.id > 0 ? rom : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// L'adresse de la jaquette d'un jeu, servie par RomM sans connexion, ou ''.
+String rommCoverUrl(String address, String coverPath) {
+  if (coverPath.isEmpty) return '';
+  final base = rommBaseUri(address);
+  if (base == null) return '';
+  if (coverPath.startsWith('http://') || coverPath.startsWith('https://')) {
+    return coverPath;
+  }
+  final path = coverPath.startsWith('/') ? coverPath : '/$coverPath';
+  return '${base.toString()}$path';
+}
+
+/// L'identifiant RomM d'un jeu à partir de la clé de sauvegarde que donne le
+/// lecteur (`lr-snes-42`, `ejs-psx-42`, `lr-42` ou `42`), ou null.
+int? rommRomIdFromSaveKey(String key) {
+  final last = key.split('-').last;
+  final id = int.tryParse(last);
+  return id != null && id > 0 ? id : null;
+}
+
+/// Le nom du fichier d'état que VJOD range dans RomM pour [key]. Toujours le
+/// même pour un jeu et un émulateur : RomM remplace l'ancien au lieu d'en
+/// ajouter un.
+String rommStateFileName(String key) =>
+    '${key.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')}.state';
+
+/// Un état rangé dans RomM.
+class RommState {
+  final int id;
+  final String fileName;
+  final String updatedAt;
+
+  const RommState(this.id, this.fileName, this.updatedAt);
+}
+
+/// Les états de `GET /api/states?rom_id=…`.
+List<RommState> parseRommStates(String body) {
+  try {
+    final json = jsonDecode(body);
+    if (json is! List) return const [];
+    return [
+      for (final item in json)
+        if (item is Map)
+          RommState(
+            _int(item['id']),
+            _str(item['file_name']),
+            _str(item['updated_at']),
+          ),
+    ];
+  } catch (_) {
+    return const [];
+  }
+}
+
+/// L'état de [key] parmi [states], le plus récent s'il y en a plusieurs.
+RommState? rommStateFor(List<RommState> states, String key) {
+  final name = rommStateFileName(key);
+  RommState? best;
+  for (final state in states) {
+    if (state.fileName != name) continue;
+    if (best == null || state.updatedAt.compareTo(best.updatedAt) > 0) {
+      best = state;
+    }
+  }
+  return best;
+}
+
+/// La version de RomM dans la réponse de `GET /api/heartbeat`
+/// (`SYSTEM.VERSION`) : '' si c'est bien RomM sans version lisible, null si
+/// la réponse n'est pas celle de RomM.
+String? parseRommHeartbeatVersion(String body) {
+  try {
+    final json = jsonDecode(body);
+    if (json is! Map) return null;
+    final system = json['SYSTEM'];
+    if (system is! Map) return null;
+    final version = system['VERSION'];
+    return version is String ? version.trim() : '';
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Le message pour un RomM trop ancien pour les jetons d'application.
+String rommTooOldMessage(String version) =>
+    'Ce RomM${version.isEmpty ? '' : ' ($version)'} est trop ancien : il ne '
+    'connaît pas les jetons d\'application dont VJOD a besoin. Mets RomM à '
+    'jour vers une version récente.';
+
+/// Un message clair pour une erreur HTTP de RomM.
+String rommErrorMessage(int? status) => switch (status) {
+  401 => 'RomM refuse l\'identifiant ou le mot de passe.',
+  403 => 'Ce compte RomM n\'a pas le droit de lire les jeux.',
+  404 => 'RomM ne répond pas à cette adresse. Vérifie-la (avec /romm à la fin si besoin).',
+  null => 'RomM ne répond pas. Vérifie l\'adresse et ta connexion.',
+  _ => 'RomM a répondu une erreur ($status).',
+};
