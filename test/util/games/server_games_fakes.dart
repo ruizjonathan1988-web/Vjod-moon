@@ -103,7 +103,7 @@ class FakeEnvironment implements AdminEnvironmentApi {
     bool writable = false,
     bool? isFile,
   }) async {
-    if (!existing.contains(path)) throw Exception('404');
+    if (!existing.any((e) => samePath(e, path))) throw Exception('404');
   }
 
   @override
