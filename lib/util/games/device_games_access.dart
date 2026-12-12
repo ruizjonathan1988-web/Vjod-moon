@@ -63,14 +63,16 @@ const deviceGamesReadmeName = 'LISEZ-MOI.txt';
 /// Content of [deviceGamesReadmeName].
 const deviceGamesReadme = '''Dossier Jeux de VJOD
 
-VJOD cherche vos jeux dans ce dossier.
+VJOD cherche tes jeux dans ce dossier.
 
 Comment ranger :
 - un sous-dossier par console, par exemple « NES », « Super Nintendo » ou « PlayStation » ;
 - les fichiers de jeu directement dans le dossier de leur console ;
 - les fichiers BIOS, pour les consoles qui en demandent un (la PlayStation par exemple), à la racine du dossier de cette console, à côté des jeux.
 
-Vous pouvez ajouter d'autres dossiers de console ou supprimer ceux dont vous n'avez pas besoin.
+Tu peux ajouter d'autres dossiers de console ou supprimer ceux dont tu n'as pas besoin.
+
+Quand tu as ajouté des jeux, ouvre dans VJOD : Réglages › Lecture › Jeux › « Jeux sur l'appareil », puis « Rechercher de nouveaux jeux ». La bibliothèque Jeux refait aussi la recherche d'elle-même, au plus toutes les 10 minutes.
 ''';
 
 const _channel = MethodChannel('org.moonfin.vjod/device_games');
@@ -201,7 +203,7 @@ String deviceGamesAccessMessage(
 }) {
   switch (state) {
     case DeviceGamesAccessState.granted:
-      return 'VJOD peut lire vos jeux sur cet appareil.';
+      return 'VJOD peut lire tes jeux sur cet appareil.';
     case DeviceGamesAccessState.notNeeded:
       return 'Aucune autorisation n\'est nécessaire sur cet appareil.';
     case DeviceGamesAccessState.unsupported:
@@ -214,13 +216,13 @@ String deviceGamesAccessMessage(
     case DeviceGamesAccessState.denied:
       if (openedScreen == DeviceGamesAccessScreen.details) {
         return 'Cet appareil n\'a pas l\'écran « Accès à tous les fichiers ». '
-            'Dans les informations de l\'appli VJOD, ouvrez Autorisations et '
-            'autorisez les fichiers ou le stockage, s\'il est proposé.';
+            'Dans les informations de l\'appli VJOD, ouvre Autorisations et '
+            'autorise les fichiers ou le stockage, s\'il est proposé.';
       }
       if (openedScreen == DeviceGamesAccessScreen.prompt) {
-        return 'Autorisez VJOD à accéder au stockage pour lire vos jeux.';
+        return 'Autorise VJOD à accéder au stockage pour lire tes jeux.';
       }
-      return 'Activez « Accès à tous les fichiers » pour VJOD pour lire vos '
+      return 'Active « Accès à tous les fichiers » pour VJOD pour lire tes '
           'jeux.';
   }
 }
@@ -389,7 +391,6 @@ Future<List<DeviceStorageVolume>> _androidVolumes() async {
 }
 
 /// "/storage/1A2B-3C4D/Android/data/<app>/files" → "/storage/1A2B-3C4D".
-@visibleForTesting
 String? volumeRootFromAppDir(String appDir) {
   final cut = appDir.indexOf('/Android/');
   if (cut <= 0) return null;
@@ -433,7 +434,9 @@ Future<List<DeviceGamesFolderSuggestion>> suggestDeviceGamesFolders() async {
 }
 
 /// Creates "Jeux" in [volumeRoot] with the example console folders and the
-/// guide, keeping whatever is already there. Returns the folder's path, or
+/// guide, keeping whatever is already there. [volumeRoot] may be any parent
+/// folder, such as VJOD's own folder on a volume
+/// (`<volume>/Android/data/<id>/files`), which needs no permission. Returns the folder's path, or
 /// null when it could not be created (no access, read-only stick, web).
 Future<String?> createDeviceGamesFolder(String volumeRoot) async {
   if (kIsWeb) return null;

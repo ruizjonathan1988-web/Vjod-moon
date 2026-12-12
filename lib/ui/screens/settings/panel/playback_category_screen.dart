@@ -126,6 +126,17 @@ class _PlaybackCategoryScreen extends StatelessWidget {
                           const DownloadedGamesScreen(),
                         ),
                       ),
+                    if (usesNativeGameBackend && deviceGamesSettingsAvailable)
+                      _TvSettingsListTile(
+                        leading: const Icon(Icons.folder_special),
+                        title: const Text('Jeux sur l\'appareil'),
+                        subtitle: const Text(
+                          'Dossier de tes jeux, recherche de nouveaux jeux',
+                        ),
+                        onTap: () => context.pushSettingsScreen(
+                          const DeviceGamesSettingsScreen(),
+                        ),
+                      ),
                   ],
                 ),
               ],
