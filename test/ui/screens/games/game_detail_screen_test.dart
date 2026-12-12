@@ -320,7 +320,7 @@ void main() {
     await pumpDetailScreen(tester);
 
     final checkingButton = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Recherche d\'une sauvegarde…'),
+      find.widgetWithText(FilledButton, 'Vérification…'),
     );
     expect(checkingButton.onPressed, isNull);
     expect(find.text('Jouer'), findsNothing);
@@ -345,10 +345,10 @@ void main() {
 
     await pumpDetailScreen(tester);
 
-    expect(find.text('Rechercher la sauvegarde à nouveau'), findsOneWidget);
+    expect(find.text('Réessayer'), findsOneWidget);
     expect(find.text('Jouer'), findsNothing);
 
-    await tester.tap(find.text('Rechercher la sauvegarde à nouveau'));
+    await tester.tap(find.text('Réessayer'));
     await tester.pump();
     await tester.pump();
 
@@ -651,7 +651,7 @@ void main() {
         find.descendant(
           of: dialog,
           matching: find.text(
-            'This archive is not validated for FBNeo and may not launch correctly.',
+            'Cette archive n\'est pas validée pour FBNeo et risque de ne pas démarrer.',
           ),
         ),
         findsNWidgets(2),
@@ -741,7 +741,7 @@ void main() {
           find.descendant(
             of: dialog,
             matching: find.text(
-              'This archive is not validated for FBNeo and may not launch correctly.',
+              'Cette archive n\'est pas validée pour FBNeo et risque de ne pas démarrer.',
             ),
           ),
           findsNWidgets(2),
@@ -824,7 +824,7 @@ void main() {
         );
 
         // availableCores is empty, so neither row carries a warning.
-        expect(find.textContaining('not validated'), findsNothing);
+        expect(find.textContaining('pas validée'), findsNothing);
 
         // Stella is mapped and installed, so native is Recommended. No
         // friendly display name for 'atari2600', so the subtitle is the raw

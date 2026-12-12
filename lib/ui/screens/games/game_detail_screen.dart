@@ -1356,8 +1356,8 @@ class _ActionRow extends StatelessWidget {
     final checking = saveReadiness == _SaveReadiness.checking;
     final failed = saveReadiness == _SaveReadiness.failed;
     final primaryLabel = switch (saveReadiness) {
-      _SaveReadiness.checking => 'Recherche d\'une sauvegarde…',
-      _SaveReadiness.failed => 'Rechercher la sauvegarde à nouveau',
+      _SaveReadiness.checking => 'Vérification…',
+      _SaveReadiness.failed => 'Réessayer',
       _SaveReadiness.available => 'Continuer',
       _SaveReadiness.absent => 'Jouer',
     };
