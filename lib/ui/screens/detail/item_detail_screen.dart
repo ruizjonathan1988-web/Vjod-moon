@@ -5986,6 +5986,9 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
                           : f.file.height != null
                           ? '${f.file.shownQuality} (vérifiée)'
                           : f.file.shownQuality,
+                      // Les langues audio du fichier (« VF + VO »), quand Ma
+                      // TV les a lues : à choisir ensuite dans le lecteur.
+                      ?_audioLabelOf(f.copy, f.file),
                     ].join(' · '),
                   ),
                   // In a browser, files it can't play go through Ma TV's relay.
@@ -6005,6 +6008,17 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         source: picked.file.source,
       );
     }
+  }
+
+  /// Le libellé des langues audio d'un fichier (« VF + VO »), lu dans la
+  /// réponse de Ma TV ou, à défaut, dans la mesure faite par la fiche ; null
+  /// quand on ne les connaît pas.
+  String? _audioLabelOf(XtreamTitle copy, MaTvVodSource file) {
+    final langs = file.langs.isNotEmpty
+        ? file.langs
+        : viewModel.providerLangsOf(copy, file.source);
+    final label = iptvAudioLabel(langs);
+    return label.isEmpty ? null : label;
   }
 
   /// On a film or series the library has: one button beside Play saying what
