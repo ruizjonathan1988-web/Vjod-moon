@@ -286,7 +286,7 @@ void main() {
     await pumpDetailScreen(tester);
     await tester.pump();
 
-    expect(find.text('More in MAME'), findsOneWidget);
+    expect(find.text('Plus de jeux MAME'), findsOneWidget);
     verify(
       () => gamesApi.thumbUrl(
         libraryId: 'library',
@@ -305,7 +305,7 @@ void main() {
     await pumpDetailScreen(tester);
 
     final playButton = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Play'),
+      find.widgetWithText(FilledButton, 'Jouer'),
     );
     expect(playButton.focusNode?.hasFocus, isTrue);
   });
@@ -320,16 +320,16 @@ void main() {
     await pumpDetailScreen(tester);
 
     final checkingButton = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Checking for save…'),
+      find.widgetWithText(FilledButton, 'Recherche d\'une sauvegarde…'),
     );
     expect(checkingButton.onPressed, isNull);
-    expect(find.text('Play'), findsNothing);
+    expect(find.text('Jouer'), findsNothing);
 
     save.complete([1, 2, 3]);
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('Continue'), findsOneWidget);
+    expect(find.text('Continuer'), findsOneWidget);
   });
 
   testWidgets('a failed save check offers a retry before launch', (
@@ -345,14 +345,14 @@ void main() {
 
     await pumpDetailScreen(tester);
 
-    expect(find.text('Retry save check'), findsOneWidget);
-    expect(find.text('Play'), findsNothing);
+    expect(find.text('Rechercher la sauvegarde à nouveau'), findsOneWidget);
+    expect(find.text('Jouer'), findsNothing);
 
-    await tester.tap(find.text('Retry save check'));
+    await tester.tap(find.text('Rechercher la sauvegarde à nouveau'));
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('Play'), findsOneWidget);
+    expect(find.text('Jouer'), findsOneWidget);
   });
 
   testWidgets(
@@ -375,22 +375,22 @@ void main() {
 
       await pumpDetailScreen(tester);
 
-      expect(find.text('Hardware rendering'), findsOneWidget);
-      expect(find.text('ON'), findsOneWidget);
-      final labelBounds = tester.getRect(find.text('Hardware rendering'));
+      expect(find.text('Rendu matériel'), findsOneWidget);
+      expect(find.text('ACTIVÉ'), findsOneWidget);
+      final labelBounds = tester.getRect(find.text('Rendu matériel'));
       final switchBounds = tester.getRect(find.byType(Switch));
       expect(switchBounds.left - labelBounds.right, lessThanOrEqualTo(12));
       expect(
         find.text(
-          'EXPERIMENTAL · OFF disables the EGL hardware path. Hardware-only cores may not start.',
+          'EXPÉRIMENTAL · DÉSACTIVÉ coupe le rendu matériel EGL. Certains émulateurs risquent de ne plus démarrer.',
         ),
         findsOneWidget,
       );
 
-      await tester.tap(find.text('ON'));
+      await tester.tap(find.text('ACTIVÉ'));
       await tester.pump();
 
-      expect(find.text('OFF'), findsOneWidget);
+      expect(find.text('DÉSACTIVÉ'), findsOneWidget);
       expect(
         GetIt.instance<UserPreferences>().get(
           UserPreferences.useHardwareRendering,
@@ -426,7 +426,7 @@ void main() {
     await tester.pump();
 
     final playButton = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Play'),
+      find.widgetWithText(FilledButton, 'Jouer'),
     );
     expect(playButton.focusNode, isNotNull);
     expect(playButton.focusNode!.hasFocus, isTrue);
@@ -450,7 +450,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Choose player'), findsOneWidget);
+    expect(find.text('Choisir le lecteur'), findsOneWidget);
     final mameOption = find.descendant(
       of: find.byType(AlertDialog),
       matching: find.text('MAME'),
@@ -499,7 +499,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('WebView · EmulatorJS'), findsOneWidget);
-    expect(find.textContaining('Could not change player'), findsOneWidget);
+    expect(find.textContaining('Impossible de changer de lecteur'), findsOneWidget);
   });
 
   testWidgets(
@@ -521,7 +521,7 @@ void main() {
       await tester.tap(coreDetailRowFinder);
       await tester.pumpAndSettle();
 
-      expect(find.text('Choose player'), findsOneWidget);
+      expect(find.text('Choisir le lecteur'), findsOneWidget);
       final mameOption = find.descendant(
         of: find.byType(AlertDialog),
         matching: find.text('MAME'),
@@ -567,7 +567,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Choose player'), findsOneWidget);
+    expect(find.text('Choisir le lecteur'), findsOneWidget);
     expect(
       find.text(
         'Validated against both installed FBNeo and MAME DATs; FBNeo is preferred.',
@@ -635,7 +635,7 @@ void main() {
 
       // Exactly three rows: Native/FBNeo, EmulatorJS/MAME, EmulatorJS/FBNeo.
       expect(
-        find.descendant(of: dialog, matching: find.text('Native core')),
+        find.descendant(of: dialog, matching: find.text('Émulateur intégré')),
         findsOneWidget,
       );
       expect(
@@ -660,7 +660,7 @@ void main() {
       // MAME has no native mapping, so its recommendation lands on
       // EmulatorJS only.
       expect(
-        find.descendant(of: dialog, matching: find.text('MAME (Recommended)')),
+        find.descendant(of: dialog, matching: find.text('MAME (conseillé)')),
         findsOneWidget,
       );
 
@@ -675,7 +675,7 @@ void main() {
 
       // Selecting the MAME row must set backend to EmulatorJS explicitly.
       await tester.tap(
-        find.descendant(of: dialog, matching: find.text('MAME (Recommended)')),
+        find.descendant(of: dialog, matching: find.text('MAME (conseillé)')),
       );
       await tester.pump();
 
@@ -710,7 +710,7 @@ void main() {
 
         await pumpDetailScreen(tester);
 
-        expect(find.text('Choose player'), findsNothing);
+        expect(find.text('Choisir le lecteur'), findsNothing);
         await tester.tap(
           find.descendant(
             of: find.byType(FilledButton),
@@ -724,7 +724,7 @@ void main() {
 
         // Three rows: Native/FBNeo, EmulatorJS/MAME, EmulatorJS/FBNeo.
         expect(
-          find.descendant(of: dialog, matching: find.text('Native core')),
+          find.descendant(of: dialog, matching: find.text('Émulateur intégré')),
           findsOneWidget,
         );
         expect(
@@ -749,14 +749,14 @@ void main() {
         expect(
           find.descendant(
             of: dialog,
-            matching: find.text('FBNeo (Recommended)'),
+            matching: find.text('FBNeo (conseillé)'),
           ),
           findsNothing,
         );
         expect(
           find.descendant(
             of: dialog,
-            matching: find.text('MAME (Recommended)'),
+            matching: find.text('MAME (conseillé)'),
           ),
           findsOneWidget,
         );
@@ -812,7 +812,7 @@ void main() {
 
         // Exactly two rows: one native, one EmulatorJS.
         expect(
-          find.descendant(of: dialog, matching: find.text('Native core')),
+          find.descendant(of: dialog, matching: find.text('Émulateur intégré')),
           findsOneWidget,
         );
         expect(
@@ -832,7 +832,7 @@ void main() {
         expect(
           find.descendant(
             of: dialog,
-            matching: find.text('atari2600 (Recommended)'),
+            matching: find.text('atari2600 (conseillé)'),
           ),
           findsOneWidget,
         );
@@ -935,7 +935,7 @@ void main() {
         await pumpDetailScreen(tester);
 
         expect(find.widgetWithText(FilledButton, 'FBNeo'), findsNothing);
-        expect(find.text('Choose player'), findsNothing);
+        expect(find.text('Choisir le lecteur'), findsNothing);
         verifyNever(
           () => gamesApi.setGameBackendOverride(
             any(),
@@ -976,7 +976,7 @@ void main() {
 
         // Only FBNeo is natively reachable, so the picker button is hidden.
         expect(find.widgetWithText(FilledButton, 'FBNeo'), findsNothing);
-        expect(find.text('Choose player'), findsNothing);
+        expect(find.text('Choisir le lecteur'), findsNothing);
 
         debugDefaultTargetPlatformOverride = null;
       },
@@ -1018,7 +1018,7 @@ void main() {
         // Both reachable rows are native; no EmulatorJS row at all since
         // emulatorJsAvailable is false on this platform.
         expect(
-          find.descendant(of: dialog, matching: find.text('Native core')),
+          find.descendant(of: dialog, matching: find.text('Émulateur intégré')),
           findsNWidgets(2),
         );
         expect(
