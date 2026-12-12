@@ -199,5 +199,8 @@
         <!-- Replay : les applis des chaînes, en dernier recours (VJOD 4.18) -->
         <package android:name="tv.arte.plus7"/>
         <package android:name="fr.francetv.pluzz"/>
+        <!-- PC de jeu : Moonlight, pour jouer sur le PC d'un ami (Sunshine). -->
+        <package android:name="com.limelight"/>
+        <package android:name="com.limelight.root"/>
     </queries>
 </manifest>
