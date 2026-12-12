@@ -79,9 +79,9 @@ class _ServicesScreenState extends State<_ServicesScreen> {
             _TvSettingsListTile(
               leading: const Icon(Icons.sports_esports_outlined),
               title: const Text('Demandes de jeux'),
-              subtitle: const Text('G.G. Requestz'),
+              subtitle: const Text('SeerrNG'),
               onTap: () =>
-                  context.pushSettingsScreen(const RequestzConfigScreen()),
+                  context.pushSettingsScreen(const GameRequestsConfigScreen()),
             ),
             if (achievements.available)
               _TvSettingsListTile(

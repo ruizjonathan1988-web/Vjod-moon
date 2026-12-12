@@ -4,69 +4,70 @@ import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
-import '../../../data/services/requestz/requestz_client.dart';
-import '../../../data/services/requestz/requestz_models.dart';
-import '../../../preference/requestz_preferences.dart';
+import '../../../data/services/game_requests/game_request_models.dart';
+import '../../../data/services/game_requests/seerrng_games_client.dart';
+import '../../../preference/game_requests_preferences.dart';
 import '../../../util/platform_detection.dart';
 import '../../widgets/fullscreen_backdrop_switcher.dart';
 import '../../widgets/horizontal_scroll_section.dart';
 import '../../widgets/media_card.dart';
 import '../../widgets/seerr/seerr_status_dot.dart';
 import '../../widgets/seerr/seerr_text_field.dart';
-import '../settings/requestz_config_screen.dart';
+import '../settings/game_requests_config_screen.dart';
 import 'game_request_detail_screen.dart';
 
 /// « Demander un jeu » : l'équivalent de Découvrir (Seerr) pour les jeux.
 ///
 /// Même présentation que Seerr dans VJOD : le jeu sélectionné en grand fond,
-/// son nom et son résumé au-dessus, puis des rangées d'affiches (Mes
-/// demandes, Populaires, Sorties récentes) avec les mêmes pastilles d'état.
-/// Une recherche remplace les rangées par une grille d'affiches. Chaque
-/// affiche ouvre la fiche du jeu, avec son bouton « Demander ».
+/// son nom et son résumé au-dessus, puis des rangées d'affiches (Demandes,
+/// Populaires) avec les mêmes pastilles d'état. Une rangée de consoles en
+/// haut choisit pour quelle console on cherche et on demande. Une recherche
+/// remplace les rangées par une grille d'affiches. Chaque affiche ouvre la
+/// fiche du jeu, avec son bouton « Demander ».
 class GameRequestsScreen extends StatefulWidget {
   const GameRequestsScreen({super.key, this.client, this.prefs});
 
   /// Pour les tests ; sinon ceux de l'appli.
-  final RequestzClient? client;
-  final RequestzPreferences? prefs;
+  final SeerrngGamesClient? client;
+  final GameRequestsPreferences? prefs;
 
   @override
   State<GameRequestsScreen> createState() => _GameRequestsScreenState();
 }
 
 class _GameRequestsScreenState extends State<GameRequestsScreen> {
-  late final RequestzClient _client =
-      widget.client ?? GetIt.instance<RequestzClient>();
-  late final RequestzPreferences? _prefs =
+  late final SeerrngGamesClient _client =
+      widget.client ?? GetIt.instance<SeerrngGamesClient>();
+  late final GameRequestsPreferences? _prefs =
       widget.prefs ??
-      (GetIt.instance.isRegistered<RequestzPreferences>()
-          ? GetIt.instance<RequestzPreferences>()
+      (GetIt.instance.isRegistered<GameRequestsPreferences>()
+          ? GetIt.instance<GameRequestsPreferences>()
           : null);
 
   final TextEditingController _query = TextEditingController();
   Timer? _debounce;
   int _searchSeq = 0;
+  int _popularSeq = 0;
   String _lastQuery = '';
 
-  List<RequestzRequest> _requests = const [];
-  List<RequestzGame> _popular = const [];
-  List<RequestzGame> _recent = const [];
-  List<RequestzGame> _results = const [];
-  Map<String, RequestzKnownGame> _known = const {};
+  List<GameSystem> _systems = const [];
+  GameSystem? _system;
+  List<GameRequest> _requests = const [];
+  final Map<String, List<CatalogGame>> _popular = {};
+  List<CatalogGame> _results = const [];
 
   bool _loading = false;
+  bool _loadingPopular = false;
   bool _searching = false;
   String? _error;
   String? _searchError;
-  String? _lastError;
 
-  RequestzGame? _selected;
+  CatalogGame? _selected;
 
   @override
   void initState() {
     super.initState();
     _query.addListener(_onQueryChanged);
-    _known = _prefs?.knownGames ?? const {};
     if (_client.isConfigured) unawaited(_loadAll());
   }
 
@@ -86,62 +87,82 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
       _loading = true;
       _error = null;
     });
-    // Chaque rangée se charge seule : une qui échoue ne vide pas les autres.
-    final results = await Future.wait([
-      _guard(_client.myRequests),
-      _guard(_client.popular),
-      _guard(_client.recent),
+    List<GameSystem>? systems;
+    List<GameRequest>? requests;
+    String? error;
+    // Chaque partie se charge seule : l'une qui échoue ne vide pas l'autre.
+    await Future.wait([
+      () async {
+        try {
+          systems = await _client.systems();
+        } on GameRequestsException catch (e) {
+          error = e.message;
+        }
+      }(),
+      () async {
+        try {
+          requests = await _client.requests();
+        } on GameRequestsException catch (e) {
+          error ??= e.message;
+        }
+      }(),
     ]);
     if (!mounted) return;
-    final requests = results[0] as List<RequestzRequest>?;
-    final popular = results[1] as List<RequestzGame>?;
-    final recent = results[2] as List<RequestzGame>?;
+    final list = systems ?? _systems;
+    final remembered = _prefs?.lastSystem ?? '';
     setState(() {
       _loading = false;
+      _systems = list;
       _requests = requests ?? _requests;
-      _popular = popular ?? _popular;
-      _recent = recent ?? _recent;
-      if (requests == null && popular == null && recent == null) {
-        _error = _lastError ?? 'G.G. Requestz est injoignable.';
-      }
-      _selected ??= _popular.firstOrNull ?? _recent.firstOrNull;
+      _system ??= list.where((s) => s.slug == remembered).firstOrNull ??
+          list.firstOrNull;
+      if (systems == null) _error = error ?? 'SeerrNG est injoignable.';
     });
-    _remember([..._popular, ..._recent]);
+    final system = _system;
+    if (system != null) unawaited(_loadPopular(system));
   }
 
-  Future<Object?> _guard(Future<Object?> Function() call) async {
+  Future<void> _loadPopular(GameSystem system) async {
+    if (_popular.containsKey(system.slug)) {
+      setState(() => _selected = _popular[system.slug]!.firstOrNull ?? _selected);
+      return;
+    }
+    final seq = ++_popularSeq;
+    setState(() => _loadingPopular = true);
     try {
-      return await call();
-    } on RequestzException catch (error) {
-      _lastError = error.message;
-      return null;
+      final games = await _client.popular(system);
+      if (!mounted) return;
+      setState(() {
+        _popular[system.slug] = games;
+        if (seq == _popularSeq) _selected = games.firstOrNull ?? _selected;
+      });
+    } on GameRequestsException {
+      // La rangée reste vide ; les demandes et la recherche restent là.
+    } finally {
+      if (mounted && seq == _popularSeq) {
+        setState(() => _loadingPopular = false);
+      }
     }
   }
 
   Future<void> _refreshRequests() async {
-    final list = await _guard(_client.myRequests) as List<RequestzRequest>?;
-    if (!mounted || list == null) return;
-    setState(() => _requests = list);
+    try {
+      final list = await _client.requests();
+      if (mounted) setState(() => _requests = list);
+    } on GameRequestsException {
+      // On garde la liste précédente.
+    }
   }
 
-  void _remember(Iterable<RequestzGame> games) {
-    final prefs = _prefs;
-    if (prefs == null) return;
-    unawaited(
-      prefs
-          .rememberGames([
-            for (final game in games)
-              (
-                title: game.title,
-                igdbId: game.igdbId,
-                coverUrl: game.posterUrl,
-              ),
-          ])
-          .then((_) {
-            if (mounted) setState(() => _known = prefs.knownGames);
-          })
-          .catchError((Object _) {}),
-    );
+  void _chooseSystem(GameSystem system) {
+    if (_system?.slug == system.slug) return;
+    setState(() {
+      _system = system;
+      _results = const [];
+    });
+    unawaited(_prefs?.setLastSystem(system.slug).catchError((Object _) {}));
+    unawaited(_loadPopular(system));
+    if (_query.text.trim().length >= 2) unawaited(_search());
   }
 
   void _onQueryChanged() {
@@ -156,8 +177,9 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
   Future<void> _search() async {
     _debounce?.cancel();
     final text = _query.text.trim();
+    final system = _system;
     final seq = ++_searchSeq;
-    if (text.length < 2) {
+    if (text.length < 2 || system == null) {
       setState(() {
         _results = const [];
         _searchError = null;
@@ -170,14 +192,13 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
       _searchError = null;
     });
     try {
-      final found = await _client.search(text, perPage: 30);
+      final found = await _client.search(text, system);
       if (!mounted || seq != _searchSeq) return;
       setState(() {
         _results = found;
         if (found.isNotEmpty) _selected = found.first;
       });
-      _remember(found);
-    } on RequestzException catch (error) {
+    } on GameRequestsException catch (error) {
       if (!mounted || seq != _searchSeq) return;
       setState(() => _searchError = error.message);
     } finally {
@@ -185,43 +206,29 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     }
   }
 
-  /// La demande encore suivie pour ce titre (la liste des demandes ne donne
-  /// pas l'identifiant IGDB : on rapproche par le titre).
-  RequestzRequest? _requestFor(String title) {
-    final key = requestzTitleKey(title);
+  /// La demande suivie pour ce jeu sur cette console, s'il y en a une.
+  GameRequest? _requestFor(CatalogGame game, GameSystem? system) {
     for (final request in _requests) {
-      if (request.status == RequestzStatus.cancelled) continue;
-      if (requestzTitleKey(request.title) == key) return request;
+      if (!request.status.isOpen &&
+          request.status != GameRequestStatus.available) {
+        continue;
+      }
+      if (request.matches(game, system)) return request;
     }
     return null;
   }
 
-  /// Une demande vue comme un jeu, avec l'affiche et l'id dont on se souvient.
-  RequestzGame _gameOf(RequestzRequest request) {
-    final known = _known[requestzTitleKey(request.title)];
-    return RequestzGame(
-      igdbId: known?.igdbId ?? '',
-      title: request.title,
-      coverUrl: known?.coverUrl,
-      platforms: request.platforms,
-    );
-  }
-
   // ── Actions ──────────────────────────────────────────────────────────
 
-  Future<void> _open(RequestzGame game) async {
-    if (game.igdbId.isEmpty) {
-      // Demande faite ailleurs que dans VJOD : on retrouve le jeu par son nom.
-      _query.text = game.title;
-      await _search();
-      return;
-    }
+  Future<void> _open(CatalogGame game, GameSystem? system) async {
+    final target = system ?? _system;
+    if (target == null || game.igdbId <= 0) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => GameRequestDetailScreen(
           game: game,
+          system: target,
           client: _client,
-          prefs: _prefs,
         ),
       ),
     );
@@ -230,17 +237,20 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
 
   Future<void> _openSettings() async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const RequestzConfigScreen()),
+      MaterialPageRoute<void>(
+        builder: (_) => const GameRequestsConfigScreen(),
+      ),
     );
     if (!mounted) return;
-    setState(() {});
+    setState(() {
+      _popular.clear();
+      _system = null;
+    });
     if (_client.isConfigured) unawaited(_loadAll());
   }
 
-  void _select(RequestzGame game) {
-    if (_selected?.igdbId == game.igdbId && _selected?.title == game.title) {
-      return;
-    }
+  void _select(CatalogGame game) {
+    if (_selected?.igdbId == game.igdbId) return;
     setState(() => _selected = game);
   }
 
@@ -249,6 +259,8 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
   bool get _compact =>
       !PlatformDetection.isTV &&
       (PlatformDetection.useMobileUi || MediaQuery.sizeOf(context).width < 600);
+
+  double get _side => _compact ? 16.0 : 48.0;
 
   @override
   Widget build(BuildContext context) {
@@ -261,7 +273,7 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
         title: const Text('Demander un jeu'),
         actions: [
           IconButton(
-            tooltip: 'Réglages G.G. Requestz',
+            tooltip: 'Réglages SeerrNG',
             icon: const Icon(Icons.settings_outlined),
             onPressed: _openSettings,
           ),
@@ -285,14 +297,14 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
             ),
             const SizedBox(height: 16),
             const Text(
-              'Pour demander des jeux, relie d’abord ton serveur G.G. Requestz.',
+              'Pour demander des jeux, relie d’abord ton serveur SeerrNG.',
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 20),
             FilledButton(
               autofocus: true,
               onPressed: _openSettings,
-              child: const Text('Relier G.G. Requestz'),
+              child: const Text('Relier SeerrNG'),
             ),
           ],
         ),
@@ -319,22 +331,22 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: _compact ? 16 : 48,
-                  vertical: 4,
-                ),
+                padding: EdgeInsets.symmetric(horizontal: _side, vertical: 4),
                 child: SeerrTextField(
                   controller: _query,
-                  hint: 'Chercher un jeu',
+                  hint: _system == null
+                      ? 'Chercher un jeu'
+                      : 'Chercher un jeu ${_system!.name}',
                   onSubmitted: (_) => _search(),
                 ),
               ),
+              if (_systems.isNotEmpty) _buildSystems(),
               if (!_compact)
                 _InfoPanel(
                   game: selected,
                   status: selected == null
                       ? null
-                      : _requestFor(selected.title)?.status,
+                      : _requestFor(selected, _system)?.statusText,
                 ),
               Expanded(child: searchMode ? _buildResults() : _buildRows()),
             ],
@@ -344,17 +356,47 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     );
   }
 
-  Widget _card(RequestzGame game, {bool autofocus = false}) {
-    final seerrStatus = _requestFor(game.title)?.status.seerrMediaStatus;
+  Widget _buildSystems() {
+    return SizedBox(
+      height: 52,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: _side, vertical: 6),
+        itemCount: _systems.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final system = _systems[index];
+          return ChoiceChip(
+            label: Text(system.name),
+            selected: system.slug == _system?.slug,
+            onSelected: (_) => _chooseSystem(system),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _card(
+    CatalogGame game, {
+    GameSystem? system,
+    GameRequest? request,
+    bool autofocus = false,
+  }) {
+    final shown = request ?? _requestFor(game, system ?? _system);
+    final seerrStatus = shown?.status.seerrMediaStatus;
     return MediaCard(
       title: game.title,
-      subtitle: game.year?.toString(),
+      subtitle: request != null
+          ? [request.platformName ?? '', request.statusText]
+                .where((s) => s.isNotEmpty)
+                .join(' · ')
+          : game.year?.toString(),
       imageUrl: game.posterUrl,
       width: _compact ? 110 : 130,
       aspectRatio: 2 / 3,
       itemType: 'Game',
       autofocus: autofocus,
-      onTap: () => _open(game),
+      onTap: () => _open(game, system),
       onFocus: () => _select(game),
       onHoverStart: () => _select(game),
       overlayOccupiesTopLeft: seerrStatus != null,
@@ -369,51 +411,76 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     );
   }
 
-  Widget _row(String title, List<RequestzGame> games, {bool first = false}) {
-    final side = _compact ? 16.0 : 48.0;
+  Widget _row(String title, List<Widget> cards) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: HorizontalScrollSection(
         title: title,
-        headerPadding: EdgeInsets.symmetric(horizontal: side),
+        headerPadding: EdgeInsets.symmetric(horizontal: _side),
         builder: (context, controller) => SizedBox(
           height: _compact ? 248 : 280,
           child: ListView.separated(
             controller: controller,
             scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: side, vertical: 8),
-            itemCount: games.length,
+            padding: EdgeInsets.symmetric(horizontal: _side, vertical: 8),
+            itemCount: cards.length,
             separatorBuilder: (_, _) => const SizedBox(width: 14),
-            itemBuilder: (context, index) => _card(
-              games[index],
-              autofocus: first && index == 0 && PlatformDetection.isTV,
-            ),
+            itemBuilder: (context, index) => cards[index],
           ),
         ),
       ),
     );
   }
 
+  GameSystem? _systemOf(GameRequest request) =>
+      _systems.where((s) => s.slug == request.platformSlug).firstOrNull;
+
   Widget _buildRows() {
-    if (_loading && _popular.isEmpty && _recent.isEmpty && _requests.isEmpty) {
+    if (_loading && _systems.isEmpty && _requests.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
     if (_error != null) {
       return _MessageView(text: _error!, onRetry: _loadAll);
     }
-    final mine = [
-      for (final request in _requests)
-        if (request.status != RequestzStatus.cancelled) _gameOf(request),
+    if (_systems.isEmpty) {
+      return const _MessageView(
+        text:
+            'Aucune console n’est encore ouverte aux demandes dans SeerrNG '
+            '(Réglages › Services › Software acquisition).',
+      );
+    }
+    final tv = PlatformDetection.isTV;
+    final shown = [
+      for (final r in _requests)
+        if ((r.status.isOpen || r.status == GameRequestStatus.available) &&
+            (r.catalogId ?? 0) > 0)
+          r,
     ];
+    final popular = _popular[_system?.slug] ?? const <CatalogGame>[];
     final rows = <Widget>[
-      if (mine.isNotEmpty) _row('Mes demandes', mine, first: true),
-      if (_popular.isNotEmpty)
-        _row('Populaires', _popular, first: mine.isEmpty),
-      if (_recent.isNotEmpty)
-        _row(
-          'Sorties récentes',
-          _recent,
-          first: mine.isEmpty && _popular.isEmpty,
+      if (shown.isNotEmpty)
+        _row('Demandes', [
+          for (var i = 0; i < shown.length; i++)
+            _card(
+              CatalogGame(
+                igdbId: shown[i].catalogId!,
+                title: shown[i].title,
+                coverUrl: shown[i].coverUrl,
+              ),
+              system: _systemOf(shown[i]),
+              request: shown[i],
+              autofocus: tv && i == 0,
+            ),
+        ]),
+      if (popular.isNotEmpty)
+        _row('Populaires · ${_system?.name ?? ''}', [
+          for (var i = 0; i < popular.length; i++)
+            _card(popular[i], autofocus: tv && shown.isEmpty && i == 0),
+        ])
+      else if (_loadingPopular)
+        const Padding(
+          padding: EdgeInsets.all(32),
+          child: Center(child: CircularProgressIndicator()),
         ),
     ];
     if (rows.isEmpty) {
@@ -422,7 +489,10 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
       );
     }
     return RefreshIndicator(
-      onRefresh: _loadAll,
+      onRefresh: () async {
+        _popular.remove(_system?.slug);
+        await _loadAll();
+      },
       child: ListView(
         padding: const EdgeInsets.only(top: 8, bottom: 32),
         children: rows,
@@ -438,11 +508,10 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
       return _MessageView(text: _searchError!, onRetry: _search);
     }
     if (_results.isEmpty) {
-      return const _MessageView(text: 'Aucun jeu trouvé.');
+      return const _MessageView(text: 'Aucun jeu trouvé sur cette console.');
     }
-    final side = _compact ? 16.0 : 48.0;
     return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(side, 12, side, 32),
+      padding: EdgeInsets.fromLTRB(_side, 12, _side, 32),
       child: Wrap(
         spacing: 14,
         runSpacing: 18,
@@ -481,8 +550,8 @@ class _GradientScrim extends StatelessWidget {
 class _InfoPanel extends StatelessWidget {
   const _InfoPanel({required this.game, this.status});
 
-  final RequestzGame? game;
-  final RequestzStatus? status;
+  final CatalogGame? game;
+  final String? status;
 
   @override
   Widget build(BuildContext context) {
@@ -501,12 +570,12 @@ class _InfoPanel extends StatelessWidget {
     final meta = [
       if (g.year != null) '${g.year}',
       if (g.platforms.isNotEmpty) g.platforms.take(3).join(', '),
-      if (status != null) status!.label,
+      ?status,
     ].join('   ·   ');
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 300),
       child: Padding(
-        key: ValueKey('${g.igdbId}/${g.title}'),
+        key: ValueKey(g.igdbId),
         padding: const EdgeInsets.fromLTRB(48, 12, 48, 2),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

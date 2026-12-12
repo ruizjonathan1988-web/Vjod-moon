@@ -16,9 +16,9 @@ class VjodRelease {
 
 const vjodReleases = <VjodRelease>[
   VjodRelease('5.29', [
-    'Jeux : on peut demander un jeu comme on demande un film. Relie ton serveur G.G. Requestz (Réglages › Intégrations › Demandes de jeux), puis parcours « Demander un jeu » : grand fond, rangées d’affiches Populaires et Sorties récentes, recherche par nom.',
-    'Jeux : la fiche d’un jeu (captures, résumé, plateformes) a le même bouton « Demander » que les films. Le serveur récupère le jeu et il apparaît tout seul dans la bibliothèque Jeux.',
-    'Jeux : « Mes demandes » montre où en est chaque jeu avec les mêmes pastilles que les films (Demandé, En route, Prêt), et on peut retirer une demande encore ouverte.',
+    'Jeux : on peut demander un jeu comme on demande un film. Relie ton serveur SeerrNG (Réglages › Intégrations › Demandes de jeux), choisis la console, puis parcours « Demander un jeu » : grand fond, jeux populaires en affiches, recherche par nom.',
+    'Jeux : la fiche d’un jeu (captures, résumé) a le même bouton « Demander » que les films. Le serveur récupère le jeu et il apparaît tout seul dans la bibliothèque Jeux.',
+    'Jeux : la rangée « Demandes » montre où en est chaque jeu avec les mêmes pastilles que les films (Demandé, En route avec le pourcentage, Prêt). Une demande en attente se retire, un téléchargement en cours s’arrête.',
   ]),
   VjodRelease('5.28', [
     'Jeux du serveur : un administrateur règle tout depuis VJOD (bouton ⚙ de la bibliothèque Jeux, ou Administration › Jeux du serveur). On choisit le dossier des jeux, VJOD montre les consoles trouvées, puis crée la médiathèque, la coche dans Moonbase et lance l’analyse, sans passer par Jellyfin ni le redémarrer.',

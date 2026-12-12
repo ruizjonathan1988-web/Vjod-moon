@@ -1,22 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../data/services/requestz/requestz_client.dart';
-import '../../../preference/requestz_preferences.dart';
+import '../../../data/services/game_requests/seerrng_games_client.dart';
+import '../../../preference/game_requests_preferences.dart';
 import '../../widgets/settings/clean_settings_typography.dart';
 import 'settings_app_bar.dart';
 
 /// Réglages › Intégrations › Demandes de jeux : l'adresse et la clé d'API
-/// du serveur G.G. Requestz, avec un bouton pour vérifier la liaison.
-class RequestzConfigScreen extends StatefulWidget {
-  const RequestzConfigScreen({super.key});
+/// du serveur SeerrNG, avec un bouton pour vérifier la liaison.
+class GameRequestsConfigScreen extends StatefulWidget {
+  const GameRequestsConfigScreen({super.key});
 
   @override
-  State<RequestzConfigScreen> createState() => _RequestzConfigScreenState();
+  State<GameRequestsConfigScreen> createState() =>
+      _GameRequestsConfigScreenState();
 }
 
-class _RequestzConfigScreenState extends State<RequestzConfigScreen> {
-  late final RequestzPreferences _prefs = GetIt.instance<RequestzPreferences>();
+class _GameRequestsConfigScreenState extends State<GameRequestsConfigScreen> {
+  late final GameRequestsPreferences _prefs =
+      GetIt.instance<GameRequestsPreferences>();
   late final TextEditingController _url = TextEditingController(
     text: _prefs.baseUrl,
   );
@@ -35,7 +37,7 @@ class _RequestzConfigScreenState extends State<RequestzConfigScreen> {
   }
 
   Future<void> _saveAndCheck() async {
-    final url = normalizeRequestzUrl(_url.text);
+    final url = normalizeServerUrl(_url.text);
     final key = _key.text.trim().isEmpty ? _prefs.apiKey : _key.text.trim();
     if (url.isEmpty || key.isEmpty) {
       setState(() {
@@ -48,17 +50,21 @@ class _RequestzConfigScreenState extends State<RequestzConfigScreen> {
       _busy = true;
       _message = null;
     });
-    final client = RequestzClient(
-      () => RequestzConfig(baseUrl: url, apiKey: key),
+    final client = SeerrngGamesClient(
+      () => GameRequestsConfig(baseUrl: url, apiKey: key),
     );
     String message;
     var ok = false;
     try {
-      await client.checkConnection();
+      final systems = await client.systems();
       await _prefs.save(baseUrl: url, apiKey: key);
       ok = true;
-      message = 'G.G. Requestz est lié. Tu peux demander des jeux.';
-    } on RequestzException catch (error) {
+      message = systems.isEmpty
+          ? 'SeerrNG est lié, mais aucune console n’est encore ouverte aux '
+                'demandes (SeerrNG › Réglages › Services › Software acquisition).'
+          : 'SeerrNG est lié : ${systems.length} console(s) ouverte(s) aux '
+                'demandes.';
+    } on GameRequestsException catch (error) {
       message = error.message;
     }
     if (!mounted) return;
@@ -80,7 +86,7 @@ class _RequestzConfigScreenState extends State<RequestzConfigScreen> {
       _url.clear();
       _key.clear();
       _ok = false;
-      _message = 'G.G. Requestz n’est plus lié sur cet appareil.';
+      _message = 'SeerrNG n’est plus lié sur cet appareil.';
     });
   }
 
@@ -96,9 +102,9 @@ class _RequestzConfigScreenState extends State<RequestzConfigScreen> {
           padding: const EdgeInsets.all(20),
           children: [
             Text(
-              'G.G. Requestz est l’équivalent de Seerr pour les jeux : tu y '
+              'SeerrNG est l’équivalent de Seerr pour les jeux : tu y '
               'demandes un jeu, le serveur le récupère et il apparaît tout '
-              'seul dans la bibliothèque Jeux.',
+              'seul dans la bibliothèque Jeux (RomM).',
               style: theme.textTheme.bodyMedium,
             ),
             const SizedBox(height: 20),
@@ -108,8 +114,8 @@ class _RequestzConfigScreenState extends State<RequestzConfigScreen> {
               keyboardType: TextInputType.url,
               autocorrect: false,
               decoration: const InputDecoration(
-                labelText: 'Adresse du serveur',
-                hintText: 'https://jeux.exemple.fr',
+                labelText: 'Adresse de SeerrNG',
+                hintText: 'https://utilisateur.serveur.usbx.me/seerrng',
               ),
             ),
             const SizedBox(height: 16),
@@ -120,10 +126,11 @@ class _RequestzConfigScreenState extends State<RequestzConfigScreen> {
               enableSuggestions: false,
               decoration: InputDecoration(
                 labelText: 'Clé d’API',
-                hintText: hasKey ? 'Clé enregistrée (laisser vide pour la garder)' : 'ggr_…',
+                hintText: hasKey
+                    ? 'Clé enregistrée (laisser vide pour la garder)'
+                    : 'Clé d’API de SeerrNG',
                 helperText:
-                    'À créer dans G.G. Requestz › Profil › Clés d’API, avec '
-                    'games:read, requests:read et requests:write.',
+                    'À copier dans SeerrNG › Réglages › Général › Clé d’API.',
                 helperMaxLines: 3,
               ),
             ),
