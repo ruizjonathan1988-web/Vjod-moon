@@ -89,8 +89,12 @@ class _VjodRequestButtonState extends State<VjodRequestButton> {
                     ]
                   : null,
             ),
-            alignment: Alignment.center,
-            child: Text(
+            // Pas d'« alignment » : il étirerait le bouton sur toute la
+            // largeur (ligne de liste). La ligne le garde à sa taille.
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
               widget.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -98,8 +102,10 @@ class _VjodRequestButtonState extends State<VjodRequestButton> {
               style: TextStyle(
                 color: fg,
                 fontWeight: FontWeight.w700,
-                fontSize: fontSize,
-              ),
+                    fontSize: fontSize,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
