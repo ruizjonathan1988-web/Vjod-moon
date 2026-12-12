@@ -339,14 +339,14 @@ class RommGamesApi extends GamesApi {
         await _getText('/states', {'rom_id': '$romId'}),
       );
       final state = rommStateFor(states, gameId);
-      if (state == null) return device.getSave(gameId, kind: kind);
+      if (state == null) return await device.getSave(gameId, kind: kind);
       final response = await _dio.getUri<List<int>>(
         _uri('/states/${state.id}/content'),
         options: Options(headers: _auth, responseType: ResponseType.bytes),
       );
       final bytes = response.data;
       if (bytes == null || bytes.isEmpty) {
-        return device.getSave(gameId, kind: kind);
+        return await device.getSave(gameId, kind: kind);
       }
       return bytes;
     } catch (e) {
