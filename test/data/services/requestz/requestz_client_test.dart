@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/data/services/requestz/requestz_client.dart';
 import 'package:moonfin/data/services/requestz/requestz_models.dart';
 import 'package:moonfin/preference/requestz_preferences.dart';
+import 'package:moonfin/ui/screens/requestz/game_request_detail_screen.dart';
 import 'package:moonfin/ui/screens/requestz/game_requests_screen.dart';
+import 'package:moonfin/ui/widgets/media_card.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_request_button.dart';
 
 /// Faux serveur G.G. Requestz : note chaque appel et répond ce qu'on lui dit.
@@ -227,17 +229,40 @@ void main() {
   });
 
   group('Écran', () {
-    testWidgets('chercher puis demander avec le bouton VJOD', (tester) async {
+    testWidgets('rangées, recherche, fiche puis « Demander »', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       final (client, fake) = _client();
-      fake.answers['GET /api/request'] = (
-        200,
-        {'success': true, 'requests': []},
-      );
       final answer = _searchAnswer();
       for (final hit in answer['hits'] as List) {
         ((hit as Map)['document'] as Map).remove('cover_url');
       }
+      final games = [
+        for (final hit in answer['hits'] as List) (hit as Map)['document'],
+      ];
+      fake.answers['GET /api/request'] = (
+        200,
+        {'success': true, 'requests': []},
+      );
+      fake.answers['GET /api/games/popular'] = (
+        200,
+        {'success': true, 'games': games},
+      );
+      fake.answers['GET /api/games/recent'] = (
+        200,
+        {'success': true, 'games': []},
+      );
       fake.answers['GET /api/search'] = (200, answer);
+      fake.answers['GET /api/games/7346'] = (
+        200,
+        {
+          'id': 7346,
+          'title': 'Zelda II',
+          'summary': 'Link repart à l’aventure.',
+          'genres': ['Aventure'],
+          'platforms': ['NES'],
+        },
+      );
       fake.answers['POST /api/request'] = (
         201,
         {
@@ -250,18 +275,69 @@ void main() {
         MaterialApp(home: GameRequestsScreen(client: client)),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('Aucune demande'), findsOneWidget);
 
+      // Rangée « Populaires » en affiches, comme Découvrir.
+      expect(find.text('Populaires'), findsOneWidget);
+      expect(find.byType(MediaCard), findsNWidgets(2));
+
+      // Recherche : grille d'affiches.
       await tester.enterText(find.byType(TextField), 'zelda');
       await tester.pump(const Duration(milliseconds: 700));
       await tester.pumpAndSettle();
+      expect(
+        fake.calls.where((c) => c.uri.path == '/api/search'),
+        hasLength(1),
+      );
+      expect(find.byType(MediaCard), findsNWidgets(2));
 
-      expect(find.byType(VjodRequestButton), findsNWidgets(2));
-      await tester.tap(find.byType(VjodRequestButton).last);
+      // Fiche du jeu, puis le bouton « Demander » de VJOD.
+      await tester.tap(find.byType(MediaCard).last);
+      await tester.pumpAndSettle();
+      expect(find.byType(GameRequestDetailScreen), findsOneWidget);
+      expect(find.text('Link repart à l’aventure.'), findsOneWidget);
+
+      await tester.tap(find.byType(VjodRequestButton));
       await tester.pumpAndSettle();
 
       expect(fake.calls.where((c) => c.method == 'POST'), hasLength(1));
       expect(find.textContaining('est demandé'), findsOneWidget);
+      // La demande ouverte remplace « Demander » par « Retirer la demande ».
+      expect(find.text('Retirer la demande'), findsOneWidget);
+    });
+
+    testWidgets('pas encore réglé : invite à relier G.G. Requestz', (
+      tester,
+    ) async {
+      final client = RequestzClient(
+        () => const RequestzConfig(baseUrl: '', apiKey: ''),
+        dio: Dio()..httpClientAdapter = _FakeRequestz(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: GameRequestsScreen(client: client)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Relier G.G. Requestz'), findsOneWidget);
+    });
+  });
+
+  group('Images et pastilles', () {
+    test('taille IGDB changée, même derrière le relais', () {
+      expect(
+        igdbSize('https://images.igdb.com/igdb/image/upload/t_cover_big/a.jpg', 't_1080p'),
+        'https://images.igdb.com/igdb/image/upload/t_1080p/a.jpg',
+      );
+      final proxied =
+          '$_base/api/images/proxy?url=${Uri.encodeComponent('https://images.igdb.com/igdb/image/upload/t_thumb/b.jpg')}';
+      final resized = Uri.parse(igdbSize(proxied, 't_1080p'));
+      expect(resized.queryParameters['url'], contains('t_1080p/b.jpg'));
+      expect(igdbSize('$_base/autre.png', 't_1080p'), '$_base/autre.png');
+    });
+
+    test('même pastille que Seerr', () {
+      expect(RequestzStatus.pending.seerrMediaStatus, 2);
+      expect(RequestzStatus.approved.seerrMediaStatus, 3);
+      expect(RequestzStatus.fulfilled.seerrMediaStatus, 5);
+      expect(RequestzStatus.rejected.seerrMediaStatus, isNull);
     });
   });
 }

@@ -73,6 +73,38 @@ class RequestzClient {
     ].where((game) => game.title.isNotEmpty).toList(growable: false);
   }
 
+  /// Les jeux populaires (rangée « Populaires »).
+  Future<List<RequestzGame>> popular({int limit = 20}) =>
+      _list('/api/games/popular', limit);
+
+  /// Les sorties récentes (rangée « Récents »).
+  Future<List<RequestzGame>> recent({int limit = 20}) =>
+      _list('/api/games/recent', limit);
+
+  /// La fiche complète d'un jeu (captures, genres, résumé).
+  Future<RequestzGame> game(String igdbId) async {
+    if (!RegExp(r'^\d+$').hasMatch(igdbId)) {
+      throw const RequestzException('Jeu introuvable.');
+    }
+    final data = await _get('/api/games/$igdbId');
+    final game = RequestzGame.fromJson(data, _config().baseUrl);
+    if (game.title.isEmpty) {
+      throw const RequestzException('Jeu introuvable.');
+    }
+    return game;
+  }
+
+  Future<List<RequestzGame>> _list(String path, int limit) async {
+    final data = await _get(path, query: {'page': 1, 'limit': limit});
+    final list = data['games'] ?? data['items'];
+    if (list is! List) return const [];
+    final baseUrl = _config().baseUrl;
+    return [
+      for (final entry in list)
+        if (entry is Map) RequestzGame.fromJson(entry, baseUrl),
+    ].where((game) => game.title.isNotEmpty).toList(growable: false);
+  }
+
   /// Les demandes de l'utilisateur, les plus récentes d'abord.
   Future<List<RequestzRequest>> myRequests({int limit = 50}) async {
     final data = await _get('/api/request', query: {'limit': limit});

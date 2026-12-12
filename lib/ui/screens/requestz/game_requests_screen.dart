@@ -1,24 +1,34 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
+import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/services/requestz/requestz_client.dart';
 import '../../../data/services/requestz/requestz_models.dart';
-import '../../widgets/vjod/vjod_request_button.dart';
+import '../../../preference/requestz_preferences.dart';
+import '../../../util/platform_detection.dart';
+import '../../widgets/fullscreen_backdrop_switcher.dart';
+import '../../widgets/horizontal_scroll_section.dart';
+import '../../widgets/media_card.dart';
+import '../../widgets/seerr/seerr_status_dot.dart';
+import '../../widgets/seerr/seerr_text_field.dart';
 import '../settings/requestz_config_screen.dart';
+import 'game_request_detail_screen.dart';
 
-/// Demander un jeu à G.G. Requestz et suivre ses demandes.
+/// « Demander un jeu » : l'équivalent de Découvrir (Seerr) pour les jeux.
 ///
-/// Champ vide : « Mes demandes » avec leur état. Champ rempli : les jeux
-/// trouvés, chacun avec « Demander » ou l'état de sa demande. Une fois le
-/// jeu récupéré par le serveur, il apparaît dans la bibliothèque Jeux.
+/// Même présentation que Seerr dans VJOD : le jeu sélectionné en grand fond,
+/// son nom et son résumé au-dessus, puis des rangées d'affiches (Mes
+/// demandes, Populaires, Sorties récentes) avec les mêmes pastilles d'état.
+/// Une recherche remplace les rangées par une grille d'affiches. Chaque
+/// affiche ouvre la fiche du jeu, avec son bouton « Demander ».
 class GameRequestsScreen extends StatefulWidget {
-  const GameRequestsScreen({super.key, this.client});
+  const GameRequestsScreen({super.key, this.client, this.prefs});
 
-  /// Pour les tests ; sinon celui de l'appli.
+  /// Pour les tests ; sinon ceux de l'appli.
   final RequestzClient? client;
+  final RequestzPreferences? prefs;
 
   @override
   State<GameRequestsScreen> createState() => _GameRequestsScreenState();
@@ -27,52 +37,117 @@ class GameRequestsScreen extends StatefulWidget {
 class _GameRequestsScreenState extends State<GameRequestsScreen> {
   late final RequestzClient _client =
       widget.client ?? GetIt.instance<RequestzClient>();
-  final TextEditingController _query = TextEditingController();
+  late final RequestzPreferences? _prefs =
+      widget.prefs ??
+      (GetIt.instance.isRegistered<RequestzPreferences>()
+          ? GetIt.instance<RequestzPreferences>()
+          : null);
 
+  final TextEditingController _query = TextEditingController();
   Timer? _debounce;
   int _searchSeq = 0;
+  String _lastQuery = '';
 
-  bool _loadingRequests = false;
   List<RequestzRequest> _requests = const [];
-  String? _requestsError;
-
-  bool _searching = false;
+  List<RequestzGame> _popular = const [];
+  List<RequestzGame> _recent = const [];
   List<RequestzGame> _results = const [];
-  String? _searchError;
+  Map<String, RequestzKnownGame> _known = const {};
 
-  final Set<String> _sending = {};
+  bool _loading = false;
+  bool _searching = false;
+  String? _error;
+  String? _searchError;
+  String? _lastError;
+
+  RequestzGame? _selected;
 
   @override
   void initState() {
     super.initState();
-    if (_client.isConfigured) unawaited(_loadRequests());
+    _query.addListener(_onQueryChanged);
+    _known = _prefs?.knownGames ?? const {};
+    if (_client.isConfigured) unawaited(_loadAll());
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
-    _query.dispose();
+    _query
+      ..removeListener(_onQueryChanged)
+      ..dispose();
     super.dispose();
   }
 
-  Future<void> _loadRequests() async {
+  // ── Données ──────────────────────────────────────────────────────────
+
+  Future<void> _loadAll() async {
     setState(() {
-      _loadingRequests = true;
-      _requestsError = null;
+      _loading = true;
+      _error = null;
     });
+    // Chaque rangée se charge seule : une qui échoue ne vide pas les autres.
+    final results = await Future.wait([
+      _guard(_client.myRequests),
+      _guard(_client.popular),
+      _guard(_client.recent),
+    ]);
+    if (!mounted) return;
+    final requests = results[0] as List<RequestzRequest>?;
+    final popular = results[1] as List<RequestzGame>?;
+    final recent = results[2] as List<RequestzGame>?;
+    setState(() {
+      _loading = false;
+      _requests = requests ?? _requests;
+      _popular = popular ?? _popular;
+      _recent = recent ?? _recent;
+      if (requests == null && popular == null && recent == null) {
+        _error = _lastError ?? 'G.G. Requestz est injoignable.';
+      }
+      _selected ??= _popular.firstOrNull ?? _recent.firstOrNull;
+    });
+    _remember([..._popular, ..._recent]);
+  }
+
+  Future<Object?> _guard(Future<Object?> Function() call) async {
     try {
-      final list = await _client.myRequests();
-      if (!mounted) return;
-      setState(() => _requests = list);
+      return await call();
     } on RequestzException catch (error) {
-      if (!mounted) return;
-      setState(() => _requestsError = error.message);
-    } finally {
-      if (mounted) setState(() => _loadingRequests = false);
+      _lastError = error.message;
+      return null;
     }
   }
 
-  void _onQueryChanged(String _) {
+  Future<void> _refreshRequests() async {
+    final list = await _guard(_client.myRequests) as List<RequestzRequest>?;
+    if (!mounted || list == null) return;
+    setState(() => _requests = list);
+  }
+
+  void _remember(Iterable<RequestzGame> games) {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    unawaited(
+      prefs
+          .rememberGames([
+            for (final game in games)
+              (
+                title: game.title,
+                igdbId: game.igdbId,
+                coverUrl: game.posterUrl,
+              ),
+          ])
+          .then((_) {
+            if (mounted) setState(() => _known = prefs.knownGames);
+          })
+          .catchError((Object _) {}),
+    );
+  }
+
+  void _onQueryChanged() {
+    final text = _query.text.trim();
+    if (text == _lastQuery) return;
+    _lastQuery = text;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 600), _search);
     setState(() {});
@@ -95,9 +170,13 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
       _searchError = null;
     });
     try {
-      final found = await _client.search(text);
+      final found = await _client.search(text, perPage: 30);
       if (!mounted || seq != _searchSeq) return;
-      setState(() => _results = found);
+      setState(() {
+        _results = found;
+        if (found.isNotEmpty) _selected = found.first;
+      });
+      _remember(found);
     } on RequestzException catch (error) {
       if (!mounted || seq != _searchSeq) return;
       setState(() => _searchError = error.message);
@@ -106,35 +185,47 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     }
   }
 
-  Future<void> _request(RequestzGame game) async {
-    if (_sending.contains(game.igdbId)) return;
-    setState(() => _sending.add(game.igdbId));
-    String message;
-    try {
-      final created = await _client.request(game);
-      message = created.status == RequestzStatus.approved
-          ? '« ${game.title} » est accepté et part au téléchargement.'
-          : '« ${game.title} » est demandé.';
-    } on RequestzException catch (error) {
-      message = error.message;
+  /// La demande encore suivie pour ce titre (la liste des demandes ne donne
+  /// pas l'identifiant IGDB : on rapproche par le titre).
+  RequestzRequest? _requestFor(String title) {
+    final key = requestzTitleKey(title);
+    for (final request in _requests) {
+      if (request.status == RequestzStatus.cancelled) continue;
+      if (requestzTitleKey(request.title) == key) return request;
     }
-    if (!mounted) return;
-    setState(() => _sending.remove(game.igdbId));
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-    unawaited(_loadRequests());
+    return null;
   }
 
-  Future<void> _cancel(RequestzRequest request) async {
-    String message;
-    try {
-      await _client.cancel(request.id);
-      message = 'Demande de « ${request.title} » retirée.';
-    } on RequestzException catch (error) {
-      message = error.message;
+  /// Une demande vue comme un jeu, avec l'affiche et l'id dont on se souvient.
+  RequestzGame _gameOf(RequestzRequest request) {
+    final known = _known[requestzTitleKey(request.title)];
+    return RequestzGame(
+      igdbId: known?.igdbId ?? '',
+      title: request.title,
+      coverUrl: known?.coverUrl,
+      platforms: request.platforms,
+    );
+  }
+
+  // ── Actions ──────────────────────────────────────────────────────────
+
+  Future<void> _open(RequestzGame game) async {
+    if (game.igdbId.isEmpty) {
+      // Demande faite ailleurs que dans VJOD : on retrouve le jeu par son nom.
+      _query.text = game.title;
+      await _search();
+      return;
     }
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-    unawaited(_loadRequests());
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => GameRequestDetailScreen(
+          game: game,
+          client: _client,
+          prefs: _prefs,
+        ),
+      ),
+    );
+    if (mounted) unawaited(_refreshRequests());
   }
 
   Future<void> _openSettings() async {
@@ -143,24 +234,30 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     );
     if (!mounted) return;
     setState(() {});
-    if (_client.isConfigured) unawaited(_loadRequests());
+    if (_client.isConfigured) unawaited(_loadAll());
   }
 
-  /// La demande ouverte la plus récente pour ce jeu, trouvée par son titre
-  /// (la liste des demandes ne donne pas l'identifiant IGDB).
-  RequestzRequest? _requestFor(RequestzGame game) {
-    final title = game.title.trim().toLowerCase();
-    for (final request in _requests) {
-      if (request.status == RequestzStatus.cancelled) continue;
-      if (request.title.trim().toLowerCase() == title) return request;
+  void _select(RequestzGame game) {
+    if (_selected?.igdbId == game.igdbId && _selected?.title == game.title) {
+      return;
     }
-    return null;
+    setState(() => _selected = game);
   }
+
+  // ── Affichage ────────────────────────────────────────────────────────
+
+  bool get _compact =>
+      !PlatformDetection.isTV &&
+      (PlatformDetection.useMobileUi || MediaQuery.sizeOf(context).width < 600);
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: AppColorScheme.background,
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        scrolledUnderElevation: 0,
         title: const Text('Demander un jeu'),
         actions: [
           IconButton(
@@ -170,7 +267,7 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
           ),
         ],
       ),
-      body: _client.isConfigured ? _buildBody() : _buildNotConfigured(),
+      body: _client.isConfigured ? _buildDiscover() : _buildNotConfigured(),
     );
   }
 
@@ -181,13 +278,17 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.sports_esports_outlined, size: 48),
+            Icon(
+              Icons.sports_esports_outlined,
+              size: 56,
+              color: AppColorScheme.onSurface.withValues(alpha: 0.7),
+            ),
             const SizedBox(height: 16),
             const Text(
               'Pour demander des jeux, relie d’abord ton serveur G.G. Requestz.',
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 20),
             FilledButton(
               autofocus: true,
               onPressed: _openSettings,
@@ -199,36 +300,133 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildDiscover() {
+    final top = MediaQuery.paddingOf(context).top + kToolbarHeight;
     final searchMode = _query.text.trim().length >= 2;
-    return Column(
+    final selected = _selected;
+    return Stack(
+      fit: StackFit.expand,
       children: [
+        FullscreenBackdropSwitcher(
+          imageUrl: selected?.backdropUrl,
+          duration: const Duration(milliseconds: 600),
+          fadeInDuration: Duration.zero,
+        ),
+        const _GradientScrim(),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: TextField(
-            controller: _query,
-            autofocus: true,
-            textInputAction: TextInputAction.search,
-            onChanged: _onQueryChanged,
-            onSubmitted: (_) => _search(),
-            decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.search),
-              hintText: 'Nom du jeu',
-              suffixIcon: _query.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: 'Effacer',
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        _query.clear();
-                        _onQueryChanged('');
-                      },
-                    ),
+          padding: EdgeInsets.only(top: top),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: _compact ? 16 : 48,
+                  vertical: 4,
+                ),
+                child: SeerrTextField(
+                  controller: _query,
+                  hint: 'Chercher un jeu',
+                  onSubmitted: (_) => _search(),
+                ),
+              ),
+              if (!_compact)
+                _InfoPanel(
+                  game: selected,
+                  status: selected == null
+                      ? null
+                      : _requestFor(selected.title)?.status,
+                ),
+              Expanded(child: searchMode ? _buildResults() : _buildRows()),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _card(RequestzGame game, {bool autofocus = false}) {
+    final seerrStatus = _requestFor(game.title)?.status.seerrMediaStatus;
+    return MediaCard(
+      title: game.title,
+      subtitle: game.year?.toString(),
+      imageUrl: game.posterUrl,
+      width: _compact ? 110 : 130,
+      aspectRatio: 2 / 3,
+      itemType: 'Game',
+      autofocus: autofocus,
+      onTap: () => _open(game),
+      onFocus: () => _select(game),
+      onHoverStart: () => _select(game),
+      overlayOccupiesTopLeft: seerrStatus != null,
+      imageOverlays: [
+        if (seerrStatus != null)
+          Positioned(
+            top: 6,
+            left: 6,
+            child: SeerrStatusTag(status: seerrStatus),
+          ),
+      ],
+    );
+  }
+
+  Widget _row(String title, List<RequestzGame> games, {bool first = false}) {
+    final side = _compact ? 16.0 : 48.0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: HorizontalScrollSection(
+        title: title,
+        headerPadding: EdgeInsets.symmetric(horizontal: side),
+        builder: (context, controller) => SizedBox(
+          height: _compact ? 215 : 250,
+          child: ListView.separated(
+            controller: controller,
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.symmetric(horizontal: side, vertical: 8),
+            itemCount: games.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 14),
+            itemBuilder: (context, index) => _card(
+              games[index],
+              autofocus: first && index == 0 && PlatformDetection.isTV,
             ),
           ),
         ),
-        Expanded(child: searchMode ? _buildResults() : _buildRequests()),
-      ],
+      ),
+    );
+  }
+
+  Widget _buildRows() {
+    if (_loading && _popular.isEmpty && _recent.isEmpty && _requests.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return _MessageView(text: _error!, onRetry: _loadAll);
+    }
+    final mine = [
+      for (final request in _requests)
+        if (request.status != RequestzStatus.cancelled) _gameOf(request),
+    ];
+    final rows = <Widget>[
+      if (mine.isNotEmpty) _row('Mes demandes', mine, first: true),
+      if (_popular.isNotEmpty)
+        _row('Populaires', _popular, first: mine.isEmpty),
+      if (_recent.isNotEmpty)
+        _row(
+          'Sorties récentes',
+          _recent,
+          first: mine.isEmpty && _popular.isEmpty,
+        ),
+    ];
+    if (rows.isEmpty) {
+      return const _MessageView(
+        text: 'Cherche un jeu ci-dessus pour le demander.',
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _loadAll,
+      child: ListView(
+        padding: const EdgeInsets.only(top: 8, bottom: 32),
+        children: rows,
+      ),
     );
   }
 
@@ -236,140 +434,141 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     if (_searching && _results.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_searchError != null) return _MessageView(text: _searchError!);
+    if (_searchError != null) {
+      return _MessageView(text: _searchError!, onRetry: _search);
+    }
     if (_results.isEmpty) {
       return const _MessageView(text: 'Aucun jeu trouvé.');
     }
-    return ListView.builder(
-      itemCount: _results.length,
-      itemBuilder: (context, index) {
-        final game = _results[index];
-        final existing = _requestFor(game);
-        final sending = _sending.contains(game.igdbId);
-        final subtitle = [
-          if (game.year != null) '${game.year}',
-          if (game.platforms.isNotEmpty) game.platforms.take(3).join(', '),
-        ].join(' · ');
-        return ListTile(
-          leading: _Cover(url: game.coverUrl),
-          title: Text(game.title),
-          subtitle: subtitle.isEmpty ? null : Text(subtitle),
-          trailing: existing != null
-              ? _StatusChip(status: existing.status)
-              : sending
-              ? const SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : VjodRequestButton(
-                  label: 'Demander',
-                  compact: true,
-                  onPressed: () => _request(game),
-                ),
-        );
-      },
-    );
-  }
-
-  Widget _buildRequests() {
-    if (_loadingRequests && _requests.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_requestsError != null) {
-      return _MessageView(text: _requestsError!, onRetry: _loadRequests);
-    }
-    if (_requests.isEmpty) {
-      return const _MessageView(
-        text: 'Aucune demande pour l’instant. Cherche un jeu ci-dessus.',
-      );
-    }
-    return RefreshIndicator(
-      onRefresh: _loadRequests,
-      child: ListView(
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: Text(
-              'Mes demandes',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ),
-          for (final request in _requests)
-            ListTile(
-              title: Text(request.title),
-              subtitle: request.status == RequestzStatus.fulfilled
-                  ? const Text('Dans la bibliothèque Jeux')
-                  : null,
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _StatusChip(status: request.status),
-                  if (request.status.canCancel)
-                    IconButton(
-                      tooltip: 'Retirer la demande',
-                      icon: const Icon(Icons.close),
-                      onPressed: () => _cancel(request),
-                    ),
-                ],
-              ),
-            ),
-        ],
+    final side = _compact ? 16.0 : 48.0;
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(side, 12, side, 32),
+      child: Wrap(
+        spacing: 14,
+        runSpacing: 18,
+        children: [for (final game in _results) _card(game)],
       ),
     );
   }
 }
 
-class _Cover extends StatelessWidget {
-  const _Cover({required this.url});
-
-  final String? url;
-
-  @override
-  Widget build(BuildContext context) {
-    const placeholder = SizedBox(
-      width: 40,
-      height: 54,
-      child: Icon(Icons.sports_esports_outlined),
-    );
-    final src = url;
-    if (src == null) return placeholder;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(4),
-      child: CachedNetworkImage(
-        imageUrl: src,
-        width: 40,
-        height: 54,
-        memCacheWidth: 120,
-        fit: BoxFit.cover,
-        errorWidget: (_, _, _) => placeholder,
-        placeholder: (_, _) => placeholder,
-      ),
-    );
-  }
-}
-
-class _StatusChip extends StatelessWidget {
-  const _StatusChip({required this.status});
-
-  final RequestzStatus status;
+/// Le dégradé de Découvrir : le fond reste lisible sous le texte.
+class _GradientScrim extends StatelessWidget {
+  const _GradientScrim();
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final color = switch (status) {
-      RequestzStatus.fulfilled => Colors.green,
-      RequestzStatus.approved => scheme.primary,
-      RequestzStatus.rejected => scheme.error,
-      _ => scheme.outline,
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    return DecoratedBox(
       decoration: BoxDecoration(
-        border: Border.all(color: color),
-        borderRadius: BorderRadius.circular(12),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            AppColorScheme.scrim.withValues(alpha: 0.8),
+            AppColorScheme.scrim.withValues(alpha: 0.33),
+            AppColorScheme.scrim.withValues(alpha: 0.87),
+          ],
+          stops: const [0.0, 0.25, 0.6],
+        ),
       ),
-      child: Text(status.label, style: TextStyle(color: color, fontSize: 12)),
+      child: const SizedBox.expand(),
+    );
+  }
+}
+
+/// Le panneau de Découvrir : nom, note, année, plateformes et résumé du jeu
+/// sélectionné.
+class _InfoPanel extends StatelessWidget {
+  const _InfoPanel({required this.game, this.status});
+
+  final RequestzGame? game;
+  final RequestzStatus? status;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bodySmall = theme.textTheme.bodySmall;
+    final summaryHeight = (bodySmall?.fontSize ?? 12) * 1.4 * 3 + 8.0;
+    final g = game;
+    if (g == null) return SizedBox(height: 70 + summaryHeight);
+    final shadows = [
+      Shadow(
+        blurRadius: 4,
+        color: AppColorScheme.scrim.withValues(alpha: 0.54),
+      ),
+    ];
+    final secondary = AppColorScheme.onSurface.withValues(alpha: 0.7);
+    final meta = [
+      if (g.year != null) '${g.year}',
+      if (g.platforms.isNotEmpty) g.platforms.take(3).join(', '),
+      if (status != null) status!.label,
+    ].join('   ·   ');
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 300),
+      child: Padding(
+        key: ValueKey('${g.igdbId}/${g.title}'),
+        padding: const EdgeInsets.fromLTRB(48, 12, 48, 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              g.title,
+              style: theme.textTheme.headlineSmall?.copyWith(
+                color: AppColorScheme.onSurface,
+                fontWeight: FontWeight.bold,
+                shadows: shadows,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 2),
+            Row(
+              children: [
+                if (g.rating != null) ...[
+                  const Icon(Icons.star, size: 16, color: AppColors.orange500),
+                  const SizedBox(width: 4),
+                  Text(
+                    g.rating!.toStringAsFixed(1),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: secondary,
+                      shadows: shadows,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                Flexible(
+                  child: Text(
+                    meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: secondary,
+                      shadows: shadows,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              height: summaryHeight,
+              child: g.summary.isEmpty
+                  ? const SizedBox.shrink()
+                  : Text(
+                      g.summary,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: bodySmall?.copyWith(
+                        color: AppColorScheme.onSurface.withValues(alpha: 0.8),
+                        shadows: shadows,
+                        height: 1.4,
+                      ),
+                    ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -391,7 +590,10 @@ class _MessageView extends StatelessWidget {
             Text(text, textAlign: TextAlign.center),
             if (onRetry != null) ...[
               const SizedBox(height: 12),
-              OutlinedButton(onPressed: onRetry, child: const Text('Réessayer')),
+              OutlinedButton(
+                onPressed: onRetry,
+                child: const Text('Réessayer'),
+              ),
             ],
           ],
         ),

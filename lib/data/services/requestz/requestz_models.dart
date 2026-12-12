@@ -24,6 +24,15 @@ enum RequestzStatus {
 
   /// Une demande encore ouverte se retire ; G.G. Requestz refuse les autres.
   bool get canCancel => this == pending || this == approved;
+
+  /// Le statut Seerr qui donne la même pastille sur l'affiche
+  /// (SeerrMediaStatus : 2 demandé, 3 en route, 5 prêt), ou null.
+  int? get seerrMediaStatus => switch (this) {
+    pending => 2,
+    approved => 3,
+    fulfilled => 5,
+    _ => null,
+  };
 }
 
 /// Un jeu trouvé par la recherche de G.G. Requestz.
@@ -35,6 +44,9 @@ class RequestzGame {
     this.coverUrl,
     this.year,
     this.platforms = const [],
+    this.genres = const [],
+    this.screenshots = const [],
+    this.rating,
   });
 
   /// [baseUrl] sert aux jaquettes relatives (« /api/images/proxy?… »).
@@ -47,6 +59,14 @@ class RequestzGame {
       coverUrl: absoluteRequestzUrl(json['cover_url'], baseUrl),
       year: _year(json['release_date']),
       platforms: _names(json['platforms']),
+      genres: _names(json['genres']),
+      screenshots: [
+        for (final shot in (json['screenshots'] is List
+            ? json['screenshots'] as List
+            : const []))
+          ?absoluteRequestzUrl(shot is Map ? shot['url'] : shot, baseUrl),
+      ],
+      rating: _rating(json['rating']),
     );
   }
 
@@ -56,6 +76,49 @@ class RequestzGame {
   final String? coverUrl;
   final int? year;
   final List<String> platforms;
+  final List<String> genres;
+  final List<String> screenshots;
+
+  /// Note sur 10 (IGDB la donne sur 100), ou null.
+  final double? rating;
+
+  /// Image de fond : une capture en grand, sinon la jaquette en grand.
+  String? get backdropUrl {
+    final source = screenshots.isNotEmpty ? screenshots.first : coverUrl;
+    return source == null ? null : igdbSize(source, 't_1080p');
+  }
+
+  /// Jaquette nette pour une affiche.
+  String? get posterUrl =>
+      coverUrl == null ? null : igdbSize(coverUrl!, 't_cover_big');
+}
+
+/// Change la taille d'une image IGDB (t_thumb, t_cover_big, t_1080p…),
+/// y compris quand elle passe par le relais d'images de G.G. Requestz.
+String igdbSize(String url, String size) {
+  final pattern = RegExp(r't_[a-z0-9_]+');
+  if (url.contains('images.igdb.com')) {
+    return url.replaceFirst(pattern, size);
+  }
+  final proxied = Uri.tryParse(url);
+  final inner = proxied?.queryParameters['url'];
+  if (proxied != null && inner != null && inner.contains('images.igdb.com')) {
+    return proxied
+        .replace(
+          queryParameters: {
+            ...proxied.queryParameters,
+            'url': inner.replaceFirst(pattern, size),
+          },
+        )
+        .toString();
+  }
+  return url;
+}
+
+double? _rating(Object? raw) {
+  final value = raw is num ? raw.toDouble() : double.tryParse('$raw');
+  if (value == null || value <= 0) return null;
+  return value > 10 ? value / 10 : value;
 }
 
 /// Une demande faite par l'utilisateur.
