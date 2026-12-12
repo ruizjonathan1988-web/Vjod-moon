@@ -391,6 +391,12 @@ List<_SettingsSearchEntry> _buildSettingsSearchIndex({
     icon: Icons.videogame_asset,
     open: () => push(const DownloadedGamesScreen()),
   );
+  final deviceGames = _SearchSection(
+    slug: 'device-games',
+    path: [l10n.playback, 'Jeux sur l\'appareil'],
+    icon: Icons.folder_special,
+    open: () => push(const DeviceGamesSettingsScreen()),
+  );
   final syncplay = _SearchSection(
     slug: 'syncplay',
     path: [l10n.playback, l10n.syncPlay],
@@ -1800,6 +1806,10 @@ List<_SettingsSearchEntry> _buildSettingsSearchIndex({
       emulatorCores.screen(keywords: ['retroarch', 'games', 'systems']),
     if (usesNativeGameBackend)
       downloadedGames.screen(keywords: ['roms', 'storage']),
+    if (usesNativeGameBackend && deviceGamesSettingsAvailable)
+      deviceGames.screen(
+        keywords: ['roms', 'jeux', 'dossier', 'usb', 'clé', 'folder'],
+      ),
 
     syncplay.screen(keywords: ['watch together', 'group', 'sync']),
     syncplay.leaf(
