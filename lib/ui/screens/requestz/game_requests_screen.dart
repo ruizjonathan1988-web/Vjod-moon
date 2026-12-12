@@ -377,7 +377,7 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
         title: title,
         headerPadding: EdgeInsets.symmetric(horizontal: side),
         builder: (context, controller) => SizedBox(
-          height: _compact ? 215 : 250,
+          height: _compact ? 248 : 280,
           child: ListView.separated(
             controller: controller,
             scrollDirection: Axis.horizontal,
