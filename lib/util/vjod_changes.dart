@@ -15,6 +15,10 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.28', [
+    'Jeux du serveur : un administrateur règle tout depuis VJOD (bouton ⚙ de la bibliothèque Jeux, ou Administration › Jeux du serveur). On choisit le dossier des jeux, VJOD montre les consoles trouvées, puis crée la médiathèque, la coche dans Moonbase et lance l’analyse, sans passer par Jellyfin ni le redémarrer.',
+    'Jeux du serveur : un interrupteur par médiathèque pour dire si c’est une bibliothèque de jeux, et un bouton pour relancer son analyse.',
+  ]),
   VjodRelease('5.27', [
     'Jeux : les jeux rangés sur l’appareil (box, téléphone, clé USB) se mêlent à ceux du serveur dans une seule bibliothèque, avec un badge « Serveur » ou « Appareil » et un filtre Tous · Serveur · Appareil.',
     'Jeux : nouveau réglage « Jeux sur l’appareil » (Réglages › Lecture) pour choisir le dossier de jeux, donner l’accès aux fichiers et rechercher de nouveaux jeux. Sur les box sans cet accès, VJOD propose son propre dossier, lisible sans autorisation.',
