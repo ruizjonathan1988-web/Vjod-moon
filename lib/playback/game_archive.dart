@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
@@ -132,55 +133,116 @@ class GameArchiveException implements Exception {
   String toString() => message;
 }
 
-/// Extrait tout [zip] dans `<cacheDir>/extrait/` et renvoie le chemin du
-/// fichier à lancer (voir [chooseGameLaunchFile]). Une extraction déjà faite
-/// est reprise telle quelle. Lance une [GameArchiveException] pour une entrée
-/// au nom dangereux ; renvoie null pour une archive sans fichier.
-Future<String?> extractGameArchive(File zip, Directory cacheDir) async {
-  final marker = File(p.join(cacheDir.path, '.extracted'));
-  if (await marker.exists()) {
-    final existing = await marker.readAsString();
-    if (existing.isNotEmpty && await File(existing).exists()) return existing;
-  }
+/// Le marqueur qui retient le fichier à lancer d'une extraction réussie.
+const String gameExtractionMarker = '.extracted';
 
-  final root = Directory(p.join(cacheDir.path, gameArchiveFolder));
-  if (await root.exists()) await root.delete(recursive: true);
-  await root.create(recursive: true);
+/// Le fichier à lancer d'une extraction déjà faite dans [cacheDir], ou null.
+/// Le .zip a pu être effacé depuis : la reprise ne passe que par le marqueur.
+Future<String?> reusableGameExtraction(Directory cacheDir) async {
+  final marker = File(p.join(cacheDir.path, gameExtractionMarker));
+  try {
+    if (!await marker.exists()) return null;
+    final existing = (await marker.readAsString()).trim();
+    if (existing.isNotEmpty && await File(existing).exists()) return existing;
+  } on FileSystemException {
+    // Marqueur illisible : on extrait de nouveau.
+  }
+  return null;
+}
+
+/// Préfixe d'une erreur renvoyée par l'isolat (seules des chaînes passent).
+const String _errorPrefix = '\u0000';
+
+/// Extrait tout [zip] dans `<cacheDir>/extrait/` et renvoie le chemin du
+/// fichier à lancer (voir [chooseGameLaunchFile]).
+///
+/// Une extraction déjà faite est reprise telle quelle. Sinon le travail
+/// (lecture de l'archive, écriture des fichiers, choix du fichier) se fait
+/// dans un isolat, pour ne pas figer l'écran : seuls des chemins passent
+/// entre les deux. Une fois l'extraction réussie et le marqueur écrit,
+/// [removeArchive] efface le .zip s'il est dans [cacheDir] (jamais un fichier
+/// de l'appareil lu en place).
+///
+/// Lance une [GameArchiveException] pour une entrée au nom dangereux ;
+/// renvoie null pour une archive sans fichier.
+Future<String?> extractGameArchive(
+  File zip,
+  Directory cacheDir, {
+  bool removeArchive = false,
+}) async {
+  final reused = await reusableGameExtraction(cacheDir);
+  if (reused != null) return reused;
+
+  final zipPath = zip.path;
+  final cachePath = cacheDir.path;
+  final result = await Isolate.run(
+    () => extractGameArchiveInIsolate(zipPath, cachePath),
+  );
+  if (result.startsWith(_errorPrefix)) {
+    throw GameArchiveException(result.substring(_errorPrefix.length));
+  }
+  if (result.isEmpty) return null;
+
+  if (removeArchive && p.isWithin(cachePath, zipPath)) {
+    try {
+      await zip.delete();
+    } on FileSystemException {
+      // La place n'est pas libérée, mais le jeu se lance quand même.
+    }
+  }
+  return result;
+}
+
+/// Le travail de [extractGameArchive], fait dans l'isolat : ne reçoit et ne
+/// renvoie que des chaînes. Le résultat est le fichier à lancer, '' pour une
+/// archive sans fichier, ou une erreur précédée du caractère nul.
+String extractGameArchiveInIsolate(String zipPath, String cacheDirPath) {
+  try {
+    return extractGameArchiveSync(zipPath, cacheDirPath) ?? '';
+  } on GameArchiveException catch (e) {
+    return '$_errorPrefix${e.message}';
+  }
+}
+
+/// L'extraction elle-même, synchrone : voir [extractGameArchive].
+String? extractGameArchiveSync(String zipPath, String cacheDirPath) {
+  const unusable =
+      'L\'archive téléchargée contient un nom de fichier inutilisable.';
+  final root = Directory(p.join(cacheDirPath, gameArchiveFolder));
+  if (root.existsSync()) root.deleteSync(recursive: true);
+  root.createSync(recursive: true);
 
   final entries = <ArchiveEntryInfo>[];
-  final input = InputFileStream(zip.path);
+  final input = InputFileStream(zipPath);
   try {
     final archive = ZipDecoder().decodeStream(input);
     for (final entry in archive) {
       if (!entry.isFile) continue;
       final relative = safeArchiveEntryPath(entry.name);
-      if (relative == null) {
-        throw GameArchiveException(
-          'L\'archive téléchargée contient un nom de fichier inutilisable.',
-        );
-      }
+      if (relative == null) throw GameArchiveException(unusable);
       final outPath = p.joinAll([root.path, ...relative.split('/')]);
       // Ceinture et bretelles : rien ne sort du dossier d'extraction.
       if (!p.isWithin(root.path, outPath)) {
-        throw GameArchiveException(
-          'L\'archive téléchargée contient un nom de fichier inutilisable.',
-        );
+        throw GameArchiveException(unusable);
       }
-      await Directory(p.dirname(outPath)).create(recursive: true);
+      Directory(p.dirname(outPath)).createSync(recursive: true);
       final output = OutputFileStream(outPath);
-      entry.writeContent(output);
-      await output.close();
+      try {
+        entry.writeContent(output);
+      } finally {
+        output.closeSync();
+      }
       entries.add(ArchiveEntryInfo(relative, entry.size));
     }
   } finally {
-    await input.close();
+    input.closeSync();
   }
 
   final choice = chooseGameLaunchFile(entries);
   if (choice == null) return null;
   final launch = p.joinAll([root.path, ...choice.launchPath.split('/')]);
   final playlist = choice.playlist;
-  if (playlist != null) await File(launch).writeAsString(playlist);
-  await marker.writeAsString(launch);
+  if (playlist != null) File(launch).writeAsStringSync(playlist);
+  File(p.join(cacheDirPath, gameExtractionMarker)).writeAsStringSync(launch);
   return launch;
 }

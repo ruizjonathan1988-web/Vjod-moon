@@ -1093,7 +1093,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         return;
       }
       final romFile = File(p.join(cacheDir.path, romFileName));
-      if (!await romFile.exists()) {
+      // VJOD : une archive déjà extraite a laissé son marqueur et son .zip a
+      // été effacé pour libérer la place : rien à télécharger.
+      final extracted = isArcadeFamilyCore(widget.core)
+          ? null
+          : await reusableGameExtraction(cacheDir);
+      if (extracted == null && !await romFile.exists()) {
         await games.downloadRom(
           widget.libraryId,
           widget.gameId,
@@ -1127,11 +1132,15 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _status = 'Démarrage…';
         _progress = null;
       });
-      final contentPath = await _extractIfArchive(
-        romFile,
-        cacheDir,
-        preserveArchive: isArcadeFamilyCore(widget.core),
-      );
+      final contentPath =
+          extracted ??
+          await _extractIfArchive(
+            romFile,
+            cacheDir,
+            preserveArchive: isArcadeFamilyCore(widget.core),
+            // Le .zip est dans le cache du jeu : effacé une fois extrait.
+            removeArchive: true,
+          );
       if (contentPath == null) {
         _releaseGameplayArtworkBlock();
         // Extraction may already have reported something more specific than this.
@@ -1658,6 +1667,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     File file,
     Directory cacheDir, {
     bool preserveArchive = false,
+    bool removeArchive = false,
   }) async {
     if (preserveArchive) return file.path;
 
@@ -1666,9 +1676,15 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (!_isZipSignature(signature)) return file.path;
 
     // VJOD : toute l'archive est extraite (jeux en plusieurs fichiers, CD
-    // en .cue + .bin, plusieurs disques) et le bon fichier est choisi.
+    // en .cue + .bin, plusieurs disques) et le bon fichier est choisi, dans
+    // un isolat : l'écran de chargement reste vivant. Un fichier de
+    // l'appareil (lu en place) n'est jamais effacé.
     try {
-      return await extractGameArchive(file, cacheDir);
+      return await extractGameArchive(
+        file,
+        cacheDir,
+        removeArchive: removeArchive,
+      );
     } on GameArchiveException catch (e) {
       _setFatalError(e.message);
       return null;

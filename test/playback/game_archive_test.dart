@@ -178,6 +178,49 @@ void main() {
       expect(File(p.join(dir.parent.path, 'evade.bin')).existsSync(), isFalse);
     });
 
+    test('le .zip est effacé après extraction, la relance réutilise '
+        'l\'extraction', () async {
+      final zip = _zip(dir, {
+        'Jeu.cue': 'cue',
+        'Jeu (Track 1).bin': 'piste1',
+        'Jeu (Track 2).bin': 'piste2',
+      });
+      final launch = await extractGameArchive(zip, dir, removeArchive: true);
+      expect(p.basename(launch!), 'Jeu.cue');
+      expect(zip.existsSync(), isFalse);
+      // Relance : le marqueur suffit, sans archive.
+      expect(await reusableGameExtraction(dir), launch);
+      expect(await extractGameArchive(zip, dir, removeArchive: true), launch);
+      expect(File(launch).existsSync(), isTrue);
+    });
+
+    test('un .zip hors du cache (jeu de l\'appareil) n\'est jamais effacé',
+        () async {
+      final elsewhere = Directory.systemTemp.createTempSync('jeu_appareil');
+      try {
+        final zip = _zip(elsewhere, {'Mario.sfc': 'rom'});
+        await extractGameArchive(zip, dir, removeArchive: true);
+        expect(zip.existsSync(), isTrue);
+      } finally {
+        elsewhere.deleteSync(recursive: true);
+      }
+    });
+
+    test('sans demande, le .zip reste', () async {
+      final zip = _zip(dir, {'Mario.sfc': 'rom'});
+      await extractGameArchive(zip, dir);
+      expect(zip.existsSync(), isTrue);
+    });
+
+    test('une extraction dont le fichier a disparu est refaite', () async {
+      final zip = _zip(dir, {'Mario.sfc': 'rom'});
+      final launch = await extractGameArchive(zip, dir);
+      File(launch!).deleteSync();
+      expect(await reusableGameExtraction(dir), isNull);
+      expect(await extractGameArchive(zip, dir), launch);
+      expect(File(launch).readAsStringSync(), 'rom');
+    });
+
     test('effacer le dossier du jeu efface tout ce qui a été extrait', () async {
       final zip = _zip(dir, {'a/b.bin': 'x', 'a.cue': 'y'});
       await extractGameArchive(zip, dir);
