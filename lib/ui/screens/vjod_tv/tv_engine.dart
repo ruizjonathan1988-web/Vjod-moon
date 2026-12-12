@@ -22,6 +22,7 @@ import '../../../data/services/vjod/iptv_cast.dart';
 import '../../../data/services/vjod/web_iptv.dart';
 import '../../../playback/aether_backend.dart';
 import '../../../playback/html_video_backend.dart';
+import '../../../playback/iptv_exo_policy.dart';
 import '../../../playback/media3_player_backend.dart';
 import '../../../preference/seerr_preferences.dart';
 import '../../../preference/user_preferences.dart';
@@ -225,9 +226,25 @@ class ExoTvEngine implements TvEngine {
     }));
     _subs.add(_backend.errorStream.listen((e) {
       final msg = (e['message'] ?? e['error'] ?? e['code'] ?? _tn('erreur ExoPlayer', 'ExoPlayer error', 'ошибка ExoPlayer', 'ExoPlayer 错误')).toString();
+      // Un échec arrive en deux temps (« playerError » qui dit le genre, puis
+      // « error ») : le genre trouvé au premier est gardé.
+      final trouble = IptvExoPolicy.classify(e);
+      if (!(e['event'] == 'error' && trouble == ExoTrouble.unknown && _recentTrouble())) lastTrouble = trouble;
+      _troubleAt = DateTime.now();
       _errors.add(msg);
     }));
   }
+
+  /// Ce que dit la dernière erreur (voir [IptvExoPolicy.classify]).
+  ExoTrouble lastTrouble = ExoTrouble.unknown;
+  DateTime? _troubleAt;
+  bool _recentTrouble() {
+    final at = _troubleAt;
+    return at != null && DateTime.now().difference(at) < const Duration(seconds: 2);
+  }
+
+  /// Le son avance (sert à voir ExoPlayer jouer sans image).
+  bool get isPlaying => _backend.isPlaying;
 
   final Media3PlayerBackend _backend;
   final _first = StreamController<void>.broadcast();

@@ -740,7 +740,14 @@ class LocalGamesStore extends ChangeNotifier {
   LocalGame? byId(String id) => _byId[id];
 
   /// Reads the JSON file. Later calls wait for the first one.
-  Future<void> load() => _loading ??= _load();
+  Future<void> load() =>
+      _loading ??= _load().whenComplete(() => _loaded = true);
+
+  /// Whether [load] has finished: [games] is then the saved list. Screens
+  /// that also show the server's games don't wait for it (a slow storage
+  /// read must not hold the server's list back); they take [games] as it is.
+  bool get loaded => _loaded;
+  bool _loaded = false;
 
   Future<void> _load() async {
     try {

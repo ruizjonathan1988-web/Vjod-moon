@@ -51,6 +51,7 @@ class GamePosterCard extends StatefulWidget {
     this.cacheManager,
     this.artwork,
     this.onArtworkError,
+    this.badge,
   });
 
   final String? imageUrl;
@@ -85,6 +86,10 @@ class GamePosterCard extends StatefulWidget {
   /// When present it replaces the legacy cache-manager URL path entirely.
   final Widget? artwork;
   final ValueChanged<Object>? onArtworkError;
+
+  /// Small widget pinned to the top right corner of the art (VJOD: the
+  /// « Serveur » / « Appareil » origin badge).
+  final Widget? badge;
 
   @override
   State<GamePosterCard> createState() => _GamePosterCardState();
@@ -208,7 +213,7 @@ class _GamePosterCardState extends State<GamePosterCard> {
           height:
               widget.imageHeight ??
               widget.width * RetroArtworkShape.portraitHeightRatio,
-          child: ClipRRect(
+          child: _withBadge(ClipRRect(
             borderRadius: borders.cardRadius,
             child:
                 !widget.loadArtwork || (url == null && widget.artwork == null)
@@ -240,7 +245,7 @@ class _GamePosterCardState extends State<GamePosterCard> {
                         ),
                     ],
                   ),
-          ),
+          )),
         ),
       ),
     );
@@ -267,6 +272,18 @@ class _GamePosterCardState extends State<GamePosterCard> {
             style: titleStyle,
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _withBadge(Widget art) {
+    final badge = widget.badge;
+    if (badge == null) return art;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        art,
+        Positioned(top: 6, right: 6, child: badge),
       ],
     );
   }

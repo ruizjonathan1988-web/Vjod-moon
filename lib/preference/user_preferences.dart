@@ -812,6 +812,15 @@ class UserPreferences extends ChangeNotifier {
   Future<void> setGameGridCellAspect(String scope, double aspectRatio) =>
       _store.setDouble('$_gameGridCellAspectPrefix$scope', aspectRatio);
 
+  static const String _gameOriginFilterKey = 'vjod_game_origin_filter';
+
+  /// Last Tous / Serveur / Appareil choice in the games library, on this
+  /// device only (see `GameOriginFilter.storageKey`).
+  String? gameOriginFilter() => _store.getString(_gameOriginFilterKey);
+
+  Future<void> setGameOriginFilter(String value) =>
+      _store.setString(_gameOriginFilterKey, value);
+
   static const String _touchPadTypePrefix = 'touch_pad_type:';
 
   /// The on-screen pad's libretro controller type for a core, null for the

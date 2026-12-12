@@ -3,6 +3,7 @@ import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 
 import '../ui/navigation/destinations.dart';
+import 'games/merged_game_library.dart';
 
 /// Shared helpers for recognizing and navigating to retro-game (ROM) libraries so every
 /// entry point (home tiles, sidebar, top navbar, bottom nav) treats them consistently.
@@ -59,6 +60,8 @@ class GameLibraryRegistry {
 }
 
 bool isGameLibrary(String id, String? collectionType, String? name) {
+  // VJOD: the device games library, shown when the server has none.
+  if (id == localGamesLibraryId) return true;
   if (GetIt.instance.isRegistered<GameLibraryRegistry>()) {
     final registry = GetIt.instance<GameLibraryRegistry>();
     if (registry.loaded) return registry.contains(id);
