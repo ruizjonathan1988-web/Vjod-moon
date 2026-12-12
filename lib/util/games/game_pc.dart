@@ -243,3 +243,11 @@ String gamePcStateLabel(GamePcState state) => switch (state) {
       GamePcState.free => 'Libre',
       GamePcState.busy => 'Occupé',
     };
+
+/// La ligne sous « PC de jeu » dans la bibliothèque : le voyant (ou
+/// « Vérification… » tant qu'il n'est pas connu) et le nombre de jeux.
+String gamePcCardSubtitle(GamePcState? state, int games) {
+  final head = state == null ? 'Vérification…' : gamePcStateLabel(state);
+  if (games <= 0) return head;
+  return '$head · $games jeu${games > 1 ? 'x' : ''}';
+}
