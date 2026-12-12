@@ -23,6 +23,7 @@ import '../../../playback/native_game_player.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/game_cores.dart';
+import '../../../util/game_library.dart';
 import '../../../util/games/game_cleanup.dart';
 import '../../../util/touch_gamepad_layout.dart';
 import 'touch_gamepad.dart';
@@ -204,7 +205,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// Where saves, settings and mappings go: the device for a device game, the
   /// server otherwise.
   GamesApi? get _gamesApi =>
-      _isLocalGame ? _localGamesApi : _client.gamesApi;
+      _isLocalGame ? _localGamesApi : gamesApiForLibrary(widget.libraryId);
   late final NativeGamePlayer _player;
   late final CoreDownloadService _cores = CoreDownloadService(
     GetIt.instance<PreferenceStore>(),
