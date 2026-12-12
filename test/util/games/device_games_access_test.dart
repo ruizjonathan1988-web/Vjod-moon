@@ -194,6 +194,11 @@ void main() {
       expect(deviceGamesReadme, contains('à la racine du dossier de cette console'));
     });
 
+    test('tutoie et explique comment relancer la recherche', () {
+      expect(deviceGamesReadme.toLowerCase(), isNot(contains('vous')));
+      expect(deviceGamesReadme, contains('Rechercher de nouveaux jeux'));
+    });
+
     test('ne parle d\'aucune source de jeux', () {
       final lower = deviceGamesReadme.toLowerCase();
       for (final word in ['télécharg', 'http', 'www', 'site', 'rom']) {
