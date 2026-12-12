@@ -316,6 +316,21 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
     serverSection(french ? 'Palmarès' : 'Awards & top lists', _palmares);
     serverSection('Sagas & collections', _sagas);
 
+    // Le PC de jeu d'un ami, joué avec Moonlight.
+    children
+      ..add(sectionTitle(french ? 'Jeux' : 'Games'))
+      ..add(
+        _ExplorerTile(
+          width: tileW,
+          height: tileH,
+          scale: s,
+          color: const Color(0xFF1F3A2E),
+          title: french ? 'PC de jeu' : 'Gaming PC',
+          autofocus: takeFirst(),
+          onTap: () => context.push(Destinations.gamePc),
+        ),
+      );
+
     final header = Padding(
       padding: EdgeInsets.fromLTRB(left, top, left, 0),
       child: Column(

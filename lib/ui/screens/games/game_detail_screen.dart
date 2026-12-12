@@ -30,7 +30,9 @@ import '../../../data/services/retro_artwork/retro_artwork_data_source.dart';
 import '../../../data/services/retro_artwork/retro_artwork_transport.dart';
 import '../../../util/game_artwork_cache.dart';
 import '../../../util/game_cores.dart';
+import '../../../util/device_performance.dart';
 import '../../../util/game_library.dart';
+import '../../../util/games/game_weight.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/tv_image_cache_stub.dart'
     if (dart.library.io) '../../../util/tv_image_cache_io.dart';
@@ -1215,14 +1217,46 @@ class _MetaPills extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final native = _usesNativeBackend(game);
+    final betterOnDevice = serverGameBetterOnDevice(
+      sizeBytes: game.sizeBytes,
+      tier: _gameDeviceTier(),
+    );
     final pills = <Widget>[
       if (game.region != null && game.region!.isNotEmpty) _Pill(text: game.region!),
       if (game.sizeBytes > 0) _Pill(text: _formatBytes(game.sizeBytes)),
       if (hasSave) const _Pill(text: 'Save found', accent: true),
       if (game.bios.isNotEmpty) const _Pill(text: 'BIOS required'),
       _BackendPill(native: native, core: game.core),
+      if (betterOnDevice) const _Pill(text: betterOnDeviceLabel, accent: true),
     ];
-    return Wrap(spacing: 7, runSpacing: 7, children: pills);
+    final wrap = Wrap(spacing: 7, runSpacing: 7, children: pills);
+    if (!betterOnDevice) return wrap;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        wrap,
+        const SizedBox(height: 8),
+        Text(
+          betterOnDeviceExplanation(game.sizeBytes),
+          style: const TextStyle(color: Color(0xB3FFFFFF), fontSize: 12),
+        ),
+      ],
+    );
+  }
+}
+
+/// The device tier for the weight rule; standard when the preferences are
+/// not available (tests, early start).
+DevicePerformanceTier _gameDeviceTier() {
+  final getIt = GetIt.instance;
+  if (!getIt.isRegistered<UserPreferences>()) {
+    return DevicePerformanceTier.standard;
+  }
+  try {
+    return getIt<UserPreferences>().resolveDevicePerformanceTier();
+  } catch (_) {
+    return DevicePerformanceTier.standard;
   }
 }
 
