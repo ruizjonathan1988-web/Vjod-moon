@@ -11,6 +11,8 @@ import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart' show GlassSettings;
 import 'package:server_core/server_core.dart';
 
+import '../../../playback/game_netplay.dart';
+import 'netplay_sheet.dart';
 import '../../navigation/destinations.dart';
 import '../../navigation/route_lifecycle_observer.dart';
 import '../../../l10n/app_localizations.dart';
@@ -395,6 +397,38 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     );
   }
 
+  /// Jouer à deux en ligne : seulement avec l'émulateur intégré, sur une
+  /// console qui s'y prête, et une fois la sauvegarde vérifiée.
+  bool get _canPlayTogether {
+    final game = _game;
+    return game != null &&
+        netplaySupportedFor(game.core) &&
+        !_usesEmulatorJsOverride(game) &&
+        usesNativeGameBackendFor(game.core);
+  }
+
+  Future<void> _playTogether() async {
+    final game = _game;
+    if (game == null ||
+        (_saveReadiness != _SaveReadiness.absent &&
+            _saveReadiness != _SaveReadiness.available)) {
+      return;
+    }
+    final setup = await showNetplaySheet(context);
+    if (setup == null || !mounted) return;
+    context.push(
+      Destinations.gamePlayerOf(
+        widget.libraryId,
+        game.id,
+        core: game.core,
+        romFileName: game.fileName,
+        name: game.title,
+        hardwareRenderingEnabled: _hardwareRenderingEnabled,
+        netplay: setup.toQuery(),
+      ),
+    );
+  }
+
   Future<void> _toggleHardwareRendering() async {
     if (!GetIt.instance.isRegistered<UserPreferences>()) return;
     final next = !_hardwareRenderingEnabled;
@@ -533,6 +567,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
                 primaryActionFocusNode: _primaryActionFocusNode,
                 onPlay: () => _play(fresh: false),
                 onRestart: () => _play(fresh: true),
+                onPlayTogether: _canPlayTogether ? _playTogether : null,
                 onRetrySave: _retrySaveCheck,
                 onSelectCore: _selectCore,
                 hardwareRenderingEnabled: _hardwareRenderingEnabled,
@@ -556,6 +591,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
                 primaryActionFocusNode: _primaryActionFocusNode,
                 onPlay: () => _play(fresh: false),
                 onRestart: () => _play(fresh: true),
+                onPlayTogether: _canPlayTogether ? _playTogether : null,
                 onRetrySave: _retrySaveCheck,
                 onSelectCore: _selectCore,
                 hardwareRenderingEnabled: _hardwareRenderingEnabled,
@@ -584,6 +620,7 @@ class _PortraitBody extends StatelessWidget {
     required this.hardwareRenderingEnabled,
     required this.onToggleHardwareRendering,
     required this.onOpenGame,
+    this.onPlayTogether,
   });
 
   final GameDetail game;
@@ -601,6 +638,7 @@ class _PortraitBody extends StatelessWidget {
   final bool hardwareRenderingEnabled;
   final VoidCallback onToggleHardwareRendering;
   final ValueChanged<GameSummary> onOpenGame;
+  final VoidCallback? onPlayTogether;
 
   @override
   Widget build(BuildContext context) {
@@ -666,6 +704,7 @@ class _PortraitBody extends StatelessWidget {
               onRestart: onRestart,
               onRetrySave: onRetrySave,
               onSelectCore: onSelectCore,
+              onPlayTogether: onPlayTogether,
             ),
           ),
           if (PlatformDetection.isAndroid && _usesNativeBackend(game))
@@ -728,6 +767,7 @@ class _LandscapeBody extends StatelessWidget {
     required this.hardwareRenderingEnabled,
     required this.onToggleHardwareRendering,
     required this.onOpenGame,
+    this.onPlayTogether,
   });
 
   final GameDetail game;
@@ -746,6 +786,7 @@ class _LandscapeBody extends StatelessWidget {
   final bool hardwareRenderingEnabled;
   final VoidCallback onToggleHardwareRendering;
   final ValueChanged<GameSummary> onOpenGame;
+  final VoidCallback? onPlayTogether;
 
   @override
   Widget build(BuildContext context) {
@@ -802,6 +843,7 @@ class _LandscapeBody extends StatelessWidget {
                               onRestart: onRestart,
                               onRetrySave: onRetrySave,
                               onSelectCore: onSelectCore,
+                              onPlayTogether: onPlayTogether,
                             ),
                             if (PlatformDetection.isAndroid &&
                                 _usesNativeBackend(game))
@@ -1341,6 +1383,7 @@ class _ActionRow extends StatelessWidget {
     required this.onRestart,
     required this.onRetrySave,
     required this.onSelectCore,
+    this.onPlayTogether,
   });
 
   final GameDetail game;
@@ -1352,9 +1395,25 @@ class _ActionRow extends StatelessWidget {
   final VoidCallback onRestart;
   final VoidCallback onRetrySave;
   final VoidCallback onSelectCore;
+  final VoidCallback? onPlayTogether;
 
   @override
   Widget build(BuildContext context) {
+    final row = _buildRow(context);
+    final together = onPlayTogether;
+    if (together == null) return row;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        row,
+        const SizedBox(height: 12),
+        NetplayButton(onPressed: together),
+      ],
+    );
+  }
+
+  Widget _buildRow(BuildContext context) {
     final hasSave = saveReadiness == _SaveReadiness.available;
     final checking = saveReadiness == _SaveReadiness.checking;
     final failed = saveReadiness == _SaveReadiness.failed;

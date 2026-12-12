@@ -54,6 +54,7 @@ import '../screens/games/local_game_detail_screen.dart';
 import '../../data/services/games/local_games.dart';
 import '../../util/games/merged_game_library.dart';
 import '../screens/playback/game_emulator_screen.dart';
+import '../../playback/game_netplay.dart';
 import '../screens/playback/native_game_player_screen.dart';
 import '../../data/services/games/local_games.dart';
 import 'local_game_navigation.dart';
@@ -608,6 +609,7 @@ final appRouter = GoRouter(
                   gameName: state.uri.queryParameters['name'],
                   startFresh: startFresh,
                   hardwareRenderingEnabled: hardwareRenderingEnabled,
+                  netplay: NetplaySetup.fromQuery(state.uri.queryParameters),
                 )
               : GameEmulatorScreen(
                   libraryId: libraryId,
@@ -633,6 +635,7 @@ final appRouter = GoRouter(
             game: extra is LocalGame ? extra : null,
             startFresh: state.uri.queryParameters['fresh'] == '1',
             hardwareRenderingEnabled: state.uri.queryParameters['hw'] != '0',
+            netplay: NetplaySetup.fromQuery(state.uri.queryParameters),
           ),
         );
       },
