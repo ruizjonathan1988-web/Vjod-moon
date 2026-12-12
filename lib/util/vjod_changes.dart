@@ -15,6 +15,11 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.26', [
+    'IPTV : les films et les chaînes restent sur ExoPlayer (plus fluide) quand le serveur met du temps à trouver une source. mpv ne prend le relais que si ExoPlayer ne sait vraiment pas lire, et après un plantage, ExoPlayer est réessayé au bout de 3 jours ou à la mise à jour suivante.',
+    'Films IPTV : la liste « Choisir le fichier » indique les langues de chaque fichier (VF, VF + VO, VO anglaise…), pour savoir avant de lancer où l’on pourra changer de langue.',
+    'IPTV : si la 4K saccade plusieurs fois sur un appareil (box branchée sur une télé 4K), VJOD s’en souvient et passe seul en 1080p en « Auto ». Le réglage Qualité l’indique ; choisir 4K annule, sinon ça s’efface au bout de 30 jours.',
+  ]),
   VjodRelease('5.25', [
     'IPTV : un film lancé tout de suite depuis sa fiche n’est plus gêné par la mesure de la qualité des sources. Ma TV la mettait en route au même moment et prenait les mêmes comptes du fournisseur, d’où des démarrages ratés et des saccades depuis la 5.24. La mesure se fait maintenant une source après l’autre et s’arrête dès que tu appuies sur Lecture.',
     'IPTV : quand un film bloque et que VJOD passe à une qualité plus légère, il garde la même version du film (même langue) au lieu de prendre la première de la liste.',

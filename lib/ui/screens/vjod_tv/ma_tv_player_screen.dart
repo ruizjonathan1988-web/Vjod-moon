@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 
 import '../../../data/services/vjod/ma_tv.dart';
+import '../../../data/services/vjod/ma_tv_ceiling.dart';
 import '../../../platform/pip_service.dart';
 import '../../../data/services/vjod/background_playback.dart';
 import '../../../data/services/vjod/ma_tv_multiview.dart';
@@ -285,6 +286,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _subs.add(e.firstFrame.listen((_) {
       if (!identical(e, _engine) || _picture) return;
       _picture = true;
+      _armSmooth(false);
       final opened = _openedAt;
       if (!mounted) return;
       // How long the picture took, shown a moment: the number to compare
@@ -366,6 +368,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   void _onBuffering(bool b) {
     _freezeTimer?.cancel();
     _freezeTimer = null;
+    _armSmooth(b);
     if (!b || _replaying != null || _delay > Duration.zero) return;
     final now = DateTime.now();
     _stalls
@@ -381,6 +384,28 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     });
   }
 
+  /// Plafond appris : [_smoothFor] d'image sans saccade sur une source 4K
+  /// comptent comme une lecture 4K fluide (le compteur repart à zéro).
+  Timer? _smoothTimer;
+  static const _smoothFor = Duration(minutes: 10);
+
+  void _armSmooth(bool stalled) {
+    _smoothTimer?.cancel();
+    _smoothTimer = null;
+    if (stalled || _replaying != null || _delay > Duration.zero) return;
+    _smoothTimer = Timer(_smoothFor, () {
+      _smoothTimer = null;
+      unawaited(_countSmooth());
+    });
+  }
+
+  Future<void> _countSmooth() async {
+    final ch = _channel;
+    final data = await _sources.channel(ch.number);
+    if (!mounted || data == null || _channel.id != ch.id || !_picture) return;
+    await MaTvCeiling.smooth(data.current?.height);
+  }
+
   Future<void> _switchForStalls(String why) async {
     final now = DateTime.now();
     final last = _switchedAt;
@@ -393,6 +418,8 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     final cur = data.current;
     if (cur != null) {
       _stalled.remember(ch.id, cur.key, now);
+      // Plafond appris : une saccade de plus sur une source 4K de cet appareil.
+      unawaited(MaTvCeiling.stalled(cur.height));
       // The box keeps a note of what its connection held, for the next picks.
       if ((cur.kbps ?? 0) > 0) MaTvDevice.lowerTo((cur.kbps! * 0.9).round());
     }
@@ -486,7 +513,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _stopPip();
     unawaited(VjodBackgroundPlayback.stop(this));
     _screensaver(false);
-    for (final t in [_clock, _zapTimer, _bannerTimer, _watchdog, _summaryTimer, _numberTimer, _refreshTimer, _seekTimer, _freezeTimer, _sportsTimer, _flashTimer, _sportSoon]) {
+    for (final t in [_clock, _zapTimer, _bannerTimer, _watchdog, _summaryTimer, _numberTimer, _refreshTimer, _seekTimer, _freezeTimer, _smoothTimer, _sportsTimer, _flashTimer, _sportSoon]) {
       t?.cancel();
     }
     for (final s in _subs) {
