@@ -422,9 +422,12 @@ class _UpdateOption extends StatelessWidget {
           children: [
             Icon(icon, size: 22, color: Colors.white70),
             const SizedBox(width: 16),
-            Text(
-              label,
-              style: const TextStyle(fontSize: 15, color: Colors.white),
+            // A long label wraps instead of running off a narrow screen.
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(fontSize: 15, color: Colors.white),
+              ),
             ),
           ],
         ),
