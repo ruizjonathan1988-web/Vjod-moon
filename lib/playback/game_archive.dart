@@ -1,0 +1,186 @@
+import 'dart:io';
+
+import 'package:archive/archive_io.dart';
+import 'package:path/path.dart' as p;
+
+/// VJOD : ouvre l'archive .zip d'un jeu (venue de RomM, du serveur ou de
+/// l'appareil) et choisit le fichier à lancer.
+///
+/// Toute l'archive est extraite, dossiers compris, pour qu'un jeu en
+/// plusieurs fichiers (CD en .cue + .bin, plusieurs disques) fonctionne. Le
+/// fichier lancé est choisi dans cet ordre : .m3u, .cue, .gdi, .chd ou .pbp,
+/// sinon le plus gros fichier. Plusieurs disques sans .m3u en reçoivent un,
+/// créé à côté, pour que le changement de disque marche.
+///
+/// Tout est écrit dans le dossier de cache du jeu, effacé en entier en
+/// quittant (même règle qu'avant : seulement si la partie est sauvegardée).
+/// La partie pure (chemins, choix du fichier, .m3u) est testée dans
+/// `test/playback/game_archive_test.dart`.
+
+/// Le sous-dossier du cache où l'archive est extraite.
+const String gameArchiveFolder = 'extrait';
+
+/// Le nom du .m3u que VJOD crée pour plusieurs disques.
+const String generatedPlaylistName = 'vjod-disques.m3u';
+
+/// Le chemin relatif sûr d'une entrée d'archive, avec des « / », ou null
+/// quand elle n'est pas utilisable. L'archive vient d'ailleurs : un « .. »,
+/// un chemin absolu, une lettre de lecteur ou un caractère nul la rendent
+/// refusée plutôt que corrigée. Les deux séparateurs sont acceptés.
+String? safeArchiveEntryPath(String name) {
+  if (name.contains('\u0000')) return null;
+  final parts = <String>[];
+  for (final raw in name.split(RegExp(r'[/\\]'))) {
+    final part = raw.trim();
+    if (part.isEmpty || part == '.') continue;
+    if (part == '..') return null;
+    if (part.contains(':')) return null;
+    parts.add(part);
+  }
+  if (parts.isEmpty) return null;
+  // Un chemin qui commençait par « / » ou « \ » est absolu.
+  final first = name.trimLeft();
+  if (first.startsWith('/') || first.startsWith('\\')) return null;
+  return parts.join('/');
+}
+
+/// Une entrée extraite : son chemin relatif (avec « / ») et sa taille.
+class ArchiveEntryInfo {
+  final String path;
+  final int size;
+
+  const ArchiveEntryInfo(this.path, this.size);
+}
+
+String _ext(String path) {
+  final dot = path.lastIndexOf('.');
+  final slash = path.lastIndexOf('/');
+  if (dot <= slash + 1) return '';
+  return path.substring(dot + 1).toLowerCase();
+}
+
+/// Rangement naturel : « Disc 2 » avant « Disc 10 ».
+int _naturalCompare(String a, String b) {
+  final re = RegExp(r'(\d+)|(\D+)');
+  final ma = re.allMatches(a.toLowerCase()).toList();
+  final mb = re.allMatches(b.toLowerCase()).toList();
+  for (var i = 0; i < ma.length && i < mb.length; i++) {
+    final x = ma[i].group(0)!;
+    final y = mb[i].group(0)!;
+    final nx = int.tryParse(x);
+    final ny = int.tryParse(y);
+    final c = nx != null && ny != null ? nx.compareTo(ny) : x.compareTo(y);
+    if (c != 0) return c;
+  }
+  return ma.length.compareTo(mb.length);
+}
+
+/// Le choix du fichier à lancer parmi les entrées d'une archive.
+class GameLaunchChoice {
+  /// Le fichier à lancer, relatif au dossier d'extraction.
+  final String launchPath;
+
+  /// Le contenu du .m3u à créer sous [launchPath], ou null s'il n'y a rien
+  /// à créer.
+  final String? playlist;
+
+  const GameLaunchChoice(this.launchPath, {this.playlist});
+}
+
+/// Choisit le fichier à lancer : .m3u, puis .cue, puis .gdi, puis .chd ou
+/// .pbp, sinon le plus gros fichier. Quand plusieurs disques d'un même type
+/// (.cue, .gdi, .chd, .pbp) sont là sans .m3u, un .m3u qui les liste dans
+/// l'ordre est proposé. Null pour une archive vide.
+GameLaunchChoice? chooseGameLaunchFile(List<ArchiveEntryInfo> entries) {
+  if (entries.isEmpty) return null;
+  final paths = [for (final e in entries) e.path]..sort(_naturalCompare);
+
+  List<String> withExt(Set<String> exts) =>
+      [for (final path in paths) if (exts.contains(_ext(path))) path];
+
+  final playlists = withExt({'m3u'});
+  if (playlists.isNotEmpty) return GameLaunchChoice(playlists.first);
+
+  for (final exts in const [
+    {'cue'},
+    {'gdi'},
+    {'chd', 'pbp'},
+  ]) {
+    final discs = withExt(exts);
+    if (discs.isEmpty) continue;
+    if (discs.length == 1) return GameLaunchChoice(discs.first);
+    return GameLaunchChoice(
+      generatedPlaylistName,
+      playlist: '${discs.join('\n')}\n',
+    );
+  }
+
+  var best = entries.first;
+  for (final entry in entries) {
+    if (entry.size > best.size) best = entry;
+  }
+  return GameLaunchChoice(best.path);
+}
+
+/// Une archive refusée : son message est à montrer tel quel.
+class GameArchiveException implements Exception {
+  final String message;
+
+  GameArchiveException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// Extrait tout [zip] dans `<cacheDir>/extrait/` et renvoie le chemin du
+/// fichier à lancer (voir [chooseGameLaunchFile]). Une extraction déjà faite
+/// est reprise telle quelle. Lance une [GameArchiveException] pour une entrée
+/// au nom dangereux ; renvoie null pour une archive sans fichier.
+Future<String?> extractGameArchive(File zip, Directory cacheDir) async {
+  final marker = File(p.join(cacheDir.path, '.extracted'));
+  if (await marker.exists()) {
+    final existing = await marker.readAsString();
+    if (existing.isNotEmpty && await File(existing).exists()) return existing;
+  }
+
+  final root = Directory(p.join(cacheDir.path, gameArchiveFolder));
+  if (await root.exists()) await root.delete(recursive: true);
+  await root.create(recursive: true);
+
+  final entries = <ArchiveEntryInfo>[];
+  final input = InputFileStream(zip.path);
+  try {
+    final archive = ZipDecoder().decodeStream(input);
+    for (final entry in archive) {
+      if (!entry.isFile) continue;
+      final relative = safeArchiveEntryPath(entry.name);
+      if (relative == null) {
+        throw GameArchiveException(
+          'L\'archive téléchargée contient un nom de fichier inutilisable.',
+        );
+      }
+      final outPath = p.joinAll([root.path, ...relative.split('/')]);
+      // Ceinture et bretelles : rien ne sort du dossier d'extraction.
+      if (!p.isWithin(root.path, outPath)) {
+        throw GameArchiveException(
+          'L\'archive téléchargée contient un nom de fichier inutilisable.',
+        );
+      }
+      await Directory(p.dirname(outPath)).create(recursive: true);
+      final output = OutputFileStream(outPath);
+      entry.writeContent(output);
+      await output.close();
+      entries.add(ArchiveEntryInfo(relative, entry.size));
+    }
+  } finally {
+    await input.close();
+  }
+
+  final choice = chooseGameLaunchFile(entries);
+  if (choice == null) return null;
+  final launch = p.joinAll([root.path, ...choice.launchPath.split('/')]);
+  final playlist = choice.playlist;
+  if (playlist != null) await File(launch).writeAsString(playlist);
+  await marker.writeAsString(launch);
+  return launch;
+}
