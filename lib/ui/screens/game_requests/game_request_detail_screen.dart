@@ -4,9 +4,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
-import '../../../data/services/requestz/requestz_client.dart';
-import '../../../data/services/requestz/requestz_models.dart';
-import '../../../preference/requestz_preferences.dart';
+import '../../../data/services/game_requests/game_request_models.dart';
+import '../../../data/services/game_requests/seerrng_games_client.dart';
 import '../../../util/platform_detection.dart';
 import '../../widgets/fullscreen_backdrop_switcher.dart';
 import '../../widgets/seerr/seerr_status_dot.dart';
@@ -14,20 +13,21 @@ import '../../widgets/vjod/vjod_request_button.dart';
 
 /// La fiche d'un jeu à demander, sur le modèle de la fiche d'un film Seerr
 /// dans VJOD : capture en grand fond, titre, année · note · plateformes,
-/// le bouton « Demander » en bloc ivoire, le résumé et les captures.
+/// le bouton « Demander » en bloc ivoire, le résumé et les captures. La
+/// demande vaut pour la console [system].
 class GameRequestDetailScreen extends StatefulWidget {
   const GameRequestDetailScreen({
     super.key,
     required this.game,
+    required this.system,
     required this.client,
-    this.prefs,
   });
 
   /// Ce qu'on sait déjà du jeu (rangée ou recherche) : la fiche s'affiche
-  /// tout de suite et se complète quand G.G. Requestz répond.
-  final RequestzGame game;
-  final RequestzClient client;
-  final RequestzPreferences? prefs;
+  /// tout de suite et se complète quand SeerrNG répond.
+  final CatalogGame game;
+  final GameSystem system;
+  final SeerrngGamesClient client;
 
   @override
   State<GameRequestDetailScreen> createState() =>
@@ -35,48 +35,59 @@ class GameRequestDetailScreen extends StatefulWidget {
 }
 
 class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
-  late RequestzGame _game = widget.game;
-  RequestzRequest? _request;
+  late CatalogGame _game = widget.game;
+  GameRequest? _request;
   bool _sending = false;
+  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    unawaited(Future.wait([_loadGame(), _loadRequest()]));
   }
 
-  Future<void> _load() async {
-    // La fiche complète et l'état de la demande, chacun de son côté : si l'un
-    // échoue, la fiche reste utilisable avec ce qu'on a.
-    await Future.wait([_loadGame(), _loadRequest()]);
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadGame() async {
     try {
-      final full = await widget.client.game(_game.igdbId);
+      final full = await widget.client.game(_game.igdbId, widget.system);
       if (mounted) setState(() => _game = full);
-    } on RequestzException {
+    } on GameRequestsException {
       // On garde ce qu'on a déjà.
     }
   }
 
   Future<void> _loadRequest() async {
     try {
-      final list = await widget.client.myRequests();
-      final key = requestzTitleKey(_game.title);
-      RequestzRequest? found;
+      final list = await widget.client.requests();
+      GameRequest? found;
       for (final request in list) {
-        if (request.status == RequestzStatus.cancelled) continue;
-        if (requestzTitleKey(request.title) == key) {
+        if ((request.status.isOpen ||
+                request.status == GameRequestStatus.available) &&
+            request.matches(_game, widget.system)) {
           found = request;
           break;
         }
       }
-      if (mounted) setState(() => _request = found);
-    } on RequestzException {
+      if (!mounted) return;
+      setState(() => _request = found);
+      _schedulePoll();
+    } on GameRequestsException {
       // Sans la liste, on propose « Demander » : un doublon est refusé
-      // proprement par G.G. Requestz.
+      // proprement par SeerrNG.
     }
+  }
+
+  /// Tant que le jeu est en route, l'état se met à jour tout seul.
+  void _schedulePoll() {
+    _poll?.cancel();
+    final status = _request?.status;
+    if (status == null || !status.isOpen) return;
+    _poll = Timer(const Duration(seconds: 15), _loadRequest);
   }
 
   Future<void> _ask() async {
@@ -84,24 +95,13 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
     setState(() => _sending = true);
     String message;
     try {
-      final created = await widget.client.request(_game);
-      unawaited(
-        widget.prefs
-                ?.rememberGames([
-                  (
-                    title: _game.title,
-                    igdbId: _game.igdbId,
-                    coverUrl: _game.posterUrl,
-                  ),
-                ])
-                .catchError((Object _) {}) ??
-            Future<void>.value(),
-      );
+      final created = await widget.client.request(_game, widget.system);
       if (mounted) setState(() => _request = created);
-      message = created.status == RequestzStatus.approved
-          ? '« ${_game.title} » est accepté et part au téléchargement.'
-          : '« ${_game.title} » est demandé.';
-    } on RequestzException catch (error) {
+      _schedulePoll();
+      message = created.status == GameRequestStatus.pending
+          ? '« ${_game.title} » est demandé.'
+          : '« ${_game.title} » est accepté et part au téléchargement.';
+    } on GameRequestsException catch (error) {
       message = error.message;
       if (error.alreadyRequested) unawaited(_loadRequest());
     }
@@ -116,10 +116,13 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
     setState(() => _sending = true);
     String message;
     try {
-      await widget.client.cancel(request.id);
+      await widget.client.cancel(request);
+      _poll?.cancel();
       if (mounted) setState(() => _request = null);
-      message = 'Demande de « ${_game.title} » retirée.';
-    } on RequestzException catch (error) {
+      message = request.canWithdraw
+          ? 'Demande de « ${_game.title} » retirée.'
+          : 'Téléchargement de « ${_game.title} » arrêté.';
+    } on GameRequestsException catch (error) {
       message = error.message;
     }
     if (!mounted) return;
@@ -189,7 +192,17 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
           children: [
             _Poster(url: _game.posterUrl, width: 200),
             const SizedBox(width: 32),
-            Expanded(child: _buildHeader()),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildTitleBlock(),
+                  const SizedBox(height: 24),
+                  _buildActions(),
+                ],
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 28),
@@ -219,25 +232,14 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
     );
   }
 
-  Widget _buildHeader() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _buildTitleBlock(),
-        const SizedBox(height: 24),
-        _buildActions(),
-      ],
-    );
-  }
-
   Widget _buildTitleBlock() {
     final theme = Theme.of(context);
     final secondary = AppColorScheme.onSurface.withValues(alpha: 0.7);
     final meta = [
       if (_game.year != null) '${_game.year}',
-      if (_game.platforms.isNotEmpty) _game.platforms.take(4).join(', '),
+      widget.system.name,
     ].join('   ·   ');
+    final seerrStatus = _request?.status.seerrMediaStatus;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -275,13 +277,11 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
                   ),
                 ],
               ),
-            if (meta.isNotEmpty)
-              Text(
-                meta,
-                style: theme.textTheme.bodyMedium?.copyWith(color: secondary),
-              ),
-            if (_request?.status.seerrMediaStatus != null)
-              SeerrStatusTag(status: _request!.status.seerrMediaStatus),
+            Text(
+              meta,
+              style: theme.textTheme.bodyMedium?.copyWith(color: secondary),
+            ),
+            if (seerrStatus != null) SeerrStatusTag(status: seerrStatus),
           ],
         ),
         if (_game.genres.isNotEmpty) ...[
@@ -310,23 +310,25 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
       );
     }
     final note = switch (request.status) {
-      RequestzStatus.fulfilled =>
-        'Disponible : il est dans la bibliothèque Jeux.',
-      RequestzStatus.approved =>
-        'Accepté : le serveur le récupère, il arrivera tout seul dans '
-            'la bibliothèque Jeux.',
-      RequestzStatus.pending => 'Demandé : en attente d’accord.',
-      RequestzStatus.rejected => 'Demande refusée.',
-      _ => request.status.label,
+      GameRequestStatus.available =>
+        'Disponible : il est dans la bibliothèque Jeux (RomM).',
+      GameRequestStatus.pending => 'Demandé : en attente d’accord.',
+      GameRequestStatus.downloading => '${request.statusText} : il arrivera '
+          'tout seul dans la bibliothèque Jeux.',
+      _ => '${request.statusText} : il arrivera tout seul dans la '
+          'bibliothèque Jeux.',
     };
+    final canStop = request.canWithdraw || request.canCancel;
     return Wrap(
       spacing: 16,
       runSpacing: 12,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        if (request.status.canCancel)
+        if (canStop)
           VjodRequestButton(
-            label: 'Retirer la demande',
+            label: request.canWithdraw
+                ? 'Retirer la demande'
+                : 'Arrêter le téléchargement',
             autofocus: true,
             onPressed: _sending ? null : _cancel,
           ),

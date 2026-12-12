@@ -327,6 +327,12 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
                         : l10n.games)),
         ),
         actions: [
+          // VJOD : demander un jeu (SeerrNG), comme on demande un film.
+          IconButton(
+            tooltip: 'Demander un jeu',
+            icon: const Icon(Icons.add_circle_outline),
+            onPressed: () => context.push(Destinations.gameRequests),
+          ),
           // VJOD : brancher ou régler RomM.
           IconButton(
             tooltip: 'RomM',
