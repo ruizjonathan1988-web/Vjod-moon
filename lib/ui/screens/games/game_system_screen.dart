@@ -25,6 +25,7 @@ import '../../../l10n/app_localizations.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/game_artwork_cache.dart';
 import '../../../util/game_library.dart';
+import '../../../util/games/merged_game_library.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/grid_focus_node_mixin.dart';
 import '../../../util/platform_detection.dart';
@@ -39,6 +40,9 @@ import '../../widgets/game/game_alpha_picker_bar.dart';
 import '../../widgets/game/game_poster_card.dart';
 import '../../widgets/game/retro_artwork_image.dart';
 import '../../widgets/game/retro_artwork_shape.dart';
+import '../../widgets/games/game_origin_badge.dart';
+import '../../widgets/games/game_origin_filter_bar.dart';
+import '../../widgets/games/local_game_cover.dart';
 import '../../widgets/media_card.dart';
 
 import '../../widgets/local_search_field.dart';
@@ -144,10 +148,14 @@ class _GameSystemScreenState extends State<GameSystemScreen>
     _activateArtworkScope();
     _restoreGridCellAspect();
     _browse = GameSystemBrowseViewModel(
-      gamesApi: GetIt.instance<MediaServerClient>().gamesApi,
+      gamesApi: isLocalGamesLibrary(widget.libraryId) ||
+              !GetIt.instance.isRegistered<MediaServerClient>()
+          ? null
+          : GetIt.instance<MediaServerClient>().gamesApi,
       libraryId: widget.libraryId,
       systemId: widget.systemId,
       systemName: widget.systemName,
+      originFilter: readGameOriginFilter(),
     )..addListener(_onBrowseChanged);
     _searchController.addListener(_onSearchChanged);
     _searchFocus.addListener(_onSearchFocusChanged);
@@ -157,6 +165,8 @@ class _GameSystemScreenState extends State<GameSystemScreen>
   Future<void> _loadGamesAndArtwork() async {
     await _browse.load();
     if (!mounted || _browse.error != null) return;
+    // Device games draw their own covers; the server is never asked.
+    if (isLocalGamesLibrary(widget.libraryId)) return;
     await _initializeArtworkDataSource();
     final dataSource = _retroArtworkDataSource;
     if (dataSource == null || !mounted) return;
@@ -419,6 +429,17 @@ class _GameSystemScreenState extends State<GameSystemScreen>
     _browse.selectLetter(letter);
   }
 
+  void _selectOriginFilter(GameOriginFilter filter) {
+    if (filter == _browse.originFilter) return;
+    if (_gridScrollController.hasClients) {
+      _gridScrollController.jumpTo(
+        _gridScrollController.position.minScrollExtent,
+      );
+    }
+    _browse.setOriginFilter(filter);
+    saveGameOriginFilter(filter);
+  }
+
   void _onBrowseChanged() {
     if (!mounted) return;
     final visibleGames = _browse.visibleGames;
@@ -536,7 +557,14 @@ class _GameSystemScreenState extends State<GameSystemScreen>
         !compact &&
         screenSize.height >= 480 * textScale.clamp(1, 2) &&
         _prefs.get(UserPreferences.showMediaDetailsOnLibraryPage);
-    final backdropGame = showBackdrop ? _settledBackdropGame : null;
+    // Device games have no server artwork to make a backdrop from.
+    final settledBackdrop = _settledBackdropGame;
+    final backdropGame =
+        showBackdrop &&
+            settledBackdrop != null &&
+            !isLocalGameId(settledBackdrop.id)
+        ? settledBackdrop
+        : null;
     final hasBackdrop = backdropGame != null;
     final scaffold = Scaffold(
       backgroundColor: AppColorScheme.background,
@@ -706,6 +734,14 @@ class _GameSystemScreenState extends State<GameSystemScreen>
                 onTap: () => context.popOrHome(),
               ),
               SizedBox(width: 10 * desktopScale),
+              if (_browse.hasBothOrigins) ...[
+                GameOriginFilterBar(
+                  selected: _browse.originFilter,
+                  onChanged: _selectOriginFilter,
+                  onNavigateUp: () => _searchFocus.requestFocus(),
+                ),
+                SizedBox(width: 10 * desktopScale),
+              ],
               Expanded(
                 child: GameAlphaPickerBar(
                   selected: _browse.selectedLetter,
@@ -955,10 +991,13 @@ class _GameSystemScreenState extends State<GameSystemScreen>
     final reach = layout.crossAxisCount * _priorityWindowRows;
     final start = (anchorIndex - reach).clamp(0, layout.games.length).toInt();
     final end = (anchorIndex + reach).clamp(0, layout.games.length).toInt();
+    // Device games ('local:' ids) are unknown to the server.
     final gameIds = <String>[
-      layout.games[anchorIndex].id,
+      if (!isLocalGameId(layout.games[anchorIndex].id))
+        layout.games[anchorIndex].id,
       for (var index = start; index < end; index++)
-        if (index != anchorIndex) layout.games[index].id,
+        if (index != anchorIndex && !isLocalGameId(layout.games[index].id))
+          layout.games[index].id,
     ];
     if (gameIds.isEmpty) return;
     // The generation only supersedes queued hints, never a transfer.
@@ -1152,7 +1191,10 @@ class _GameSystemScreenState extends State<GameSystemScreen>
               itemCount: games.length,
               itemBuilder: (context, index) {
                 final game = games[index];
-                final reference = _routeIsCovered
+                final entry = _browse.entryFor(game.id);
+                final local = isLocalGameId(game.id) ? entry?.local : null;
+                final badgeOrigin = _browse.badgeOriginFor(game.id);
+                final reference = _routeIsCovered || local != null
                     ? null
                     : _retroArtworkDataSource?.imageFor(game.id);
                 final source = reference?.source;
@@ -1175,8 +1217,19 @@ class _GameSystemScreenState extends State<GameSystemScreen>
                         ));
                 return GamePosterCard(
                   imageUrl: reference?.legacyUrl,
-                  artwork:
-                      source == null ||
+                  badge: badgeOrigin == null
+                      ? null
+                      : GameOriginBadge(origin: badgeOrigin),
+                  artwork: local != null
+                      ? LocalGameCover(
+                          system: local.system,
+                          title: local.title,
+                          fileName: local.fileName,
+                          width: cardWidth,
+                          height: imageHeight,
+                          localImagePath: local.imagePath,
+                        )
+                      : source == null ||
                           _retroArtworkTransport == null ||
                           _retroArtworkActivityGate == null
                       ? null
@@ -1286,7 +1339,11 @@ class _GameSystemScreenState extends State<GameSystemScreen>
                     return KeyEventResult.ignored;
                   },
                   onTap: () => context.push(
-                    Destinations.gameDetailOf(widget.libraryId, game.id),
+                    Destinations.gameDetailOf(
+                      widget.libraryId,
+                      game.id,
+                      serverGameId: local != null ? entry?.server?.id : null,
+                    ),
                   ),
                 );
               },

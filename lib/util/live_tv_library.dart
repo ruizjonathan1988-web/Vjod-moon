@@ -1,4 +1,5 @@
 import '../data/models/aggregated_library.dart';
+import 'games/local_games_nav.dart';
 
 /// Servers do not agree on how to spell the collection type, so it is
 /// lowercased before it is compared.
@@ -10,10 +11,17 @@ bool isLiveTvLibrary(AggregatedLibrary library) =>
 ///
 /// [hideLiveTv] drops it with no button standing in for it, for Kids Mode,
 /// where the guide is off limits and the tile would be the way in.
+///
+/// VJOD: games stored on the device get a « Jeux » entry when the server has
+/// no games library (see [withLocalGamesLibrary]).
 List<AggregatedLibrary> librariesForNav(
   List<AggregatedLibrary> libraries,
   bool hasLiveTvButton, {
   bool hideLiveTv = false,
-}) => hasLiveTvButton || hideLiveTv
-    ? libraries.where((lib) => !isLiveTvLibrary(lib)).toList()
-    : libraries;
+  bool? hasLocalGames,
+}) => withLocalGamesLibrary(
+  hasLiveTvButton || hideLiveTv
+      ? libraries.where((lib) => !isLiveTvLibrary(lib)).toList()
+      : libraries,
+  hasLocalGames: hasLocalGames,
+);

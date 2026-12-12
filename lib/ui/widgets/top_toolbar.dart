@@ -18,6 +18,7 @@ import 'pin_entry_dialog.dart';
 import '../../l10n/app_localizations.dart';
 import '../../auth/repositories/user_repository.dart';
 import '../../data/models/aggregated_library.dart';
+import '../../data/services/games/local_games.dart';
 import '../../data/repositories/multi_server_repository.dart';
 import '../../data/repositories/seerr_repository.dart';
 import '../../data/services/row_data_source.dart';
@@ -236,6 +237,9 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
       GetIt.instance<AchievementsService>().addListener(_onAchievementsChanged);
     }
     _loadLibraries();
+    // VJOD: device games add a « Jeux » entry when the server has none.
+    LocalGamesStore.instance.addListener(_onLocalGamesChanged);
+    unawaited(LocalGamesStore.instance.load());
     final manager = GetIt.instance<PlaybackManager>();
     _playSub = manager.state.playingStream.listen((_) {
       if (mounted) setState(() {});
@@ -330,8 +334,13 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     }
   }
 
+  void _onLocalGamesChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    LocalGamesStore.instance.removeListener(_onLocalGamesChanged);
     _enRouteTimer?.cancel();
     TopToolbar.vjodEnRouteCount.removeListener(_onEnRouteCount);
     if (_observedRoute != null) {

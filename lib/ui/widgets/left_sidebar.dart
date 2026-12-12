@@ -11,6 +11,7 @@ import 'package:server_core/server_core.dart';
 
 import '../../auth/repositories/user_repository.dart';
 import '../../data/models/aggregated_library.dart';
+import '../../data/services/games/local_games.dart';
 import '../../data/repositories/multi_server_repository.dart';
 import '../../data/repositories/user_views_repository.dart';
 import '../../data/services/achievements_service.dart';
@@ -175,6 +176,9 @@ class _LeftSidebarState extends State<LeftSidebar> with RouteAware {
       GetIt.instance<AchievementsService>().addListener(_onAchievementsChanged);
     }
     _loadLibraries();
+    // VJOD: device games add a « Jeux » entry when the server has none.
+    LocalGamesStore.instance.addListener(_onLocalGamesChanged);
+    unawaited(LocalGamesStore.instance.load());
     FocusManager.instance.addListener(_trackPreviousFocus);
     if (PlatformDetection.isTV || (PlatformDetection.isDesktop || (PlatformDetection.isWeb && !PlatformDetection.useMobileUi))) {
       _armTvFocusGate();
@@ -208,8 +212,13 @@ class _LeftSidebarState extends State<LeftSidebar> with RouteAware {
     NavigationLayout.focusNavbarAvatarNotifier.value = _focusAvatarCallback;
   }
 
+  void _onLocalGamesChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    LocalGamesStore.instance.removeListener(_onLocalGamesChanged);
     if (_observedRoute != null) {
       routeLifecycleObserver.unsubscribe(this);
       _observedRoute = null;

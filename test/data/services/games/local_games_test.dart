@@ -309,4 +309,42 @@ void main() {
     expect(reloaded.rootPath, isNull);
     expect(reloaded.games, isEmpty);
   });
+
+  test('LocalGamesStore : nouvelle recherche seulement après 10 minutes',
+      () async {
+    final roms = Directory(p.join(tmp.path, 'roms'))..createSync();
+    final support = Directory(p.join(tmp.path, 'support'));
+    final store = LocalGamesStore(storageDirectory: () async => support);
+
+    // No folder: nothing to scan.
+    expect(store.scanIsStale(), isFalse);
+    expect(await store.rescanIfStale(), isNull);
+
+    await store.setRoot(roms.path);
+    final last = store.lastScan!;
+    expect(store.games, isEmpty);
+    expect(
+      store.scanIsStale(now: last.add(const Duration(minutes: 9))),
+      isFalse,
+    );
+    expect(
+      store.scanIsStale(now: last.add(const Duration(minutes: 11))),
+      isTrue,
+    );
+
+    File(p.join(roms.path, 'NES', 'Zelda.nes'))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('nes');
+    expect(
+      await store.rescanIfStale(now: last.add(const Duration(minutes: 5))),
+      isNull,
+    );
+    expect(store.games, isEmpty);
+
+    final scan = await store.rescanIfStale(
+      now: last.add(const Duration(minutes: 11)),
+    );
+    expect(scan, isNotNull);
+    expect(store.games.single.title, 'Zelda');
+  });
 }
