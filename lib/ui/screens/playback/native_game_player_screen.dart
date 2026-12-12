@@ -23,6 +23,7 @@ import '../../../playback/native_game_player.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/game_cores.dart';
+import '../../../util/games/game_cleanup.dart';
 import '../../../util/touch_gamepad_layout.dart';
 import 'touch_gamepad.dart';
 import '../settings/emulator_core_settings_screen.dart';
@@ -2795,6 +2796,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (_exiting) return;
     _exiting = true;
     final games = _gamesApi;
+    // VJOD : true once this session's progress is safely on the server.
+    var progressOnServer = stateSaved;
     try {
       if (_textureId != null && games != null) {
         if (!_savingForExit) setState(() => _savingForExit = true);
@@ -2802,6 +2805,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           final state = await _player.saveState();
           if (state != null && state.isNotEmpty) {
             await games.putSave(_stateKey, state);
+            progressOnServer = true;
           }
         }
         final options = await _player.getCurrentOptions();
@@ -2828,10 +2832,28 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         // The route must still be escapable when native teardown fails or stalls.
       }
     }
+    if (shouldForgetServerGameFile(
+      isLocalGame: _isLocalGame,
+      progressOnServer: progressOnServer,
+    )) {
+      unawaited(_forgetServerGameFile());
+    }
     try {
       await _restoreSystemUi();
     } finally {
       _leave();
+    }
+  }
+
+  /// VJOD : drops the cached file of the server game just left, as a film
+  /// leaves nothing behind. The next start fetches it again and restores the
+  /// save state from the server.
+  Future<void> _forgetServerGameFile() async {
+    try {
+      final dir = await GameStorage.romDir(widget.libraryId, widget.gameId);
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (e) {
+      debugPrint('[NativeGamePlayerScreen] Could not drop the game file: $e');
     }
   }
 
