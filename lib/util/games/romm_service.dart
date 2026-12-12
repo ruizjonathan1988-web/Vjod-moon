@@ -56,10 +56,9 @@ class RommStore {
       final token = config.isSet ? await _readToken() : '';
       _api = config.isSet && isRommToken(token)
           ? RommGamesApi(config.address, token, owner: _jellyfinUserId)
-          : _builtInApi();
+          : null;
       return config;
     } catch (_) {
-      _api ??= _builtInApi();
       return const RommConfig();
     }
   }
@@ -108,43 +107,18 @@ class RommStore {
     try {
       await _vault.delete(key: _tokenKey);
     } catch (_) {}
-    _api = _builtInApi();
+    _api = null;
   }
 
-  /// RomM est réglé par VJOD pour tout le monde (clé de compilation) et
-  /// c'est lui qui sert, faute de compte sur cet appareil.
-  static bool get builtIn => _api?.shared ?? false;
-
   /// L'adresse de RomM proposée d'office : celle de la compilation, sinon
-  /// celle du serveur de la maison avec /romm. '' si aucune.
+  /// celle du serveur de la maison avec /romm. '' si aucune. Aucune clé
+  /// n'est jamais intégrée : les APK sont publiques.
   static String get suggestedAddress => kIsWeb
       ? ''
       : rommBuiltInAddress(
           romm: rommBuiltInAddressDefine,
           jellyfin: vjodHomeServerUrl,
         );
-
-  /// La clé n'est lue que si le secret VJOD_ROMM_CLE est donné à la
-  /// compilation : les APK étant publiques, il ne l'est pas aujourd'hui.
-  static ({String address, String token})? _builtInSettings() {
-    if (kIsWeb) return null;
-    final token = rommBuiltInTokenDefine.trim();
-    if (!isRommToken(token)) return null;
-    final address = suggestedAddress;
-    if (address.isEmpty) return null;
-    return (address: address, token: token);
-  }
-
-  static RommGamesApi? _builtInApi() {
-    final settings = _builtInSettings();
-    if (settings == null) return null;
-    return RommGamesApi(
-      settings.address,
-      settings.token,
-      owner: _jellyfinUserId,
-      shared: true,
-    );
-  }
 
   static String _jellyfinUserId() {
     try {
@@ -164,30 +138,20 @@ class RommStore {
 /// où RomM ne répond pas) ; les réglages des émulateurs et des manettes
 /// restent sur l'appareil.
 class RommGamesApi extends GamesApi {
-  RommGamesApi(
-    this.address,
-    String token, {
-    Dio? dio,
-    this.owner,
-    this.shared = false,
-  }) : _token = token,
-       _dio = dio ?? _newDio();
+  RommGamesApi(this.address, String token, {Dio? dio, this.owner})
+    : _token = token,
+      _dio = dio ?? _newDio();
 
   /// L'utilisateur Jellyfin qui joue : ses parties portent son nom (voir
   /// [rommOwnerTag]), pour qu'un compte RomM partagé entre amis ne mélange
   /// jamais les parties de deux personnes. Null : parties sans nom.
   final String Function()? owner;
 
-  /// RomM réglé par VJOD à la compilation (voir [RommStore.builtIn]).
-  final bool shared;
-
-  /// Le nom à mettre sur une partie ('' : sans nom). Null quand RomM est
-  /// réglé par VJOD et que personne n'est connecté à Jellyfin : la partie
-  /// reste alors sur l'appareil.
-  String? _ownerOf() {
+  /// Le nom à mettre sur une partie ('' : sans nom, personne n'est
+  /// connecté à Jellyfin).
+  String _ownerOf() {
     final read = owner;
-    final tag = read == null ? '' : rommOwnerTag(read());
-    return tag.isEmpty && shared ? null : tag;
+    return read == null ? '' : rommOwnerTag(read());
   }
 
   static String _deviceKey(String key, String owner) =>
@@ -439,9 +403,9 @@ class RommGamesApi extends GamesApi {
     final device = await _device();
     if (kind != 'state') return device.getSave(gameId, kind: kind);
     final owner = _ownerOf();
-    final local = _deviceKey(gameId, owner ?? '');
+    final local = _deviceKey(gameId, owner);
     final romId = rommRomIdFromSaveKey(gameId);
-    if (romId == null || owner == null) {
+    if (romId == null) {
       return device.getSave(local, kind: kind);
     }
     try {
@@ -475,9 +439,9 @@ class RommGamesApi extends GamesApi {
     final device = await _device();
     if (kind != 'state') return device.putSave(gameId, data, kind: kind);
     final owner = _ownerOf();
-    await device.putSave(_deviceKey(gameId, owner ?? ''), data, kind: kind);
+    await device.putSave(_deviceKey(gameId, owner), data, kind: kind);
     final romId = rommRomIdFromSaveKey(gameId);
-    if (romId == null || owner == null) return;
+    if (romId == null) return;
     try {
       await _dio.postUri<String>(
         _uri('/states', {'rom_id': '$romId', 'emulator': rommEmulatorFolder}),

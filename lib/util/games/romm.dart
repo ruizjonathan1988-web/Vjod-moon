@@ -39,12 +39,11 @@ const List<String> rommTokenScopes = [
 /// Le dossier « émulateur » sous lequel RomM range les parties de VJOD.
 const String rommEmulatorFolder = 'vjod';
 
-/// RomM réglé pour tout le monde à la compilation des APK (secrets GitHub,
-/// comme VJOD_SERVEUR) : l'adresse, facultative, et la clé « rmm_… » d'un
-/// compte RomM partagé. Vides quand les secrets manquent. Jamais dans la
-/// version web, qui est publique.
+/// L'adresse de RomM donnée à la compilation des APK (secret GitHub
+/// facultatif VJOD_ROMM, comme VJOD_SERVEUR), pour la proposer d'office.
+/// Vide quand le secret manque. Aucune clé RomM n'est jamais intégrée : les
+/// APK sont publiques.
 const String rommBuiltInAddressDefine = String.fromEnvironment('VJOD_ROMM');
-const String rommBuiltInTokenDefine = String.fromEnvironment('VJOD_ROMM_CLE');
 
 /// L'adresse de RomM intégrée : [romm] s'il est donné, sinon celle du
 /// serveur Jellyfin [jellyfin] avec `/romm` à la place de `/jellyfin` (RomM
