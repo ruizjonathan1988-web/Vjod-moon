@@ -261,7 +261,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     if (games == null) {
       setState(() {
         _loading = false;
-        _error = 'This server does not support games.';
+        _error = 'Ce serveur ne gère pas les jeux.';
       });
       return;
     }
@@ -272,7 +272,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       if (game == null) {
         setState(() {
           _loading = false;
-          _error = 'Game not found.';
+          _error = 'Jeu introuvable.';
         });
         return;
       }
@@ -305,7 +305,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       final detail = describeError(e, AppLocalizations.of(context));
       setState(() {
         _loading = false;
-        _error = 'Failed to load game: $detail';
+        _error = 'Impossible de charger le jeu : $detail';
       });
     }
   }
@@ -405,7 +405,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       if (!mounted) return;
       setState(() => _hardwareRenderingEnabled = !next);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Could not save hardware rendering setting.'),
+        content: Text('Impossible d\'enregistrer le réglage du rendu matériel.'),
       ));
     }
   }
@@ -463,7 +463,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       final detail = describeError(e, AppLocalizations.of(context));
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('Could not change player: $detail')));
+      ).showSnackBar(SnackBar(content: Text('Impossible de changer de lecteur : $detail')));
     } finally {
       if (didUpdate && mounted) unawaited(_loadSave(games, updated));
     }
@@ -690,7 +690,7 @@ class _PortraitBody extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 22, bottom: 24),
               child: GamePosterRail(
-                title: 'More in ${game.system}',
+                title: 'Plus de jeux ${game.system}',
                 games: related,
                 artworkScope: artworkScope,
                 artworkDataSource: artworkDataSource,
@@ -831,7 +831,7 @@ class _LandscapeBody extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 28),
                     child: GamePosterRail(
-                      title: 'More in ${game.system}',
+                      title: 'Plus de jeux ${game.system}',
                       games: related,
                       artworkScope: artworkScope,
                       artworkDataSource: artworkDataSource,
@@ -1203,7 +1203,7 @@ String? _metaSummary(GameDetail game) {
     if (game.genre != null && game.genre!.isNotEmpty) game.genre!,
     if (game.year != null) '${game.year}',
     if (game.players != null && game.players! > 0)
-      game.players == 1 ? '1 player' : '${game.players} players',
+      game.players == 1 ? '1 joueur' : '${game.players} joueurs',
   ];
   return parts.isEmpty ? null : parts.join(' · ');
 }
@@ -1224,8 +1224,8 @@ class _MetaPills extends StatelessWidget {
     final pills = <Widget>[
       if (game.region != null && game.region!.isNotEmpty) _Pill(text: game.region!),
       if (game.sizeBytes > 0) _Pill(text: _formatBytes(game.sizeBytes)),
-      if (hasSave) const _Pill(text: 'Save found', accent: true),
-      if (game.bios.isNotEmpty) const _Pill(text: 'BIOS required'),
+      if (hasSave) const _Pill(text: 'Sauvegarde trouvée', accent: true),
+      if (game.bios.isNotEmpty) const _Pill(text: 'BIOS nécessaire'),
       _BackendPill(native: native, core: game.core),
       if (betterOnDevice) const _Pill(text: betterOnDeviceLabel, accent: true),
     ];
@@ -1278,7 +1278,7 @@ class _BackendPill extends StatelessWidget {
         : const Color(0x263D9BFF);
     final border = native ? const Color(0x4D7FE0B0) : const Color(0x4D3D9BFF);
     final label = native
-        ? 'Native core · ${_coreLabel(core)}'
+        ? 'Émulateur intégré · ${_coreLabel(core)}'
         : 'WebView · EmulatorJS';
     final pill = Container(
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
@@ -1356,10 +1356,10 @@ class _ActionRow extends StatelessWidget {
     final checking = saveReadiness == _SaveReadiness.checking;
     final failed = saveReadiness == _SaveReadiness.failed;
     final primaryLabel = switch (saveReadiness) {
-      _SaveReadiness.checking => 'Checking for save…',
-      _SaveReadiness.failed => 'Retry save check',
-      _SaveReadiness.available => 'Continue',
-      _SaveReadiness.absent => 'Play',
+      _SaveReadiness.checking => 'Vérification…',
+      _SaveReadiness.failed => 'Réessayer',
+      _SaveReadiness.available => 'Continuer',
+      _SaveReadiness.absent => 'Jouer',
     };
     final primaryIcon = checking
         ? Icons.hourglass_top
@@ -1400,7 +1400,7 @@ class _ActionRow extends StatelessWidget {
               onPressed: onRestart,
               child: const _ActionLabel(
                 icon: Icons.refresh,
-                label: 'Restart',
+                label: 'Rejouer',
                 color: Colors.white,
               ),
             ),
@@ -1442,7 +1442,7 @@ class _ActionRow extends StatelessWidget {
     final restart = OutlinedButton.icon(
       onPressed: onRestart,
       icon: const Icon(Icons.refresh),
-      label: const Text('Restart'),
+      label: const Text('Rejouer'),
     );
     final core = FilledButton.icon(
       onPressed: onSelectCore,
@@ -1485,12 +1485,12 @@ class _HardwareRenderingToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status = enabled ? 'ON' : 'OFF';
+    final status = enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ';
     final statusColor = enabled
         ? const Color(0xFFA9F0CC)
         : const Color(0xFFFFC47A);
     return FocusableButton(
-      semanticLabel: 'Experimental hardware rendering: $status',
+      semanticLabel: 'Rendu matériel expérimental : $status',
       autoScroll: true,
       onPressed: onToggle,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -1502,7 +1502,7 @@ class _HardwareRenderingToggle extends StatelessWidget {
               Icon(Icons.memory_rounded, color: statusColor, size: 20),
               const SizedBox(width: 9),
               const Text(
-                'Hardware rendering',
+                'Rendu matériel',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 15,
@@ -1536,7 +1536,7 @@ class _HardwareRenderingToggle extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           const Text(
-            'EXPERIMENTAL · OFF disables the EGL hardware path. Hardware-only cores may not start.',
+            'EXPÉRIMENTAL · DÉSACTIVÉ coupe le rendu matériel EGL. Certains émulateurs risquent de ne plus démarrer.',
             style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.25),
           ),
         ],
@@ -1589,7 +1589,7 @@ class _OverviewBlock extends StatelessWidget {
         const Padding(
           padding: EdgeInsets.only(bottom: 8),
           child: Text(
-            'Overview',
+            'Résumé',
             style: TextStyle(
               color: Colors.white,
               fontSize: 16,
@@ -1627,26 +1627,26 @@ class _DetailsPanel extends StatelessWidget {
       if (game.genre != null && game.genre!.isNotEmpty)
         _DetailRow(label: 'Genre', value: game.genre!),
       if (game.developer != null && game.developer!.isNotEmpty)
-        _DetailRow(label: 'Developer', value: game.developer!),
+        _DetailRow(label: 'Développeur', value: game.developer!),
       if (game.publisher != null && game.publisher!.isNotEmpty)
-        _DetailRow(label: 'Publisher', value: game.publisher!),
+        _DetailRow(label: 'Éditeur', value: game.publisher!),
       if (game.franchise != null && game.franchise!.isNotEmpty)
         _DetailRow(label: 'Franchise', value: game.franchise!),
-      if (game.year != null) _DetailRow(label: 'Year', value: '${game.year}'),
+      if (game.year != null) _DetailRow(label: 'Année', value: '${game.year}'),
       if (game.region != null && game.region!.isNotEmpty)
-        _DetailRow(label: 'Region', value: game.region!),
+        _DetailRow(label: 'Région', value: game.region!),
       if (game.rating != null)
         _DetailRow(
-          label: 'Rating',
+          label: 'Note',
           value: '${game.rating!.toStringAsFixed(1)} / 5',
         ),
-      _DetailRow(label: 'File', value: game.fileName),
+      _DetailRow(label: 'Fichier', value: game.fileName),
       if (game.sizeBytes > 0)
-        _DetailRow(label: 'Size', value: _formatBytes(game.sizeBytes)),
+        _DetailRow(label: 'Taille', value: _formatBytes(game.sizeBytes)),
       _canSelectCore(game)
           ? _CoreDetailRow(game: game, onTap: onSelectCore)
-          : _DetailRow(label: 'Core', value: _coreLabel(game.core)),
-      _DetailRow(label: 'Save state', value: hasSave ? 'Found' : 'None'),
+          : _DetailRow(label: 'Émulateur', value: _coreLabel(game.core)),
+      _DetailRow(label: 'Sauvegarde', value: hasSave ? 'Trouvée' : 'Aucune'),
       if (game.bios.isNotEmpty)
         _DetailRow(
           label: 'BIOS',
@@ -1680,11 +1680,11 @@ class _CoreDetailRow extends StatelessWidget {
     final recommended = game.recommendedCore;
     final subtitle = recommended == null || recommended == game.core
         ? null
-        : 'Recommended: ${_coreLabel(recommended)}';
+        : 'Conseillé : ${_coreLabel(recommended)}';
     return FocusableButton(
       padding: EdgeInsets.zero,
       borderRadius: 8,
-      semanticLabel: 'Core, ${_coreLabel(game.core)}',
+      semanticLabel: 'Émulateur, ${_coreLabel(game.core)}',
       autoScroll: true,
       onPressed: onTap,
       child: Padding(
@@ -1695,7 +1695,7 @@ class _CoreDetailRow extends StatelessWidget {
             const SizedBox(
               width: 96,
               child: Text(
-                'Core',
+                'Émulateur',
                 style: TextStyle(color: Colors.white60, fontSize: 13),
               ),
             ),
@@ -1816,7 +1816,7 @@ List<_CoreRow> _buildCoreRows(GameDetail game) {
     required bool isRecommended,
   }) {
     return _CoreRow(
-      label: isEmulatorJs ? 'EmulatorJS (WebView)' : 'Native core',
+      label: isEmulatorJs ? 'EmulatorJS (WebView)' : 'Émulateur intégré',
       core: core,
       isEmulatorJs: isEmulatorJs,
       recommended: isRecommended,
@@ -1866,7 +1866,7 @@ String? _notValidatedWarning(GameDetail game, String core) {
   if (game.availableCores.isEmpty || game.availableCores.contains(core)) {
     return null;
   }
-  return 'This archive is not validated for ${_coreLabel(core)} and may not launch correctly.';
+  return 'Cette archive n\'est pas validée pour ${_coreLabel(core)} et risque de ne pas démarrer.';
 }
 
 class _CorePickerDialog extends StatelessWidget {
@@ -1879,7 +1879,7 @@ class _CorePickerDialog extends StatelessWidget {
     final effectiveNative = _usesNativeBackend(game);
     final rows = _buildCoreRows(game);
     return AlertDialog(
-      title: const Text('Choose player'),
+      title: const Text('Choisir le lecteur'),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 360),
         child: SingleChildScrollView(
@@ -1890,7 +1890,7 @@ class _CorePickerDialog extends StatelessWidget {
                 _CorePickerOption(
                   label: row.label,
                   subtitle: row.recommended
-                      ? '${_coreLabel(row.core)} (Recommended)'
+                      ? '${_coreLabel(row.core)} (conseillé)'
                       : _coreLabel(row.core),
                   detail: row.detail,
                   selected:
