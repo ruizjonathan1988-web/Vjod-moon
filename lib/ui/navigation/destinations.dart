@@ -143,6 +143,8 @@ class Destinations {
   static const adminLibraries = '/admin/libraries';
   static const adminLibrariesAdd = '/admin/libraries/add';
   static const adminLibrariesEdit = '/admin/libraries/:libraryId';
+  /// VJOD : jeux du serveur (dossier, médiathèque, Moonbase).
+  static const adminServerGames = '/admin/server-games';
   static const adminSettings = '/admin/settings';
   static const adminSettingsDisplay = '/admin/settings/display';
   static const adminSettingsMetadata = '/admin/settings/metadata';
