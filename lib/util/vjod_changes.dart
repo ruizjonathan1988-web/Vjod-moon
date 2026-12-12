@@ -15,6 +15,13 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.30', [
+    'Jeux : RomM se règle aussi depuis Réglages › Intégrations › Bibliothèque de jeux, sans avoir besoin d’ouvrir la bibliothèque Jeux d’abord.',
+    'Jeux : les adresses de RomM et de SeerrNG sont déjà remplies, d’après ton serveur Jellyfin. Il ne reste qu’à taper l’identifiant ou la clé.',
+    'Jeux : la bibliothèque « Jeux » apparaît dès que les demandes de jeux sont branchées, même quand aucun jeu n’est encore arrivé.',
+    'Jeux : avec un compte RomM partagé, chaque personne garde ses propres parties à son nom.',
+    'Mise à jour : la fenêtre « VJOD est disponible » garde toujours ses boutons à l’écran, même avec une longue liste de nouveautés (le Fold ouvert la coupait).',
+  ]),
   VjodRelease('5.29', [
     'Jeux : on peut demander un jeu comme on demande un film. Relie ton serveur SeerrNG (Réglages › Intégrations › Demandes de jeux), choisis la console, puis parcours « Demander un jeu » : grand fond, jeux populaires en affiches, recherche par nom.',
     'Jeux : la fiche d’un jeu (captures, résumé) a le même bouton « Demander » que les films. Le serveur récupère le jeu et il apparaît tout seul dans la bibliothèque Jeux.',

@@ -1,6 +1,9 @@
+import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 
+import '../auth/repositories/server_repository.dart';
 import '../auth/repositories/session_repository.dart';
+import '../util/vjod_home_server.dart';
 
 /// Le serveur SeerrNG des demandes de jeux, un par utilisateur.
 ///
@@ -22,6 +25,20 @@ class GameRequestsPreferences {
   String get apiKey => _store.getString(_userKey('api_key')) ?? '';
 
   bool get isConfigured => baseUrl.isNotEmpty && apiKey.isNotEmpty;
+
+  /// VJOD : l'adresse proposée d'office, SeerrNG étant installé à côté de
+  /// Jellyfin (`/seerrng` à la place de `/jellyfin`). '' si rien ne convient.
+  String get suggestedUrl {
+    var active = '';
+    try {
+      final serverId = _session.activeServerId;
+      final getIt = GetIt.instance;
+      if (serverId != null && getIt.isRegistered<ServerRepository>()) {
+        active = getIt<ServerRepository>().getServer(serverId)?.address ?? '';
+      }
+    } catch (_) {}
+    return siblingServiceAddress(homeOrActiveJellyfin(active), 'seerrng');
+  }
 
   /// La dernière console choisie, pour la retrouver en revenant.
   String get lastSystem => _store.getString(_userKey('system')) ?? '';
