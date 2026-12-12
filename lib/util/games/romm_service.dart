@@ -7,6 +7,8 @@ import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../auth/repositories/server_repository.dart';
+import '../../auth/repositories/session_repository.dart';
 import '../../auth/repositories/user_repository.dart';
 import '../../playback/local_game_saves.dart';
 import '../game_storage.dart';
@@ -111,14 +113,30 @@ class RommStore {
   }
 
   /// L'adresse de RomM proposée d'office : celle de la compilation, sinon
-  /// celle du serveur de la maison avec /romm. '' si aucune. Aucune clé
-  /// n'est jamais intégrée : les APK sont publiques.
+  /// celle du serveur de la maison avec /romm, sinon celle du serveur
+  /// Jellyfin où l'on est connecté. '' si aucune. Aucune clé n'est jamais
+  /// intégrée : les APK sont publiques.
   static String get suggestedAddress => kIsWeb
       ? ''
       : rommBuiltInAddress(
           romm: rommBuiltInAddressDefine,
-          jellyfin: vjodHomeServerUrl,
+          jellyfin: homeOrActiveJellyfin(_activeJellyfinAddress()),
         );
+
+  static String _activeJellyfinAddress() {
+    try {
+      final getIt = GetIt.instance;
+      if (!getIt.isRegistered<SessionRepository>() ||
+          !getIt.isRegistered<ServerRepository>()) {
+        return '';
+      }
+      final serverId = getIt<SessionRepository>().activeServerId;
+      if (serverId == null) return '';
+      return getIt<ServerRepository>().getServer(serverId)?.address ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
 
   static String _jellyfinUserId() {
     try {

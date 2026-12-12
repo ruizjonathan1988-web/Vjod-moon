@@ -1,9 +1,12 @@
+import 'package:get_it/get_it.dart';
+
 import '../../data/models/aggregated_item.dart';
 import '../../data/models/aggregated_library.dart';
 import '../../data/models/home_row.dart';
 import '../../data/services/games/local_games.dart';
 import '../game_library.dart';
 import 'game_pc_service.dart';
+import '../../preference/game_requests_preferences.dart';
 import 'romm_service.dart';
 import 'merged_game_library.dart';
 
@@ -20,7 +23,22 @@ bool _hasGames(bool? hasLocalGames, bool? hasGamePc) {
     local = false;
   }
   return local ||
-      (hasGamePc ?? (GamePcStore.configured || RommStore.configured));
+      (hasGamePc ??
+          (GamePcStore.configured ||
+              RommStore.configured ||
+              _gameRequestsConfigured()));
+}
+
+/// VJOD : SeerrNG branché suffit à montrer « Jeux », pour y trouver
+/// « Demander un jeu » et le bouton RomM même sans aucun jeu encore.
+bool _gameRequestsConfigured() {
+  try {
+    final getIt = GetIt.instance;
+    return getIt.isRegistered<GameRequestsPreferences>() &&
+        getIt<GameRequestsPreferences>().isConfigured;
+  } catch (_) {
+    return false;
+  }
 }
 
 /// Name of the entry that opens the device games when the server has no

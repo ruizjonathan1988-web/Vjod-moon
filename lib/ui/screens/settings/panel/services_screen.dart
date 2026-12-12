@@ -83,6 +83,15 @@ class _ServicesScreenState extends State<_ServicesScreen> {
               onTap: () =>
                   context.pushSettingsScreen(const GameRequestsConfigScreen()),
             ),
+            // VJOD : RomM aussi ici, car la bibliothèque Jeux (où est son
+            // bouton) n'apparaît qu'une fois des jeux connus.
+            _TvSettingsListTile(
+              leading: const Icon(Icons.videogame_asset_outlined),
+              title: const Text('Bibliothèque de jeux'),
+              subtitle: const Text('RomM'),
+              onTap: () =>
+                  context.pushSettingsScreen(const RommSettingsScreen()),
+            ),
             if (achievements.available)
               _TvSettingsListTile(
                 leading: const Icon(
