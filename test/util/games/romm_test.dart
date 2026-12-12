@@ -291,4 +291,59 @@ void main() {
       }
     });
   });
+
+  group('RomM 7 — version trop ancienne', () {
+    test('la version se lit dans le heartbeat de RomM', () {
+      expect(
+        parseRommHeartbeatVersion(jsonEncode({'SYSTEM': {'VERSION': '3.10.0'}})),
+        '3.10.0',
+      );
+      expect(parseRommHeartbeatVersion(jsonEncode({'SYSTEM': {}})), '');
+      expect(parseRommHeartbeatVersion('<html>'), isNull);
+      expect(parseRommHeartbeatVersion(jsonEncode({'autre': 1})), isNull);
+    });
+
+    test('sans route de jetons mais RomM qui répond : « trop ancien »', () async {
+      final fake = _FakeRomm((options) {
+        if (options.uri.path.endsWith('/heartbeat')) {
+          return _json({'SYSTEM': {'VERSION': '3.10.0'}});
+        }
+        return _json({'detail': 'Not Found'}, 404);
+      });
+      await expectLater(
+        RommGamesApi.createToken(
+          address: 'https://h/romm',
+          user: 'jon',
+          password: 'x',
+          dio: _dio(fake),
+        ),
+        throwsA(
+          isA<RommException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('trop ancien'), contains('3.10.0')),
+          ),
+        ),
+      );
+    });
+
+    test('rien à cette adresse : le message parle de l\'adresse', () async {
+      final fake = _FakeRomm((_) => _json({'detail': 'Not Found'}, 404));
+      await expectLater(
+        RommGamesApi.createToken(
+          address: 'https://h',
+          user: 'jon',
+          password: 'x',
+          dio: _dio(fake),
+        ),
+        throwsA(
+          isA<RommException>().having(
+            (e) => e.message,
+            'message',
+            contains('adresse'),
+          ),
+        ),
+      );
+    });
+  });
 }

@@ -462,6 +462,28 @@ RommState? rommStateFor(List<RommState> states, String key) {
   return best;
 }
 
+/// La version de RomM dans la réponse de `GET /api/heartbeat`
+/// (`SYSTEM.VERSION`) : '' si c'est bien RomM sans version lisible, null si
+/// la réponse n'est pas celle de RomM.
+String? parseRommHeartbeatVersion(String body) {
+  try {
+    final json = jsonDecode(body);
+    if (json is! Map) return null;
+    final system = json['SYSTEM'];
+    if (system is! Map) return null;
+    final version = system['VERSION'];
+    return version is String ? version.trim() : '';
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Le message pour un RomM trop ancien pour les jetons d'application.
+String rommTooOldMessage(String version) =>
+    'Ce RomM${version.isEmpty ? '' : ' ($version)'} est trop ancien : il ne '
+    'connaît pas les jetons d\'application dont VJOD a besoin. Mets RomM à '
+    'jour vers une version récente.';
+
 /// Un message clair pour une erreur HTTP de RomM.
 String rommErrorMessage(int? status) => switch (status) {
   401 => 'RomM refuse l\'identifiant ou le mot de passe.',

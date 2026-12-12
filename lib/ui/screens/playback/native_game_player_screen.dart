@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +16,7 @@ import '../../../data/services/core_download_service.dart';
 import '../../../data/services/games/local_games.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
+import '../../../playback/game_archive.dart';
 import '../../../playback/game_netplay.dart';
 import '../../../playback/local_game_launch.dart';
 import '../../../playback/local_game_saves.dart';
@@ -1093,7 +1093,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         return;
       }
       final romFile = File(p.join(cacheDir.path, romFileName));
-      if (!await romFile.exists()) {
+      // VJOD : une archive déjà extraite a laissé son marqueur et son .zip a
+      // été effacé pour libérer la place : rien à télécharger.
+      final extracted = isArcadeFamilyCore(widget.core)
+          ? null
+          : await reusableGameExtraction(cacheDir);
+      if (extracted == null && !await romFile.exists()) {
         await games.downloadRom(
           widget.libraryId,
           widget.gameId,
@@ -1127,11 +1132,15 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _status = 'Démarrage…';
         _progress = null;
       });
-      final contentPath = await _extractIfArchive(
-        romFile,
-        cacheDir,
-        preserveArchive: isArcadeFamilyCore(widget.core),
-      );
+      final contentPath =
+          extracted ??
+          await _extractIfArchive(
+            romFile,
+            cacheDir,
+            preserveArchive: isArcadeFamilyCore(widget.core),
+            // Le .zip est dans le cache du jeu : effacé une fois extrait.
+            removeArchive: true,
+          );
       if (contentPath == null) {
         _releaseGameplayArtworkBlock();
         // Extraction may already have reported something more specific than this.
@@ -1644,11 +1653,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
   }
 
-  /// Returns the playable content path: the file itself, the ROM extracted
-  /// from a .zip next to it, or (when [preserveArchive] is true) the zip
-  /// path unmodified. Arcade cores (FBNeo/MAME) identify a machine by the
-  /// zip's own name and expect every chip inside it, so extracting "the
-  /// largest file" like every other system does would destroy the set.
+  /// Returns the playable content path: the file itself, the launch file of
+  /// a .zip extracted next to it (see [extractGameArchive]), or (when
+  /// [preserveArchive] is true) the zip path unmodified. Arcade cores
+  /// (FBNeo/MAME) identify a machine by the zip's own name and expect every
+  /// chip inside it, so they get the archive itself.
   /// 7z is not readable here yet.
   ///
   /// The file's signature decides, not its name: a server unpacks a single-ROM
@@ -1658,6 +1667,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     File file,
     Directory cacheDir, {
     bool preserveArchive = false,
+    bool removeArchive = false,
   }) async {
     if (preserveArchive) return file.path;
 
@@ -1665,48 +1675,19 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (_is7zSignature(signature)) return null;
     if (!_isZipSignature(signature)) return file.path;
 
-    final marker = File('${cacheDir.path}/.extracted');
-    if (await marker.exists()) {
-      final existing = await marker.readAsString();
-      if (existing.isNotEmpty && await File(existing).exists()) {
-        return existing;
-      }
-    }
-
-    final input = InputFileStream(file.path);
+    // VJOD : toute l'archive est extraite (jeux en plusieurs fichiers, CD
+    // en .cue + .bin, plusieurs disques) et le bon fichier est choisi, dans
+    // un isolat : l'écran de chargement reste vivant. Un fichier de
+    // l'appareil (lu en place) n'est jamais effacé.
     try {
-      final archive = ZipDecoder().decodeStream(input);
-      ArchiveFile? best;
-      for (final entry in archive) {
-        if (!entry.isFile) continue;
-        if (best == null || entry.size > best.size) best = entry;
-      }
-      if (best == null) return null;
-      // The archive came from the server, so its entry names are as untrusted
-      // as the download file names. Split on either separator before taking the
-      // last segment: the zip format specifies forward slashes, but nothing
-      // enforces it, and a hostile archive can use backslashes precisely to
-      // slip past a '/'-only split on Windows. Whatever survives still has to
-      // pass the same single-segment rejection.
-      final String entryName;
-      try {
-        entryName = sanitizeDownloadFileName(
-          best.name.split(RegExp(r'[/\\]')).last,
-        );
-      } on FormatException {
-        _setFatalError(
-          'L\'archive téléchargée contient un nom de fichier inutilisable.',
-        );
-        return null;
-      }
-      final outPath = p.join(cacheDir.path, entryName);
-      final output = OutputFileStream(outPath);
-      best.writeContent(output);
-      await output.close();
-      await marker.writeAsString(outPath);
-      return outPath;
-    } finally {
-      await input.close();
+      return await extractGameArchive(
+        file,
+        cacheDir,
+        removeArchive: removeArchive,
+      );
+    } on GameArchiveException catch (e) {
+      _setFatalError(e.message);
+      return null;
     }
   }
 

@@ -188,8 +188,35 @@ class RommGamesApi extends GamesApi {
         );
       }
       return token;
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      // La route des jetons manque : RomM répond-il quand même ? Alors il
+      // est trop ancien, ce n'est pas l'adresse.
+      if (status == 404 || status == 405) {
+        final version = await _heartbeatVersion(address, client);
+        if (version != null) {
+          throw RommException(rommTooOldMessage(version), status);
+        }
+      }
+      throw _error(e);
     } catch (e) {
       throw _error(e);
+    }
+  }
+
+  /// La version annoncée par `GET /api/heartbeat` (sans connexion), '' si
+  /// RomM répond sans la donner, null si ce n'est pas RomM.
+  static Future<String?> _heartbeatVersion(String address, Dio client) async {
+    final uri = rommApiUri(address, '/heartbeat');
+    if (uri == null) return null;
+    try {
+      final response = await client.getUri<String>(
+        uri,
+        options: Options(responseType: ResponseType.plain),
+      );
+      return parseRommHeartbeatVersion(response.data ?? '');
+    } catch (_) {
+      return null;
     }
   }
 
