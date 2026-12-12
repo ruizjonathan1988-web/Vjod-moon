@@ -27,6 +27,9 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
   bool _loading = true;
   bool _busy = false;
   bool _connected = false;
+
+  /// RomM est réglé par VJOD pour tout le monde (pas de compte personnel).
+  bool _builtIn = false;
   String? _message;
   bool _messageIsError = false;
 
@@ -40,12 +43,16 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
     final config = await RommStore.load();
     if (!mounted) return;
     setState(() {
-      _address.text = config.address;
+      // VJOD : l'adresse de RomM est proposée d'office.
+      _address.text = config.address.isNotEmpty
+          ? config.address
+          : RommStore.suggestedAddress;
       _user.text = config.userName;
-      _connected = RommStore.configured;
+      _builtIn = RommStore.builtIn;
+      _connected = RommStore.configured && !_builtIn;
       _loading = false;
     });
-    if (_connected) unawaited(_check());
+    if (RommStore.configured) unawaited(_check());
   }
 
   Future<void> _check() async {
@@ -90,7 +97,10 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
       );
       _password.clear();
       if (!mounted) return;
-      setState(() => _connected = true);
+      setState(() {
+        _connected = true;
+        _builtIn = false;
+      });
       await _check();
     } catch (e) {
       _show('$e', error: true);
@@ -102,8 +112,10 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
     if (!mounted) return;
     setState(() {
       _connected = false;
-      _message =
-          'RomM est débranché. Tu peux aussi supprimer le jeton « VJOD » dans ton profil RomM.';
+      _builtIn = RommStore.builtIn;
+      _message = _builtIn
+          ? 'Ton compte est débranché : VJOD reprend le RomM réglé pour tout le monde.'
+          : 'RomM est débranché. Tu peux aussi supprimer le jeton « VJOD » dans ton profil RomM.';
       _messageIsError = false;
     });
   }
@@ -219,6 +231,34 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
                         'enregistrée dans RomM.',
                         style: hint,
                       ),
+                      if (_builtIn) ...[
+                        const SizedBox(height: 14),
+                        Text(
+                          'RomM est déjà réglé par VJOD : il n\'y a rien à '
+                          'saisir, tes parties sont à ton nom. Les champs '
+                          'ci-dessous ne servent qu\'à utiliser un autre '
+                          'compte RomM.',
+                          style: hint.copyWith(color: vjodInk),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 12,
+                          children: [
+                            _button(
+                              Icons.sports_esports_rounded,
+                              'Ouvrir RomM',
+                              autofocus: true,
+                              onTap: _busy ? null : _openLibrary,
+                            ),
+                            _button(
+                              Icons.refresh_rounded,
+                              'Vérifier',
+                              onTap: _busy ? null : _check,
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 18),
                       _field(
                         _address,
@@ -268,8 +308,10 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
                             : [
                                 _button(
                                   Icons.link_rounded,
-                                  'Brancher RomM',
-                                  autofocus: true,
+                                  _builtIn
+                                      ? 'Utiliser ce compte'
+                                      : 'Brancher RomM',
+                                  autofocus: !_builtIn,
                                   onTap: _busy ? null : _connect,
                                 ),
                               ],
