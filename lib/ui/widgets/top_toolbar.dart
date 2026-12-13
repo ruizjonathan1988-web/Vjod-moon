@@ -1039,6 +1039,21 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     return fallback;
   }
 
+  /// VJOD 5.31 : la bibliothèque de jeux (serveur, RomM, appareil, PC de
+  /// jeu), pour l'onglet « Jeux ». Null s'il n'y a aucun jeu à montrer.
+  AggregatedLibrary? get _gamesLibrary {
+    for (final lib in _navLibraries) {
+      if (isGameLibrary(lib.id, lib.collectionType, lib.name)) return lib;
+    }
+    return null;
+  }
+
+  bool get _isGamesActive {
+    final route = widget.activeRoute ?? '';
+    return route.startsWith('/games') ||
+        route == Destinations.gameRequests;
+  }
+
   /// VJOD: Films and Séries open the whole catalogue (server, IPTV, to
   /// request), the library one press away inside; without Seerr (or in kids
   /// mode) they open the library as before.
@@ -1088,6 +1103,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
         : '?';
     final movies = _libraryOfType('movies');
     final series = _libraryOfType('tvshows');
+    final games = _gamesLibrary;
     final seerr =
         !_kidsMode && GetIt.instance<PluginSyncService>().seerrAvailable;
     final narrow = TopToolbar.vjodNarrow(context);
@@ -1143,6 +1159,18 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           context.navigateTopLevel(Destinations.replay);
         },
       ),
+      // VJOD 5.31 : « Jeux » dès que des jeux sont joignables (RomM,
+      // SeerrNG, l'appareil ou une bibliothèque du serveur).
+      if (games != null)
+        VjodNavItem(
+          label: 'Jeux',
+          icon: Icons.sports_esports_outlined,
+          selected: _isGamesActive,
+          onTap: () {
+            if (_isGamesActive) return;
+            _openLibrary(games);
+          },
+        ),
       // Simple mode keeps Accueil, Films, Séries and TV; what Explorer,
       // Bientôt and En route hold is in Films, Séries and the avatar menu.
       if (seerr && !_simple) ...[
@@ -1186,7 +1214,11 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     final published = narrow
         ? [
             for (final t in tabs)
-              if (_simple || (t.label != l10n.vjodTvTab && t.label != 'Replay')) t,
+              if (_simple ||
+                  (t.label != l10n.vjodTvTab &&
+                      t.label != 'Replay' &&
+                      t.label != 'Jeux'))
+                t,
           ]
         : const <VjodNavItem>[];
     if (!_sameTabs(TopToolbar.vjodBottomTabs.value, published)) {
@@ -1348,6 +1380,11 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
             if (TopToolbar.vjodNarrow(host))
               entry(Icons.replay_rounded, 'Replay',
                   () => go(Destinations.replay)),
+            // VJOD 5.31 : sur un téléphone, « Jeux » est ici, la barre du
+            // bas gardant ses cinq onglets.
+            if (TopToolbar.vjodNarrow(host) && _gamesLibrary != null)
+              entry(Icons.sports_esports_outlined, 'Jeux',
+                  () => _openLibrary(_gamesLibrary)),
             // VJOD 5.7: let another screen in with this account (Aura on the
             // TV, a friend's browser) by typing the code it shows.
             if (!kids && vjodOffersQuickConnect())
