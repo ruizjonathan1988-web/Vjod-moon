@@ -22,6 +22,7 @@ import '../../data/services/media_server_client_factory.dart';
 import '../../data/repositories/seerr_repository.dart';
 import '../../data/services/betaseries/betaseries_client.dart';
 import '../../data/services/game_requests/seerrng_games_client.dart';
+import '../../data/services/sport/sportarr_client.dart';
 import '../../data/services/trakt/trakt_account.dart';
 import '../../data/services/trakt/trakt_client.dart';
 import '../../data/services/seerr/seerr_age_gate.dart';
@@ -66,6 +67,7 @@ import '../../playback/current_playing_item.dart';
 import '../../playback/external_player_service.dart';
 import '../../preference/seerr_preferences.dart';
 import '../../preference/game_requests_preferences.dart';
+import '../../preference/sport_preferences.dart';
 import '../../preference/trakt_preferences.dart';
 import '../../preference/user_preferences.dart';
 import '../../ui/navigation/app_router.dart';
@@ -261,6 +263,19 @@ void registerAppModule() {
     () => SeerrngGamesClient(() {
       final prefs = _getIt<GameRequestsPreferences>();
       return GameRequestsConfig(baseUrl: prefs.baseUrl, apiKey: prefs.apiKey);
+    }),
+  );
+  // VJOD 5.32 : demandes de sport (Sportarr), relues à chaque appel.
+  _getIt.registerLazySingleton(
+    () => SportPreferences(
+      _getIt<PreferenceStore>(),
+      _getIt<SessionRepository>(),
+    ),
+  );
+  _getIt.registerLazySingleton(
+    () => SportarrClient(() {
+      final prefs = _getIt<SportPreferences>();
+      return SportConfig(baseUrl: prefs.baseUrl, apiKey: prefs.apiKey);
     }),
   );
   _getIt.registerLazySingleton(

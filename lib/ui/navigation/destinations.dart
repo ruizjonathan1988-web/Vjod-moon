@@ -196,6 +196,8 @@ class Destinations {
   /// VJOD : demander un jeu à SeerrNG et suivre ses demandes.
   /// Hors de « /games » : ce préfixe a ses propres règles hors ligne.
   static const gameRequests = '/game-requests';
+  // VJOD 5.32 : demandes de sport (Sportarr).
+  static const sport = '/sport';
 
   static String library(
     String libraryId, {

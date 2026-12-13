@@ -29,6 +29,7 @@ import '../../data/services/achievements_service.dart';
 import '../../data/services/library_scope_service.dart';
 import '../../data/services/plugin_sync_service.dart';
 import '../../preference/preference_constants.dart';
+import '../../preference/sport_preferences.dart';
 import '../../preference/seerr_preferences.dart';
 import '../../preference/user_preferences.dart';
 import '../../util/audio_artwork_url.dart';
@@ -1048,6 +1049,18 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     return null;
   }
 
+  /// VJOD 5.32 : Sportarr relié sur cet appareil, pour l'onglet « Sport ».
+  bool get _sportConfigured {
+    if (_kidsMode) return false;
+    try {
+      final getIt = GetIt.instance;
+      return getIt.isRegistered<SportPreferences>() &&
+          getIt<SportPreferences>().isConfigured;
+    } catch (_) {
+      return false;
+    }
+  }
+
   bool get _isGamesActive {
     final route = widget.activeRoute ?? '';
     return route.startsWith('/games') ||
@@ -1104,6 +1117,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     final movies = _libraryOfType('movies');
     final series = _libraryOfType('tvshows');
     final games = _gamesLibrary;
+    final sport = _sportConfigured;
     final seerr =
         !_kidsMode && GetIt.instance<PluginSyncService>().seerrAvailable;
     final narrow = TopToolbar.vjodNarrow(context);
@@ -1171,6 +1185,17 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
             _openLibrary(games);
           },
         ),
+      // VJOD 5.32 : « Sport » dès que Sportarr est relié.
+      if (sport)
+        VjodNavItem(
+          label: 'Sport',
+          icon: Icons.sports_soccer_outlined,
+          selected: _isActive(Destinations.sport),
+          onTap: () {
+            if (_isActive(Destinations.sport)) return;
+            context.navigateTopLevel(Destinations.sport);
+          },
+        ),
       // Simple mode keeps Accueil, Films, Séries and TV; what Explorer,
       // Bientôt and En route hold is in Films, Séries and the avatar menu.
       if (seerr && !_simple) ...[
@@ -1217,7 +1242,8 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
               if (_simple ||
                   (t.label != l10n.vjodTvTab &&
                       t.label != 'Replay' &&
-                      t.label != 'Jeux'))
+                      t.label != 'Jeux' &&
+                      t.label != 'Sport'))
                 t,
           ]
         : const <VjodNavItem>[];
@@ -1385,6 +1411,9 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
             if (TopToolbar.vjodNarrow(host) && _gamesLibrary != null)
               entry(Icons.sports_esports_outlined, 'Jeux',
                   () => _openLibrary(_gamesLibrary)),
+            if (TopToolbar.vjodNarrow(host) && _sportConfigured)
+              entry(Icons.sports_soccer_outlined, 'Sport',
+                  () => go(Destinations.sport)),
             // VJOD 5.7: let another screen in with this account (Aura on the
             // TV, a friend's browser) by typing the code it shows.
             if (!kids && vjodOffersQuickConnect())
