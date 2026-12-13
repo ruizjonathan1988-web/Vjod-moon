@@ -443,7 +443,10 @@ class VjodNavBar extends StatelessWidget {
           // With the tabs in the bar (TV, computer, tablet) search is a field
           // that says what it finds; on a phone, a white magnifier that stands
           // out. Either opens the search screen.
-          if (tabs.isEmpty || searchHint == null)
+          // VJOD 5.32 : avec beaucoup d'onglets (Jeux, Sport…), le champ de
+          // recherche devient une loupe pour que tous restent visibles sur
+          // la TV et le Fold.
+          if (tabs.isEmpty || searchHint == null || tabs.length > 8)
             VjodRoundButton(
               size: 48 * scale,
               background: Colors.white,

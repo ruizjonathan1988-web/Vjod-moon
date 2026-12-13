@@ -15,6 +15,12 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.32', [
+    'Sport : un onglet « Sport » pour demander une compétition (Ligue 1, UFC, F1…) comme on demande un film. Le serveur (Sportarr) récupère ensuite chacun de ses événements tout seul.',
+    'Sport : la rangée « À venir » montre les prochains matchs et événements des compétitions suivies, avec leur date et s’ils sont déjà disponibles.',
+    'Sport : se relie dans Réglages › Intégrations › Sport ; l’adresse est déjà remplie.',
+    'Barre du haut : quand elle compte beaucoup d’onglets (Jeux, Sport…), la recherche devient une loupe pour que tous restent visibles sur la TV et le Fold.',
+  ]),
   VjodRelease('5.31', [
     'Jeux : un onglet « Jeux » rejoint Films, Séries, TV et Replay en haut de l’écran dès que RomM ou les demandes de jeux sont branchés. Sur un téléphone, il est dans le menu de ton avatar.',
   ]),
