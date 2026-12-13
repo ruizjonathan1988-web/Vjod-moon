@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.31', [
+    'Jeux : un onglet « Jeux » rejoint Films, Séries, TV et Replay en haut de l’écran dès que RomM ou les demandes de jeux sont branchés. Sur un téléphone, il est dans le menu de ton avatar.',
+  ]),
   VjodRelease('5.30', [
     'Jeux : RomM se règle aussi depuis Réglages › Intégrations › Bibliothèque de jeux, sans avoir besoin d’ouvrir la bibliothèque Jeux d’abord.',
     'Jeux : les adresses de RomM et de SeerrNG sont déjà remplies, d’après ton serveur Jellyfin. Il ne reste qu’à taper l’identifiant ou la clé.',
