@@ -83,6 +83,14 @@ class _ServicesScreenState extends State<_ServicesScreen> {
               onTap: () =>
                   context.pushSettingsScreen(const GameRequestsConfigScreen()),
             ),
+            // VJOD 5.32 : demandes de sport (Sportarr).
+            _TvSettingsListTile(
+              leading: const Icon(Icons.sports_soccer_outlined),
+              title: const Text('Sport'),
+              subtitle: const Text('Sportarr'),
+              onTap: () =>
+                  context.pushSettingsScreen(const SportConfigScreen()),
+            ),
             // VJOD : RomM aussi ici, car la bibliothèque Jeux (où est son
             // bouton) n'apparaît qu'une fois des jeux connus.
             _TvSettingsListTile(
