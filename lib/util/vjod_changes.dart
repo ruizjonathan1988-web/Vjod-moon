@@ -20,6 +20,10 @@ const vjodReleases = <VjodRelease>[
     'Télécommande : garder Haut ou Bas enfoncé fait défiler la liste sans s’arrêter, et s’arrête au bout au lieu de repartir du début.',
     'Télécommande : CH+ et CH− avancent d’une page dans la liste des chaînes et dans le guide, comme Avance et Retour rapide.',
     'Guide : quand tu as avancé dans les heures, Retour ramène d’abord à maintenant ; un second Retour ferme le guide.',
+    'Sport : l’onglet prend le style de Films, avec le grand titre, les filtres (Tout, En direct, À venir, À revoir, Mes compétitions) et les affiches.',
+    'Sport : « En direct et aujourd’hui » montre les matchs du jour avec le score ; un appui lance la chaîne qui les passe, ou te prévient au coup d’envoi.',
+    'Sport : « À revoir » montre les matchs récupérés par Sportarr, prêts à regarder, et « À venir » les prochains événements de tes compétitions.',
+    'Sport : la loupe cherche une compétition à demander ; sa fiche s’ouvre au style VJOD.',
   ]),
   VjodRelease('5.32', [
     'Sport : un onglet « Sport » pour demander une compétition (Ligue 1, UFC, F1…) comme on demande un film. Le serveur (Sportarr) récupère ensuite chacun de ses événements tout seul.',
