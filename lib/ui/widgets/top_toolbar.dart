@@ -1052,7 +1052,6 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
   /// VJOD 5.33 : l'onglet « Sport » se montre dès qu'il a quelque chose à
   /// dire (matchs du jour de Ma TV ou Sportarr relié), jamais en mode enfant.
   bool get _sportConfigured => !_kidsMode && sportTabVisible();
-  }
 
   bool get _isGamesActive {
     final route = widget.activeRoute ?? '';
