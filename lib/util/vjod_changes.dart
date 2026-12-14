@@ -26,6 +26,8 @@ const vjodReleases = <VjodRelease>[
     'Sport : la loupe cherche une compétition à demander ; sa fiche s’ouvre au style VJOD.',
     'Sport et Direct : chacun sa place. Les matchs sont dans l’onglet Sport, qui apparaît même sans Sportarr ; Direct garde les chaînes (dont celles de sport).',
     'Direct : la TV et le Replay réunis dans un seul onglet, au style de Films. En ce moment, Juste après, Rattraper, et les chaînes rangées par thème (Favoris, Généraliste, Info, Sport…). Le guide, la liste des chaînes et tout le replay sont à un appui.',
+    'Accueil : « En ce moment à la télé » montre ce qui passe sur tes chaînes favorites et récentes ; un appui lance la chaîne.',
+    'Accueil : « Sport en direct » apparaît seulement quand une équipe que tu suis est en train de jouer.',
     'Bientôt : le calendrier accueille aussi le sport. Les prochains événements suivis par Sportarr y ont leur date, avec un filtre « Sport ».',
     'Harmonisation : En route prend le grand titre de VJOD, la Une du Replay aussi, avec les mêmes boutons que Films.',
     'Harmonisation : « À demander » partout (Bientôt et fiches), et plus d’espace en trop dans « Séries, ajouts récents ».',
