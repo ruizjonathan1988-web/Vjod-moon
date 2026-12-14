@@ -104,3 +104,48 @@ String sportLiveLine(tv.SportEvent e, DateTime now) {
     if (e.channels.isNotEmpty) e.channels.first.name,
   ].join(' · ');
 }
+
+/// Une équipe suivie joue dans [e] (sans tenir compte des majuscules).
+bool sportFollows(tv.SportEvent e, List<String> teams) {
+  final home = e.home.toLowerCase(), away = e.away.toLowerCase();
+  for (final t in teams) {
+    final x = t.toLowerCase().trim();
+    if (x.isEmpty) continue;
+    if (home.contains(x) || away.contains(x)) return true;
+  }
+  return false;
+}
+
+/// La Une de l'onglet Sport (VJOD 5.33) : un match en cours de tes équipes,
+/// sinon un match en cours, sinon le prochain du jour. Rien ne se lance tout
+/// seul : la Une propose, l'appui décide (le garde-fou de la maquette).
+tv.SportEvent? sportHeroPick(List<tv.SportEvent> today, List<String> teams) {
+  final live = [for (final e in today) if (e.live) e];
+  for (final e in live) {
+    if (sportFollows(e, teams)) return e;
+  }
+  if (live.isNotEmpty) return live.first;
+  final soon = [for (final e in today) if (!e.live && !e.finished) e]
+    ..sort((a, b) => a.start.compareTo(b.start));
+  for (final e in soon) {
+    if (sportFollows(e, teams)) return e;
+  }
+  return soon.isEmpty ? null : soon.first;
+}
+
+/// Les équipes à proposer de suivre : celles des matchs du jour qu'on ne
+/// suit pas encore, chacune une fois, dans l'ordre des matchs.
+List<String> sportTeamSuggestions(List<tv.SportEvent> today, List<String> teams, {int limit = 12}) {
+  final followed = {for (final t in teams) t.toLowerCase().trim()};
+  final seen = <String>{};
+  final out = <String>[];
+  for (final e in today) {
+    for (final name in [e.home, e.away]) {
+      final key = name.toLowerCase().trim();
+      if (key.isEmpty || followed.contains(key) || !seen.add(key)) continue;
+      out.add(name);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
+}

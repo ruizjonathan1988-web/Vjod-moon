@@ -532,6 +532,10 @@ class _SportScreenState extends State<SportScreen> {
       return out;
     }
 
+    // La Une : un match à la fois, proposé, jamais lancé tout seul.
+    final hero = all ? sportHeroPick(_live, _choices.teams) : null;
+    if (hero != null) out.add(_hero(hero, s, autofocus: takeFocus()));
+
     if (all || _filter == SportFilter.live) {
       out.add(_section('En direct et aujourd’hui', s));
       final now = DateTime.now();
@@ -606,6 +610,20 @@ class _SportScreenState extends State<SportScreen> {
     }
 
     if (all || _filter == SportFilter.mine) {
+      // Suivre une équipe : ses matchs passent en premier, dans la Une, et
+      // sur l'Accueil (« Sport en direct ») pendant qu'elle joue.
+      final suggestions = sportTeamSuggestions(_live, _choices.teams);
+      if (_choices.teams.isNotEmpty || suggestions.isNotEmpty) {
+        out.add(_section('Mes équipes', s));
+        out.add(Wrap(
+          spacing: 10 * s,
+          runSpacing: 10 * s,
+          children: [
+            for (final t in _choices.teams) _teamChip(t, followed: true, s: s),
+            for (final t in suggestions) _teamChip(t, followed: false, s: s),
+          ],
+        ));
+      }
       out.add(_section('Mes compétitions', s));
       if (!_arrReady) {
         out.add(_note('Relie Sportarr (bouton en haut) pour suivre des compétitions.', s));
@@ -618,6 +636,123 @@ class _SportScreenState extends State<SportScreen> {
       }
     }
     return out;
+  }
+
+  Widget _teamChip(String team, {required bool followed, required double s}) => VjodFocusable(
+    onTap: () => unawaited(_toggleTeam(team)),
+    builder: (context, focused) => AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      height: 46 * s,
+      padding: EdgeInsets.symmetric(horizontal: 18 * s),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: followed || focused ? vjodInk : vjodButton,
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: vjodFocusRing(s, on: focused),
+      ),
+      child: Text(
+        '${followed ? '✓' : '+'} $team',
+        style: TextStyle(color: followed || focused ? vjodPage : vjodInk, fontSize: 17 * s, fontWeight: FontWeight.w700),
+      ),
+    ),
+  );
+
+  Future<void> _toggleTeam(String team) async {
+    final was = _choices.teams.any((t) => t.toLowerCase() == team.toLowerCase());
+    await tv.SportsChoices.toggleTeam(team);
+    if (!mounted) return;
+    setState(() => _choices = tv.SportsChoices.read());
+    _say(was ? 'Tu ne suis plus $team.' : 'Tu suis $team : ses matchs passent en premier.');
+  }
+
+  /// La Une : le match du moment, en grand, avec un seul bouton évident.
+  Widget _hero(tv.SportEvent e, double s, {required bool autofocus}) {
+    final reminded = _choices.reminders.contains(e.id);
+    final chan = e.channels.isEmpty ? '' : e.channels.first.name;
+    final tag = e.live
+        ? ['● EN DIRECT', if (e.clockText.isNotEmpty) e.clockText, if (chan.isNotEmpty) chan.toUpperCase()].join(' · ')
+        : [sportWhen(e.start, DateTime.now()).toUpperCase(), if (chan.isNotEmpty) chan.toUpperCase()].join(' · ');
+    final title = [e.away.isEmpty ? e.home : '${e.home} – ${e.away}', if (e.live && e.scoreText.isNotEmpty) e.scoreText].join('  ');
+    final label = e.live ? 'Regarder' : (reminded ? 'Tu seras prévenu' : 'Me prévenir');
+    final isMobile = PlatformDetection.useMobileUi;
+    return Padding(
+      padding: EdgeInsets.only(top: 4 * s, bottom: 8 * s),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: SizedBox(
+          height: (isMobile ? 220 : 280) * s,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [
+                      e.live ? _liveRed.withValues(alpha: 0.30) : AppColorScheme.surfaceVariant,
+                      AppColorScheme.surface,
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.all(28 * s),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      tag,
+                      style: TextStyle(
+                        color: e.live ? _liveRed : AppColorScheme.statusRequested,
+                        fontSize: 16 * s,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1,
+                      ),
+                    ),
+                    SizedBox(height: 8 * s),
+                    Text(title.toUpperCase(), maxLines: 2, overflow: TextOverflow.ellipsis, style: vjodDisplay((isMobile ? 40 : 60) * s)),
+                    SizedBox(height: 6 * s),
+                    Text(e.competition, style: TextStyle(color: vjodInk.withValues(alpha: 0.75), fontSize: 18 * s)),
+                    SizedBox(height: 14 * s),
+                    Wrap(
+                      spacing: 12 * s,
+                      runSpacing: 10 * s,
+                      children: [
+                        VjodFocusable(
+                          autofocus: autofocus,
+                          onTap: () => unawaited(_openLive(e)),
+                          builder: (context, focused) => VjodButton(
+                            label: label,
+                            icon: e.live ? Icons.play_arrow_rounded : Icons.notifications_none_rounded,
+                            light: true,
+                            ringed: focused,
+                            scale: s,
+                            compact: isMobile,
+                            onTap: () => unawaited(_openLive(e)),
+                          ),
+                        ),
+                        VjodFocusable(
+                          onTap: () => unawaited(_openTvSports()),
+                          builder: (context, focused) => VjodButton(
+                            label: 'Tous les matchs du jour',
+                            light: focused,
+                            scale: s,
+                            compact: isMobile,
+                            onTap: () => unawaited(_openTvSports()),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _leagueCard(arr.SportLeague l, double s, {required bool autofocus}) {
