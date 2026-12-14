@@ -28,7 +28,7 @@ import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 /// VJOD 5.33 — l'onglet « Sport », dans le style de Films : un grand titre,
 /// les filtres, puis des rangées d'affiches.
 /// - En direct : les matchs du jour de Ma TV, « Regarder » sur la chaîne ;
-/// - À venir : les prochains événements des compétitions suivies (Sportarr) ;
+/// - Bientôt : les prochains événements des compétitions suivies (Sportarr) ;
 /// - À revoir : ce que Sportarr a récupéré, dans la médiathèque Sport ;
 /// - Mes compétitions, et la recherche pour en demander une nouvelle.
 class SportScreen extends StatefulWidget {
@@ -372,7 +372,7 @@ class _SportScreenState extends State<SportScreen> {
           if (!_searching)
             VjodSegmented(
               scale: s,
-              options: const ['Tout', 'En direct', 'À venir', 'À revoir', 'Mes compétitions'],
+              options: const ['Tout', 'En direct', 'Bientôt', 'À revoir', 'Mes suivis'],
               selected: _filter.index,
               onSelect: (i) => setState(() => _filter = SportFilter.values[i]),
             ),
@@ -565,7 +565,7 @@ class _SportScreenState extends State<SportScreen> {
     }
 
     if (all || _filter == SportFilter.upcoming) {
-      if (_upcoming.isNotEmpty || !all) out.add(_section('À venir', s));
+      if (_upcoming.isNotEmpty || !all) out.add(_section('Bientôt', s));
       if (!_arrReady && !all) {
         out.add(_note('Relie Sportarr pour voir les prochains événements de tes compétitions.', s));
       } else if (_upcoming.isEmpty && !all) {
