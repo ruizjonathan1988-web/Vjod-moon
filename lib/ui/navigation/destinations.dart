@@ -93,6 +93,9 @@ class Destinations {
 
   /// VJOD 4.30: the Replay tab.
   static const replay = '/replay';
+
+  /// VJOD 5.33 : « Direct », la TV et le Replay réunis.
+  static const direct = '/direct';
   static const providerSeriesPath = '/provider-series';
   static const tv = '/tv';
   /// Kids Mode's TV: Ma TV's Jeunesse channels only.
