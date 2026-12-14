@@ -12,6 +12,7 @@ import 'package:go_router/go_router.dart';
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/tv_sources.dart' show maTvAccessCut;
 import '../../../util/focus/dpad_keys.dart';
+import '../../../util/focus/remote_list_nav.dart';
 import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
@@ -479,26 +480,20 @@ class _MaTvBrowserScreenState extends State<MaTvBrowserScreen> {
       setState(() => _column = 0);
       return KeyEventResult.handled;
     }
-    if (key.isUpKey || key.isDownKey) {
-      final d = key.isDownKey ? 1 : -1;
+    // Haut / Bas, CH+ / CH− et les touches de page : la liste fait le tour
+    // sur un appui, s'arrête au bout quand la touche reste enfoncée.
+    if (key.isUpKey || key.isDownKey || (remoteListDelta(key) != 0 && _column == 1)) {
       if (_column == 0) {
-        final next = (_cat + d).clamp(0, _cats.length - 1);
+        final next = remoteListMove(event, _cat, _cats.length) ?? _cat;
         if (next != _cat) {
           unawaited(_openCategory(next));
           _scrollTo(_catScroll, next, MaTvCategoryList.rowHeight);
         }
       } else if (_chans.isNotEmpty) {
-        setState(() => _chan = (_chan + d).clamp(0, _chans.length - 1));
+        setState(() => _chan = remoteListMove(event, _chan, _chans.length) ?? _chan);
         _scrollTo(_chanScroll, _chan, MaTvChannelRow.height + 6);
         _scheduleDetails();
       }
-      return KeyEventResult.handled;
-    }
-    final page = key.pageDirection;
-    if (page != 0 && _column == 1 && _chans.isNotEmpty) {
-      setState(() => _chan = (_chan + page * 8).clamp(0, _chans.length - 1));
-      _scrollTo(_chanScroll, _chan, MaTvChannelRow.height + 6);
-      _scheduleDetails();
       return KeyEventResult.handled;
     }
     if ((key.isRightKey || key.isSelectKey) && _column == 0 && _onAction) {
