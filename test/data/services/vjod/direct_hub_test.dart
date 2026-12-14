@@ -71,4 +71,14 @@ void main() {
     expect(directShowsChannels(DirectFilter.all), isTrue);
     expect(directShowsChannels(DirectFilter.now), isFalse);
   });
+
+  test('Films et Séries : le replay se range au bon endroit', () {
+    expect(directIsFilm('Cinéma'), isTrue);
+    expect(directIsFilm('Téléfilm'), isTrue);
+    expect(directIsFilm('Séries & fictions'), isFalse);
+    expect(directIsSeries('Séries & fictions'), isTrue);
+    expect(directIsSeries('Feuilleton'), isTrue);
+    expect(directIsFilm('Documentaires'), isFalse);
+    expect(directIsSeries('Documentaires'), isFalse);
+  });
 }

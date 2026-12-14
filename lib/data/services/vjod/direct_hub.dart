@@ -68,3 +68,22 @@ List<MaTvCategory> directThemes(List<MaTvCategory> server, {required bool hasFav
       if (!skip.contains(c.id) && !skip.contains(c.kind)) c,
   ];
 }
+
+String _fold(String s) => s
+    .toLowerCase()
+    .replaceAll(RegExp('[éèêë]'), 'e')
+    .replaceAll(RegExp('[àâ]'), 'a');
+
+/// Films et Séries rangés pareil (VJOD 5.33) : un film du direct ou du
+/// replay se range dans Films, un épisode dans Séries. [genre] est la
+/// catégorie du replay (« Cinéma », « Séries & fictions »…) ou du guide.
+bool directIsSeries(String genre) {
+  final g = _fold(genre);
+  return g.contains('serie') || g.contains('fiction') || g.contains('feuilleton') || g.contains('sitcom');
+}
+
+bool directIsFilm(String genre) {
+  final g = _fold(genre);
+  if (directIsSeries(genre)) return false;
+  return g.contains('cinema') || g.contains('film') || g.contains('movie') || g.contains('telefilm');
+}
