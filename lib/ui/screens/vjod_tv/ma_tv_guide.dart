@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../util/focus/dpad_keys.dart';
+import '../../../util/focus/remote_list_nav.dart';
 import 'ma_tv_recordings_screen.dart';
 import 'ma_tv_widgets.dart';
 import '../../../util/vjod_text.dart';
@@ -24,6 +25,10 @@ const _channelWidth = 230.0;
 const _span = Duration(minutes: 150);
 
 DateTime maTvHalfHour(DateTime t) => DateTime(t.year, t.month, t.day, t.hour, t.minute < 30 ? 0 : 30);
+
+/// Les heures du guide ont quitté la demi-heure en cours : Retour y ramène
+/// d'abord, avant de fermer le guide (VJOD 5.33).
+bool guideAwayFromNow(DateTime cursor, DateTime now) => !maTvHalfHour(cursor).isAtSameMomentAs(maTvHalfHour(now));
 
 /// What the grid hands back when a programme is chosen.
 class MaTvGuidePick {
@@ -225,10 +230,11 @@ class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
     _scheduleFetch();
   }
 
-  void _moveRow(int d) {
+  void _moveRow(int d, {bool held = false}) {
     if (_chans.isEmpty) return;
     setState(() {
-      _row = (_row + d).clamp(0, _chans.length - 1);
+      // L'heure choisie ne bouge pas : seule la chaîne change.
+      _row = remoteListStep(_row, d, _chans.length, held: held);
       if (_win.isBefore(_earliest)) _win = _earliest;
       if (_cursor.isBefore(_earliest)) _cursor = _earliest;
     });
@@ -278,12 +284,13 @@ class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (!event.isActionable) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    if (key.isUpKey) {
-      _moveRow(-1);
-    } else if (key.isDownKey) {
-      _moveRow(1);
-    } else if (key.pageDirection != 0) {
-      _moveRow(key.pageDirection * 8);
+    final rows = remoteListDelta(key);
+    if (key.isBackKey && event is KeyDownEvent && guideAwayFromNow(_cursor, DateTime.now())) {
+      // Retour, quand les heures ont bougé : d'abord revenir à maintenant,
+      // un second Retour ferme le guide.
+      _backToNow();
+    } else if (rows != 0) {
+      _moveRow(rows, held: event is KeyRepeatEvent);
     } else if (key.isLeftKey) {
       _moveTime(-1);
     } else if (key.isRightKey) {
@@ -298,11 +305,7 @@ class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
         _say(on ? '${ch.name} · ${_tn('ajoutée aux favoris', 'added to favourites', 'добавлен в избранное', '已加入收藏')}' : '${ch.name} · ${_tn('retirée des favoris', 'removed from favourites', 'убран из избранного', '已取消收藏')}');
       }));
     } else if (key == LogicalKeyboardKey.home) {
-      setState(() {
-        _cursor = DateTime.now();
-        _win = maTvHalfHour(_cursor);
-      });
-      _scheduleFetch();
+      _backToNow();
     } else {
       return KeyEventResult.ignored;
     }
