@@ -2448,7 +2448,7 @@ class HomeViewModel extends ChangeNotifier {
       sortKey: (item) => _parseDate(item.rawData['DateCreated']),
       idPrefix: 'latest',
       rowType: HomeRowType.latestMedia,
-      mergedTitle: (l10n, descriptor) => l10n.latestLibraryName(descriptor),
+      mergedTitle: (l10n, descriptor) => l10n.latestLibraryName(descriptor.trim()),
     );
   }
 

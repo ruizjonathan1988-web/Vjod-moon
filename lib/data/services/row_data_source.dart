@@ -305,7 +305,7 @@ class RowDataSource {
     );
     return HomeRow(
       id: 'latest_$parentId',
-      title: _l10n.latestLibraryName(libraryName),
+      title: _l10n.latestLibraryName(libraryName.trim()),
       items: items,
       rowType: HomeRowType.latestMedia,
       totalCount: items.length < _defaultLimit ? items.length : _maxItems,

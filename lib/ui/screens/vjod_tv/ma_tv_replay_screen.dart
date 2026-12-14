@@ -17,6 +17,7 @@ import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/media_card.dart';
 import '../../widgets/navigation_layout.dart';
+import '../../widgets/vjod/vjod_widgets.dart';
 import 'ma_tv_widgets.dart';
 import 'ma_tv_player_screen.dart' show MaTvPlayerScreen;
 import '../../../data/services/vjod/ma_tv.dart' show MaTvClient, MaTvChannel;
@@ -1128,8 +1129,10 @@ class _MaTvReplayPageScreenState extends State<MaTvReplayPageScreen> {
                     ],
                   ]),
                   const SizedBox(height: 10),
-                  Text(e.show, maxLines: 2, overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: _ink, fontSize: 32, fontWeight: FontWeight.w900, height: 1.1)),
+                  // VJOD 5.34 : le titre de la Une dans la police de VJOD, comme
+                  // Films, Séries et l'Accueil.
+                  Text(e.show.toUpperCase(), maxLines: 2, overflow: TextOverflow.ellipsis,
+                      style: vjodDisplay(PlatformDetection.useMobileUi ? 30 : 44, color: _ink, height: 1.05)),
                   if (words.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
@@ -1137,19 +1140,28 @@ class _MaTvReplayPageScreenState extends State<MaTvReplayPageScreen> {
                           style: const TextStyle(color: _ink, fontSize: 16, fontWeight: FontWeight.w600)),
                     ),
                   const SizedBox(height: 16),
-                  Row(children: [
-                    FilledButton(
+                  Wrap(spacing: 12, runSpacing: 10, children: [
+                    VjodFocusable(
                       autofocus: true,
-                      style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF141210),
-                          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16), shape: const StadiumBorder()),
-                      onPressed: () => unawaited(playReplay(context, e)),
-                      child: const Text('Regarder', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                      onTap: () => unawaited(playReplay(context, e)),
+                      builder: (context, focused) => VjodButton(
+                        label: 'Regarder',
+                        icon: Icons.play_arrow_rounded,
+                        light: true,
+                        ringed: focused,
+                        compact: PlatformDetection.useMobileUi,
+                        onTap: () => unawaited(playReplay(context, e)),
+                      ),
                     ),
-                    const SizedBox(width: 10),
-                    IconButton.filledTonal(
-                      tooltip: 'Infos',
-                      onPressed: () => unawaited(showReplaySheet(context, e, chanName: _chanName(e.chan), afterChange: _load)),
-                      icon: const Icon(Icons.info_outline_rounded),
+                    VjodFocusable(
+                      onTap: () => unawaited(showReplaySheet(context, e, chanName: _chanName(e.chan), afterChange: _load)),
+                      builder: (context, focused) => VjodButton(
+                        label: 'Infos',
+                        icon: Icons.info_outline_rounded,
+                        light: focused,
+                        compact: PlatformDetection.useMobileUi,
+                        onTap: () => unawaited(showReplaySheet(context, e, chanName: _chanName(e.chan), afterChange: _load)),
+                      ),
                     ),
                   ]),
                 ],

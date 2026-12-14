@@ -25,6 +25,9 @@ const vjodReleases = <VjodRelease>[
     'Sport : « À revoir » montre les matchs récupérés par Sportarr, prêts à regarder, et « À venir » les prochains événements de tes compétitions.',
     'Sport : la loupe cherche une compétition à demander ; sa fiche s’ouvre au style VJOD.',
     'Sport et TV : chacun sa place. Les matchs sont dans l’onglet Sport, qui apparaît même sans Sportarr ; TV garde les chaînes (dont celles de sport).',
+    'Bientôt : le calendrier accueille aussi le sport. Les prochains événements suivis par Sportarr y ont leur date, avec un filtre « Sport ».',
+    'Harmonisation : En route prend le grand titre de VJOD, la Une du Replay aussi, avec les mêmes boutons que Films.',
+    'Harmonisation : « À demander » partout (Bientôt et fiches), et plus d’espace en trop dans « Séries, ajouts récents ».',
   ]),
   VjodRelease('5.32', [
     'Sport : un onglet « Sport » pour demander une compétition (Ligue 1, UFC, F1…) comme on demande un film. Le serveur (Sportarr) récupère ensuite chacun de ses événements tout seul.',
