@@ -29,6 +29,7 @@ const vjodReleases = <VjodRelease>[
     'Accueil : « En ce moment à la télé » montre ce qui passe sur tes chaînes favorites et récentes ; un appui lance la chaîne.',
     'Accueil : « Sport en direct » apparaît seulement quand une équipe que tu suis est en train de jouer.',
     'Films et Séries : mêmes filtres pour les deux, avec « Télé et replay » (ce qui passe en ce moment, juste après, et le replay : les films dans Films, les épisodes dans Séries) et « Bientôt » (les prochaines sorties).',
+    'Explorer : les tuiles des ambiances et des thèmes ont une image derrière leur nom, comme les plateformes ont leur logo.',
     'Bientôt : le calendrier accueille aussi le sport. Les prochains événements suivis par Sportarr y ont leur date, avec un filtre « Sport ».',
     'Harmonisation : En route prend le grand titre de VJOD, la Une du Replay aussi, avec les mêmes boutons que Films.',
     'Harmonisation : « À demander » partout (Bientôt et fiches), et plus d’espace en trop dans « Séries, ajouts récents ».',
