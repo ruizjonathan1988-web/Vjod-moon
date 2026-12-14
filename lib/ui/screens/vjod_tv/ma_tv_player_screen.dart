@@ -23,6 +23,7 @@ import '../../../data/services/vjod/ma_tv_sports.dart';
 import '../../../data/services/vjod/stall_memory.dart';
 import '../../../data/services/vjod/tv_sources.dart';
 import '../../../util/focus/dpad_keys.dart';
+import '../../../util/focus/remote_list_nav.dart';
 import '../../../util/fullscreen_helper.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/system_ui.dart';
@@ -1420,14 +1421,15 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       _close();
       return KeyEventResult.handled;
     }
-    if (key.isUpKey || key.isDownKey || key.pageDirection != 0) {
-      final d = key.pageDirection != 0 ? key.pageDirection * 8 : (key.isDownKey ? 1 : -1);
+    if (remoteListDelta(key) != 0) {
+      // La liste fait le tour sur un appui, s'arrête au bout quand la touche
+      // reste enfoncée ; CH+ / CH− avancent d'une page.
       if (_listColumn == 0) {
-        final next = (_listCat + d).clamp(0, cats.length - 1);
+        final next = remoteListMove(event, _listCat, cats.length) ?? _listCat;
         unawaited(_listOpenCategory(next));
         _scrollIn(_listCatScroll, next, MaTvCategoryList.rowHeight);
       } else if (_listChans.isNotEmpty) {
-        setState(() => _listChan = (_listChan + d).clamp(0, _listChans.length - 1));
+        setState(() => _listChan = remoteListMove(event, _listChan, _listChans.length) ?? _listChan);
         _scrollIn(_listChanScroll, _listChan, MaTvChannelRow.compactHeight + 6);
       }
       return KeyEventResult.handled;
