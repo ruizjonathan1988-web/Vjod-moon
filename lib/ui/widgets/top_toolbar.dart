@@ -29,7 +29,7 @@ import '../../data/services/achievements_service.dart';
 import '../../data/services/library_scope_service.dart';
 import '../../data/services/plugin_sync_service.dart';
 import '../../preference/preference_constants.dart';
-import '../../preference/sport_preferences.dart';
+import '../../data/services/sport/sport_hub.dart';
 import '../../preference/seerr_preferences.dart';
 import '../../preference/user_preferences.dart';
 import '../../util/audio_artwork_url.dart';
@@ -1049,16 +1049,9 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     return null;
   }
 
-  /// VJOD 5.32 : Sportarr relié sur cet appareil, pour l'onglet « Sport ».
-  bool get _sportConfigured {
-    if (_kidsMode) return false;
-    try {
-      final getIt = GetIt.instance;
-      return getIt.isRegistered<SportPreferences>() &&
-          getIt<SportPreferences>().isConfigured;
-    } catch (_) {
-      return false;
-    }
+  /// VJOD 5.33 : l'onglet « Sport » se montre dès qu'il a quelque chose à
+  /// dire (matchs du jour de Ma TV ou Sportarr relié), jamais en mode enfant.
+  bool get _sportConfigured => !_kidsMode && sportTabVisible();
   }
 
   bool get _isGamesActive {

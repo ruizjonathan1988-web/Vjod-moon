@@ -5,8 +5,41 @@
 // - « À revoir » : ce que Sportarr a récupéré, rangé par Jellyfin ;
 // - « Mes compétitions ».
 // Les décisions sont de simples fonctions, testées sans appareil.
+import 'package:get_it/get_it.dart';
+
+import '../../../preference/sport_preferences.dart';
+import '../../../preference/user_preferences.dart';
+import '../vjod/ma_tv.dart';
 import '../vjod/ma_tv_sports.dart' as tv;
 import 'sportarr_client.dart' as arr;
+
+/// Un seul endroit pour le sport : l'onglet Sport se montre dès qu'il a
+/// quelque chose à dire (les matchs du jour de Ma TV, ou Sportarr relié),
+/// jamais en mode enfant. Quand il est là, TV ne garde que les chaînes et
+/// laisse les matchs à Sport.
+bool sportTabShown({
+  required bool kids,
+  required bool sportarr,
+  required bool maTv,
+  required bool maTvSports,
+}) =>
+    !kids && (sportarr || (maTv && maTvSports));
+
+/// [sportTabShown] avec les réglages de cet appareil.
+bool sportTabVisible() {
+  try {
+    final getIt = GetIt.instance;
+    final prefs = getIt.isRegistered<UserPreferences>() ? getIt<UserPreferences>() : null;
+    return sportTabShown(
+      kids: prefs?.get(UserPreferences.kidsModeEnabled) ?? false,
+      sportarr: getIt.isRegistered<SportPreferences>() && getIt<SportPreferences>().isConfigured,
+      maTv: MaTvClient().isConfigured,
+      maTvSports: prefs?.get(UserPreferences.vjodSportsOn) ?? true,
+    );
+  } catch (_) {
+    return false;
+  }
+}
 
 /// Les filtres en haut de l'onglet, dans l'ordre affiché.
 enum SportFilter { all, live, upcoming, replay, mine }

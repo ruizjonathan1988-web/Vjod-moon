@@ -58,6 +58,18 @@ void main() {
     });
   });
 
+  group('Un seul endroit pour le sport', () {
+    test('l’onglet Sport se montre avec Sportarr ou avec les matchs de Ma TV', () {
+      expect(sportTabShown(kids: false, sportarr: true, maTv: false, maTvSports: false), isTrue);
+      expect(sportTabShown(kids: false, sportarr: false, maTv: true, maTvSports: true), isTrue);
+    });
+    test('ni en mode enfant, ni quand il n’a rien à montrer', () {
+      expect(sportTabShown(kids: true, sportarr: true, maTv: true, maTvSports: true), isFalse);
+      expect(sportTabShown(kids: false, sportarr: false, maTv: true, maTvSports: false), isFalse);
+      expect(sportTabShown(kids: false, sportarr: false, maTv: false, maTvSports: true), isFalse);
+    });
+  });
+
   test('la médiathèque Sport se reconnaît à son nom', () {
     expect(isSportLibraryName('Sport'), isTrue);
     expect(isSportLibraryName('Sports US'), isTrue);

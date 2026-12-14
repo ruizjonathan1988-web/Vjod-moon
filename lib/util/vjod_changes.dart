@@ -24,6 +24,7 @@ const vjodReleases = <VjodRelease>[
     'Sport : « En direct et aujourd’hui » montre les matchs du jour avec le score ; un appui lance la chaîne qui les passe, ou te prévient au coup d’envoi.',
     'Sport : « À revoir » montre les matchs récupérés par Sportarr, prêts à regarder, et « À venir » les prochains événements de tes compétitions.',
     'Sport : la loupe cherche une compétition à demander ; sa fiche s’ouvre au style VJOD.',
+    'Sport et TV : chacun sa place. Les matchs sont dans l’onglet Sport, qui apparaît même sans Sportarr ; TV garde les chaînes (dont celles de sport).',
   ]),
   VjodRelease('5.32', [
     'Sport : un onglet « Sport » pour demander une compétition (Ligue 1, UFC, F1…) comme on demande un film. Le serveur (Sportarr) récupère ensuite chacun de ses événements tout seul.',
