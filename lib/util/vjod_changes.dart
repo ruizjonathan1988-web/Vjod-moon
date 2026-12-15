@@ -15,6 +15,11 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.35', [
+    'Genres en français partout (« Aventure » au lieu de « Adventure »).',
+    'Films et Séries : une seule loupe, celle du haut, qui cherche déjà films, séries, acteurs et chaînes.',
+    'Jeux : « Reprendre une partie » en haut de la bibliothèque, avec les derniers jeux lancés.',
+  ]),
   VjodRelease('5.34', [
     'Accueil : « En ce moment à la télé » et « Sport en direct » en grandes cartes comme dans Direct, complétées par un thème quand tu as peu de chaînes.',
     'Films et Séries : un bouton « Réessayer » si Seerr ne répond pas, et « Télé et replay » marche même sans Seerr.',

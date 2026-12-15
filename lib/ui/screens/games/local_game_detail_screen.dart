@@ -15,6 +15,7 @@ import '../../widgets/focus/focusable_button.dart';
 import '../../widgets/games/game_origin_badge.dart';
 import '../../widgets/games/local_game_cover.dart';
 import 'local_game_open.dart';
+import '../../../util/games/recent_games.dart';
 
 /// Page of a game stored on the device: cover, title, system, gamelist
 /// description, size and where the file is, with Jouer. When the server has
@@ -72,6 +73,11 @@ class _LocalGameDetailScreenState extends State<LocalGameDetailScreen> {
   Future<void> _play() async {
     final game = _game;
     if (game == null) return;
+    unawaited(rememberGame(RecentGame(
+      route: Destinations.gameDetailOf(widget.libraryId, game.id, serverGameId: widget.serverGameId),
+      title: game.title,
+      system: game.system,
+    )));
     await localGameOpener(context, game);
   }
 

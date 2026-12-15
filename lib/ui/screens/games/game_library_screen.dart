@@ -31,6 +31,7 @@ import '../../widgets/games/game_pc_card.dart';
 import '../../widgets/games/romm_card.dart';
 import '../../widgets/media_card.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
+import '../../../util/games/recent_games.dart';
 
 /// Displays the platforms in a retro-game library. Selecting a platform opens
 /// its vertically scrolling, searchable game grid.
@@ -390,7 +391,8 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     }
 
     final grid = _buildGrid();
-    if (!_showFilter && !_showGamePc && !_showRomm) return grid;
+    final recent = readRecentGames();
+    if (!_showFilter && !_showGamePc && !_showRomm && recent.isEmpty) return grid;
     final compact = MediaQuery.sizeOf(context).width < 600;
     final layoutScale = compact
         ? 1.0
@@ -423,6 +425,63 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
               child: RommCard(scale: layoutScale),
             ),
           ),
+        if (recent.isNotEmpty) ...[
+          Padding(
+            padding: EdgeInsets.fromLTRB(side, 22 * layoutScale, side, 10 * layoutScale),
+            child: Text('REPRENDRE UNE PARTIE', style: vjodDisplay(24 * layoutScale)),
+          ),
+          SizedBox(
+            height: 64 * layoutScale,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              padding: EdgeInsets.symmetric(horizontal: side),
+              children: [
+                for (final g in recent)
+                  Padding(
+                    padding: EdgeInsets.only(right: 12 * layoutScale),
+                    child: VjodFocusable(
+                      onTap: () => context.push(g.route),
+                      builder: (context, focused) => AnimatedContainer(
+                        duration: const Duration(milliseconds: 120),
+                        padding: EdgeInsets.symmetric(horizontal: 18 * layoutScale, vertical: 8 * layoutScale),
+                        decoration: BoxDecoration(
+                          color: focused ? vjodInk : vjodButton,
+                          borderRadius: BorderRadius.circular(10 * layoutScale),
+                          boxShadow: vjodFocusRing(layoutScale, on: focused),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              g.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: focused ? vjodPage : vjodInk,
+                                fontSize: 17 * layoutScale,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (g.system.isNotEmpty)
+                              Text(
+                                g.system.toUpperCase(),
+                                style: TextStyle(
+                                  color: (focused ? vjodPage : vjodInk).withValues(alpha: 0.6),
+                                  fontSize: 12 * layoutScale,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
         if (_systems.isNotEmpty)
           Padding(
             padding: EdgeInsets.fromLTRB(side, 22 * layoutScale, side, 0),

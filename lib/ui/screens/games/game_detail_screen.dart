@@ -38,6 +38,7 @@ import '../../../util/game_library.dart';
 import '../../../util/games/game_weight.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/tv_image_cache_stub.dart'
+import '../../../util/games/recent_games.dart';
     if (dart.library.io) '../../../util/tv_image_cache_io.dart';
 
 /// Premium, responsive game detail screen. Builds a cinematic hero from keyless libretro
@@ -382,6 +383,11 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       return;
     }
     final biosId = game.bios.isNotEmpty ? game.bios.first.id : null;
+    unawaited(rememberGame(RecentGame(
+      route: Destinations.gameDetailOf(widget.libraryId, game.id),
+      title: game.title,
+      system: game.system,
+    )));
     context.push(
       Destinations.gamePlayerOf(
         widget.libraryId,
