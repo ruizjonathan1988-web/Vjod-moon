@@ -45,8 +45,11 @@ class VjodWideCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = scale;
     Widget picture;
+    // VJOD 5.40 : l'image est décodée à la taille de la carte, pas en
+    // 1920 px : moins de mémoire et de saccades sur TV et téléphone.
+    final decodeW = (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 1280);
     if (image != null) {
-      picture = Image.network(image!, fit: BoxFit.cover, errorBuilder: (_, _, _) => _name(s));
+      picture = Image.network(image!, fit: BoxFit.cover, cacheWidth: decodeW, errorBuilder: (_, _, _) => _name(s));
     } else if (logo != null && logo!.isNotEmpty) {
       picture = Padding(
         padding: EdgeInsets.all(24 * s),
