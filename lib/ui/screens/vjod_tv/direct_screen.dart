@@ -76,8 +76,12 @@ class _DirectScreenState extends State<DirectScreen> {
     final cats = await _client.categories();
     if (!mounted) return;
     if (cats != null) _setThemes(cats);
-    await _refreshMine();
-    if (_themes.isNotEmpty) await _openTheme(_theme);
+    // VJOD 5.42 : tes chaînes et le thème ouvert se chargent ensemble
+    // (l'un après l'autre, Direct restait vide plus de 3 s).
+    await Future.wait([
+      _refreshMine(),
+      if (_themes.isNotEmpty) _openTheme(_theme),
+    ]);
     if (mounted) setState(() => _loading = false);
     await _loadRecordings();
   }

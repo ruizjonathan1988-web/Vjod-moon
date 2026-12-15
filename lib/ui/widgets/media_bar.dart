@@ -522,6 +522,13 @@ class _MediaBarState extends State<MediaBar>
         state is MediaBarReady &&
         state.items.isNotEmpty) {
       _startAutoAdvance();
+      // VJOD 5.42 : la Une a changé de titre à la même place (le film du
+      // soir remplacé) : la bande-annonce de l'ancien titre s'arrête.
+      if (_activeTrailerItemId != null &&
+          _currentIndex < state.items.length &&
+          state.items[_currentIndex].itemId != _activeTrailerItemId) {
+        _cancelTrailerPreview(retainYouTubePlayer: true);
+      }
       if (_activeTrailerItemId == null && _currentIndex < state.items.length) {
         _scheduleTrailerPreview(state.items[_currentIndex]);
       }
@@ -2460,7 +2467,11 @@ class _MediaBarState extends State<MediaBar>
       MediaBarSlideItem.roleRequest => l10n.tonightNotHereYet,
       _ when items.indexOf(item) ==
           items.indexWhere((e) => e.role == MediaBarSlideItem.rolePick) =>
-        reason,
+        // VJOD 5.42 : « La bonne série pour vous » quand la Une propose une
+        // série.
+        item.itemType == 'Series'
+            ? reason.replaceFirst('Le bon film', 'La bonne série').replaceFirst('movie', 'show')
+            : reason,
       _ => l10n.vjodBarAnother,
     };
 

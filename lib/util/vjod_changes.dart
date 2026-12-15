@@ -15,6 +15,16 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.42', [
+    'Films, « Télé et replay » : plus d’émissions d’info (Les grandes gueules, LCI Live, L’heure des pros), seulement des films.',
+    'Accueil : quand le film proposé change, la bande-annonce de l’ancien s’arrête ; elle s’arrête aussi avant l’écran de fin YouTube (« Abonne-toi »).',
+    'La Une dit « La bonne série pour vous » quand elle propose une série.',
+    'Films et Séries sur téléphone : le titre et les filtres défilent avec la liste au lieu de prendre la moitié de l’écran.',
+    'Sport : la grande carte du match s’agrandit pour que ses boutons ne soient plus coupés sur le Fold fermé.',
+    'En route : la liste s’affiche tout de suite, les affiches suivent ; plus de roue de chargement sans fin.',
+    'Direct et Explorer s’ouvrent plus vite (chargements en parallèle, images des tuiles gardées).',
+    'Recherche : les replays ne montrent que les émissions dont le nom correspond, ils ne passent plus devant les films.',
+  ]),
   VjodRelease('5.41', [
     'Plus rapide : une fiche de film ou de série demandée à Seerr est gardée dix minutes, au lieu d’être redemandée par chaque rangée et chaque onglet.',
     'Direct, « En ce moment » : tes chaînes d’abord, puis les grandes chaînes complètent quand il y en a peu.',
