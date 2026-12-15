@@ -15,6 +15,14 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.44', [
+    'Nouvel écran de lecture du direct, au style de VJOD : le programme en grand, sa progression, l’heure et la fin.',
+    'Tous les boutons du bandeau se pressent, au doigt comme à la télécommande : ◀ ▶ pour choisir, OK pour valider.',
+    'Bandeau : Chaînes, Guide, Depuis le début, −30 s, +30 s, Enregistrer, Favori et Plus, à portée directe.',
+    'Télécommande : Retour ramène une fois à la chaîne d’avant, puis quitte comme avant.',
+    'Téléphone tenu droit : l’image en haut, les gros boutons et les chaînes suivantes en dessous.',
+    'Téléphone couché et ordinateur : des ronds Chaînes, Plus et Fermer en haut à droite.',
+  ]),
   VjodRelease('5.43', [
     'Téléphone : les onglets du bas ne se bloquent plus après une recherche et deux Retours.',
     'Séries, « Télé et replay » : plus de magazines (C à vous, Échappées belles) ni de concerts, seulement des séries.',
