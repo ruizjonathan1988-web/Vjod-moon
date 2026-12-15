@@ -25,6 +25,12 @@ const vjodReleases = <VjodRelease>[
     '« Quitter VJOD ? » prend le style de VJOD.',
     'Replay : plus de « Replay · » sans date sur certaines vignettes.',
     'Direct s’ouvre plus vite : tes chaînes n’attendent plus la liste des thèmes.',
+    'Séries : un appui sur un épisode le lance directement (là où tu t’étais arrêté) ; appui long ou touche Menu pour sa fiche.',
+    'Sport en direct : « Regarder » ouvre la chaîne qui passe vraiment le match.',
+    'Lecteur : le score du match ne reste plus affiché pendant toute la lecture, il suit le bandeau de la chaîne.',
+    'Lecteur : la liste des chaînes a tous ses thèmes en haut, même ouverte depuis Sport ou Direct.',
+    'TV : la barre du haut garde tous ses onglets visibles (« En route » n’est plus coupé par la recherche).',
+    'Distribution : un acteur aux rôles multiples n’apparaît plus qu’une fois.',
   ]),
   VjodRelease('5.42', [
     'Films, « Télé et replay » : plus d’émissions d’info (Les grandes gueules, LCI Live, L’heure des pros), seulement des films.',

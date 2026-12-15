@@ -266,7 +266,32 @@ class AggregatedItem {
   /// server's own. Needs Path among the requested fields.
   bool get isProviderStream => isProviderStreamPath(rawData['Path'] as String?);
 
-  List<Map<String, dynamic>> get people => _toListOfMaps(rawData['People']);
+  /// VJOD 5.43 : un acteur qui joue plusieurs rôles (Seth MacFarlane dans
+  /// Les Griffin) n'apparaît qu'une fois, avec tous ses rôles.
+  List<Map<String, dynamic>> get people {
+    final out = <Map<String, dynamic>>[];
+    final at = <String, int>{};
+    for (final p in _toListOfMaps(rawData['People'])) {
+      final id = p['Id'];
+      if (id == null) {
+        out.add(p);
+        continue;
+      }
+      final key = '$id|${p['Type']}';
+      final i = at[key];
+      if (i == null) {
+        at[key] = out.length;
+        out.add(p);
+        continue;
+      }
+      final role = '${p['Role'] ?? ''}'.trim();
+      final had = '${out[i]['Role'] ?? ''}'.trim();
+      if (role.isNotEmpty && !had.split(' / ').contains(role)) {
+        out[i] = {...out[i], 'Role': had.isEmpty ? role : '$had / $role'};
+      }
+    }
+    return out;
+  }
 
   /// What [personId] plays in this title, like "Bender (voice)". Several
   /// roles come one per line and are joined into one.

@@ -358,8 +358,7 @@ class _SportScreenState extends State<SportScreen> {
       _say('Ma TV ne répond pas pour le moment.');
       return;
     }
-    final at = chans.indexWhere((c) => c.id == e.channels.first.id);
-    await _play(chans, at < 0 ? 0 : at);
+    await _play(chans, sportBestChannel(chans, e.channels.first.id, [e.home, e.away, e.competition]));
   }
 
   Future<void> _play(List<MaTvChannel> chans, int index) async {

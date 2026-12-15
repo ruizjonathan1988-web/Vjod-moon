@@ -1,6 +1,7 @@
 // VJOD 5.33 : l'onglet Sport rassemble le direct, l'à venir, l'à revoir.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/data/services/sport/sport_hub.dart';
+import 'package:moonfin/data/services/vjod/ma_tv.dart';
 import 'package:moonfin/data/services/sport/sportarr_client.dart' as arr;
 import 'package:moonfin/data/services/vjod/ma_tv_sports.dart' as tv;
 
@@ -108,5 +109,18 @@ void main() {
       final e = match('y', DateTime(2026, 12, 14, 21), chans: const [tv.SportChannel(id: 'c', number: 4, name: 'Canal+')]);
       expect(sportLiveLine(e, now), 'Ce soir 21:00 · Canal+');
     });
+  });
+
+  test('VJOD 5.43 : Regarder ouvre la chaîne qui passe le match', () {
+    MaTvChannel ch(String id, String now) => MaTvChannel(
+          id: id,
+          number: 1,
+          name: id,
+          now: MaTvProgram(title: now, start: DateTime(2026, 12, 15, 21), end: DateTime(2026, 12, 15, 23)),
+        );
+    final chans = [ch('bein1', 'NBA : Lakers - Celtics'), ch('bein3', 'Ligue 1 : PSG - Marseille')];
+    expect(sportBestChannel(chans, 'bein1', ['PSG', 'Marseille', 'Ligue 1']), 1);
+    // Rien ne correspond : la chaîne annoncée.
+    expect(sportBestChannel(chans, 'bein1', ['Lyon', 'Nantes', 'Coupe']), 0);
   });
 }
