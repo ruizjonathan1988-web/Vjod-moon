@@ -4971,6 +4971,8 @@ class _ContentRowsState extends State<_ContentRows>
                       );
                     } else if (row.id == HomeViewModel.replayRowId && _vjodTheme) {
                       rowChild = _buildReplayRow(row, rowIndex: rowIndex, rows: rows);
+                    } else if (row.id == HomeViewModel.tvNowRowId || row.id == HomeViewModel.sportLiveRowId) {
+                      rowChild = _buildLiveNowRow(row, rowIndex: rowIndex, rows: rows);
                     } else if (row.rowType == HomeRowType.libraryTilesSmall) {
                       rowChild = _buildLibraryButtonsRow(
                         row,
@@ -5301,6 +5303,156 @@ class _ContentRowsState extends State<_ContentRows>
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// « En ce moment à la télé » et « Sport en direct » : des cartes larges
+  /// comme dans Direct (image ou logo, coin rouge, barre d'avancement).
+  Widget _buildLiveNowRow(
+    HomeRow row, {
+    required int rowIndex,
+    required List<HomeRow> rows,
+  }) {
+    final l10n = AppLocalizations.of(context);
+    final scale = _desktopUiScaleFactor();
+    final phone = PlatformDetection.useMobileUi;
+    final tileWidth = (phone ? 200.0 : 280.0) * scale;
+    final imageHeight = tileWidth * 9 / 16;
+    final rowHeight = imageHeight + 62 * scale;
+    return _buildTitledRow(
+      key: _rowContainerKey(rowIndex),
+      title: _localizedRowTitle(row, l10n),
+      subtitle: _rowSubtitle(row, l10n),
+      rowIndex: rowIndex,
+      hasItems: row.items.isNotEmpty,
+      height: rowHeight,
+      child: LockedFocusRow<AggregatedItem>(
+        key: _rowKey(rowIndex),
+        items: row.items,
+        itemKey: _rowItemIdentity,
+        hubKey: _hubKeyForRow(row),
+        controller: _rowHorizontalController(rowIndex),
+        height: rowHeight,
+        itemExtent: tileWidth,
+        itemSpacing: 16 * scale,
+        leadingPadding: _isHomeRowsStyleV2() ? _kHomeRowLabelInset : 0,
+        clipBehavior: Clip.none,
+        padding: EdgeInsets.fromLTRB(_kHomeRowLabelInset, 12 * scale, 20, 8),
+        onIndexChanged: (_, item) => _onHomeRowTileFocused(item),
+        onFocusChange: (has) => _onRowFocusTracked(rowIndex, has),
+        onVerticalNavigation: (isUp) => _onRowVerticalNavigation(
+          rowIndex: rowIndex,
+          rows: rows,
+          isUp: isUp,
+        ),
+        onLeftEdge: _onRowLeftEdge,
+        onTap: (_, item) => unawaited(_openTvNow(context, item)),
+        itemBuilder: (ctx, item, idx, isFocused) => Align(
+          alignment: Alignment.topLeft,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              onTap: () => unawaited(_openTvNow(context, item)),
+              child: _liveNowTile(item, tileWidth, imageHeight, scale, isFocused),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _liveNowTile(AggregatedItem item, double w, double h, double scale, bool focused) {
+    final raw = item.rawData;
+    final image = '${raw[HomeViewModel.liveImageKey] ?? ''}';
+    final logo = '${raw[HomeViewModel.liveLogoKey] ?? ''}';
+    final chan = '${raw[HomeViewModel.liveChannelKey] ?? ''}';
+    final status = '${raw[HomeViewModel.liveStatusKey] ?? ''}';
+    final title = item.name;
+    final played = ((raw['UserData'] as Map?)?['PlayedPercentage'] as num?)?.toDouble();
+    final radius = BorderRadius.circular(10 * scale);
+    final label = Center(
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 12 * scale),
+        child: Text(
+          (logo.isEmpty ? title : chan).toUpperCase(),
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: vjodDisplay(24 * scale),
+        ),
+      ),
+    );
+    final Widget picture = image.isNotEmpty
+        ? Image.network(image, fit: BoxFit.cover, cacheWidth: (w * 2).round(), errorBuilder: (_, _, _) => label)
+        : logo.isNotEmpty
+            ? Padding(
+                padding: EdgeInsets.all(22 * scale),
+                child: Image.network(logo, fit: BoxFit.contain, cacheWidth: (w * 2).round(), errorBuilder: (_, _, _) => label),
+              )
+            : label;
+    return SizedBox(
+      width: w,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AnimatedScale(
+            scale: focused ? 1.04 : 1,
+            duration: const Duration(milliseconds: 120),
+            child: Container(
+              width: w,
+              height: h,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: const Color(0xFF24252B),
+                borderRadius: radius,
+                border: Border.all(color: focused ? vjodInk : Colors.transparent, width: 3 * scale),
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  picture,
+                  if (chan.isNotEmpty)
+                    Positioned(
+                      left: 8 * scale,
+                      top: 8 * scale,
+                      child: Container(
+                        padding: EdgeInsets.symmetric(horizontal: 7 * scale, vertical: 2 * scale),
+                        decoration: BoxDecoration(color: vjodRed, borderRadius: BorderRadius.circular(4 * scale)),
+                        child: Text(chan,
+                            style: TextStyle(color: Colors.white, fontSize: 12 * scale, fontWeight: FontWeight.w800)),
+                      ),
+                    ),
+                  if (played != null)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: LinearProgressIndicator(
+                        value: (played / 100).clamp(0.0, 1.0),
+                        minHeight: 4 * scale,
+                        backgroundColor: Colors.black45,
+                        color: vjodRed,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          SizedBox(height: 8 * scale),
+          Text(
+            '● $status',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: vjodRed, fontSize: 13 * scale, fontWeight: FontWeight.w700),
+          ),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: vjodInk, fontSize: 15 * scale, fontWeight: FontWeight.w600),
+          ),
+        ],
       ),
     );
   }

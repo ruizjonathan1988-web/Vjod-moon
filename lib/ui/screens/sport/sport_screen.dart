@@ -670,7 +670,7 @@ class _SportScreenState extends State<SportScreen> {
     final reminded = _choices.reminders.contains(e.id);
     final chan = e.channels.isEmpty ? '' : e.channels.first.name;
     final tag = e.live
-        ? ['● EN DIRECT', if (e.clockText.isNotEmpty) e.clockText, if (chan.isNotEmpty) chan.toUpperCase()].join(' · ')
+        ? ['● EN DIRECT', if (e.clockText.isNotEmpty && e.clockText.toLowerCase() != 'en direct') e.clockText, if (chan.isNotEmpty) chan.toUpperCase()].join(' · ')
         : [sportWhen(e.start, DateTime.now()).toUpperCase(), if (chan.isNotEmpty) chan.toUpperCase()].join(' · ');
     final title = [e.away.isEmpty ? e.home : '${e.home} – ${e.away}', if (e.live && e.scoreText.isNotEmpty) e.scoreText].join('  ');
     final label = e.live ? 'Regarder' : (reminded ? 'Tu seras prévenu' : 'Me prévenir');
