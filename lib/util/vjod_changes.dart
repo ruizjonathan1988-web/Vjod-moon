@@ -15,6 +15,10 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.39', [
+    'Films et Séries, « Télé et replay » sur téléphone : des vignettes deux par ligne, comme les affiches, au lieu de grandes cartes pleine largeur.',
+    'Filtres de Films et Séries : leur largeur est bornée à l’écran, ils passent à la ligne au lieu de dépasser à droite.',
+  ]),
   VjodRelease('5.38', [
     'Une seule fiche partout : un appui sur un match ou un programme à venir ouvre la même fiche (Regarder, Enregistrer, Me prévenir, Suivre l’équipe ou la compétition).',
     'Démarrage direct : ce que tu as laissé en cours ces deux derniers jours ouvre la Une, « Reprendre » en un appui.',
