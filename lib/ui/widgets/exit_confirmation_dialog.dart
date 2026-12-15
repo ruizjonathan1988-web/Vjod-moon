@@ -6,6 +6,7 @@ import '../../util/app_exit.dart';
 import '../../util/focus/key_event_utils.dart';
 import 'navigation_layout.dart';
 import 'overlay_sheet.dart';
+import 'vjod/vjod_widgets.dart';
 
 bool _exitDialogVisible = false;
 
@@ -88,6 +89,17 @@ class _ExitConfirmationContentState extends State<_ExitConfirmationContent> {
   @override
   Widget build(BuildContext context) {
     final glass = AppColorScheme.isGlass;
+    final themed = Theme.of(context).textTheme.bodyMedium;
+    return DefaultTextStyle.merge(
+      style: TextStyle(fontFamily: themed?.fontFamily),
+      child: Material(
+        type: MaterialType.transparency,
+        child: _box(glass),
+      ),
+    );
+  }
+
+  Widget _box(bool glass) {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 500),
       child: Container(
@@ -110,14 +122,14 @@ class _ExitConfirmationContentState extends State<_ExitConfirmationContent> {
               color: AppColorScheme.accent,
             ),
             const SizedBox(height: 24),
+            // VJOD 5.43 : le titre en Anton comme les autres écrans, et le
+            // reste dans la police du thème (la feuille s'ouvre hors de tout
+            // Material, d'où la police par défaut qu'on voyait avant).
             Text(
-              widget.title,
-              style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w600,
-                color: AppColorScheme.onSurface,
-                decoration: TextDecoration.none,
-              ),
+              widget.title.toUpperCase(),
+              textAlign: TextAlign.center,
+              style: vjodDisplay(32, color: AppColorScheme.onSurface)
+                  .copyWith(decoration: TextDecoration.none),
             ),
             const SizedBox(height: 12),
             Text(
