@@ -19,6 +19,7 @@ import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
+import '../../navigation/tab_scroll_memory.dart';
 
 const _tmdbPoster = 'https://image.tmdb.org/t/p/w342';
 
@@ -64,6 +65,14 @@ class BientotScreen extends StatefulWidget {
 }
 
 class _BientotScreenState extends State<BientotScreen> {
+
+  @override
+  void dispose() {
+    _tabScroll.dispose();
+    super.dispose();
+  }
+
+  late final ScrollController _tabScroll = TabScrollMemory.controller('bientot');
   List<_Coming>? _all;
   List<_Coming> _sport = const [];
   bool _failed = false;
@@ -231,6 +240,7 @@ class _BientotScreenState extends State<BientotScreen> {
     } else {
       final cardW = 165 * s * (isMobile ? 1.0 : 1);
       content = ListView(
+        controller: _tabScroll,
         padding: EdgeInsets.fromLTRB(left, 0, left, 40),
         children: [
           for (final (m, entry) in months.entries.indexed) ...[

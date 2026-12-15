@@ -88,6 +88,7 @@ import '../../../data/services/games/local_games.dart';
 import '../../../util/games/game_pc_service.dart';
 import '../../../util/games/romm_service.dart';
 import '../../../util/games/local_games_nav.dart';
+import 'home_arrange.dart';
 
 class HomeViewModel extends ChangeNotifier {
   /// Cards in a merged row, matching what a single library row shows.
@@ -161,6 +162,83 @@ class HomeViewModel extends ChangeNotifier {
       requestableFlag: forYouFlag,
     );
   }
+
+  /// Les rangées telles que l'Accueil les montre : [rows] rangés par
+  /// [arrangeHomeRows] (heure, rangées masquées ou montées, « Plus d'idées »).
+  List<HomeRow> get homeRows => _arranged(rows);
+
+  // « Plus d'idées », rangées masquées ou montées, ordre selon l'heure.
+  bool _allIdeas = false;
+  List<HomeRow>? _arrangeSource;
+  List<HomeRow>? _arrangeRows;
+  String? _arrangeKey;
+
+  List<HomeRow> _arranged(List<HomeRow> tidy) {
+    final now = DateTime.now();
+    final hidden = _prefs.get(UserPreferences.vjodHomeHidden);
+    final raised = _prefs.get(UserPreferences.vjodHomeRaised);
+    final key = '${now.hour}|${now.weekday}|$_allIdeas|$hidden|$raised';
+    if (identical(_arrangeSource, tidy) && _arrangeKey == key && _arrangeRows != null) {
+      return _arrangeRows!;
+    }
+    _arrangeSource = tidy;
+    _arrangeKey = key;
+    return _arrangeRows = arrangeHomeRows(
+      tidy,
+      now: now,
+      hidden: {for (final id in hidden.split('|')) if (id.isNotEmpty) id},
+      raised: [for (final id in raised.split('|')) if (id.isNotEmpty) id],
+      showAll: _allIdeas,
+    );
+  }
+
+  /// Déplie « Plus d'idées ».
+  void showAllIdeas() {
+    if (_allIdeas) return;
+    _allIdeas = true;
+    notifyListeners();
+  }
+
+  /// Masque la rangée [id] de l'Accueil (Réglages ou appui long pour la
+  /// rendre).
+  Future<void> hideHomeRow(String id) async {
+    final list = _prefs.get(UserPreferences.vjodHomeHidden).split('|').where((e) => e.isNotEmpty).toList();
+    if (!list.contains(id)) list.add(id);
+    await _prefs.set(UserPreferences.vjodHomeHidden, list.join('|'));
+    notifyListeners();
+  }
+
+  /// Monte la rangée [id] juste sous « Reprendre ».
+  Future<void> raiseHomeRow(String id) async {
+    final list = [id, ..._prefs.get(UserPreferences.vjodHomeRaised).split('|').where((e) => e.isNotEmpty && e != id)];
+    await _prefs.set(UserPreferences.vjodHomeRaised, list.take(12).join('|'));
+    notifyListeners();
+  }
+
+  /// Rend toutes les rangées masquées et l'ordre d'origine.
+  Future<void> resetHomeArrangement() async {
+    await _prefs.set(UserPreferences.vjodHomeHidden, '');
+    await _prefs.set(UserPreferences.vjodHomeRaised, '');
+    notifyListeners();
+  }
+
+  /// Toutes les rangées, masquées comprises, pour « Ranger l'Accueil ».
+  List<HomeRow> get homeRowsForArranging => [
+    for (final r in _arrangeSource ?? const <HomeRow>[]) if (!r.isLoading && r.id != homeMoreRowId) r,
+  ];
+
+  bool isHomeRowHidden(String id) => _prefs.get(UserPreferences.vjodHomeHidden).split('|').contains(id);
+
+  /// Rend la rangée [id] masquée.
+  Future<void> showHomeRow(String id) async {
+    final list = _prefs.get(UserPreferences.vjodHomeHidden).split('|').where((e) => e.isNotEmpty && e != id);
+    await _prefs.set(UserPreferences.vjodHomeHidden, list.join('|'));
+    notifyListeners();
+  }
+
+  /// Des rangées sont masquées ou montées.
+  bool get homeArranged =>
+      _prefs.get(UserPreferences.vjodHomeHidden).isNotEmpty || _prefs.get(UserPreferences.vjodHomeRaised).isNotEmpty;
 
   List<HomeRow>? _tidySource;
   List<HomeRow>? _tidyRows;

@@ -23,6 +23,7 @@ import '../../widgets/vjod/vjod_widgets.dart';
 import 'ma_tv_player_screen.dart';
 import 'ma_tv_replay_screen.dart' show playReplay;
 import 'ma_tv_widgets.dart' show maTvRoute;
+import '../../navigation/tab_scroll_memory.dart';
 
 class DirectScreen extends StatefulWidget {
   const DirectScreen({super.key});
@@ -32,6 +33,7 @@ class DirectScreen extends StatefulWidget {
 }
 
 class _DirectScreenState extends State<DirectScreen> {
+  late final ScrollController _tabScroll = TabScrollMemory.controller('direct');
   final _client = MaTvClient();
   DirectFilter _filter = DirectFilter.all;
 
@@ -61,6 +63,7 @@ class _DirectScreenState extends State<DirectScreen> {
 
   @override
   void dispose() {
+    _tabScroll.dispose();
     _tick?.cancel();
     super.dispose();
   }
@@ -405,6 +408,7 @@ class _DirectScreenState extends State<DirectScreen> {
       );
     } else {
       content = ListView(
+        controller: _tabScroll,
         padding: EdgeInsets.only(bottom: 40 * s),
         children: rows,
       );

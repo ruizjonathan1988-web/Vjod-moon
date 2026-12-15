@@ -1658,6 +1658,11 @@ class UserPreferences extends ChangeNotifier {
   /// récent d'abord.
   static final vjodRecentGames = Preference<String>(key: 'vjod_recent_games', defaultValue: '[]');
 
+  /// Accueil : rangées masquées et rangées montées (appui long sur le titre),
+  /// ids séparés par « | », la plus récente d'abord pour les montées.
+  static final vjodHomeHidden = Preference<String>(key: 'vjod_home_hidden', defaultValue: '');
+  static final vjodHomeRaised = Preference<String>(key: 'vjod_home_raised', defaultValue: '');
+
   /// Matches to be told about at kick-off (« Me prévenir »), « | » separated ids.
   static final vjodSportsReminders = Preference<String>(key: 'vjod_sports_reminders', defaultValue: '');
 

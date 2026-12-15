@@ -22,6 +22,7 @@ import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/top_toolbar.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
+import '../../navigation/tab_scroll_memory.dart';
 
 /// The SmartLists collections that VJOD now draws itself from the whole
 /// catalogue. Until they are deleted from the server, Explorer leaves them
@@ -100,6 +101,14 @@ class ExplorerScreen extends StatefulWidget {
 }
 
 class _ExplorerScreenState extends State<ExplorerScreen> {
+
+  @override
+  void dispose() {
+    _tabScroll.dispose();
+    super.dispose();
+  }
+
+  late final ScrollController _tabScroll = TabScrollMemory.controller('explorer');
   List<AggregatedItem> _palmares = const [];
   List<AggregatedItem> _sagas = const [];
 
@@ -386,6 +395,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
         header,
         Expanded(
           child: ListView(
+            controller: _tabScroll,
             padding: EdgeInsets.fromLTRB(left, 0, left, 48),
             children: children,
           ),
