@@ -112,7 +112,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     unawaited(_loadTv());
   }
 
-  bool _keepGenre(String genre) => widget.isTv ? directIsSeries(genre) : directIsFilm(genre);
+  // VJOD 5.40 : un vrai tri film / série / sport, pas seulement le genre
+  // du serveur (les matchs longs passaient pour des films).
+  DirectKind get _kind => widget.isTv ? DirectKind.series : DirectKind.film;
 
   Future<void> _loadTv() async {
     if (_tvLoading || _tvReplay != null) return;
@@ -129,7 +131,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       final replay = <ReplayItem>[
         if (page != null)
           for (final e in [...page.hero, for (final r in page.rows) ...r.items])
-            if (_keepGenre(e.genre) && seen.add(e.id)) e,
+            if (directReplayKind(e) == _kind && seen.add(e.id)) e,
       ];
       final cats = await client.categories();
       final themes = directThemes(cats ?? const [], hasFavorites: false, hasRecent: false);
@@ -137,11 +139,11 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       final now = DateTime.now();
       final live = [
         for (final c in directNowRow(chans ?? const [], now, limit: 200))
-          if (_keepGenre(c.now!.category)) c,
+          if (directLiveKind(c.now!, c.name) == _kind) c,
       ];
       final next = [
         for (final c in directNextRow(chans ?? const [], now, limit: 200))
-          if (_keepGenre(c.next!.category)) c,
+          if (directLiveKind(c.next!, c.name) == _kind) c,
       ];
       if (!mounted) return;
       setState(() {

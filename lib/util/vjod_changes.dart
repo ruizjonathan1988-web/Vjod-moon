@@ -15,6 +15,12 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.40', [
+    'Films, « Télé et replay » : plus de matchs (MMA, judo de RMC Sport) rangés comme des films, seulement de vrais films et téléfilms.',
+    'Séries, « Télé et replay » : les téléfilms (TF1, TMC, France 3) passent dans Films, il ne reste que des séries.',
+    'Sport, « À revoir » : les matchs du replay télé y arrivent, à côté de ceux de Sportarr.',
+    'Cartes télé et replay plus légères : leur image est chargée à la taille de la carte, la navigation saccade moins.',
+  ]),
   VjodRelease('5.39', [
     'Films et Séries, « Télé et replay » sur téléphone : des vignettes deux par ligne, comme les affiches, au lieu de grandes cartes pleine largeur.',
     'Filtres de Films et Séries : leur largeur est bornée à l’écran, ils passent à la ligne au lieu de dépasser à droite.',
