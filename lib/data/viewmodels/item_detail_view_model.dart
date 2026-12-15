@@ -776,6 +776,24 @@ class ItemDetailViewModel extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<String?> _libraryIdForTmdb(String tmdbId, bool isTv) async {
+    if (tmdbId.isEmpty || tmdbId == '0' || tmdbId.startsWith('tt')) return null;
+    final type = isTv ? 'Series' : 'Movie';
+    try {
+      final data = await _client.itemsApi
+          .getItems(
+            anyProviderIdEquals: 'tmdb.$tmdbId',
+            includeItemTypes: [type],
+            recursive: true,
+            limit: 5,
+            fields: 'ProviderIds,Path',
+          )
+          .timeout(const Duration(seconds: 4));
+      return _bestCopyId(data, type, tmdbId);
+    } catch (_) {}
+    return null;
+  }
+
   Future<String?> _libraryIdFromServer(SeerrMediaDetailState state) async {
     final tmdbId = state.tmdbId;
     if (tmdbId == 0) return null;
@@ -962,6 +980,15 @@ class ItemDetailViewModel extends ChangeNotifier {
   /// button row and the Seerr tab all work unchanged.
   Future<void> _loadSeerrOnly(TmdbItemRef ref) async {
     _isSeerrOnly = true;
+    // VJOD 5.43 : un titre déjà sur le serveur s'ouvre d'après Jellyfin, sans
+    // attendre Seerr (3 s en moyenne, jusqu'à 11 s sur la seedbox). Seerr
+    // n'est attendu que pour un titre absent du serveur.
+    final quick = await _libraryIdForTmdb(ref.id, ref.seerrMediaType == 'tv');
+    if (quick != null && !_isDisposed) {
+      _seerrResolvedLibraryId = quick;
+      notifyListeners();
+      return;
+    }
     final vm = await _ensureSeerr();
     await vm.load(ref.id, ref.seerrMediaType, title: _seerrOnlyTitle);
 

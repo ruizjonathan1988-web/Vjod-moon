@@ -198,3 +198,43 @@ Duration sportRecordLength(String sport) => switch (sport.toLowerCase()) {
   'ufc_mma' || 'mma' || 'boxing' || 'cycling' || 'motorsport' || 'formula_1' => const Duration(hours: 5),
   _ => const Duration(hours: 3),
 };
+
+/// VJOD 5.43 : la chaîne à ouvrir pour un match. Ma TV donne les chaînes
+/// annoncées, mais la première n'est pas toujours celle qui passe le match
+/// (beIN Sports 1 au lieu de 3) : on prend celle dont le programme en cours
+/// cite une équipe (ou, à défaut, la compétition), sinon la première.
+int sportBestChannel(List<MaTvChannel> chans, String firstId, List<String> names) {
+  String fold(String s) => s
+      .toLowerCase()
+      .replaceAll(RegExp('[éèêë]'), 'e')
+      .replaceAll(RegExp('[àâä]'), 'a')
+      .replaceAll(RegExp('[îï]'), 'i')
+      .replaceAll(RegExp('[ôö]'), 'o')
+      .replaceAll(RegExp('[ûüù]'), 'u')
+      .replaceAll('ç', 'c');
+  final words = [
+    for (final (i, n) in names.indexed)
+      for (final w in fold(n).split(RegExp(r'[^a-z0-9]+')))
+        if (w.length >= 4) (w, i < 2 ? 2 : 1),
+  ];
+  int scoreOf(MaTvChannel c) {
+    final t = fold('${c.now?.title ?? ''} ${c.now?.subtitle ?? ''}');
+    var score = 0;
+    for (final (w, weight) in words) {
+      if (t.contains(w)) score += weight;
+    }
+    return score;
+  }
+
+  var best = chans.indexWhere((c) => c.id == firstId);
+  if (best < 0) best = 0;
+  var bestScore = chans.isEmpty ? 0 : scoreOf(chans[best]);
+  for (final (i, c) in chans.indexed) {
+    final score = scoreOf(c);
+    if (score > bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  }
+  return best;
+}

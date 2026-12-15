@@ -5,7 +5,9 @@ import 'package:moonfin/data/services/vjod/direct_hub.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_replay.dart';
 
-ReplayItem r(String chan, String show, String genre, int min, {String cat = '', int season = 0}) => ReplayItem(
+ReplayItem r(String chan, String show, String genre, int min,
+        {String cat = '', int season = 0, int episode = 0, String image = ''}) =>
+    ReplayItem(
       id: '$chan-$show',
       kind: 'x',
       chan: chan,
@@ -14,6 +16,8 @@ ReplayItem r(String chan, String show, String genre, int min, {String cat = '', 
       cat: cat,
       duration: Duration(minutes: min),
       season: season,
+      episode: episode,
+      image: image,
     );
 
 MaTvProgram p(String category, int min, {String episode = ''}) => MaTvProgram(
@@ -67,5 +71,22 @@ void main() {
     expect(directLiveKind(p('Sport', 120), 'France 2'), DirectKind.sport);
     expect(directLiveKind(p('Fiction', 90), 'France 3'), DirectKind.film);
     expect(directLiveKind(p('Fiction', 52, episode: 'S2E3'), 'France 2'), DirectKind.series);
+  });
+
+  test('VJOD 5.43 : les magazines et concerts ne sont pas des séries', () {
+    expect(directReplayKind(r('france-5', 'C à vous', 'Séries & fictions', 60, episode: 72)), DirectKind.other);
+    expect(directReplayKind(r('france-5', 'C ce soir', 'Séries & fictions', 55, episode: 12)), DirectKind.other);
+    expect(directReplayKind(r('france-5', 'Échappées belles', 'Séries & fictions', 90, season: 18)), DirectKind.other);
+    expect(directReplayKind(r('france-5', 'Terres de glace', 'Documentaires', 52, cat: 'Documentaires', episode: 3)), DirectKind.other);
+    expect(directReplayKind(r('france-2', 'Concert de Noël', 'Arts & spectacles', 95, cat: 'Concerts', episode: 1)), DirectKind.other);
+    // Une vraie série reste une série.
+    expect(directReplayKind(r('france-2', 'Un si grand soleil', 'Séries & fictions', 26, episode: 1300)), DirectKind.series);
+    expect(directReplayKind(r('france-2', 'Marianne', 'Séries & fictions', 51, cat: 'séries & fictions', season: 2)), DirectKind.series);
+  });
+  test('VJOD 5.43 : Sport « À revoir » ne garde que les matchs avec une image', () {
+    expect(directReplayIsMatch(r('rmcsport1', 'MMA - PFL', 'Cinéma', 180, image: 'x')), isTrue);
+    expect(directReplayIsMatch(r('rmcsport1', 'MMA - PFL', 'Cinéma', 180)), isFalse);
+    expect(directReplayIsMatch(r('france-24', 'Chronique sports', 'Sport', 5, cat: 'Sport', image: 'x')), isFalse);
+    expect(directReplayIsMatch(r('beinsports1', 'Ça se passe sur beIN', 'Sport', 30, cat: 'Sport', image: 'x')), isFalse);
   });
 }

@@ -19,6 +19,7 @@ import '../home/home_view_model.dart';
 import '../vjod_tv/ma_tv_replay_screen.dart' show showReplaySheet;
 import '../../../data/services/vjod/ma_tv_replay.dart' show MaTvReplay, ReplayItem;
 import '../../../util/accent_folding.dart' show foldForSearch;
+import '../../../data/services/vjod/direct_hub.dart' show DirectKind, directReplayKind;
 import '../../../data/services/recent_searches_store.dart';
 import '../../../data/services/remote_search_session.dart';
 import '../../../data/services/voice_search_controller.dart';
@@ -440,9 +441,14 @@ class _SearchScreenState extends State<SearchScreen>
       // ce qu'on cherche. « Mario » sortait « C à vous » et « C dans l'air »
       // parce qu'un invité s'appelait ainsi : ils passaient devant les films.
       final want = foldForSearch(q);
+      // VJOD 5.43 : le titre d'un magazine porte le nom de ses invités
+      // (« C à vous, avec Mario… ») : pour lui, seul le nom de l'émission
+      // compte ; le titre ne compte que pour un film, un épisode ou un match.
       final named = [
         for (final e in found)
-          if (foldForSearch('${e.show} ${e.title}').contains(want)) e,
+          if (foldForSearch(e.show).contains(want) ||
+              (directReplayKind(e) != DirectKind.other && foldForSearch(e.title).contains(want)))
+            e,
       ];
       setState(() => _replayHits = named.take(12).toList());
     }).catchError((Object _) {}));

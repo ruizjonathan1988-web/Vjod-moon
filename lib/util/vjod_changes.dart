@@ -15,6 +15,22 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.43', [
+    'Téléphone : les onglets du bas ne se bloquent plus après une recherche et deux Retours.',
+    'Séries, « Télé et replay » : plus de magazines (C à vous, Échappées belles) ni de concerts, seulement des séries.',
+    'Sport, « À revoir » : seulement des matchs avec leur image, plus les chroniques et les émissions de plateau.',
+    'Recherche : un magazine ne sort plus parce qu’un invité porte le nom cherché (« Mario » ne donne plus C à vous).',
+    'Fiche d’un film ou d’une série déjà sur le serveur : elle s’ouvre tout de suite, sans attendre Seerr.',
+    'Téléphone : les images qui défilent ne passent plus sous l’heure et les icônes du téléphone.',
+    '« Quitter VJOD ? » prend le style de VJOD.',
+    'Replay : plus de « Replay · » sans date sur certaines vignettes.',
+    'Direct s’ouvre plus vite : tes chaînes n’attendent plus la liste des thèmes.',
+    'Séries : un appui sur un épisode le lance directement (là où tu t’étais arrêté) ; appui long ou touche Menu pour sa fiche.',
+    'Sport en direct : « Regarder » ouvre la chaîne qui passe vraiment le match.',
+    'Lecteur : le score du match ne reste plus affiché pendant toute la lecture, il suit le bandeau de la chaîne.',
+    'TV : la barre du haut montre toutes les catégories, Jeux compris, sans « En route » coupé par la recherche.',
+    'Distribution : un acteur aux rôles multiples n’apparaît plus qu’une fois.',
+  ]),
   VjodRelease('5.42', [
     'Films, « Télé et replay » : plus d’émissions d’info (Les grandes gueules, LCI Live, L’heure des pros), seulement des films.',
     'Accueil : quand le film proposé change, la bande-annonce de l’ancien s’arrête ; elle s’arrête aussi avant l’écran de fin YouTube (« Abonne-toi »).',

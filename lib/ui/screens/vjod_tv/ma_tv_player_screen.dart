@@ -226,6 +226,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _index = widget.startIndex.clamp(0, _list.isEmpty ? 0 : _list.length - 1);
     _catId = widget.categoryId;
     _catLabel = widget.categoryLabel;
+
     _favorites = MaTvMemory.favorites.toSet();
     // What is scheduled, so the menu shows « Enregistrement prévu ».
     if (!widget.kids) unawaited(MaTvRecorder().list());
@@ -1631,11 +1632,13 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
                                 : null),
                     ),
                   ),
-                if (sport != null && ch != null && sport.channels.any((c) => c.id == ch.id) && _overlay == _Overlay.none)
+                // VJOD 5.43 : le score suit le bandeau de la chaîne, il ne reste plus
+                // affiché pendant toute la lecture.
+                if (sport != null && ch != null && _banner && sport.channels.any((c) => c.id == ch.id) && _overlay == _Overlay.none)
                   Positioned(top: 24, left: 28, child: _sportChip(sport)),
                 if (_sportFlash != null && _overlay == _Overlay.none)
                   Positioned(
-                    top: sport != null ? 92 : 24,
+                    top: sport != null && _banner ? 92 : 24,
                     left: 28,
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

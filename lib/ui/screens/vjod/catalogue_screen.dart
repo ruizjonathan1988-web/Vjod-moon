@@ -239,7 +239,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           image: e.image.isNotEmpty ? e.image : null,
           fallback: e.show,
           corner: 'REPLAY · ${_tvReplayNames[e.chan] ?? e.chan}',
-          status: 'Replay · ${e.dayLabel}',
+          status: e.dayLabel.isEmpty ? 'Replay' : 'Replay · ${e.dayLabel}',
           statusColor: AppColorScheme.statusAvailable,
           title: widget.isTv && e.title.isNotEmpty && e.title != e.show ? '${e.show} · ${e.title}' : e.show,
           onTap: () => unawaited(playReplay(context, e)),
