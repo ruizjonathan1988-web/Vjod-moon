@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.38', [
+    'Ranger l’Accueil sur téléphone et Fold fermé : des boutons ↑ ↓ et œil, pour que le nom de chaque rangée reste lisible et que Monter soit toujours visible.',
+  ]),
   VjodRelease('5.37', [
     'Ranger l’Accueil : toutes les rangées sont listées, dans l’ordre où tu les vois, même celles pas encore chargées.',
     'Ranger l’Accueil : « Monter » et « Descendre » déplacent la rangée d’un cran et la liste suit tout de suite.',
