@@ -1,6 +1,7 @@
 import 'offline_aware_image.dart';
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
+import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../data/models/aggregated_item.dart';
@@ -56,8 +57,15 @@ class InfoArea extends StatelessWidget {
     required bool isMobile,
     double desktopScale = 1.0,
   }) {
+    if (compact) return 88.0 * desktopScale;
     return (isMobile ? 184.0 : 212.0) * desktopScale;
   }
+
+  /// VJOD : le panneau au-dessus des rangées se limite au titre et à une
+  /// ligne d'infos, pour laisser la place aux rangées (sur téléphone, il
+  /// n'est pas montré du tout).
+  static bool get compact =>
+      ThemeRegistry.active.id == ThemeRegistry.vjodId || ThemeRegistry.active.id == ThemeRegistry.ecrinId;
 
   @override
   Widget build(BuildContext context) {
@@ -577,6 +585,7 @@ class _InfoAreaContentState extends State<_InfoAreaContent> {
               ),
             ),
           ),
+          if (!InfoArea.compact) ...[
           SizedBox(height: spacing),
           if (showRatings)
             RatingsRow(
@@ -603,6 +612,7 @@ class _InfoAreaContentState extends State<_InfoAreaContent> {
                 ),
               ),
             ),
+          ],
           ],
         ],
       ),
