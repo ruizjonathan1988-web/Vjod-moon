@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart';
@@ -117,13 +119,49 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
 
   /// VJOD 5.33 : a picture behind each ambiance and theme tile, as the
   /// platforms have their logo: the backdrop of the collection's first title.
-  final Map<String, String> _art = {};
+  ///
+  /// VJOD 5.42 : gardées pour la session et sur l'appareil (une journée),
+  /// pour que les tuiles aient leur image dès l'ouverture : avant, Explorer
+  /// redemandait toutes les images à Seerr à chaque visite (3,5 s sur le
+  /// Fold).
+  static final Map<String, String> _artMemory = {};
+  static DateTime? _artFetchedAt;
+  static const _artKey = 'vjod_explorer_art';
+  final Map<String, String> _art = {..._artMemory};
 
   @override
   void initState() {
     super.initState();
     unawaited(_loadServerCollections());
-    unawaited(_loadArt());
+    unawaited(_restoreArtThenLoad());
+  }
+
+  Future<void> _restoreArtThenLoad() async {
+    final now = DateTime.now();
+    if (_artFetchedAt != null && now.difference(_artFetchedAt!) < const Duration(hours: 12)) return;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final raw = sp.getString(_artKey);
+      if (raw != null && _artMemory.isEmpty) {
+        final j = jsonDecode(raw);
+        if (j is Map && j['art'] is Map) {
+          final saved = {for (final e in (j['art'] as Map).entries) '${e.key}': '${e.value}'};
+          _artMemory.addAll(saved);
+          if (mounted) setState(() => _art.addAll(saved));
+          final at = DateTime.tryParse('${j['at']}');
+          if (at != null && now.difference(at) < const Duration(hours: 24)) {
+            _artFetchedAt = at;
+            return;
+          }
+        }
+      }
+    } catch (_) {}
+    await _loadArt();
+    _artFetchedAt = DateTime.now();
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setString(_artKey, jsonEncode({'at': _artFetchedAt!.toIso8601String(), 'art': _artMemory}));
+    } catch (_) {}
   }
 
   Future<void> _loadArt() async {
@@ -154,6 +192,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
             }
           }
         }
+        _artMemory.addAll(found);
         if (found.isNotEmpty) setState(() => _art.addAll(found));
       }
     } catch (e) {

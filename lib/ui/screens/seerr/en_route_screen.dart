@@ -87,7 +87,22 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
     } catch (_) {}
   }
 
+  // VJOD 5.42 : un seul chargement à la fois. Avec une seedbox lente, le
+  // rafraîchissement toutes les 8 s lançait un nouveau chargement avant la
+  // fin du précédent, et la page restait sur sa roue.
+  bool _busy = false;
+
   Future<void> _load() async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      await _loadOnce();
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _loadOnce() async {
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
@@ -140,6 +155,14 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
       final previous = {
         for (final e in _entries ?? const <_EnRouteEntry>[]) e.entry.key: e,
       };
+      // La liste s'affiche tout de suite avec les titres connus ; les
+      // affiches suivent.
+      if (_entries == null && mounted) {
+        setState(() => _entries = [
+              for (final e in entries)
+                previous[e.key] ?? _EnRouteEntry(entry: e, title: e.media.title ?? e.media.name ?? ''),
+            ]);
+      }
       final enriched = await Future.wait([
         for (final e in entries) _enrich(repo, e, previous[e.key]),
       ]);
@@ -161,7 +184,7 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
     MyRequestEntry e,
     _EnRouteEntry? known,
   ) async {
-    if (known != null) {
+    if (known != null && known.posterUrl != null) {
       return _EnRouteEntry(
         entry: e,
         title: known.title,

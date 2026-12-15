@@ -600,11 +600,17 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           ),
         ));
       }
+      // VJOD 5.42 : sur téléphone, le titre et les filtres défilent avec la
+      // liste : fixes, ils prenaient la moitié de l'écran du Fold fermé.
       content = ListView(
         controller: _tabScroll,
         padding: EdgeInsets.fromLTRB(left, 0, left, 40),
-        children: children,
+        children: [
+          if (isMobile) Padding(padding: EdgeInsets.fromLTRB(0, top, 0, 16 * s), child: header.child),
+          ...children,
+        ],
       );
+      if (isMobile) return content;
     }
 
     return Column(

@@ -46,6 +46,16 @@ void main() {
     expect(directReplayKind(r('tmc', 'Mentalist', 'Séries & fictions', 50, cat: 'Series')), DirectKind.series);
     expect(directReplayKind(r('tf1', 'New York police judiciaire', 'Séries & fictions', 45, cat: 'Série')), DirectKind.series);
   });
+  test('VJOD 5.42 : les longues émissions d’info ou de l’IPTV ne sont pas des films', () {
+    expect(directReplayKind(r('rmc', 'Les grandes gueules', 'Cinéma', 180)), DirectKind.other);
+    expect(directReplayKind(r('lci', 'LCI Live', 'Cinéma', 120)), DirectKind.other);
+    expect(directReplayKind(r('cnews', 'L’heure des pros', 'Cinéma', 90)), DirectKind.other);
+    expect(
+      directReplayKind(const ReplayItem(id: 'x', kind: 'iptv', chan: 'tf1', show: 'Quotidien', genre: 'Cinéma', duration: Duration(minutes: 100))),
+      DirectKind.other,
+    );
+    expect(directReplayKind(r('france-2', 'Frères', 'Cinéma', 102)), DirectKind.film);
+  });
   test('le reste ne va ni dans Films ni dans Séries', () {
     expect(directReplayKind(r('arte', 'Le dessous des cartes', 'Documentaires', 12)), DirectKind.other);
   });

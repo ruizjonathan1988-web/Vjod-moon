@@ -312,6 +312,13 @@ class _WebYouTubeTrailerState extends State<WebYouTubeTrailer> {
         }
         return;
 
+      case 'NearEnd' when isStaleEvent:
+        return;
+
+      case 'NearEnd':
+        if (!widget.loop) widget.onCompleted?.call();
+        return;
+
       case 'PlayerError':
         _handleYouTubeError(_parseInt(data));
         return;
@@ -670,6 +677,20 @@ class _WebYouTubeTrailerState extends State<WebYouTubeTrailer> {
       events: {
         onReady: function() {
           postMessage('Ready', null);
+          // VJOD 5.42 : les 12 dernières secondes d'une vidéo YouTube
+          // portent l'écran de fin (« Abonne-toi », autres vidéos) : la
+          // bande-annonce s'arrête juste avant.
+          var nearEndFor = '';
+          setInterval(function() {
+            try {
+              if (!player || player.getPlayerState() !== 1) return;
+              var d = player.getDuration(), c = player.getCurrentTime();
+              if (d > 30 && d - c < 12 && nearEndFor !== currentVideoId) {
+                nearEndFor = currentVideoId;
+                postMessage('NearEnd', null);
+              }
+            } catch (e) {}
+          }, 500);
           if (playerVars.autoplay === 1) {
             loadCurrentVideo();
           } else {
