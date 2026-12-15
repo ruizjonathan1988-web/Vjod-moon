@@ -105,10 +105,13 @@ class _DirectScreenState extends State<DirectScreen> {
     final ids = <String>{...MaTvMemory.favorites, ...MaTvMemory.recent}.toList();
     List<MaTvChannel>? chans;
     if (ids.isNotEmpty) chans = await _client.channelsByIds(ids);
-    // Nothing chosen yet: the first theme (usually the general channels).
-    if ((chans == null || chans.isEmpty) && _themes.isNotEmpty) {
+    // VJOD 5.41 : comme l'Accueil, tes chaînes d'abord ; s'il y en a peu en
+    // ce moment, le premier thème (les chaînes générales) complète.
+    if (directNowRow(chans ?? const [], DateTime.now()).length < 6 && _themes.isNotEmpty) {
       final first = _themes.firstWhere((c) => c.kind != 'fav' && c.kind != 'recent', orElse: () => _themes.first);
-      chans = await _client.channels(first.id);
+      final more = await _client.channels(first.id);
+      final seen = {for (final c in chans ?? const <MaTvChannel>[]) c.id};
+      chans = [...?chans, for (final c in more ?? const <MaTvChannel>[]) if (seen.add(c.id)) c];
     }
     if (!mounted || chans == null) return;
     setState(() => _mine = chans!);

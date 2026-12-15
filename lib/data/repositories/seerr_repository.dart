@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:server_core/server_core.dart';
 
@@ -617,12 +619,38 @@ class SeerrRepository {
     ),
   );
 
-  Future<SeerrMovieDetails> getMovieDetails(int tmdbId) => _withClient(
-    (c) async => SeerrMovieDetails.fromJson(await c.getMovieDetails(tmdbId)),
+  // VJOD 5.41 : les fiches Seerr sont gardées quelques minutes. L'Accueil,
+  // Films, Séries et la Une demandaient chacun la même fiche (jusqu'à 6 s
+  // par réponse sur la seedbox) : une seule demande par titre suffit, et deux
+  // demandes en même temps partagent la même réponse.
+  static const detailsTtl = Duration(minutes: 10);
+  final _detailsCache = <String, (DateTime, Future<Object>)>{};
+
+  Future<T> _cachedDetails<T extends Object>(String key, Future<T> Function() load) {
+    final now = DateTime.now();
+    final hit = _detailsCache[key];
+    if (hit != null && now.difference(hit.$1) < detailsTtl) return hit.$2.then((v) => v as T);
+    final future = load();
+    _detailsCache[key] = (now, future);
+    // Une erreur n'est pas gardée : la prochaine demande réessaie.
+    unawaited(future.then<void>((_) {}, onError: (Object _) {
+      if (identical(_detailsCache[key]?.$2, future)) _detailsCache.remove(key);
+    }));
+    if (_detailsCache.length > 400) _detailsCache.remove(_detailsCache.keys.first);
+    return future;
+  }
+
+  /// Oublie les fiches gardées (après une demande, son état change).
+  void forgetDetails() => _detailsCache.clear();
+
+  Future<SeerrMovieDetails> getMovieDetails(int tmdbId) => _cachedDetails(
+    'movie:$tmdbId',
+    () => _withClient((c) async => SeerrMovieDetails.fromJson(await c.getMovieDetails(tmdbId))),
   );
 
-  Future<SeerrTvDetails> getTvDetails(int tmdbId) => _withClient(
-    (c) async => SeerrTvDetails.fromJson(await c.getTvDetails(tmdbId)),
+  Future<SeerrTvDetails> getTvDetails(int tmdbId) => _cachedDetails(
+    'tv:$tmdbId',
+    () => _withClient((c) async => SeerrTvDetails.fromJson(await c.getTvDetails(tmdbId))),
   );
 
   /// The card a discovery row draws for [mediaType] (`movie` or `tv`) title
@@ -817,11 +845,14 @@ class SeerrRepository {
     // Every card of this title, on Home and elsewhere, shows it as asked
     // for at once, whichever screen the request came from.
     ForYouService.instance.markRequested(mediaType, mediaId);
+    forgetDetails();
     return request;
   });
 
-  Future<void> deleteRequest(int requestId) =>
-      _withClient((c) => c.deleteRequest(requestId));
+  Future<void> deleteRequest(int requestId) {
+    forgetDetails();
+    return _withClient((c) => c.deleteRequest(requestId));
+  }
 
   Future<List<SeerrMedia>> getRecentlyAdded({int limit = 20}) =>
       _withClient((c) async {
@@ -831,14 +862,20 @@ class SeerrRepository {
         return results.map(SeerrMedia.fromJson).toList();
       });
 
-  Future<void> approveRequest(int requestId) =>
-      _withClient((c) => c.approveRequest(requestId));
+  Future<void> approveRequest(int requestId) {
+    forgetDetails();
+    return _withClient((c) => c.approveRequest(requestId));
+  }
 
-  Future<void> declineRequest(int requestId) =>
-      _withClient((c) => c.declineRequest(requestId));
+  Future<void> declineRequest(int requestId) {
+    forgetDetails();
+    return _withClient((c) => c.declineRequest(requestId));
+  }
 
-  Future<void> retryRequest(int requestId) =>
-      _withClient((c) => c.retryRequest(requestId));
+  Future<void> retryRequest(int requestId) {
+    forgetDetails();
+    return _withClient((c) => c.retryRequest(requestId));
+  }
 
   Future<List<dynamic>> getServiceServers({required bool sonarr}) =>
       _withClient((c) => c.getServiceServers(sonarr: sonarr));

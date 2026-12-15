@@ -15,6 +15,13 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.41', [
+    'Plus rapide : une fiche de film ou de série demandée à Seerr est gardée dix minutes, au lieu d’être redemandée par chaque rangée et chaque onglet.',
+    'Direct, « En ce moment » : tes chaînes d’abord, puis les grandes chaînes complètent quand il y en a peu.',
+    'Films et Séries : la phrase sous les filtres explique le filtre choisi.',
+    'Télécommande : un filtre sélectionné n’est plus un bloc blanc illisible, le cadre de sélection a son liseré sombre partout.',
+    'Sport : la Une et « En direct » mettent d’abord les grandes compétitions et les matchs diffusés en France (plus de basket universitaire américain en Une).',
+  ]),
   VjodRelease('5.40', [
     'Films, « Télé et replay » : plus de matchs (MMA, judo de RMC Sport) rangés comme des films, seulement de vrais films et téléfilms.',
     'Séries, « Télé et replay » : les téléfilms (TF1, TMC, France 3) passent dans Films, il ne reste que des séries.',
