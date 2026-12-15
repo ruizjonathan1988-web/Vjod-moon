@@ -1,0 +1,74 @@
+import '../../../data/models/aggregated_item.dart';
+import '../../../data/models/home_row.dart';
+
+/// L'Accueil de VJOD mis en ordre pour la personne qui le regarde :
+/// - les rangées qu'elle a masquées disparaissent, celles qu'elle a montées
+///   passent juste sous « Reprendre » ;
+/// - selon l'heure, la télé du moment (le soir), le replay (le matin et le
+///   midi) ou la famille et le sport (le week-end en journée) remontent ;
+/// - au-delà de [homeIdeasShown] rangées, le reste attend derrière une
+///   carte « Plus d'idées » (rien n'est perdu, un appui déplie tout).
+
+/// Combien de rangées l'Accueil montre avant « Plus d'idées ».
+const homeIdeasShown = 8;
+
+/// L'id de la rangée « Plus d'idées » et la clé de sa carte.
+const homeMoreRowId = 'vjod_more_ideas';
+const homeMoreKey = 'VjodMoreIdeas';
+
+/// Les rangées qui remontent à [now], dans l'ordre.
+List<String> homeRowsForHour(DateTime now) {
+  final weekend = now.weekday == DateTime.saturday || now.weekday == DateTime.sunday;
+  final h = now.hour;
+  if (h >= 18 || h < 2) return const ['vjod_tv_now', 'vjod_sport_live'];
+  if (weekend && h >= 9) return const ['vjod_sport_live', 'family_night', 'vjod_tv_now'];
+  if (h >= 6 && h < 15) return const ['vjod_replay', 'iptv_resume'];
+  return const [];
+}
+
+/// [rows] rangés (voir plus haut). [hidden] : rangées masquées ; [raised] :
+/// rangées montées, la plus récente d'abord ; [showAll] : « Plus d'idées »
+/// déjà déplié.
+List<HomeRow> arrangeHomeRows(
+  List<HomeRow> rows, {
+  required DateTime now,
+  Set<String> hidden = const {},
+  List<String> raised = const [],
+  bool showAll = false,
+  int shown = homeIdeasShown,
+}) {
+  final kept = [for (final r in rows) if (!hidden.contains(r.id)) r];
+  // Ce qui remonte se place juste après « Reprendre » (ou en tête).
+  final up = <String>[...raised, for (final id in homeRowsForHour(now)) if (!raised.contains(id)) id];
+  final moving = <HomeRow>[
+    for (final id in up) ...kept.where((r) => r.id == id),
+  ];
+  final rest = [for (final r in kept) if (!moving.contains(r)) r];
+  final resumeAt = rest.indexWhere((r) => r.id == 'resume' || r.rowType == HomeRowType.resume);
+  final ordered = [...rest]..insertAll(resumeAt + 1, moving);
+  if (ordered.isEmpty) return ordered;
+  final cut = !showAll && ordered.length > shown + 1;
+  final more = ordered.length - shown;
+  AggregatedItem card(String id, String name, String why) => AggregatedItem(
+    id: id,
+    serverId: 'seerr',
+    rawData: {'Name': name, 'Type': 'Folder', 'Overview': '', 'BackdropPath': '', homeMoreKey: id, 'VjodWhy': why},
+  );
+  return [
+    ...(cut ? ordered.take(shown) : ordered),
+    HomeRow(
+      id: homeMoreRowId,
+      title: cut ? 'Plus d’idées' : 'Ton Accueil',
+      rowType: HomeRowType.pluginDynamic,
+      totalCount: cut ? 2 : 1,
+      items: [
+        if (cut) card(homeMoreIdeas, 'Plus d’idées', '$more rangée${more > 1 ? 's' : ''} de plus'),
+        card(homeArrangeId, 'Ranger l’Accueil', 'Masquer ou monter une rangée'),
+      ],
+    ),
+  ];
+}
+
+/// Les deux cartes de la dernière rangée.
+const homeMoreIdeas = 'vjod_more_ideas_open';
+const homeArrangeId = 'vjod_home_arrange';
