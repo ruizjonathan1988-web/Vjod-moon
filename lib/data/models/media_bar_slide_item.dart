@@ -1,3 +1,5 @@
+import '../../util/vjod_genres.dart';
+
 class MediaBarSlideItem {
   final String itemId;
   final String serverId;
@@ -12,6 +14,9 @@ class MediaBarSlideItem {
   final String? officialRating;
   final int? year;
   final List<String> genres;
+
+  /// Les genres à afficher : en français, sans doublon.
+  List<String> get displayGenres => vjodGenres(genres);
   final Duration? runtime;
   final double? communityRating;
   final int? criticRating;

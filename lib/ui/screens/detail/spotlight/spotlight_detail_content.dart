@@ -929,8 +929,8 @@ class _SpotlightDetailContentState extends State<SpotlightDetailContent> {
             );
           }
         case DetailMetadataItem.genres:
-          if (item.genres.isNotEmpty) {
-            addText(item.genres.take(3).join(' · '));
+          if (item.displayGenres.isNotEmpty) {
+            addText(item.displayGenres.take(3).join(' · '));
           }
         case DetailMetadataItem.seerrAvailability:
           final seerrStatus = seerrItemStatus(_vm);

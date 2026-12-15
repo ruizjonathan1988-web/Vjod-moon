@@ -256,7 +256,7 @@ class NouveauHeroState extends State<NouveauHero> {
 
     final showGenres = !hiddenMetadata.contains(DetailMetadataItem.genres.id);
     final genres = showGenres
-        ? item.genres
+        ? item.displayGenres
             .take(3)
             .map((genre) => genre.trim())
             .where((genre) => genre.isNotEmpty)

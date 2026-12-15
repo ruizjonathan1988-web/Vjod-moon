@@ -1434,8 +1434,8 @@ class _ShuffleOverlayState extends State<_ShuffleOverlay> {
       addPart(_buildMetaChip(item.officialRating!));
     }
 
-    if (item.genres.isNotEmpty) {
-      addPart(_buildMetaText(item.genres.take(3).join(', ')));
+    if (item.displayGenres.isNotEmpty) {
+      addPart(_buildMetaText(item.displayGenres.take(3).join(', ')));
     }
 
     final runtimeLabel = _formatRuntime(item.runtime);

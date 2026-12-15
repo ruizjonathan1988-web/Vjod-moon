@@ -1654,6 +1654,10 @@ class UserPreferences extends ChangeNotifier {
   /// Teams followed (shown first, a word when they play or score), « | » separated.
   static final vjodSportsTeams = Preference<String>(key: 'vjod_sports_teams', defaultValue: '');
 
+  /// « Reprendre une partie » : les derniers jeux lancés, en JSON, le plus
+  /// récent d'abord.
+  static final vjodRecentGames = Preference<String>(key: 'vjod_recent_games', defaultValue: '[]');
+
   /// Matches to be told about at kick-off (« Me prévenir »), « | » separated ids.
   static final vjodSportsReminders = Preference<String>(key: 'vjod_sports_reminders', defaultValue: '');
 
