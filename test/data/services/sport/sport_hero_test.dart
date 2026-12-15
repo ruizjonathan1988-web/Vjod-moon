@@ -38,4 +38,13 @@ void main() {
   test('Équipes à suivre : celles du jour, sans celles déjà suivies', () {
     expect(sportTeamSuggestions([b, c], ['PSG']), ['OM', 'Lens', 'Lille']);
   });
+
+  test('VJOD 5.37 : un match s’enregistre assez longtemps, jamais plus de 6 h', () {
+    expect(sportRecordLength('football'), const Duration(hours: 2, minutes: 30));
+    expect(sportRecordLength('tennis'), const Duration(hours: 4));
+    expect(sportRecordLength('inconnu'), const Duration(hours: 3));
+    for (final s in ['football', 'tennis', 'ufc_mma', 'cycling', 'rugby_union', 'basketball']) {
+      expect(sportRecordLength(s) + const Duration(minutes: 5) <= const Duration(hours: 6), isTrue);
+    }
+  });
 }

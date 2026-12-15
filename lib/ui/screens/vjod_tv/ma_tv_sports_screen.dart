@@ -50,7 +50,7 @@ class _MaTvSportsScreenState extends State<MaTvSportsScreen> {
 
   Future<void> _load() async {
     final c = SportsChoices.read();
-    final data = await _client.sports(kinds: c.kinds, teams: c.teams, limit: 120);
+    final data = await _client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams), limit: 120);
     if (!mounted) return;
     if (data != null) {
       final started = kickOffs(Map.of(_states), data.events, reminders: c.reminders, teams: c.teams);
@@ -661,7 +661,7 @@ class _MaTvSportsSettingsScreenState extends State<MaTvSportsSettingsScreen> {
                 for (final t in _c.teams)
                   _Tile(
                     icon: Icons.star_rounded,
-                    label: t,
+                    label: sportFollowLabel(t),
                     trailing: 'Retirer',
                     onTap: () => _do(() => SportsChoices.toggleTeam(t)),
                   ),

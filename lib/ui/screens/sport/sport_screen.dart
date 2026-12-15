@@ -23,6 +23,8 @@ import '../../widgets/vjod/vjod_widgets.dart';
 import '../settings/sport_config_screen.dart';
 import '../vjod_tv/ma_tv_player_screen.dart';
 import '../vjod_tv/ma_tv_sports_screen.dart';
+import '../../../data/services/vjod/ma_tv_recordings.dart';
+import '../vjod_tv/ma_tv_recordings_screen.dart' show maTvRecordProgram;
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 import '../../navigation/tab_scroll_memory.dart';
 
@@ -60,6 +62,7 @@ class _SportScreenState extends State<SportScreen> {
   SportFilter _filter = SportFilter.all;
 
   List<tv.SportEvent> _live = const [];
+  MaTvRecordings? _recs = MaTvRecorder.last;
   List<arr.SportEvent> _upcoming = const [];
   List<_Replay> _replays = const [];
   List<arr.SportLeague> _leagues = const [];
@@ -110,16 +113,26 @@ class _SportScreenState extends State<SportScreen> {
   Future<void> _loadLive() async {
     final c = tv.SportsChoices.read();
     try {
-      final data = await _tv.sports(kinds: c.kinds, teams: c.teams, limit: 120);
+      final data = await _tv.sports(kinds: c.kinds, teams: tv.sportServerTeams(c.teams), limit: 120);
       if (!mounted || data == null) return;
       setState(() {
         _choices = c;
         _live = sportLiveRow(data.events, DateTime.now());
       });
+      await _loadRecordings();
     } catch (e) {
       debugPrint('[Sport] Ma TV: $e');
     }
   }
+
+  /// Ce que la seedbox va enregistrer, pour le point rouge des cartes.
+  Future<void> _loadRecordings() async {
+    final r = await MaTvRecorder().list();
+    if (mounted && r != null) setState(() => _recs = r);
+  }
+
+  bool _recorded(tv.SportEvent e) =>
+      e.channels.isNotEmpty && _recs?.of(e.channels.first.id, e.start) != null;
 
   Future<void> _loadArr() async {
     final client = _arr;
@@ -206,6 +219,35 @@ class _SportScreenState extends State<SportScreen> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
+  /// VJOD 5.37 : enregistrer un match sur sa chaîne. La seedbox enregistre
+  /// (télé éteinte comprise), de 5 minutes avant le coup d'envoi jusqu'à la
+  /// fin prévue du sport, avec de la marge.
+  Future<void> _recordMatch(tv.SportEvent e, {VoidCallback? onWatch}) async {
+    final chans = await _tv.channelsByIds([for (final c in e.channels) c.id]);
+    if (!mounted) return;
+    if (chans == null || chans.isEmpty) {
+      _say('Ma TV ne répond pas pour le moment.');
+      return;
+    }
+    final at = chans.indexWhere((c) => c.id == e.channels.first.id);
+    final ch = chans[at < 0 ? 0 : at];
+    final title = e.away.isEmpty ? e.home : '${e.home} – ${e.away}';
+    final msg = await maTvRecordProgram(
+      context,
+      ch,
+      MaTvProgram(
+        title: title,
+        subtitle: e.competition,
+        start: e.start.subtract(const Duration(minutes: 5)),
+        end: e.start.add(sportRecordLength(e.sport)),
+      ),
+      onWatch: onWatch,
+    );
+    if (!mounted) return;
+    if (msg != null) _say(msg);
+    unawaited(_loadRecordings());
+  }
+
   /// Un match du jour : il se regarde sur sa chaîne ; sans chaîne, on est
   /// prévenu au coup d'envoi, ou l'on cherche la chaîne dans TV › Sports.
   Future<void> _openLive(tv.SportEvent e) async {
@@ -219,6 +261,23 @@ class _SportScreenState extends State<SportScreen> {
       }
       return _openTvSports();
     }
+    // Pas encore commencé : l'enregistrer, ou regarder la chaîne déjà.
+    if (!e.live) {
+      return _recordMatch(e, onWatch: () => unawaited(_watchChannel(e)));
+    }
+    return _watchChannel(e);
+  }
+
+  /// « Me prévenir » de la Une : au coup d'envoi, une alerte.
+  Future<void> _remind(tv.SportEvent e) async {
+    final was = _choices.reminders.contains(e.id);
+    await tv.SportsChoices.toggleReminder(e.id);
+    if (!mounted) return;
+    setState(() => _choices = tv.SportsChoices.read());
+    _say(was ? 'Tu ne seras plus prévenu.' : 'Tu seras prévenu au coup d’envoi de ${e.home} – ${e.away}.');
+  }
+
+  Future<void> _watchChannel(tv.SportEvent e) async {
     final chans = await _tv.channelsByIds([for (final c in e.channels) c.id]);
     if (!mounted) return;
     if (chans == null || chans.isEmpty) {
@@ -549,8 +608,8 @@ class _SportScreenState extends State<SportScreen> {
             width: wideW,
             scale: s,
             autofocus: takeFocus(),
-            dot: e.live ? _liveRed : AppColorScheme.statusRequested,
-            status: sportLiveLine(e, now),
+            dot: e.live || _recorded(e) ? _liveRed : AppColorScheme.statusRequested,
+            status: _recorded(e) ? '⏺ Enregistrement prévu · ${sportLiveLine(e, now)}' : sportLiveLine(e, now),
             title: '${e.home} – ${e.away}',
             art: _MatchArt(event: e, scale: s),
             onTap: () => unawaited(_openLive(e)),
@@ -614,20 +673,20 @@ class _SportScreenState extends State<SportScreen> {
     }
 
     if (all || _filter == SportFilter.mine) {
-      // Suivre une équipe : ses matchs passent en premier, dans la Une, et
-      // sur l'Accueil (« Sport en direct ») pendant qu'elle joue.
-      final suggestions = sportTeamSuggestions(_live, _choices.teams);
-      if (_choices.teams.isNotEmpty || suggestions.isNotEmpty) {
-        out.add(_section('Mes équipes', s));
-        out.add(Wrap(
-          spacing: 10 * s,
-          runSpacing: 10 * s,
-          children: [
-            for (final t in _choices.teams) _teamChip(t, followed: true, s: s),
-            for (final t in suggestions) _teamChip(t, followed: false, s: s),
-          ],
-        ));
-      }
+      // VJOD 5.37 : suivre une équipe, une compétition ou un joueur : ses
+      // matchs passent en premier, dans la Une, et sur l'Accueil (« Sport en
+      // direct ») pendant qu'ils se jouent. « Choisir » ouvre tout le choix.
+      final suggestions = sportTeamSuggestions(_live, _choices.teams, limit: 6);
+      out.add(_section('Mes suivis', s));
+      out.add(Wrap(
+        spacing: 10 * s,
+        runSpacing: 10 * s,
+        children: [
+          _chooseChip(s),
+          for (final t in _choices.teams) _teamChip(t, followed: true, s: s),
+          for (final t in suggestions) _teamChip(t, followed: false, s: s),
+        ],
+      ));
       out.add(_section('Mes compétitions', s));
       if (!_arrReady) {
         out.add(_note('Relie Sportarr (bouton en haut) pour suivre des compétitions.', s));
@@ -640,6 +699,46 @@ class _SportScreenState extends State<SportScreen> {
       }
     }
     return out;
+  }
+
+  Widget _chooseChip(double s) => VjodFocusable(
+    onTap: () => unawaited(_openFollowPicker()),
+    builder: (context, focused) => AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      height: 46 * s,
+      padding: EdgeInsets.symmetric(horizontal: 18 * s),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: focused ? vjodInk : vjodRed,
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: vjodFocusRing(s, on: focused),
+      ),
+      child: Text(
+        '+ Choisir équipes, compétitions, joueurs',
+        style: TextStyle(color: focused ? vjodPage : Colors.white, fontSize: 17 * s, fontWeight: FontWeight.w700),
+      ),
+    ),
+  );
+
+  Future<void> _openFollowPicker() async {
+    final sides = sportTeamSuggestions(_live, const [], limit: 200);
+    final competitions = <String>{
+      for (final e in _live) if (e.competition.trim().isNotEmpty) e.competition.trim(),
+      for (final l in _leagues) l.name,
+    }.toList()..sort();
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: vjodPage,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _FollowPicker(sides: sides, competitions: competitions),
+    );
+    if (!mounted) return;
+    setState(() => _choices = tv.SportsChoices.read());
+    unawaited(_loadLive());
   }
 
   Widget _teamChip(String team, {required bool followed, required double s}) => VjodFocusable(
@@ -655,7 +754,11 @@ class _SportScreenState extends State<SportScreen> {
         boxShadow: vjodFocusRing(s, on: focused),
       ),
       child: Text(
-        '${followed ? '✓' : '+'} $team',
+        '${followed ? '✓' : '+'} ${switch (tv.sportFollowKind(team)) {
+          tv.SportFollowKind.league => '🏆 ',
+          tv.SportFollowKind.player => '👤 ',
+          tv.SportFollowKind.team => '',
+        }}${tv.sportFollowLabel(team)}',
         style: TextStyle(color: followed || focused ? vjodPage : vjodInk, fontSize: 17 * s, fontWeight: FontWeight.w700),
       ),
     ),
@@ -666,7 +769,8 @@ class _SportScreenState extends State<SportScreen> {
     await tv.SportsChoices.toggleTeam(team);
     if (!mounted) return;
     setState(() => _choices = tv.SportsChoices.read());
-    _say(was ? 'Tu ne suis plus $team.' : 'Tu suis $team : ses matchs passent en premier.');
+    final name = tv.sportFollowLabel(team);
+    _say(was ? 'Tu ne suis plus $name.' : 'Tu suis $name : ses matchs passent en premier.');
   }
 
   /// La Une : le match du moment, en grand, avec un seul bouton évident.
@@ -726,7 +830,7 @@ class _SportScreenState extends State<SportScreen> {
                       children: [
                         VjodFocusable(
                           autofocus: autofocus,
-                          onTap: () => unawaited(_openLive(e)),
+                          onTap: () => unawaited(e.live ? _openLive(e) : _remind(e)),
                           builder: (context, focused) => VjodButton(
                             label: label,
                             icon: e.live ? Icons.play_arrow_rounded : Icons.notifications_none_rounded,
@@ -734,9 +838,21 @@ class _SportScreenState extends State<SportScreen> {
                             ringed: focused,
                             scale: s,
                             compact: isMobile,
-                            onTap: () => unawaited(_openLive(e)),
+                            onTap: () => unawaited(e.live ? _openLive(e) : _remind(e)),
                           ),
                         ),
+                        if (e.channels.isNotEmpty)
+                          VjodFocusable(
+                            onTap: () => unawaited(_recordMatch(e)),
+                            builder: (context, focused) => VjodButton(
+                              label: _recorded(e) ? 'Enregistrement prévu' : 'Enregistrer',
+                              icon: Icons.fiber_manual_record_rounded,
+                              light: focused,
+                              scale: s,
+                              compact: isMobile,
+                              onTap: () => unawaited(_recordMatch(e)),
+                            ),
+                          ),
                         VjodFocusable(
                           onTap: () => unawaited(_openTvSports()),
                           builder: (context, focused) => VjodButton(
@@ -1171,6 +1287,218 @@ class _LeagueSheetState extends State<_LeagueSheet> {
                         ),
                       ],
                     ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// VJOD 5.37 : choisir ce qu'on suit, en trois sortes (équipes,
+/// compétitions, joueurs). On tape un nom ou on le prend dans la liste ; un
+/// appui le suit ou ne le suit plus.
+class _FollowPicker extends StatefulWidget {
+  const _FollowPicker({required this.sides, required this.competitions});
+
+  final List<String> sides;
+  final List<String> competitions;
+
+  @override
+  State<_FollowPicker> createState() => _FollowPickerState();
+}
+
+class _FollowPickerState extends State<_FollowPicker> {
+  static const _kinds = [tv.SportFollowKind.team, tv.SportFollowKind.league, tv.SportFollowKind.player];
+  final _field = TextEditingController();
+  final _fieldFocus = FocusNode();
+  final _tvKey = GlobalKey<CustomTVTextFieldState>();
+  int _kind = 0;
+  String _q = '';
+  List<String> _follows = tv.SportsChoices.read().teams;
+
+  @override
+  void initState() {
+    super.initState();
+    _field.addListener(() {
+      if (mounted && _field.text != _q) setState(() => _q = _field.text);
+    });
+  }
+
+  @override
+  void dispose() {
+    _field.dispose();
+    _fieldFocus.dispose();
+    super.dispose();
+  }
+
+  void _submit(String v) {
+    if (v.trim().isEmpty) return;
+    unawaited(_toggle(v.trim()));
+    _field.clear();
+    setState(() => _q = '');
+  }
+
+  tv.SportFollowKind get _k => _kinds[_kind];
+
+  bool _isFollowed(String name) {
+    final key = tv.sportFollowKey(_k, name).toLowerCase();
+    return _follows.any((f) => f.toLowerCase() == key);
+  }
+
+  Future<void> _toggle(String name) async {
+    if (name.trim().isEmpty) return;
+    await tv.SportsChoices.toggleTeam(tv.sportFollowKey(_k, name));
+    if (!mounted) return;
+    setState(() => _follows = tv.SportsChoices.read().teams);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _q.trim().toLowerCase();
+    final mine = [
+      for (final f in _follows)
+        if (tv.sportFollowKind(f) == _k) tv.sportFollowLabel(f),
+    ];
+    final pool = _k == tv.SportFollowKind.league ? widget.competitions : widget.sides;
+    final mineLower = {for (final m in mine) m.toLowerCase()};
+    final list = [
+      ...mine.where((m) => q.isEmpty || m.toLowerCase().contains(q)),
+      for (final p in pool)
+        if (!mineLower.contains(p.toLowerCase()) && (q.isEmpty || p.toLowerCase().contains(q))) p,
+    ].take(80).toList();
+    final typedNew = q.isNotEmpty && !list.any((x) => x.toLowerCase() == q);
+    final hint = switch (_k) {
+      tv.SportFollowKind.team => 'PSG, Stade Toulousain, Lakers…',
+      tv.SportFollowKind.league => 'Ligue 1, Top 14, UFC, NBA…',
+      tv.SportFollowKind.player => 'Ciryl Gane, Mbappé, Alcaraz…',
+    };
+    Widget tile(String name, {bool add = false}) {
+      final on = !add && _isFollowed(name);
+      return VjodFocusable(
+        onTap: () => unawaited(_toggle(name)),
+        builder: (context, focused) => Container(
+          margin: const EdgeInsets.symmetric(vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: focused ? vjodButton : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: vjodFocusRing(1, on: focused),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                add ? Icons.add_rounded : (on ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded),
+                color: on ? vjodRed : vjodInk,
+                size: 24,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  add ? 'Suivre « $name »' : name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: vjodInk, fontSize: 17, fontWeight: on ? FontWeight.w700 : FontWeight.w500),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.85),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(20, 18, 20, 12 + MediaQuery.viewInsetsOf(context).bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('MES SUIVIS', style: vjodDisplay(30)),
+              const SizedBox(height: 4),
+              Text(
+                'Leurs matchs passent en premier dans Sport, dans la Une et sur l’Accueil.',
+                style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 14),
+              ),
+              const SizedBox(height: 12),
+              VjodSegmented(
+                options: const ['Équipes', 'Compétitions', 'Joueurs'],
+                selected: _kind,
+                onSelect: (i) => setState(() => _kind = i),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 52,
+                child: PlatformDetection.isTV
+                    ? Focus(
+                        focusNode: _fieldFocus,
+                        onKeyEvent: (node, event) {
+                          if (event is KeyDownEvent &&
+                              (event.logicalKey == LogicalKeyboardKey.enter ||
+                                  event.logicalKey == LogicalKeyboardKey.select)) {
+                            _tvKey.currentState?.openKeyboard();
+                            return KeyEventResult.handled;
+                          }
+                          return KeyEventResult.ignored;
+                        },
+                        child: ListenableBuilder(
+                          listenable: _fieldFocus,
+                          builder: (context, _) => CustomTVTextField(
+                            key: _tvKey,
+                            controller: _field,
+                            isFocused: _fieldFocus.hasFocus,
+                            inputPurpose: InputPurpose.search,
+                            preferSystemIme: GetIt.instance<UserPreferences>().get(UserPreferences.preferSystemImeKeyboard),
+                            hint: hint,
+                            textStyle: TextStyle(color: vjodInk, fontSize: 18),
+                            hintStyle: TextStyle(color: vjodInk.withValues(alpha: 0.45), fontSize: 16),
+                            prefixIcon: Icon(Icons.search_rounded, color: vjodInk),
+                            filled: true,
+                            fillColor: vjodButton,
+                            borderRadius: 14,
+                            focusedBorderColor: vjodInk,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                            popParentOnKeyboardClose: false,
+                            onFieldSubmitted: _submit,
+                          ),
+                        ),
+                      )
+                    : TextField(
+                        controller: _field,
+                        focusNode: _fieldFocus,
+                        style: TextStyle(color: vjodInk, fontSize: 18),
+                        decoration: InputDecoration(
+                          hintText: hint,
+                          hintStyle: TextStyle(color: vjodInk.withValues(alpha: 0.45)),
+                          prefixIcon: Icon(Icons.search_rounded, color: vjodInk),
+                          filled: true,
+                          fillColor: vjodButton,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                        ),
+                        onSubmitted: _submit,
+                      ),
+              ),
+              const SizedBox(height: 8),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    if (typedNew) tile(_q.trim(), add: true),
+                    for (final name in list) tile(name),
+                    if (list.isEmpty && !typedNew)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: Text(
+                          'Tape un nom pour le suivre.',
+                          style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 15),
+                        ),
+                      ),
                   ],
                 ),
               ),

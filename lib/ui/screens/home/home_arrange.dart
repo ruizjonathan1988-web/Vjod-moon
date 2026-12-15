@@ -2,9 +2,9 @@ import '../../../data/models/aggregated_item.dart';
 import '../../../data/models/home_row.dart';
 
 /// L'Accueil de VJOD mis en ordre pour la personne qui le regarde :
-/// - les rangées qu'elle a masquées disparaissent, celles qu'elle a montées
-///   passent juste sous « Reprendre » ;
-/// - selon l'heure, la télé du moment (le soir), le replay (le matin et le
+/// - les rangées qu'elle a masquées disparaissent, et l'ordre qu'elle a
+///   choisi dans « Ranger l'Accueil » prime ;
+/// - sinon, selon l'heure, la télé du moment (le soir), le replay (le matin et le
 ///   midi) ou la famille et le sport (le week-end en journée) remontent ;
 /// - au-delà de [homeIdeasShown] rangées, le reste attend derrière une
 ///   carte « Plus d'idées » (rien n'est perdu, un appui déplie tout).
@@ -26,26 +26,57 @@ List<String> homeRowsForHour(DateTime now) {
   return const [];
 }
 
-/// [rows] rangés (voir plus haut). [hidden] : rangées masquées ; [raised] :
-/// rangées montées, la plus récente d'abord ; [showAll] : « Plus d'idées »
-/// déjà déplié.
+/// Toutes les rangées dans l'ordre de l'Accueil, masquées comprises (pour
+/// « Ranger l'Accueil »).
+///
+/// [order] : l'ordre choisi par la personne (ids). Dès qu'il existe, il
+/// prime et l'heure ne déplace plus rien. Une rangée qu'il ne connaît pas
+/// encore (nouvelle section) garde sa place derrière sa voisine d'origine.
+/// Sans [order], ce qui remonte selon l'heure passe juste sous « Reprendre ».
+List<HomeRow> orderHomeRows(
+  List<HomeRow> rows, {
+  required DateTime now,
+  List<String> order = const [],
+}) {
+  final rowIds = {for (final r in rows) r.id};
+  final known = [for (final id in order) if (rowIds.contains(id)) id];
+  if (known.isNotEmpty) {
+    final byId = {for (final r in rows) r.id: r};
+    final knownSet = known.toSet();
+    final result = <HomeRow>[for (final id in known) byId[id]!];
+    var cursor = -1;
+    for (final r in rows) {
+      if (knownSet.contains(r.id)) {
+        cursor = result.indexOf(r);
+      } else {
+        result.insert(++cursor, r);
+      }
+    }
+    return result;
+  }
+  final up = homeRowsForHour(now);
+  final moving = <HomeRow>[
+    for (final id in up) ...rows.where((r) => r.id == id),
+  ];
+  final rest = [for (final r in rows) if (!moving.contains(r)) r];
+  final resumeAt = rest.indexWhere((r) => r.id == 'resume' || r.rowType == HomeRowType.resume);
+  return [...rest]..insertAll(resumeAt + 1, moving);
+}
+
+/// [rows] rangés (voir plus haut). [hidden] : rangées masquées ; [order] :
+/// l'ordre choisi ; [showAll] : « Plus d'idées » déjà déplié.
 List<HomeRow> arrangeHomeRows(
   List<HomeRow> rows, {
   required DateTime now,
   Set<String> hidden = const {},
-  List<String> raised = const [],
+  List<String> order = const [],
   bool showAll = false,
   int shown = homeIdeasShown,
 }) {
-  final kept = [for (final r in rows) if (!hidden.contains(r.id)) r];
-  // Ce qui remonte se place juste après « Reprendre » (ou en tête).
-  final up = <String>[...raised, for (final id in homeRowsForHour(now)) if (!raised.contains(id)) id];
-  final moving = <HomeRow>[
-    for (final id in up) ...kept.where((r) => r.id == id),
+  final ordered = [
+    for (final r in orderHomeRows(rows, now: now, order: order))
+      if (!hidden.contains(r.id)) r,
   ];
-  final rest = [for (final r in kept) if (!moving.contains(r)) r];
-  final resumeAt = rest.indexWhere((r) => r.id == 'resume' || r.rowType == HomeRowType.resume);
-  final ordered = [...rest]..insertAll(resumeAt + 1, moving);
   if (ordered.isEmpty) return ordered;
   final cut = !showAll && ordered.length > shown + 1;
   final more = ordered.length - shown;

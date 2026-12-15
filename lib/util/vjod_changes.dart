@@ -15,6 +15,18 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.37', [
+    'Ranger l’Accueil : toutes les rangées sont listées, dans l’ordre où tu les vois, même celles pas encore chargées.',
+    'Ranger l’Accueil : « Monter » et « Descendre » déplacent la rangée d’un cran et la liste suit tout de suite.',
+    'Ton ordre est gardé : l’heure de la journée ne déplace plus les rangées une fois que tu as rangé l’Accueil.',
+    'Sport : « Mes suivis » avec un bouton « Choisir » pour suivre des équipes, des compétitions et des joueurs, en tapant un nom ou en le prenant dans la liste.',
+    'Sport : les matchs de ce que tu suis passent en premier, dans la Une et sur l’Accueil.',
+    'Enregistrer : bouton « Enregistrer » sur le match de la Une dans Sport, et un appui sur un programme « Juste après » dans Direct pour le programmer (ou regarder la chaîne tout de suite).',
+    'Direct : bouton « Enregistrements » pour voir et gérer ce qui est programmé ou déjà enregistré. La seedbox enregistre même télé éteinte.',
+    'Sport : un appui sur un match pas encore commencé propose de l’enregistrer ou de regarder la chaîne.',
+    'Point rouge « Enregistrement prévu » sur les matchs et programmes déjà programmés.',
+    'Accueil : rangée « Mes enregistrements » dès qu’un enregistrement est prêt à regarder.',
+  ]),
   VjodRelease('5.36', [
     'Accueil : une seule rangée « Reprendre » qui mêle films, séries, chaînes et replay (fini « Continuer » à part).',
     'Accueil plus court : les huit rangées les plus utiles, puis une carte « Plus d’idées » pour voir le reste.',

@@ -97,4 +97,30 @@ void main() {
       expect(kickOffs({'1': 'pre'}, [live], reminders: const {}, teams: ['Lyon']), isEmpty);
     });
   });
+
+  group('VJOD 5.37 : suivre une équipe, une compétition ou un joueur', () {
+    final match = SportEvent.fromJson(_json());
+
+    test('une compétition suivie prend tous ses matchs', () {
+      expect(followsTeam(match, sportFollowKey(SportFollowKind.league, 'Ligue 1')), isTrue);
+      expect(followsTeam(match, sportFollowKey(SportFollowKind.league, 'Top 14')), isFalse);
+    });
+
+    test('suivre l’équipe « France » ne prend pas toute une compétition française', () {
+      expect(followsTeam(match, 'France'), isFalse);
+    });
+
+    test('un joueur se reconnaît dans un des deux camps', () {
+      final fight = SportEvent.fromJson({..._json(), 'home': 'Ciryl Gane', 'away': 'Tom Aspinall', 'comp': 'UFC'});
+      expect(followsTeam(fight, sportFollowKey(SportFollowKind.player, 'Ciryl Gane')), isTrue);
+      expect(followsTeam(match, sportFollowKey(SportFollowKind.player, 'Ciryl Gane')), isFalse);
+    });
+
+    test('libellés et noms envoyés à Ma TV', () {
+      final follows = ['Paris SG', 'ligue:Ligue 1', 'joueur:Ciryl Gane'];
+      expect(follows.map(sportFollowLabel), ['Paris SG', 'Ligue 1', 'Ciryl Gane']);
+      expect(follows.map(sportFollowKind), [SportFollowKind.team, SportFollowKind.league, SportFollowKind.player]);
+      expect(sportServerTeams(follows), ['Paris SG', 'Ciryl Gane']);
+    });
+  });
 }

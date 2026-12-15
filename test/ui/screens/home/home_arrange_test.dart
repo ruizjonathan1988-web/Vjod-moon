@@ -36,10 +36,28 @@ void main() {
     expect(_ids(out).take(4), ['resume', 'vjod_sport_live', 'family_night', 'vjod_tv_now']);
   });
 
-  test('une rangée masquée disparaît, une rangée montée passe avant celles de l’heure', () {
-    final out = arrangeHomeRows(rows, now: tuesdayEvening, hidden: {'a'}, raised: ['b'], showAll: true);
+  test('une rangée masquée disparaît', () {
+    final out = arrangeHomeRows(rows, now: tuesdayEvening, hidden: {'a'}, showAll: true);
     expect(_ids(out).contains('a'), isFalse);
-    expect(_ids(out).take(3), ['resume', 'b', 'vjod_tv_now']);
+  });
+
+  test('l’ordre choisi prime sur l’heure, toutes les rangées comprises', () {
+    final order = ['b', 'resume', 'a', 'vjod_tv_now', 'vjod_replay', 'family_night', 'vjod_sport_live'];
+    final out = orderHomeRows(rows, now: tuesdayEvening, order: order);
+    expect(_ids(out), order);
+  });
+
+  test('une nouvelle rangée garde sa place derrière sa voisine', () {
+    final withNew = [...rows.take(2), _row('nouvelle'), ...rows.skip(2)];
+    final order = ['b', 'resume', 'a', 'vjod_tv_now', 'vjod_replay', 'family_night', 'vjod_sport_live'];
+    final out = orderHomeRows(withNew, now: tuesdayEvening, order: order);
+    expect(_ids(out).take(5), ['b', 'resume', 'a', 'nouvelle', 'vjod_tv_now']);
+  });
+
+  test('une rangée qui n’existe plus est oubliée', () {
+    final out = orderHomeRows(rows, now: tuesdayNoon, order: ['disparue', 'b']);
+    expect(_ids(out).contains('disparue'), isFalse);
+    expect(out.length, rows.length);
   });
 
   test('au-delà de huit rangées, le reste attend derrière « Plus d’idées »', () {
