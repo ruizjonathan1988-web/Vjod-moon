@@ -162,7 +162,7 @@ class _BadgeRow extends StatelessWidget {
     if (item.year != null) {
       badges.add(_pill(context, label: '${item.year}'));
     }
-    for (final genre in item.genres.take(3)) {
+    for (final genre in item.displayGenres.take(3)) {
       badges.add(_pill(context, label: genre, tinted: true));
     }
 

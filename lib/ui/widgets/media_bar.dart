@@ -2501,7 +2501,7 @@ class _MediaBarState extends State<MediaBar>
             : AppColorScheme.statusAvailable,
         statusIcon: isRequest ? Icons.add_circle_rounded : Icons.play_arrow_rounded,
         meta: [
-          ?item.genres.firstOrNull,
+          ?item.displayGenres.firstOrNull,
           if (isResume && item.caption != null)
             item.caption!
           else if (item.runtime != null && item.itemType != 'Series')
@@ -3914,8 +3914,8 @@ class _MetadataRow extends StatelessWidget {
       );
     }
 
-    if (item.genres.isNotEmpty) {
-      parts.add(_infoText(theme, item.genres.join(' \u2022 ')));
+    if (item.displayGenres.isNotEmpty) {
+      parts.add(_infoText(theme, item.displayGenres.join(' \u2022 ')));
     }
 
     final kicker = item.kicker;

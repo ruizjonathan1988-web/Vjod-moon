@@ -6416,7 +6416,7 @@ class _ContentRowsState extends State<_ContentRows>
         parts.add('$year');
       }
     }
-    final genreLabel = item.genres.take(2).join(' • ');
+    final genreLabel = item.displayGenres.take(2).join(' • ');
     if (genreLabel.isNotEmpty) {
       parts.add(genreLabel);
     }
