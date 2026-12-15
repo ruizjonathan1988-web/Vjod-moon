@@ -27,6 +27,9 @@ import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 import '../../navigation/tab_scroll_memory.dart';
+import '../../../data/services/vjod/direct_hub.dart' show DirectKind, directReplayKind;
+import '../../../data/services/vjod/ma_tv_replay.dart';
+import '../vjod_tv/ma_tv_replay_screen.dart' show playReplay;
 
 /// VJOD 5.33 — l'onglet « Sport », dans le style de Films : un grand titre,
 /// les filtres, puis des rangées d'affiches.
@@ -65,6 +68,10 @@ class _SportScreenState extends State<SportScreen> {
   MaTvRecordings? _recs = MaTvRecorder.last;
   List<arr.SportEvent> _upcoming = const [];
   List<_Replay> _replays = const [];
+
+  /// VJOD 5.40 : les matchs du replay télé (RMC Sport…), qui tombaient avant
+  /// dans Films.
+  List<ReplayItem> _tvReplays = const [];
   List<arr.SportLeague> _leagues = const [];
   bool _loading = true;
   String? _error;
@@ -106,7 +113,7 @@ class _SportScreenState extends State<SportScreen> {
       _loading = true;
       _error = null;
     });
-    await Future.wait([_loadLive(), _loadArr(), _loadReplays()]);
+    await Future.wait([_loadLive(), _loadArr(), _loadReplays(), _loadTvReplays()]);
     if (mounted) setState(() => _loading = false);
   }
 
@@ -148,6 +155,30 @@ class _SportScreenState extends State<SportScreen> {
       if (mounted) setState(() => _error = e.message);
     }
   }
+
+  Future<void> _loadTvReplays() async {
+    if (!MaTvClient().isConfigured) return;
+    try {
+      final page = await MaTvReplay().page();
+      if (page == null) return;
+      final seen = <String>{};
+      final list = <ReplayItem>[
+        for (final e in [...page.hero, for (final r in page.rows) ...r.items])
+          if (directReplayKind(e) == DirectKind.sport && seen.add(e.id)) e,
+      ]..sort((a, b) => (b.aired ?? DateTime(0)).compareTo(a.aired ?? DateTime(0)));
+      final names = {for (final c in page.channels) c.chan: c.name};
+      if (mounted) {
+        setState(() {
+          _tvReplays = list.take(20).toList();
+          _tvReplayNames = names;
+        });
+      }
+    } catch (e) {
+      debugPrint('[Sport] replay télé: $e');
+    }
+  }
+
+  Map<String, String> _tvReplayNames = const {};
 
   Future<void> _loadReplays() async {
     final getIt = GetIt.instance;
@@ -633,7 +664,7 @@ class _SportScreenState extends State<SportScreen> {
     final posterH = posterW * 1.5 + 52 * s;
 
     if (_error != null) out.add(_note(_error!, s));
-    if (_loading && _live.isEmpty && _upcoming.isEmpty && _replays.isEmpty && _leagues.isEmpty) {
+    if (_loading && _live.isEmpty && _upcoming.isEmpty && _replays.isEmpty && _tvReplays.isEmpty && _leagues.isEmpty) {
       out.add(Padding(padding: EdgeInsets.only(top: 24 * s), child: const Align(alignment: Alignment.centerLeft, child: CircularProgressIndicator())));
       return out;
     }
@@ -695,10 +726,11 @@ class _SportScreenState extends State<SportScreen> {
     }
 
     if (all || _filter == SportFilter.replay) {
-      if (_replays.isNotEmpty || !all) out.add(_section('À revoir', s));
-      if (_replays.isEmpty && !all) {
+      final any = _replays.isNotEmpty || _tvReplays.isNotEmpty;
+      if (any || !all) out.add(_section('À revoir', s));
+      if (!any && !all) {
         out.add(_note('Les matchs récupérés par Sportarr arriveront ici.', s));
-      } else if (_replays.isNotEmpty) {
+      } else if (any) {
         out.add(_cards([
           for (final r in _replays)
             _WideCard(
@@ -710,6 +742,17 @@ class _SportScreenState extends State<SportScreen> {
               status: r.subtitle.isEmpty ? 'Prêt' : 'Prêt · ${r.subtitle}',
               title: r.title,
               onTap: () => context.push(Destinations.item(r.id)),
+            ),
+          for (final e in _tvReplays)
+            _WideCard(
+              width: wideW,
+              scale: s,
+              autofocus: takeFocus(),
+              imageUrl: e.image.isEmpty ? null : e.image,
+              dot: AppColorScheme.statusAvailable,
+              status: ['Replay', _tvReplayNames[e.chan] ?? e.chan, if (e.dayLabel.isNotEmpty) e.dayLabel].join(' · '),
+              title: e.show,
+              onTap: () => unawaited(playReplay(context, e)),
             ),
         ], wideH, s, row: all));
       }

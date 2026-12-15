@@ -3,6 +3,7 @@
 // qu'on peut rattraper, et les chaînes rangées par thème.
 // Les décisions sont de simples fonctions, testées sans appareil.
 import 'ma_tv.dart';
+import 'ma_tv_replay.dart';
 
 /// Les filtres en haut de Direct, dans l'ordre affiché.
 enum DirectFilter { all, now, catchUp, channels }
@@ -86,4 +87,62 @@ bool directIsFilm(String genre) {
   final g = _fold(genre);
   if (directIsSeries(genre)) return false;
   return g.contains('cinema') || g.contains('film') || g.contains('movie') || g.contains('telefilm');
+}
+
+/// VJOD 5.40 : où ranger un programme de la télé ou du replay. Le genre du
+/// serveur ne suffit pas : un match de 2 h 30 sur RMC Sport sans catégorie
+/// passait pour du cinéma, et un téléfilm de TF1 pour une série.
+enum DirectKind { film, series, sport, other }
+
+final _sportChannel = RegExp(
+  r'rmc ?sport|bein|eurosport|equipe|canal\+? ?sport|infosport|foot\+|golf\+|automoto|sport ?en ?france|dazn|ligue ?1|olympia|nba ?tv|ufc|mma',
+);
+final _sportWords = RegExp(
+  r'\b(mma|ufc|pfl|judo|boxe|football|foot|rugby|tennis|basket|handball|volley|cyclisme|biathlon|ski|formule ?1|f1|motogp|grand prix|ligue des champions|ligue 1|ligue 2|top 14|coupe du monde|championnat|match|athletisme|natation|patinage|golf|nba|nfl|catch)\b',
+);
+
+String _foldAll(String s) => _fold(s)
+    .replaceAll(RegExp('[îï]'), 'i')
+    .replaceAll(RegExp('[ôö]'), 'o')
+    .replaceAll(RegExp('[ûüù]'), 'u')
+    .replaceAll('ç', 'c');
+
+bool _isSportChannel(String chan) => _sportChannel.hasMatch(_foldAll(chan));
+
+/// Un épisode ou une vidéo du replay.
+DirectKind directReplayKind(ReplayItem e) {
+  final g = _foldAll(e.genre), c = _foldAll(e.cat);
+  if (g.contains('sport') || c.contains('sport') || _isSportChannel(e.chan)) return DirectKind.sport;
+  if (c.contains('telefilm') || c.contains('cinema') || c.contains('film')) return DirectKind.film;
+  if (e.season > 0 || e.episode > 0) return DirectKind.series;
+  final serie = g.contains('serie') || g.contains('fiction') || c.contains('serie') || c.contains('fiction');
+  if (serie) {
+    // France TV range ses téléfilms dans « séries & fictions » : une fiction
+    // unique, sans saison ni épisode, d'au moins 70 min, est un téléfilm.
+    final explicitSeries = RegExp(r'^series?$').hasMatch(c.trim());
+    if (!explicitSeries && e.duration.inMinutes >= 70) return DirectKind.film;
+    return DirectKind.series;
+  }
+  if (g.contains('cinema') || g.contains('film')) {
+    // Le serveur met en « Cinéma » tout ce qui dure plus de 75 min : un
+    // match sans catégorie y tombait.
+    if (c.isEmpty && _sportWords.hasMatch(_foldAll('${e.show} ${e.title}'))) return DirectKind.sport;
+    return DirectKind.film;
+  }
+  return DirectKind.other;
+}
+
+/// Un programme du guide de [channelName].
+DirectKind directLiveKind(MaTvProgram p, String channelName) {
+  final g = _foldAll(p.category);
+  if (g.contains('sport') || _isSportChannel(channelName)) return DirectKind.sport;
+  if (g.contains('telefilm') || g.contains('film') || g.contains('cinema') || g.contains('movie')) {
+    return DirectKind.film;
+  }
+  if (g.contains('serie') || g.contains('feuilleton') || g.contains('sitcom')) return DirectKind.series;
+  if (g.contains('fiction')) {
+    // Une fiction unique d'au moins 80 min est un téléfilm.
+    return p.episode.trim().isEmpty && p.end.difference(p.start).inMinutes >= 80 ? DirectKind.film : DirectKind.series;
+  }
+  return DirectKind.other;
 }

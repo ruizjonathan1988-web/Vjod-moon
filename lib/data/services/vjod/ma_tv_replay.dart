@@ -77,6 +77,7 @@ class ReplayItem {
     this.isNew = false,
     this.liveAt,
     this.genre = '',
+    this.cat = '',
     this.badge = '',
     this.poster = '',
     this.kept = false,
@@ -90,6 +91,10 @@ class ReplayItem {
   /// « Nouveaux épisodes », and a portrait picture when the channel has one.
   final String genre;
   final String badge;
+
+  /// VJOD 5.40 : la catégorie donnée par la chaîne (« Telefilms »,
+  /// « Series », « séries & fictions »…), plus précise que [genre].
+  final String cat;
   final String poster;
 
   factory ReplayItem.fromJson(Map<String, dynamic> j) {
@@ -113,6 +118,7 @@ class ReplayItem {
       isNew: j['new'] == true,
       liveAt: (j['live_at'] as num?) == null ? null : DateTime.fromMillisecondsSinceEpoch((j['live_at'] as num).toInt() * 1000),
       genre: '${j['genre'] ?? ''}',
+      cat: '${j['cat'] ?? ''}',
       badge: '${j['badge'] ?? ''}',
       poster: '${j['poster'] ?? ''}',
       kept: j['kept'] == true,
