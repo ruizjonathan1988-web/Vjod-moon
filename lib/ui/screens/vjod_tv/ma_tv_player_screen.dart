@@ -226,11 +226,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _index = widget.startIndex.clamp(0, _list.isEmpty ? 0 : _list.length - 1);
     _catId = widget.categoryId;
     _catLabel = widget.categoryLabel;
-    _serverCats = widget.categories;
-    // VJOD 5.43 : ouvert depuis Sport, Direct ou l'Accueil, le lecteur
-    // n'avait que Favoris et Récentes en haut de la liste des chaînes : il
-    // va chercher lui-même tous les thèmes de Ma TV.
-    if (_serverCats.isEmpty && !widget.kids) unawaited(_loadServerCats());
+
     _favorites = MaTvMemory.favorites.toSet();
     // What is scheduled, so the menu shows « Enregistrement prévu ».
     if (!widget.kids) unawaited(MaTvRecorder().list());
@@ -1142,27 +1138,12 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     });
   }
 
-  List<MaTvCategory> _serverCats = const [];
-
-  Future<void> _loadServerCats() async {
-    const skip = {'search', 'rec'};
-    void use(List<MaTvCategory>? cats) {
-      if (!mounted || cats == null || cats.isEmpty) return;
-      setState(() => _serverCats = [
-            for (final c in cats)
-              if (!skip.contains(c.id) && !skip.contains(c.kind)) c,
-          ]);
-    }
-    use(await _client.categoriesSaved());
-    use(await _client.categories());
-  }
-
   List<MaTvCategory> get _listCats {
     if (widget.kids) {
       return [MaTvCategory(id: _catId, label: _catLabel, kind: 'theme', count: _list.length)];
     }
     final fav = MaTvMemory.favorites;
-    final server = _serverCats.where((c) => c.kind != 'fav' && c.kind != 'recent');
+    final server = widget.categories.where((c) => c.kind != 'fav' && c.kind != 'recent');
     return [
       if (fav.isNotEmpty) MaTvCategory(id: 'fav', label: _t('Favoris', 'Favourites', 'Избранное', '收藏'), kind: 'fav', count: fav.length),
       MaTvCategory(id: 'recent', label: _t('Récentes', 'Recent', 'Недавние', '最近'), kind: 'recent', count: MaTvMemory.recent.length),
