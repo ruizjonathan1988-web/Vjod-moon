@@ -1635,7 +1635,7 @@ class HomeViewModel extends ChangeNotifier {
     if (!choices.on || choices.teams.isEmpty) return null;
     try {
       final data = await MaTvClient()
-          .sports(kinds: choices.kinds, teams: choices.teams, limit: 60)
+          .sports(kinds: choices.kinds, teams: tv.sportServerTeams(choices.teams), limit: 60)
           .timeout(const Duration(seconds: 8), onTimeout: () => null);
       if (data == null) return null;
       final now = DateTime.now();

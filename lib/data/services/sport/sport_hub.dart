@@ -109,6 +109,10 @@ String sportLiveLine(tv.SportEvent e, DateTime now) {
 bool sportFollows(tv.SportEvent e, List<String> teams) {
   final home = e.home.toLowerCase(), away = e.away.toLowerCase();
   for (final t in teams) {
+    if (tv.sportFollowKind(t) != tv.SportFollowKind.team) {
+      if (tv.followsTeam(e, t)) return true;
+      continue;
+    }
     final x = t.toLowerCase().trim();
     if (x.isEmpty) continue;
     if (home.contains(x) || away.contains(x)) return true;

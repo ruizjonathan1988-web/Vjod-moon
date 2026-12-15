@@ -19,6 +19,8 @@ const vjodReleases = <VjodRelease>[
     'Ranger l’Accueil : toutes les rangées sont listées, dans l’ordre où tu les vois, même celles pas encore chargées.',
     'Ranger l’Accueil : « Monter » et « Descendre » déplacent la rangée d’un cran et la liste suit tout de suite.',
     'Ton ordre est gardé : l’heure de la journée ne déplace plus les rangées une fois que tu as rangé l’Accueil.',
+    'Sport : « Mes suivis » avec un bouton « Choisir » pour suivre des équipes, des compétitions et des joueurs, en tapant un nom ou en le prenant dans la liste.',
+    'Sport : les matchs de ce que tu suis passent en premier, dans la Une et sur l’Accueil.',
   ]),
   VjodRelease('5.36', [
     'Accueil : une seule rangée « Reprendre » qui mêle films, séries, chaînes et replay (fini « Continuer » à part).',
