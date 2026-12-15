@@ -328,6 +328,7 @@ final appRouter = GoRouter(
             ? state.extra as RemoteSearchSession
             : null,
         initialQuery: state.uri.queryParameters['query'],
+        startVoice: state.uri.queryParameters['voix'] == '1',
         scopedLibraryId: state.uri.queryParameters['libraryId'],
       ),
     ),

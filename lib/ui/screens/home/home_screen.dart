@@ -22,6 +22,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../../data/services/vjod/ma_tv.dart' show MaTvClient;
 import '../../../data/services/vjod/ma_tv_alerts.dart';
+import '../../../data/services/vjod/vjod_alerts.dart';
 import '../../../data/services/vjod/item_prefetch.dart';
 import '../../../data/services/vjod/replay_alerts.dart';
 import '../../../data/services/vjod/provider_catalog_refresher.dart';
@@ -244,6 +245,7 @@ class _HomeShellState extends State<_HomeShell>
     }
     // Alertes de Ma TV (nuit ratée, compte qui expire…), pour l'administrateur.
     MaTvAlerts.start();
+    VjodAlerts.start();
     // « Nouvel épisode » des émissions suivies, sur le téléphone (VJOD 4.28).
     ReplayAlerts.start();
     // Once after an update: what the new VJOD version brings.
@@ -5463,9 +5465,7 @@ class _ContentRowsState extends State<_ContentRows>
             onTap: onTap,
             builder: (context, focused) => Tooltip(
               message: tip,
-              child: GestureDetector(
-                onTap: onTap,
-                child: Container(
+              child: Container(
                   width: 44,
                   height: 44,
                   alignment: Alignment.center,
@@ -5475,7 +5475,6 @@ class _ContentRowsState extends State<_ContentRows>
                     boxShadow: vjodFocusRing(1, on: focused),
                   ),
                   child: Icon(icon, size: 22, color: focused ? vjodPage : vjodInk),
-                ),
               ),
             ),
           );
