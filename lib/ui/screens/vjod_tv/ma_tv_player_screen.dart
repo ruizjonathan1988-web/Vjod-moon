@@ -36,6 +36,7 @@ import 'ma_tv_multiview_screen.dart';
 import 'ma_tv_recordings_screen.dart';
 import 'ma_tv_widgets.dart';
 import 'tv_engine.dart';
+import 'vjod_player_band.dart';
 import '../../../playback/media3_fallback.dart';
 import '../../../playback/iptv_exo_policy.dart';
 
@@ -121,6 +122,14 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   final Map<String, String> _sportStates = {};
   SportsChoices _sportsChoices = const SportsChoices(banner: false);
   bool _banner = true;
+
+  // VJOD 5.44 : la pastille du bandeau sous le cadre de la télécommande, et
+  // la chaîne d'avant (Retour y revient une fois, comme sur IPTV Deck).
+  int _bandFocus = 0;
+  final List<GlobalKey> _bandKeys = [];
+  String? _tunedId;
+  ({List<MaTvChannel> list, int index, String catId, String catLabel})? _tunedSnap;
+  ({List<MaTvChannel> list, int index, String catId, String catLabel})? _prev;
   String? _status;
 
   // Back in time: how far behind live the picture is (zero = live), and
@@ -182,6 +191,21 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   // Not a phone's browser: there a double tap would toggle full screen by
   // surprise and every single tap would wait for it.
   bool get _bigScreen => _touch && PlatformDetection.useDesktopUi;
+
+  /// VJOD 5.44 : téléphone tenu droit. L'image passe en haut, les boutons et
+  /// les chaînes voisines en dessous, comme sur la maquette.
+  bool get _portrait {
+    if (!_touch || _bigScreen) return false;
+    final size = MediaQuery.sizeOf(context);
+    return size.height > size.width;
+  }
+
+  /// Les chaînes qui suivent celle en cours, pour le panneau du téléphone.
+  List<MaTvChannel> get _nextChannels {
+    if (_list.length < 2) return const [];
+    final n = _list.length - 1 < 3 ? _list.length - 1 : 3;
+    return [for (var k = 1; k <= n; k++) _list[(_index + k) % _list.length]];
+  }
 
   /// The sound level of the player, 0 to 100, kept while the app is open.
   static double _volume = 100;
@@ -551,6 +575,10 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       ));
     }
     if (_list.isEmpty) return;
+    final tunedId = _channel.id;
+    if (_tunedId != null && _tunedId != tunedId) _prev = _tunedSnap;
+    _tunedId = tunedId;
+    _tunedSnap = (list: _list, index: _index, catId: _catId, catLabel: _catLabel);
     _replaying = null;
     _delay = Duration.zero;
     _pausedAt = null;
@@ -947,6 +975,82 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   String _t(String fr, String en, String ru, String zh) =>
       vjodText(context, fr: fr, en: en, ru: ru, zh: zh);
 
+  void _doGuide(_GuideAction a) {
+    final i = _guideActions.indexWhere((x) => x.action == a);
+    if (i >= 0) unawaited(_guideDo(i));
+  }
+
+  /// VJOD 5.44 : les boutons du bandeau, dans l'ordre de la maquette.
+  List<VjodPlayerAction> get _bandActions {
+    final ch = _channel;
+    final cur = ch.programAt(_now);
+    final fav = _favorites.contains(ch.id);
+    final recorded = !widget.kids && cur != null && MaTvRecorder.last?.of(ch.id, cur.start) != null;
+    final away = _replaying != null || _delay > Duration.zero || _pausedAt != null;
+    return [
+      if (away) VjodPlayerAction(Icons.live_tv_rounded, _t('Revenir au direct', 'Back to live', 'Вернуться в эфир', '回到直播'), _goLive, accent: true),
+      VjodPlayerAction(Icons.list_rounded, _t('Chaînes', 'Channels', 'Каналы', '频道'), _openList),
+      VjodPlayerAction(Icons.grid_view_rounded, _t('Guide', 'Guide', 'Гид', '指南'), () => unawaited(_openGrid())),
+      if (cur != null && _replaying == null)
+        VjodPlayerAction(Icons.restart_alt_rounded, _t('Depuis le début', 'From the start', 'С начала', '从头'), () => _doGuide(_GuideAction.fromStart)),
+      VjodPlayerAction(Icons.replay_30_rounded, '−30 s', () {
+        _seekBy(-30);
+        _showBanner();
+      }),
+      VjodPlayerAction(Icons.forward_30_rounded, '+30 s', () {
+        _seekBy(30);
+        _showBanner();
+      }),
+      if (!widget.kids && cur != null)
+        VjodPlayerAction(
+          recorded ? Icons.stop_circle_outlined : Icons.fiber_manual_record_rounded,
+          recorded ? _t('Enregistrement prévu', 'Recording planned', 'Запись запланирована', '已安排录制') : _t('Enregistrer', 'Record', 'Записать', '录制'),
+          () => _doGuide(_GuideAction.record),
+          accent: !recorded,
+        ),
+      VjodPlayerAction(
+        fav ? Icons.star_rounded : Icons.star_border_rounded,
+        fav ? _t('Favori', 'Favourite', 'Избранное', '已收藏') : _t('Ajouter aux favoris', 'Add to favourites', 'В избранное', '加入收藏'),
+        () => _doGuide(_GuideAction.favorite),
+      ),
+      VjodPlayerAction(Icons.more_horiz_rounded, _t('Plus', 'More', 'Ещё', '更多'), () => unawaited(_openGuide())),
+    ];
+  }
+
+  void _bandMove(int delta) {
+    final n = _bandActions.length;
+    if (n == 0) return;
+    setState(() => _bandFocus = (_bandFocus + delta).clamp(0, n - 1));
+    _showBanner(time: const Duration(seconds: 8));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _bandFocus < _bandKeys.length ? _bandKeys[_bandFocus].currentContext : null;
+      if (c != null) Scrollable.ensureVisible(c, alignment: 0.5, duration: const Duration(milliseconds: 150));
+    });
+  }
+
+  List<GlobalKey> _bandKeysFor(int n) {
+    while (_bandKeys.length < n) {
+      _bandKeys.add(GlobalKey());
+    }
+    return _bandKeys;
+  }
+
+  /// Retour : la chaîne d'avant, une seule fois (le Retour suivant quitte).
+  bool _backToPrevious() {
+    final p = _prev;
+    if (p == null || p.list.isEmpty) return false;
+    setState(() {
+      _list = p.list;
+      _index = p.index.clamp(0, p.list.length - 1);
+      _catId = p.catId;
+      _catLabel = p.catLabel;
+    });
+    _tune(immediate: true);
+    _prev = null;
+    _showBanner();
+    return true;
+  }
+
   // What each entry does is its [_GuideAction]; its words are only shown,
   // so they can be translated without touching what the entry does.
   List<({IconData icon, String label, _GuideAction action})> get _guideActions {
@@ -1266,10 +1370,16 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         break;
     }
     if (key.isBackKey) {
+      if (_banner && !_touch) {
+        _bannerTimer?.cancel();
+        setState(() => _banner = false);
+        return KeyEventResult.handled;
+      }
       if (_replaying != null || _delay > Duration.zero || _pausedAt != null) {
         _goLive();
         return KeyEventResult.handled;
       }
+      if (_backToPrevious()) return KeyEventResult.handled;
       Navigator.of(context).maybePop();
       return KeyEventResult.handled;
     }
@@ -1279,6 +1389,11 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     }
     if (key.isUpKey || key == LogicalKeyboardKey.channelDown) {
       _zap(-1);
+      return KeyEventResult.handled;
+    }
+    // VJOD 5.44 : bandeau ouvert, ◀ ▶ promènent le cadre sur ses boutons.
+    if (_banner && !_touch && (key.isLeftKey || key.isRightKey)) {
+      _bandMove(key.isLeftKey ? -1 : 1);
       return KeyEventResult.handled;
     }
     if (key.isLeftKey || key == LogicalKeyboardKey.mediaRewind) {
@@ -1331,8 +1446,16 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       unawaited(_goNumber());
     } else if (_failed) {
       _tryNextSource();
+    } else if (_banner && !_touch) {
+      // VJOD 5.44 : OK presse la pastille sous le cadre.
+      final acts = _bandActions;
+      if (acts.isNotEmpty) acts[_bandFocus.clamp(0, acts.length - 1)].onTap();
     } else {
-      _openList();
+      // Le bandeau s'ouvre sur « Chaînes » : OK puis OK ouvre la liste.
+      final acts = _bandActions;
+      final at = acts.indexWhere((a) => a.icon == Icons.list_rounded);
+      setState(() => _bandFocus = at < 0 ? 0 : at);
+      _showBanner(time: const Duration(seconds: 8));
     }
     return KeyEventResult.handled;
   }
@@ -1608,29 +1731,75 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
             },
             child: Stack(
               children: [
-                Positioned.fill(
-                  child: KeyedSubtree(key: ValueKey(_engine.name), child: _engine.view()),
-                ),
+                if (_portrait && ch != null) ...[
+                  Positioned(
+                    top: MediaQuery.paddingOf(context).top,
+                    left: 0,
+                    right: 0,
+                    height: MediaQuery.sizeOf(context).width * 9 / 16,
+                    child: KeyedSubtree(key: ValueKey(_engine.name), child: _engine.view()),
+                  ),
+                  Positioned(
+                    top: MediaQuery.paddingOf(context).top + MediaQuery.sizeOf(context).width * 9 / 16,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: GestureDetector(
+                      // Les appuis sur le panneau ne doivent pas masquer le bandeau.
+                      onTap: () {},
+                      onVerticalDragEnd: (_) {},
+                      child: VjodPlayerPortraitPanel(
+                        channel: ch,
+                        now: _now,
+                        favorite: _favorites.contains(ch.id),
+                        status: _status,
+                        replayLabel: _replaying != null
+                            ? '${_replaying!.title} · ${maTvDay(_replaying!.start, _now)} ${maTvRange(_replaying!)}'
+                            : null,
+                        actions: _bandActions,
+                        nextChannels: _nextChannels,
+                        nextTitle: _t('ENSUITE SUR LA LISTE', 'NEXT IN THE LIST', 'ДАЛЕЕ', '接下来'),
+                        onChannel: (c) {
+                          final i = _list.indexWhere((x) => x.id == c.id);
+                          if (i < 0) return;
+                          setState(() => _index = i);
+                          _tune(immediate: true);
+                        },
+                      ),
+                    ),
+                  ),
+                ] else
+                  Positioned.fill(
+                    child: KeyedSubtree(key: ValueKey(_engine.name), child: _engine.view()),
+                  ),
                 if (!_picture && _status != null && _overlay == _Overlay.none)
                   const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-                if (ch != null && (_banner || _number.isNotEmpty) && _overlay == _Overlay.none)
+                if (ch != null && !_portrait && (_banner || _number.isNotEmpty) && _overlay == _Overlay.none)
                   Positioned(
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    child: MaTvBanner(
-                      channel: ch,
-                      now: _now,
-                      sourceLine: _sourceLine,
-                      status: _status,
-                      categoryLabel: _catLabel,
-                      favorite: _favorites.contains(ch.id),
-                      replayLabel: _replaying != null
-                          ? '${_t('Replay', 'Replay', 'Повтор', '回放')} · ${_replaying!.title} · ${maTvDay(_replaying!.start, _now)} ${maTvRange(_replaying!)}'
-                          : (_delay > Duration.zero
-                                ? '${_t('Différé', 'Delayed', 'Задержка', '延时')} ${fmtDelay(_delay)} · ${_t('Retour pour revenir au direct', 'Back to return to live', 'Назад — вернуться в эфир', '按返回回到直播')}'
-                                : null),
-                    ),
+                    child: Builder(builder: (context) {
+                      final acts = _bandActions;
+                      return VjodPlayerBand(
+                        channel: ch,
+                        now: _now,
+                        favorite: _favorites.contains(ch.id),
+                        status: _status ??
+                            (_delay > Duration.zero
+                                ? '${_t('Différé', 'Delayed', 'Задержка', '延时')} ${fmtDelay(_delay)}'
+                                : (_pausedAt != null ? _t('En pause', 'Paused', 'Пауза', '已暂停') : null)),
+                        sourceLine: _sourceLine,
+                        replayLabel: _replaying != null
+                            ? '${_replaying!.title} · ${maTvDay(_replaying!.start, _now)} ${maTvRange(_replaying!)}'
+                            : null,
+                        typedNumber: _number,
+                        actions: acts,
+                        actionKeys: _bandKeysFor(acts.length),
+                        focused: _touch ? -1 : _bandFocus.clamp(0, acts.length - 1),
+                        showRemoteHint: !_touch,
+                      );
+                    }),
                   ),
                 // VJOD 5.43 : le score suit le bandeau de la chaîne, il ne reste plus
                 // affiché pendant toute la lecture.
@@ -1709,31 +1878,25 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     );
   }
 
+  /// VJOD 5.44 : en haut à droite, des ronds au style VJOD : la liste des
+  /// chaînes, les options et Fermer (plus le volume et le plein écran sur
+  /// ordinateur). Le reste est dans le bandeau.
   Widget _touchBar() {
-    Widget b(IconData icon, String tip, VoidCallback onTap) => IconButton(
-      tooltip: tip,
-      onPressed: onTap,
-      icon: Icon(icon, color: MaTvColors.ink, size: 28),
+    Widget b(IconData icon, String tip, VoidCallback onTap) => Padding(
+      padding: const EdgeInsets.only(left: 10),
+      child: VjodPlayerRoundButton(icon: icon, label: tip, onTap: onTap, size: 46),
     );
+    final pad = MediaQuery.paddingOf(context);
     return Positioned(
-      top: 12,
-      right: 12,
+      top: 14 + pad.top,
+      right: 18 + pad.right,
       child: Container(
-        decoration: BoxDecoration(color: MaTvColors.panelSoft, borderRadius: BorderRadius.circular(26)),
-        padding: const EdgeInsets.symmetric(horizontal: 6),
+        padding: EdgeInsets.zero,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            b(Icons.arrow_back_rounded, _t('Fermer', 'Close', 'Закрыть', '关闭'), () => Navigator.of(context).maybePop()),
-            b(Icons.keyboard_arrow_up_rounded, _t('Chaîne précédente', 'Previous channel', 'Предыдущий канал', '上一个频道'), () => _zap(-1)),
-            b(Icons.keyboard_arrow_down_rounded, _t('Chaîne suivante', 'Next channel', 'Следующий канал', '下一个频道'), () => _zap(1)),
-            b(Icons.replay_30_rounded, _t('Reculer de 30 s', 'Back 30 s', 'Назад на 30 с', '后退 30 秒'), () => _seekBy(-30)),
-            b(Icons.forward_30_rounded, _t('Avancer de 30 s', 'Forward 30 s', 'Вперёд на 30 с', '前进 30 秒'), () => _seekBy(30)),
-            if (_delay > Duration.zero || _replaying != null) b(Icons.live_tv_rounded, _t('Direct', 'Live', 'Эфир', '直播'), _goLive),
-            b(Icons.list_rounded, _t('Liste', 'List', 'Список', '列表'), _openList),
-            b(Icons.info_outline_rounded, _t('Guide', 'Guide', 'Гид', '指南'), () => unawaited(_openGuide())),
-            b(Icons.grid_view_rounded, _t('Grille', 'Guide', 'Сетка', '节目表'), () => unawaited(_openGrid())),
-            if (!widget.kids) b(Icons.tune_rounded, _t('Sources', 'Sources', 'Источники', '片源'), () => setState(() => _overlay = _Overlay.sources)),
+            b(Icons.list_rounded, _t('Chaînes', 'Channels', 'Каналы', '频道'), _openList),
+            b(Icons.more_horiz_rounded, _t('Plus', 'More', 'Ещё', '更多'), () => unawaited(_openGuide())),
             if (_bigScreen) b(
               _volume <= 0 ? Icons.volume_off_rounded : _volume < 50 ? Icons.volume_down_rounded : Icons.volume_up_rounded,
               _t('Volume', 'Volume', 'Громкость', '音量'),
@@ -1758,6 +1921,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
                 _fullscreen ? _t('Quitter le plein écran', 'Exit full screen', 'Выйти из полноэкранного режима', '退出全屏') : _t('Plein écran', 'Full screen', 'Полный экран', '全屏'),
                 () => unawaited(_toggleFullscreen()),
               ),
+            b(Icons.close_rounded, _t('Fermer', 'Close', 'Закрыть', '关闭'), () => Navigator.of(context).maybePop()),
           ],
         ),
       ),
