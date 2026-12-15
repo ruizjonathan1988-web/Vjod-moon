@@ -4578,8 +4578,8 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
               if (isAudiobookOrBook) {
                 parts.add(item.isAudiobook ? l10n.audiobooks : l10n.books);
               }
-              if (item.genres.isNotEmpty) {
-                final genresList = item.genres.take(2);
+              if (item.displayGenres.isNotEmpty) {
+                final genresList = item.displayGenres.take(2);
                 parts.add(genresList.join(', '));
               }
               return parts.join(' • ');
@@ -4991,8 +4991,8 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
             );
           }
         case DetailMetadataItem.genres:
-          if (item.genres.isNotEmpty) {
-            addText(item.genres.take(3).join(' · '));
+          if (item.displayGenres.isNotEmpty) {
+            addText(item.displayGenres.take(3).join(' · '));
           }
         case DetailMetadataItem.seerrAvailability:
           final seerrStatus = seerrItemStatus(_vm);
@@ -5481,7 +5481,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
         : null;
     final rating = item.communityRating;
     final age = item.officialRating;
-    final genres = item.genres.take(2).join(' · ');
+    final genres = item.displayGenres.take(2).join(' · ');
     return Wrap(
       spacing: 12,
       runSpacing: 6,

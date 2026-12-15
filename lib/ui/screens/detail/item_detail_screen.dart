@@ -2021,7 +2021,7 @@ class _DetailContentState extends State<_DetailContent> {
             height: 1.5,
           ),
         ),
-      if (item.genres.isNotEmpty &&
+      if (item.displayGenres.isNotEmpty &&
           _visibility.shows(DetailSection.bookGenres)) ...[
         const SizedBox(height: 20),
         _SectionHeader(title: l10n.genres),
@@ -2029,7 +2029,7 @@ class _DetailContentState extends State<_DetailContent> {
         Wrap(
           spacing: 8,
           runSpacing: 8,
-          children: item.genres
+          children: item.displayGenres
               .take(24)
               .map(
                 (genre) => Container(
@@ -4504,8 +4504,8 @@ class DetailMetadataRow extends StatelessWidget {
               );
             }
           case DetailMetadataItem.genres:
-            if (item.genres.isNotEmpty) {
-              parts.add(_text(theme, item.genres.take(3).join(' \u2022 ')));
+            if (item.displayGenres.isNotEmpty) {
+              parts.add(_text(theme, item.displayGenres.take(3).join(' \u2022 ')));
             }
           case DetailMetadataItem.seerrAvailability:
             if (seerrStatus != null) {
@@ -17103,10 +17103,10 @@ class _ArtistHeader extends StatelessWidget {
                   ),
           textAlign: isMobile ? TextAlign.center : TextAlign.start,
         ),
-        if (item.genres.isNotEmpty) ...[
+        if (item.displayGenres.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(
-            item.genres.join(' \u2022 '),
+            item.displayGenres.join(' \u2022 '),
             style: theme.textTheme.bodyMedium?.copyWith(
               color: Colors.white.withValues(alpha: 0.7),
               shadows: _textShadows,
@@ -17266,10 +17266,10 @@ class _AlbumMeta extends StatelessWidget {
             : AppLocalizations.of(context).trackCount(songCount),
       );
     }
-    if (item.genres.isNotEmpty) {
+    if (item.displayGenres.isNotEmpty) {
       final genresList = item.type == 'Playlist'
-          ? item.genres
-          : item.genres.take(2);
+          ? item.displayGenres
+          : item.displayGenres.take(2);
       parts.add(genresList.join(', '));
     }
     if (parts.isEmpty) return const SizedBox.shrink();

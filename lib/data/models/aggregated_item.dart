@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../util/provider_stream.dart';
+import '../../util/vjod_genres.dart';
 import '../database/offline_database.dart';
 
 class AggregatedItem {
@@ -63,6 +64,9 @@ class AggregatedItem {
       runTimeTicks != null ? Duration(microseconds: runTimeTicks! ~/ 10) : null;
 
   List<String> get genres => _toListOfStrings(rawData['Genres']);
+
+  /// Les genres à afficher : en français, sans doublon.
+  List<String> get displayGenres => vjodGenres(genres);
 
   String? get primaryImageTag =>
       (rawData['ImageTags'] as Map?)?['Primary'] as String?;
