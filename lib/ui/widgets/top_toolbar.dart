@@ -536,6 +536,13 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
       ? Destinations.liveTvGuide
       : Destinations.tv;
 
+  /// VJOD 5.33 : « Direct » remplace TV et Replay quand Ma TV est reliée
+  /// (pas en mode enfant ni en mode simple, qui gardent leur TV).
+  bool get _directOn => !_kidsMode && !_simple && MaTvClient().isConfigured;
+
+  bool get _isDirectActive =>
+      _isActive(Destinations.direct) || _isTvActive || _isActive(Destinations.replay);
+
   bool get _isTvActive =>
       _isActive(Destinations.tv) ||
       _isActive(Destinations.kidsTv) ||
@@ -1142,9 +1149,23 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           selected: _isCatalogueActive(tv: true),
           onTap: () => _openCatalogue(series, tv: true, seerr: seerr),
         ),
+      // VJOD 5.33 : avec Ma TV, un seul onglet « Direct » réunit la TV et le
+      // Replay ; le guide, la liste des chaînes et tout le replay s'ouvrent
+      // depuis ses boutons.
+      if (_directOn)
+        VjodNavItem(
+          label: 'Direct',
+          icon: Icons.live_tv_rounded,
+          selected: _isDirectActive,
+          onTap: () {
+            if (_isActive(Destinations.direct)) return;
+            context.navigateTopLevel(Destinations.direct);
+          },
+        ),
       // Live TV: Jellyfin's own channels and guide when the server has them
       // (a tuner or the Xtream plugin), played inside the app; otherwise the
       // viewer's own IPTV lists, opened in an external player.
+      if (!_directOn)
       VjodNavItem(
         label: l10n.vjodTvTab,
         icon: Icons.live_tv_rounded,
@@ -1156,6 +1177,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
       ),
       // VJOD 4.30: the channels' replay, a page of its own as in the France
       // TV app (on a phone, in the avatar menu with TV).
+      if (!_directOn)
       VjodNavItem(
         label: 'Replay',
         icon: Icons.replay_rounded,
@@ -1234,6 +1256,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
               if (_simple ||
                   (t.label != l10n.vjodTvTab &&
                       t.label != 'Replay' &&
+                      t.label != 'Direct' &&
                       t.label != 'Jeux' &&
                       t.label != 'Sport'))
                 t,
@@ -1392,10 +1415,13 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
             // The TV tab sits here on a phone, where it is kept out of the
             // bottom bar; on a wide screen it stays a tab and this is a
             // harmless shortcut.
-            if (TopToolbar.vjodNarrow(host))
+            if (TopToolbar.vjodNarrow(host) && _directOn)
+              entry(Icons.live_tv_rounded, 'Direct',
+                  () => go(Destinations.direct)),
+            if (TopToolbar.vjodNarrow(host) && !_directOn)
               entry(Icons.live_tv_rounded, l10n.vjodTvTab,
                   () => go(_tvRoute)),
-            if (TopToolbar.vjodNarrow(host))
+            if (TopToolbar.vjodNarrow(host) && !_directOn)
               entry(Icons.replay_rounded, 'Replay',
                   () => go(Destinations.replay)),
             // VJOD 5.31 : sur un téléphone, « Jeux » est ici, la barre du

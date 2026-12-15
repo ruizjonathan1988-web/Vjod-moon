@@ -30,6 +30,7 @@ import '../../widgets/games/game_origin_filter_bar.dart';
 import '../../widgets/games/game_pc_card.dart';
 import '../../widgets/games/romm_card.dart';
 import '../../widgets/media_card.dart';
+import '../../widgets/vjod/vjod_widgets.dart';
 
 /// Displays the platforms in a retro-game library. Selecting a platform opens
 /// its vertically scrolling, searchable game grid.
@@ -310,21 +311,27 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
+    final mobile = MediaQuery.sizeOf(context).width < 600;
     return Scaffold(
       backgroundColor: AppColorScheme.background,
       appBar: AppBar(
+        // VJOD : même en-tête que Films et Séries (grand titre Anton).
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        toolbarHeight: mobile ? 64 : 84,
         // Web opens a library with go so the address bar stays right, which
         // leaves nothing to pop and takes the back button the bar infers with
         // it. Asking for home instead gives every platform a way out.
         leading: BackButton(onPressed: () => context.popOrHome()),
         title: Text(
-          widget.title ??
-              (_romm
-                  ? 'RomM'
-                  : (_localOnly && !_gamePc
-                        ? 'Jeux de l\'appareil'
-                        : l10n.games)),
+          (widget.title ??
+                  (_romm
+                      ? 'RomM'
+                      : (_localOnly && !_gamePc
+                            ? 'Jeux de l\'appareil'
+                            : 'Jeux')))
+              .toUpperCase(),
+          style: vjodDisplay(mobile ? 30 : 44),
         ),
         actions: [
           // VJOD : demander un jeu (SeerrNG), comme on demande un film.
@@ -415,6 +422,11 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
               constraints: BoxConstraints(maxWidth: 520 * layoutScale),
               child: RommCard(scale: layoutScale),
             ),
+          ),
+        if (_systems.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.fromLTRB(side, 22 * layoutScale, side, 0),
+            child: Text('CONSOLES', style: vjodDisplay(24 * layoutScale)),
           ),
         Expanded(child: grid),
       ],

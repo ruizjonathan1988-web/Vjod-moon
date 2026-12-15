@@ -1150,7 +1150,7 @@ class MultiServerRepository {
             rows.add(
               HomeRow(
                 id: 'latest_${session.server.id}_$id',
-                title: _l10n.latestLibraryName(displayName),
+                title: _l10n.latestLibraryName(displayName.trim()),
                 items: items,
                 rowType: HomeRowType.latestMedia,
                 totalCount: totalCount,

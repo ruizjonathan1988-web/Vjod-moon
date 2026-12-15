@@ -10,11 +10,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
 import '../../../data/services/vjod/catalogue_availability.dart';
+import '../../../data/services/vjod/direct_hub.dart';
+import '../../../data/services/vjod/ma_tv.dart';
+import '../../../data/services/vjod/ma_tv_replay.dart';
 import '../../../data/services/vjod/simple_mode.dart';
 import '../../../data/services/vjod/xtream_catalog.dart' show XtreamCatalog;
 import '../../../l10n/app_localizations.dart';
@@ -27,7 +31,11 @@ import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
 import '../../widgets/vjod/provider_play.dart';
+import '../../widgets/vjod/vjod_wide_card.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
+import '../vjod_tv/ma_tv_player_screen.dart';
+import '../vjod_tv/ma_tv_replay_screen.dart' show playReplay;
+import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 
 const _tmdbPoster = 'https://image.tmdb.org/t/p/w342';
 
@@ -51,6 +59,31 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   bool _failed = false;
   bool _end = false;
   int _filter = 0;
+
+  /// VJOD 5.33 : Films et Séries rangés pareil, avec deux filtres de plus.
+  /// Shown: Tout, Sur le serveur, IPTV, Télé et replay, Bientôt, À demander.
+  static const _tvFilter = 3;
+  static const _soonFilter = 4;
+
+  /// What [catalogueFilterKeeps] understands (0 all, 1 server, 2 IPTV,
+  /// 3 to ask for); the two new filters draw their own content.
+  int get _logicFilter => switch (_filter) {
+    _tvFilter || _soonFilter => 0,
+    5 => 3,
+    _ => _filter,
+  };
+
+  // « Télé et replay »: what passes now or next on the general channels and
+  // the replay, films in Films, episodes in Séries.
+  List<MaTvChannel> _tvNow = const [];
+  List<MaTvChannel> _tvNext = const [];
+  List<ReplayItem>? _tvReplay;
+  Map<String, String> _tvReplayNames = const {};
+  bool _tvLoading = false;
+
+  // « Bientôt »: what comes out, the Bientôt tab's calendar for this kind.
+  List<SeerrDiscoverItem>? _upcoming;
+  bool _upcomingLoading = false;
 
   // A weak device (old Fire TV) loads one page at a time: fewer posters to
   // fetch and decode at once.
@@ -91,6 +124,140 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     XtreamCatalog.loaded.addListener(_onIptvAnswers);
     _searchCtl.addListener(_onSearchText);
     unawaited(_load(_firstPages));
+    unawaited(_loadTv());
+  }
+
+  bool _keepGenre(String genre) => widget.isTv ? directIsSeries(genre) : directIsFilm(genre);
+
+  Future<void> _loadTv() async {
+    if (_tvLoading || _tvReplay != null) return;
+    final client = MaTvClient();
+    if (!client.isConfigured) {
+      setState(() => _tvReplay = const []);
+      return;
+    }
+    _tvLoading = true;
+    try {
+      final kids = GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled);
+      final page = await MaTvReplay().page(kids: kids);
+      final seen = <String>{};
+      final replay = <ReplayItem>[
+        if (page != null)
+          for (final e in [...page.hero, for (final r in page.rows) ...r.items])
+            if (_keepGenre(e.genre) && seen.add(e.id)) e,
+      ];
+      final cats = await client.categories();
+      final themes = directThemes(cats ?? const [], hasFavorites: false, hasRecent: false);
+      final chans = themes.isEmpty ? null : await client.channels(themes.first.id);
+      final now = DateTime.now();
+      final live = [
+        for (final c in directNowRow(chans ?? const [], now, limit: 200))
+          if (_keepGenre(c.now!.category)) c,
+      ];
+      final next = [
+        for (final c in directNextRow(chans ?? const [], now, limit: 200))
+          if (_keepGenre(c.next!.category)) c,
+      ];
+      if (!mounted) return;
+      setState(() {
+        _tvReplay = replay.take(30).toList();
+        _tvReplayNames = {if (page != null) for (final c in page.channels) c.chan: c.name};
+        _tvNow = live.take(12).toList();
+        _tvNext = next.take(12).toList();
+      });
+    } catch (e) {
+      debugPrint('[Catalogue] Télé et replay : $e');
+      if (mounted) setState(() => _tvReplay = const []);
+    } finally {
+      _tvLoading = false;
+    }
+  }
+
+  Future<void> _loadUpcoming() async {
+    if (_upcomingLoading || _upcoming != null) return;
+    _upcomingLoading = true;
+    try {
+      final repo = await GetIt.instance.getAsync<SeerrRepository>();
+      await repo.ensureInitialized();
+      if (!repo.isAvailable) throw StateError('Seerr unavailable');
+      final pages = await Future.wait([
+        for (var p = 1; p <= 2; p++) widget.isTv ? repo.getUpcomingTv(page: p) : repo.getUpcomingMovies(page: p),
+      ]);
+      final seen = <int>{};
+      final list = [
+        for (final page in pages)
+          for (final item in page.results)
+            if (!item.adult && seen.add(item.id)) item,
+      ];
+      if (mounted) setState(() => _upcoming = list);
+    } catch (e) {
+      debugPrint('[Catalogue] Bientôt : $e');
+      if (mounted) setState(() => _upcoming = const []);
+    } finally {
+      _upcomingLoading = false;
+    }
+  }
+
+  void _pickFilter(int i) {
+    setState(() => _filter = i);
+    if (i == _tvFilter) unawaited(_loadTv());
+    if (i == _soonFilter) unawaited(_loadUpcoming());
+  }
+
+  Future<void> _playChannel(List<MaTvChannel> list, int index) async {
+    await Navigator.of(context, rootNavigator: true).push(
+      maTvRoute<void>(
+        (_) => MaTvPlayerScreen(channels: list, startIndex: index, categoryId: 'all', categoryLabel: ''),
+      ),
+    );
+  }
+
+  /// The « Télé et replay » cards: on now, next, then the replay.
+  List<Widget> _tvCards(double s, double w) {
+    final now = DateTime.now();
+    final hm = DateFormat.Hm();
+    return [
+      for (final (i, c) in _tvNow.indexed)
+        VjodWideCard(
+          width: w,
+          scale: s,
+          image: c.now!.image.isNotEmpty ? c.now!.image : null,
+          logo: c.logo,
+          fallback: c.now!.title,
+          corner: '${c.number} · ${c.name}',
+          live: true,
+          progress: directProgress(c.now!, now),
+          status: 'En ce moment sur ${c.name}',
+          statusColor: const Color(0xFFFF5A5F),
+          title: c.now!.title,
+          onTap: () => unawaited(_playChannel(_tvNow, i)),
+        ),
+      for (final (i, c) in _tvNext.indexed)
+        VjodWideCard(
+          width: w,
+          scale: s,
+          image: c.next!.image.isNotEmpty ? c.next!.image : null,
+          logo: c.logo,
+          fallback: c.next!.title,
+          corner: '${c.number} · ${c.name}',
+          status: 'À ${hm.format(c.next!.start)} sur ${c.name}',
+          statusColor: AppColorScheme.statusRequested,
+          title: c.next!.title,
+          onTap: () => unawaited(_playChannel(_tvNext, i)),
+        ),
+      for (final e in _tvReplay ?? const <ReplayItem>[])
+        VjodWideCard(
+          width: w,
+          scale: s,
+          image: e.image.isNotEmpty ? e.image : null,
+          fallback: e.show,
+          corner: 'REPLAY · ${_tvReplayNames[e.chan] ?? e.chan}',
+          status: 'Replay · ${e.dayLabel}',
+          statusColor: AppColorScheme.statusAvailable,
+          title: widget.isTv && e.title.isNotEmpty && e.title != e.show ? '${e.show} · ${e.title}' : e.show,
+          onTap: () => unawaited(playReplay(context, e)),
+        ),
+    ];
   }
 
   @override
@@ -400,7 +567,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     } else {
       List<(SeerrDiscoverItem, CatalogueAvailability)> tag(List<SeerrDiscoverItem> list) => [
         for (final item in list)
-          if (catalogueFilterKeeps(_filter, _availabilityOf(item))) (item, _availabilityOf(item)),
+          if (catalogueFilterKeeps(_logicFilter, _availabilityOf(item))) (item, _availabilityOf(item)),
       ];
       Widget grid(List<(SeerrDiscoverItem, CatalogueAvailability)> list) => Wrap(
         spacing: 15 * s,
@@ -501,9 +668,16 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           if (_searching) _searchField(s),
           if (!simple) VjodSegmented(
             scale: s,
-            options: [l10n.all, onServer, iptv, l10n.vjodToRequest],
+            options: [
+              l10n.all,
+              onServer,
+              iptv,
+              vjodText(context, fr: 'Télé et replay', en: 'TV and replay', ru: 'ТВ и повтор', zh: '电视与回看'),
+              l10n.vjodTabSoon,
+              l10n.vjodToRequest,
+            ],
             selected: _filter,
-            onSelect: (i) => setState(() => _filter = i),
+            onSelect: _pickFilter,
           ),
           if (library != null)
             VjodFocusable(
@@ -548,7 +722,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     } else {
       final cardW = 165 * s;
       final tagged = [for (final item in _items) (item, _availabilityOf(item))];
-      final shown = [for (final t in tagged) if (catalogueFilterKeeps(_filter, t.$2)) t];
+      final shown = [for (final t in tagged) if (catalogueFilterKeeps(_logicFilter, t.$2)) t];
       Widget grid(List<(SeerrDiscoverItem, CatalogueAvailability)> list, {bool first = false}) => Wrap(
         spacing: 15 * s,
         runSpacing: 18 * s,
@@ -583,10 +757,71 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             ..add(section(l10n.vjodToRequest))
             ..add(grid(later, first: now.isEmpty));
         }
+      } else if (_filter == _tvFilter) {
+        final cards = _tvCards(s, isMobile ? width - 2 * left : 300 * s);
+        if (cards.isEmpty) {
+          children.add(Padding(
+            padding: EdgeInsets.only(top: 24 * s),
+            child: _tvReplay == null
+                ? const CircularProgressIndicator()
+                : Text(
+                    vjodText(
+                      context,
+                      fr: 'Rien de ce genre à la télé ni en replay pour le moment.',
+                      en: 'Nothing like that on TV or in replay right now.',
+                      ru: 'Сейчас ничего такого нет ни в эфире, ни в повторе.',
+                      zh: '目前电视和回看中都没有。',
+                    ),
+                    style: TextStyle(color: vjodInk.withValues(alpha: 0.6), fontSize: 16 * s),
+                  ),
+          ));
+        } else {
+          children.add(Wrap(spacing: 16 * s, runSpacing: 18 * s, children: cards));
+        }
+      } else if (_filter == _soonFilter) {
+        final soon = _upcoming;
+        if (soon == null) {
+          children.add(Padding(padding: EdgeInsets.only(top: 24 * s), child: const CircularProgressIndicator()));
+        } else {
+          children.add(grid([for (final item in soon) (item, _availabilityOf(item))], first: true));
+          children.add(Padding(
+            padding: EdgeInsets.only(top: 24 * s),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: VjodFocusable(
+                onTap: () => context.go(Destinations.bientot),
+                builder: (context, focused) => VjodButton(
+                  label: vjodText(context, fr: 'Tout le calendrier', en: 'The whole calendar', ru: 'Весь календарь', zh: '完整日历'),
+                  icon: Icons.calendar_month_outlined,
+                  compact: true,
+                  ringed: focused,
+                  scale: s,
+                  onTap: () => context.go(Destinations.bientot),
+                ),
+              ),
+            ),
+          ));
+        }
       } else if (_filter == 0) {
         final server = [for (final t in shown) if (t.$2 == CatalogueAvailability.server) t];
         final rest = [for (final t in shown) if (t.$2 != CatalogueAvailability.server) t];
         if (server.isNotEmpty) children..add(section(onServer))..add(grid(server, first: true));
+        // « Tout » shows a line of what is on TV or in replay, the filter
+        // has the rest.
+        final tv = _tvCards(s, isMobile ? (width - 2 * left) * 0.62 : 300 * s);
+        if (tv.isNotEmpty) {
+          children
+            ..add(section(vjodText(context, fr: 'Télé et replay', en: 'TV and replay', ru: 'ТВ и повтор', zh: '电视与回看')))
+            ..add(SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              padding: EdgeInsets.symmetric(vertical: 6 * s),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [for (final c in tv.take(12)) Padding(padding: EdgeInsets.only(right: 16 * s), child: c)],
+              ),
+            ));
+        }
         if (rest.isNotEmpty) {
           children
             ..add(section(vjodText(context, fr: 'À découvrir', en: 'To discover', ru: 'Открыть для себя', zh: '发现更多')))
@@ -609,7 +844,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       } else {
         children.add(grid(shown, first: true));
       }
-      if (!_end) {
+      if (!_end && _filter != _tvFilter && _filter != _soonFilter) {
         children.add(Padding(
           padding: EdgeInsets.only(top: 24 * s),
           child: Align(

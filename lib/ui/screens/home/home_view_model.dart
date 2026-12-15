@@ -51,7 +51,11 @@ import '../../../data/services/chart_cards.dart';
 import '../../../data/services/trakt/trakt_client.dart';
 import '../../../data/services/vjod/vjod_collection_service.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
+import '../../../data/services/sport/sport_hub.dart';
+import '../../../data/services/vjod/direct_hub.dart';
+import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_replay.dart';
+import '../../../data/services/vjod/ma_tv_sports.dart' as tv;
 import '../../../util/vjod_timings.dart';
 import 'continue_merge.dart';
 import '../../../data/services/vjod/replay_alerts.dart';
@@ -987,6 +991,7 @@ class HomeViewModel extends ChangeNotifier {
       if (!showMergedResume && !_rows.any((r) => r.id == replayRowId)) {
         unawaited(refreshReplay());
       }
+      unawaited(refreshLiveRows());
       unawaited(StartupTimeline.finish('Toutes les rangées chargées'));
       _topShelf.update(_rows);
       _watchNext.update(_rows);
@@ -1145,7 +1150,9 @@ class HomeViewModel extends ChangeNotifier {
       case HomeSectionType.resume:
         return row.rowType == HomeRowType.resume ||
             row.id == iptvResumeRowId ||
-            row.id == replayRowId;
+            row.id == replayRowId ||
+            row.id == tvNowRowId ||
+            row.id == sportLiveRowId;
       case HomeSectionType.resumeAudio:
         return row.rowType == HomeRowType.resumeAudio;
       case HomeSectionType.nextUp:
@@ -1465,6 +1472,125 @@ class HomeViewModel extends ChangeNotifier {
   }
 
   static const replayRowId = 'vjod_replay';
+
+  /// VJOD 5.33, from the mock-up: « En ce moment à la télé » (Ma TV, the
+  /// favourite and recent channels' programmes on now) and « Sport en
+  /// direct » (only while a followed team plays). A card carries the
+  /// channels of its row and its place, so a press zaps among them.
+  static const tvNowRowId = 'vjod_tv_now';
+  static const sportLiveRowId = 'vjod_sport_live';
+  static const tvNowKey = 'VjodTvNow';
+
+  Future<HomeRow?> _loadTvNowRow() async {
+    if (_prefs.get(UserPreferences.kidsModeEnabled)) return null;
+    final client = MaTvClient();
+    if (!client.isConfigured) return null;
+    try {
+      final ids = <String>{...MaTvMemory.favorites, ...MaTvMemory.recent}.toList();
+      List<MaTvChannel>? chans;
+      if (ids.isNotEmpty) chans = await client.channelsByIds(ids).timeout(const Duration(seconds: 8), onTimeout: () => null);
+      if (chans == null || chans.isEmpty) {
+        final cats = await client.categories().timeout(const Duration(seconds: 8), onTimeout: () => null);
+        final themes = directThemes(cats ?? const [], hasFavorites: false, hasRecent: false);
+        if (themes.isEmpty) return null;
+        chans = await client.channels(themes.first.id).timeout(const Duration(seconds: 8), onTimeout: () => null);
+      }
+      final now = DateTime.now();
+      final row = directNowRow(chans ?? const [], now, limit: 12);
+      if (row.isEmpty) return null;
+      final rowIds = [for (final c in row) c.id];
+      final cards = [
+        for (final (i, c) in row.indexed)
+          AggregatedItem(
+            id: 'tv-now-${c.id}',
+            serverId: 'seerr',
+            rawData: {
+              'Name': c.now!.title,
+              'Type': 'Folder',
+              'Overview': c.now!.description,
+              'BackdropPath': c.now!.image.isNotEmpty ? c.now!.image : c.logo,
+              vjodWhyKey: '● ${c.name} · ${directRemaining(c.now!, now)}',
+              'UserData': {'PlayedPercentage': directProgress(c.now!, now) * 100},
+              tvNowKey: {'ids': rowIds, 'index': i},
+            },
+          ),
+      ];
+      return _seerrRow(tvNowRowId, 'En ce moment à la télé', cards, totalCount: cards.length);
+    } catch (e) {
+      debugPrint('[Home] En ce moment : $e');
+      return null;
+    }
+  }
+
+  Future<HomeRow?> _loadSportLiveRow() async {
+    if (_prefs.get(UserPreferences.kidsModeEnabled) || !sportTabVisible()) return null;
+    final choices = tv.SportsChoices.read();
+    if (!choices.on || choices.teams.isEmpty) return null;
+    try {
+      final data = await MaTvClient()
+          .sports(kinds: choices.kinds, teams: choices.teams, limit: 60)
+          .timeout(const Duration(seconds: 8), onTimeout: () => null);
+      if (data == null) return null;
+      final now = DateTime.now();
+      final live = [for (final e in sportLiveRow(data.events, now)) if (e.live && e.channels.isNotEmpty) e];
+      if (live.isEmpty) return null;
+      final cards = [
+        for (final e in live)
+          AggregatedItem(
+            id: 'sport-live-${e.id}',
+            serverId: 'seerr',
+            rawData: {
+              'Name': e.away.isEmpty ? e.home : '${e.home} – ${e.away}',
+              'Type': 'Folder',
+              'Overview': e.competition,
+              'BackdropPath': '',
+              vjodWhyKey: '● ${sportLiveLine(e, now)} · ${e.channels.first.name}',
+              tvNowKey: {'ids': [for (final c in e.channels) c.id], 'index': 0},
+            },
+          ),
+      ];
+      return _seerrRow(sportLiveRowId, 'Sport en direct', cards, totalCount: cards.length);
+    } catch (e) {
+      debugPrint('[Home] Sport en direct : $e');
+      return null;
+    }
+  }
+
+  /// Puts [row] in place of the row [id], else just after « Continuer »
+  /// (or first), or takes it away when there is nothing on.
+  void _placeLiveRow(String id, HomeRow? row) {
+    final index = _rows.indexWhere((r) => r.id == id);
+    if (row == null) {
+      if (index >= 0) {
+        _rows = List.of(_rows)..removeAt(index);
+        notifyListeners();
+      }
+      return;
+    }
+    if (index >= 0) {
+      _rows = List.of(_rows);
+      _rows[index] = row;
+    } else {
+      var after = _rows.lastIndexWhere((r) => r.id == sportLiveRowId || r.id == tvNowRowId);
+      if (after < 0) after = _rows.indexWhere((r) => r.id == iptvResumeRowId);
+      if (after < 0) after = _rows.indexWhere((r) => r.rowType == HomeRowType.resume);
+      // Sport first when both are there: it only shows when it matters.
+      if (id == sportLiveRowId) {
+        final tvAt = _rows.indexWhere((r) => r.id == tvNowRowId);
+        if (tvAt >= 0) after = tvAt - 1;
+      }
+      _rows = List.of(_rows)..insert(after + 1, row);
+    }
+    notifyListeners();
+  }
+
+  /// Both live rows, brought up to date (after the rows load, and every few
+  /// minutes while the Home is open).
+  Future<void> refreshLiveRows() async {
+    final rows = await Future.wait([_loadSportLiveRow(), _loadTvNowRow()]);
+    _placeLiveRow(sportLiveRowId, rows[0]);
+    _placeLiveRow(tvNowRowId, rows[1]);
+  }
 
   /// Off since VJOD 4.30 (the Replay tab).
   static final replayRowOnHome = false;
@@ -2448,7 +2574,7 @@ class HomeViewModel extends ChangeNotifier {
       sortKey: (item) => _parseDate(item.rawData['DateCreated']),
       idPrefix: 'latest',
       rowType: HomeRowType.latestMedia,
-      mergedTitle: (l10n, descriptor) => l10n.latestLibraryName(descriptor),
+      mergedTitle: (l10n, descriptor) => l10n.latestLibraryName(descriptor.trim()),
     );
   }
 

@@ -9,7 +9,10 @@ import 'package:server_core/server_core.dart';
 import '../../../data/models/aggregated_item.dart';
 import '../../../data/viewmodels/seerr_discover_view_model.dart';
 import '../../widgets/offline_aware_image.dart';
+import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/row_data_source.dart';
+import '../../../data/services/seerr/seerr_api_models.dart';
+import '../../../data/services/vjod/vjod_collection_service.dart';
 import '../../../data/services/vjod/vjod_collections.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../preference/preference_constants.dart';
@@ -103,10 +106,50 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
   /// Server sections opened in full with their Tout voir tile.
   final Set<String> _expanded = {};
 
+  /// VJOD 5.33 : a picture behind each ambiance and theme tile, as the
+  /// platforms have their logo: the backdrop of the collection's first title.
+  final Map<String, String> _art = {};
+
   @override
   void initState() {
     super.initState();
     unawaited(_loadServerCollections());
+    unawaited(_loadArt());
+  }
+
+  Future<void> _loadArt() async {
+    try {
+      final repo = await GetIt.instance.getAsync<SeerrRepository>();
+      await repo.ensureInitialized();
+      if (!repo.isAvailable) return;
+      final now = DateTime.now();
+      final todo = [
+        for (final c in vjodCollections)
+          if (c.inSeason(now) && _logoFor(c) == null && c.family != VjodFamily.ready) c,
+      ];
+      // Four at a time: a weak TV keeps answering while they come.
+      for (var i = 0; i < todo.length; i += 4) {
+        final batch = todo.skip(i).take(4).toList();
+        final pages = await Future.wait([
+          for (final c in batch)
+            VjodCollectionService.fetchPage(repo, c).catchError((Object _) => null),
+        ]);
+        if (!mounted) return;
+        final found = <String, String>{};
+        for (final (j, page) in pages.indexed) {
+          for (final item in page?.results ?? const <SeerrDiscoverItem>[]) {
+            final b = item.backdropPath;
+            if (b != null && b.isNotEmpty) {
+              found[batch[j].id] = 'https://image.tmdb.org/t/p/w780$b';
+              break;
+            }
+          }
+        }
+        if (found.isNotEmpty) setState(() => _art.addAll(found));
+      }
+    } catch (e) {
+      debugPrint('[Explorer] Images des tuiles : $e');
+    }
   }
 
   /// The studio's or the service's logo, from Seerr's own lists.
@@ -263,6 +306,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
                       : null,
                   title: c.title(french),
                   logoUrl: _logoFor(c),
+                  imageUrl: _art[c.id],
                   autofocus: takeFirst(),
                   onTap: () => _openCollection(c, french),
                 ),
@@ -364,6 +408,9 @@ class _ExplorerTile extends StatelessWidget {
   /// A studio's or a service's logo, drawn in place of the name.
   final String? logoUrl;
 
+  /// A picture behind the name (ambiances and themes).
+  final String? imageUrl;
+
   const _ExplorerTile({
     required this.width,
     required this.height,
@@ -374,6 +421,7 @@ class _ExplorerTile extends StatelessWidget {
     required this.onTap,
     this.chip,
     this.logoUrl,
+    this.imageUrl,
   });
 
   Widget _nameText(double s) => Text(
@@ -393,7 +441,7 @@ class _ExplorerTile extends StatelessWidget {
         duration: const Duration(milliseconds: 120),
         width: width,
         height: height,
-        padding: EdgeInsets.all(14 * s),
+        padding: imageUrl != null && logoUrl == null ? EdgeInsets.zero : EdgeInsets.all(14 * s),
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(6),
@@ -409,6 +457,26 @@ class _ExplorerTile extends StatelessWidget {
                   errorWidget: (_, _, _) =>
                       Align(alignment: Alignment.bottomLeft, child: _nameText(s)),
                 ),
+              )
+            : imageUrl != null
+            ? Stack(
+                fit: StackFit.expand,
+                children: [
+                  OfflineAwareImage(imageUrl: imageUrl!, fit: BoxFit.cover),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [Color(0xE60B0B0D), Color(0x330B0B0D)],
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.all(14 * s),
+                    child: Align(alignment: Alignment.bottomLeft, child: _nameText(s)),
+                  ),
+                ],
               )
             : Column(
           crossAxisAlignment: CrossAxisAlignment.start,

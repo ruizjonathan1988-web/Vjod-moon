@@ -81,6 +81,7 @@ import '../screens/playback/next_up_screen.dart';
 import '../screens/playback/photo_player_screen.dart';
 import '../screens/playback/still_watching_screen.dart';
 import '../screens/playback/trailer_player_screen.dart';
+import '../screens/vjod_tv/direct_screen.dart';
 import '../screens/vjod_tv/ma_tv_screen.dart';
 import '../screens/vjod_tv/ma_tv_replay_screen.dart' show MaTvReplayMineScreen, MaTvReplayPageScreen;
 import '../../data/services/vjod/replay_alerts.dart';
@@ -411,6 +412,10 @@ final appRouter = GoRouter(
     GoRoute(
       path: Destinations.replay,
       builder: (context, state) => const MaTvReplayPageScreen(),
+    ),
+    GoRoute(
+      path: Destinations.direct,
+      builder: (context, state) => const DirectScreen(),
     ),
     GoRoute(
       path: Destinations.providerSeriesPath,
