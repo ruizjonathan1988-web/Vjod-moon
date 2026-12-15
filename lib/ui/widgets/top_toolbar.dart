@@ -1087,13 +1087,21 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
   }
 
   bool _isCatalogueActive({required bool tv}) {
+    // VJOD 5.38 : l'adresse du routeur, qui suit aussi la page ouverte par
+    // la barre du bas (GoRouterState n'est pas toujours là pour la barre).
+    Uri? uri;
     try {
-      final uri = GoRouterState.of(context).uri;
-      return uri.path == Destinations.catalogue &&
-          (uri.queryParameters['kind'] == 'tv') == tv;
-    } catch (_) {
-      return false;
+      uri = appRouter.routerDelegate.currentConfiguration.uri;
+    } catch (_) {}
+    if (uri == null || uri.path != Destinations.catalogue) {
+      try {
+        uri = GoRouterState.of(context).uri;
+      } catch (_) {
+        return false;
+      }
     }
+    return uri.path == Destinations.catalogue &&
+        (uri.queryParameters['kind'] == 'tv') == tv;
   }
 
   void _openLibrary(AggregatedLibrary? lib) {

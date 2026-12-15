@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
+import '../../../util/focus/input_mode_tracker.dart';
+
 /// The pieces VJOD's screens are drawn from, after its mock-up. They take
 /// plain values and callbacks, nothing from the app's services, so a test can
 /// draw them on their own and the mock-up can be compared against the result.
@@ -142,7 +144,10 @@ class VjodBottomBar extends StatelessWidget {
               child: VjodFocusable(
                 focusNode: tab.focusNode,
                 onTap: tab.onTap,
-                builder: (context, focused) {
+                builder: (context, rawFocused) {
+                  // Au doigt, le focus laissé par un appui (« Plus ») ne
+                  // doit pas allumer l'onglet comme s'il était ouvert.
+                  final focused = InputModeTracker.showFocusVisuals(context, rawFocused);
                   final color = tab.selected || focused
                       ? vjodInk
                       : vjodInk.withValues(alpha: 0.55);
@@ -1265,10 +1270,12 @@ class VjodSegmented extends StatelessWidget {
       padding: EdgeInsets.all(4 * s),
       decoration: BoxDecoration(
         color: AppColorScheme.surface,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(24 * s),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      // VJOD 5.38 : sur un écran étroit (Fold fermé), les filtres passent à
+      // la ligne au lieu de disparaître hors de l'écran.
+      child: Wrap(
+        runSpacing: 4 * s,
         children: [
           for (final (i, o) in options.indexed)
             VjodFocusable(

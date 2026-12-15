@@ -587,6 +587,11 @@ class UserPreferences extends ChangeNotifier {
     'vjod_sports_kinds',
     'vjod_sports_teams',
     'vjod_sports_reminders',
+    // VJOD 5.38 : l'Accueil rangé (rangées masquées, ordre) est à chaque
+    // profil, comme ses jeux récents.
+    'vjod_home_hidden',
+    'vjod_home_raised',
+    'vjod_recent_games',
     // The other half of parental controls, kept beside Kids Mode because the
     // two get set together and have the same reason to be scoped.
     'blocked_ratings',

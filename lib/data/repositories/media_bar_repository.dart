@@ -539,6 +539,7 @@ class MediaBarRepository {
       final requestable = activeParentalFilter.isActive
           ? Future<MediaBarSlideItem?>.value(null)
           : _tonightRequestable(tonight, answers);
+      final resumeSlide = _tonightResume(l10n);
       final view = await tonight
           .load(answers, libraryOnly: true)
           .timeout(const Duration(seconds: 12));
@@ -581,12 +582,103 @@ class MediaBarRepository {
           );
         }
       }
-      // What was left half watched lives in « Reprendre », just below: the
-      // banner doesn't repeat it.
+      // VJOD 5.38 : ce qui a été laissé en cours ces deux derniers jours
+      // ouvre la Une (« Reprendre » en un appui au démarrage) ; plus ancien,
+      // il passe après le film du soir.
+      if (slides.isNotEmpty) {
+        final resume = await resumeSlide;
+        if (resume != null) {
+          if (_resumeIsRecent) {
+            slides.insert(0, resume);
+          } else {
+            slides.add(resume);
+          }
+        }
+      }
       return slides;
     } catch (e) {
       // The usual draw takes over.
       return const [];
+    }
+  }
+
+  /// Whether the last resume slide was watched in the last two days.
+  bool _resumeIsRecent = false;
+
+  /// The last thing left half watched, as a slide that plays it from there.
+  Future<MediaBarSlideItem?> _tonightResume(AppLocalizations l10n) async {
+    try {
+      final response = await _client.itemsApi
+          .getResumeItems(
+            limit: 1,
+            mediaTypes: 'Video',
+            fields: '$_fields,ParentBackdropImageTags,SeriesName,UserData',
+          )
+          .timeout(const Duration(seconds: 8));
+      final data = (response['Items'] as List? ?? [])
+          .cast<Map<String, dynamic>>()
+          .firstOrNull;
+      _resumeIsRecent = false;
+      if (data == null) return null;
+      final lastPlayed = DateTime.tryParse(
+        '${(data['UserData'] as Map?)?['LastPlayedDate'] ?? ''}',
+      );
+      _resumeIsRecent = lastPlayed != null &&
+          DateTime.now().difference(lastPlayed) < const Duration(hours: 48);
+      if (isRatingBlocked(data['OfficialRating']?.toString())) return null;
+      var slide = _toSlideItem(data);
+      final isEpisode = data['Type'] == 'Episode';
+      final runTicks = (data['RunTimeTicks'] as num?)?.toInt();
+      final posTicks =
+          ((data['UserData'] as Map?)?['PlaybackPositionTicks'] as num?)
+              ?.toInt();
+      final progress = runTicks != null && runTicks > 0 && posTicks != null
+          ? (posTicks / runTicks).clamp(0.0, 1.0)
+          : null;
+      final leftMinutes = runTicks != null && posTicks != null
+          ? ((runTicks - posTicks) / 600000000).round()
+          : null;
+      final episode = (data['IndexNumber'] as num?)?.toInt();
+      final caption = [
+        if (isEpisode && episode != null) l10n.vjodEpisodeShort(episode),
+        if (leftMinutes != null && leftMinutes > 0)
+          l10n.vjodMinutesLeft(leftMinutes),
+      ].join(' \u00b7 ');
+      // An episode stands under its series' name and picture.
+      if (isEpisode) {
+        final seriesName = data['SeriesName']?.toString();
+        final parentId = data['ParentBackdropItemId']?.toString();
+        final parentTags = data['ParentBackdropImageTags'] as List?;
+        slide = MediaBarSlideItem(
+          itemId: slide.itemId,
+          serverId: slide.serverId,
+          title: seriesName ?? slide.title,
+          overview: slide.overview,
+          backdropUrl: parentId != null &&
+                  parentTags != null &&
+                  parentTags.isNotEmpty
+              ? _client.imageApi.getBackdropImageUrl(
+                  parentId,
+                  tag: parentTags[0] as String,
+                  maxWidth: 1280,
+                )
+              : slide.backdropUrl,
+          officialRating: slide.officialRating,
+          year: slide.year,
+          genres: slide.genres,
+          runtime: slide.runtime,
+          communityRating: slide.communityRating,
+          itemType: 'Episode',
+        );
+      }
+      return slide.withTonight(
+        kicker: l10n.vjodResume,
+        role: MediaBarSlideItem.roleResume,
+        caption: caption.isEmpty ? null : caption,
+        progress: progress,
+      );
+    } catch (_) {
+      return null;
     }
   }
 

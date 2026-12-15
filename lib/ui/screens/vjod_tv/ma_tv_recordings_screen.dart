@@ -13,6 +13,7 @@ import '../../navigation/destinations.dart';
 import 'ma_tv_search_screen.dart';
 import 'ma_tv_widgets.dart';
 import '../../../util/vjod_text.dart';
+import '../../widgets/vjod/vjod_action_sheet.dart';
 
 String _tn(String fr, String en, String ru, String zh) =>
     vjodTextNow(fr: fr, en: en, ru: ru, zh: zh);
@@ -35,9 +36,8 @@ String _when(DateTime start, DateTime end, DateTime now) =>
 Future<String?> maTvRecordProgram(BuildContext context, MaTvChannel channel, MaTvProgram program, {VoidCallback? onWatch}) async {
   final recorder = MaTvRecorder();
   final known = MaTvRecorder.last?.of(channel.id, program.start);
-  final choice = await showDialog<String>(
-    context: context,
-    builder: (context) => _ChoiceDialog(
+  final choice = await _chooseIn(
+    context,
       title: program.title,
       subtitle: '${channel.name} · ${_when(program.start, program.end, DateTime.now())}',
       choices: [
@@ -49,7 +49,6 @@ Future<String?> maTvRecordProgram(BuildContext context, MaTvChannel channel, MaT
         if (onWatch != null) ('watch', Icons.play_arrow_rounded, _tn('Regarder la chaîne maintenant', 'Watch the channel now', 'Смотреть канал сейчас', '现在观看频道')),
         ('none', Icons.close_rounded, _tn('Retour', 'Back', 'Назад', '返回')),
       ],
-    ),
   );
   if (choice == null || choice == 'none') return null;
   if (choice == 'watch') {
@@ -76,56 +75,24 @@ Future<String?> maTvRecordProgram(BuildContext context, MaTvChannel channel, MaT
   return live ? _tn('Enregistrement en cours (même télé éteinte)', 'Recording now (even with the TV off)', 'Идёт запись (даже при выключенном ТВ)', '正在录制（电视关着也行）') : '${_tn('Enregistrement programmé à', 'Recording planned at', 'Запись запланирована на', '已安排录制：')} ${maTvTime(program.start)}';
 }
 
-/// A short list of choices, easy with the remote: the first one is focused.
-class _ChoiceDialog extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final List<(String, IconData, String)> choices;
-
-  const _ChoiceDialog({required this.title, required this.subtitle, required this.choices});
-
-  @override
-  Widget build(BuildContext context) => Dialog(
-    backgroundColor: const Color(0xFF17171A),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 460),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 20, 22, 14),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: MaTvColors.ink, fontSize: 20, fontWeight: FontWeight.w700)),
-            if (subtitle.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(subtitle, style: const TextStyle(color: MaTvColors.mute, fontSize: 14)),
-            ],
-            const SizedBox(height: 14),
-            for (var i = 0; i < choices.length; i++)
-              _FocusRow(
-                autofocus: i == 0,
-                onTap: () => Navigator.of(context).pop(choices[i].$1),
-                child: Row(
-                  children: [
-                    Icon(choices[i].$2,
-                        size: 22, color: choices[i].$1 == 'one' ? MaTvColors.live : MaTvColors.ink),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Text(choices[i].$3, style: const TextStyle(color: MaTvColors.ink, fontSize: 16)),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
+/// VJOD 5.38 : les choix passent par la même fiche que tout VJOD
+/// ([showVjodActionSheet]) ; Retour ferme, sans ligne « Retour ».
+Future<String?> _chooseIn(
+  BuildContext context, {
+  required String title,
+  required String subtitle,
+  required List<(String, IconData, String)> choices,
+}) =>
+    showVjodActionSheet(
+      context,
+      title: title,
+      subtitle: subtitle,
+      actions: [
+        for (final c in choices)
+          if (c.$1 != 'none')
+            VjodSheetAction(c.$1, c.$2, c.$3, accent: c.$1 == 'one' || c.$1 == 'play' || c.$1 == 'watch'),
+      ],
+    );
 
 /// A row lit when the remote is on it.
 class _FocusRow extends StatefulWidget {
@@ -221,9 +188,8 @@ class _MaTvRecordingsScreenState extends State<MaTvRecordingsScreen> {
 
   Future<void> _actions(MaTvRecording r) async {
     final now = DateTime.now();
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (context) => _ChoiceDialog(
+    final choice = await _chooseIn(
+      context,
         title: r.title,
         subtitle: '${r.channelName} · ${_when(r.start, r.end, now)}',
         choices: [
@@ -237,7 +203,6 @@ class _MaTvRecordingsScreenState extends State<MaTvRecordingsScreen> {
             ('delete', Icons.delete_outline_rounded, _tn('Effacer', 'Delete', 'Удалить', '删除')),
           ('none', Icons.close_rounded, _tn('Retour', 'Back', 'Назад', '返回')),
         ],
-      ),
     );
     if (!mounted || choice == null || choice == 'none') return;
     switch (choice) {
@@ -255,16 +220,14 @@ class _MaTvRecordingsScreenState extends State<MaTvRecordingsScreen> {
   }
 
   Future<void> _ruleActions(MaTvRecordingRule rule) async {
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (context) => _ChoiceDialog(
+    final choice = await _chooseIn(
+      context,
         title: rule.title,
         subtitle: '${_tn('Toutes les diffusions sur', 'Every airing on', 'Все показы на', '所有播出：')} ${rule.channelName}',
         choices: [
           ('stop', Icons.stop_circle_outlined, _tn('Ne plus enregistrer', 'Stop recording', 'Больше не записывать', '停止录制')),
           ('none', Icons.close_rounded, _tn('Retour', 'Back', 'Назад', '返回')),
         ],
-      ),
     );
     if (!mounted || choice != 'stop') return;
     final ok = await _recorder.removeRule(rule.id);

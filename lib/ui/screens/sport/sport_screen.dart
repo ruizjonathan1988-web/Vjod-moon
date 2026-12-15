@@ -24,7 +24,7 @@ import '../settings/sport_config_screen.dart';
 import '../vjod_tv/ma_tv_player_screen.dart';
 import '../vjod_tv/ma_tv_sports_screen.dart';
 import '../../../data/services/vjod/ma_tv_recordings.dart';
-import '../vjod_tv/ma_tv_recordings_screen.dart' show maTvRecordProgram;
+import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 import '../../navigation/tab_scroll_memory.dart';
 
@@ -219,52 +219,95 @@ class _SportScreenState extends State<SportScreen> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
-  /// VJOD 5.37 : enregistrer un match sur sa chaîne. La seedbox enregistre
-  /// (télé éteinte comprise), de 5 minutes avant le coup d'envoi jusqu'à la
-  /// fin prévue du sport, avec de la marge.
-  Future<void> _recordMatch(tv.SportEvent e, {VoidCallback? onWatch}) async {
-    final chans = await _tv.channelsByIds([for (final c in e.channels) c.id]);
-    if (!mounted) return;
-    if (chans == null || chans.isEmpty) {
-      _say('Ma TV ne répond pas pour le moment.');
-      return;
-    }
-    final at = chans.indexWhere((c) => c.id == e.channels.first.id);
-    final ch = chans[at < 0 ? 0 : at];
+  /// VJOD 5.37 : enregistrer un match sur sa chaîne (ou annuler s'il est
+  /// déjà prévu). La seedbox enregistre (télé éteinte comprise), de 5
+  /// minutes avant le coup d'envoi jusqu'à la fin prévue du sport.
+  Future<void> _recordMatch(tv.SportEvent e) async {
+    if (e.channels.isEmpty) return;
+    final recorder = MaTvRecorder();
+    final known = _recs?.of(e.channels.first.id, e.start);
     final title = e.away.isEmpty ? e.home : '${e.home} – ${e.away}';
-    final msg = await maTvRecordProgram(
-      context,
-      ch,
-      MaTvProgram(
+    String msg;
+    if (known != null) {
+      msg = await recorder.remove(known.id) ? 'Enregistrement annulé.' : 'Ma TV ne répond pas pour le moment.';
+    } else {
+      final start = e.live ? DateTime.now() : e.start.subtract(const Duration(minutes: 5));
+      final err = await recorder.add(
+        channelId: e.channels.first.id,
+        start: start,
+        end: e.start.add(sportRecordLength(e.sport)),
         title: title,
         subtitle: e.competition,
-        start: e.start.subtract(const Duration(minutes: 5)),
-        end: e.start.add(sportRecordLength(e.sport)),
-      ),
-      onWatch: onWatch,
-    );
+      );
+      msg = err ?? (e.live
+          ? 'Enregistrement en cours de $title (même télé éteinte).'
+          : 'Enregistrement prévu : $title, ${sportWhen(e.start, DateTime.now())}.');
+    }
     if (!mounted) return;
-    if (msg != null) _say(msg);
-    unawaited(_loadRecordings());
+    _say(msg);
+    await _loadRecordings();
+  }
+
+  /// VJOD 5.38 : la fiche d'un match, la même que partout dans VJOD :
+  /// regarder, enregistrer, être prévenu, suivre les équipes et la
+  /// compétition.
+  Future<void> _matchSheet(tv.SportEvent e) async {
+    final recorded = _recorded(e);
+    final reminded = _choices.reminders.contains(e.id);
+    bool follows(String key) => _choices.teams.any((t) => t.toLowerCase() == key.toLowerCase());
+    final league = tv.sportFollowKey(tv.SportFollowKind.league, e.competition);
+    final choice = await showVjodActionSheet(
+      context,
+      title: e.away.isEmpty ? e.home : '${e.home} – ${e.away}',
+      subtitle: [
+        e.live ? 'En direct' : sportWhen(e.start, DateTime.now()),
+        if (e.competition.isNotEmpty) e.competition,
+        if (e.channels.isNotEmpty) e.channels.first.name,
+      ].join(' · '),
+      actions: [
+        if (e.channels.isNotEmpty)
+          VjodSheetAction('watch', Icons.play_arrow_rounded, e.live ? 'Regarder' : 'Regarder la chaîne maintenant', accent: e.live),
+        if (e.channels.isNotEmpty)
+          VjodSheetAction('rec', Icons.fiber_manual_record_rounded,
+              recorded ? 'Annuler l’enregistrement' : 'Enregistrer le match', accent: !recorded),
+        if (!e.live)
+          VjodSheetAction('remind', reminded ? Icons.notifications_off_outlined : Icons.notifications_none_rounded,
+              reminded ? 'Ne plus me prévenir' : 'Me prévenir au coup d’envoi'),
+        for (final side in [e.home, e.away])
+          if (side.trim().isNotEmpty)
+            VjodSheetAction('team:$side', follows(side) ? Icons.star_rounded : Icons.star_border_rounded,
+                follows(side) ? 'Ne plus suivre $side' : 'Suivre $side'),
+        if (e.competition.trim().isNotEmpty)
+          VjodSheetAction('league', follows(league) ? Icons.emoji_events : Icons.emoji_events_outlined,
+              follows(league) ? 'Ne plus suivre ${e.competition}' : 'Suivre ${e.competition}'),
+        if (e.channels.isEmpty)
+          const VjodSheetAction('all', Icons.sports_soccer_rounded, 'Chercher la chaîne dans les matchs du jour'),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'watch':
+        await _watchChannel(e);
+      case 'rec':
+        await _recordMatch(e);
+      case 'remind':
+        await _remind(e);
+      case 'league':
+        await _toggleTeam(league);
+      case 'all':
+        await _openTvSports();
+      default:
+        if (choice.startsWith('team:')) await _toggleTeam(choice.substring(5));
+    }
   }
 
   /// Un match du jour : il se regarde sur sa chaîne ; sans chaîne, on est
   /// prévenu au coup d'envoi, ou l'on cherche la chaîne dans TV › Sports.
   Future<void> _openLive(tv.SportEvent e) async {
-    if (e.channels.isEmpty) {
-      if (!e.live && !_choices.reminders.contains(e.id)) {
-        await tv.SportsChoices.toggleReminder(e.id);
-        if (!mounted) return;
-        setState(() => _choices = tv.SportsChoices.read());
-        _say('Tu seras prévenu au coup d’envoi de ${e.home} – ${e.away}.');
-        return;
-      }
-      return _openTvSports();
-    }
-    // Pas encore commencé : l'enregistrer, ou regarder la chaîne déjà.
-    if (!e.live) {
-      return _recordMatch(e, onWatch: () => unawaited(_watchChannel(e)));
-    }
+    if (e.channels.isEmpty) return _matchSheet(e);
+    // Pas encore commencé : la fiche du match (enregistrer, regarder la
+    // chaîne, être prévenu, suivre).
+    if (!e.live) return _matchSheet(e);
     return _watchChannel(e);
   }
 
@@ -612,7 +655,7 @@ class _SportScreenState extends State<SportScreen> {
             status: _recorded(e) ? '⏺ Enregistrement prévu · ${sportLiveLine(e, now)}' : sportLiveLine(e, now),
             title: '${e.home} – ${e.away}',
             art: _MatchArt(event: e, scale: s),
-            onTap: () => unawaited(_openLive(e)),
+            onTap: () => unawaited(_matchSheet(e)),
           ),
         _MoreCard(
           width: wideW * 0.6,
