@@ -16,6 +16,8 @@ class VjodRelease {
 
 const vjodReleases = <VjodRelease>[
   VjodRelease('5.38', [
+    'Fold fermé et téléphone : les filtres de Films, Séries, Sport et Direct passent à la ligne, plus rien n’est caché hors de l’écran (Bientôt, À demander…).',
+    'Barre du bas : l’onglet ouvert (Films, Séries) reste allumé, et « Plus » ne reste plus allumé après un appui.',
     'Ranger l’Accueil sur téléphone et Fold fermé : des boutons ↑ ↓ et œil, pour que le nom de chaque rangée reste lisible et que Monter soit toujours visible.',
   ]),
   VjodRelease('5.37', [
