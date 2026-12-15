@@ -27,7 +27,7 @@ import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 import '../../navigation/tab_scroll_memory.dart';
-import '../../../data/services/vjod/direct_hub.dart' show DirectKind, directReplayKind;
+import '../../../data/services/vjod/direct_hub.dart' show directReplayIsMatch;
 import '../../../data/services/vjod/ma_tv_replay.dart';
 import '../vjod_tv/ma_tv_replay_screen.dart' show playReplay;
 

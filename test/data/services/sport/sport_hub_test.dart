@@ -1,7 +1,7 @@
 // VJOD 5.33 : l'onglet Sport rassemble le direct, l'à venir, l'à revoir.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/data/services/sport/sport_hub.dart';
-import 'package:moonfin/data/services/vjod/ma_tv.dart';
+import 'package:moonfin/data/services/vjod/ma_tv.dart' show MaTvChannel, MaTvProgram;
 import 'package:moonfin/data/services/sport/sportarr_client.dart' as arr;
 import 'package:moonfin/data/services/vjod/ma_tv_sports.dart' as tv;
 
