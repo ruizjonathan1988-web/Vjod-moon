@@ -73,14 +73,20 @@ class _DirectScreenState extends State<DirectScreen> {
   Future<void> _load() async {
     final saved = await _client.categoriesSaved();
     if (saved != null && mounted) _setThemes(saved);
+    // VJOD 5.43 : tes chaînes partent tout de suite, sans attendre la liste
+    // des thèmes du serveur (3,4 s à la première ouverture sur le Fold) ; le
+    // thème ouvert part aussitôt si les thèmes gardés suffisent.
+    final mine = _refreshMine();
+    final early = _themes.isNotEmpty ? _openTheme(_theme) : null;
     final cats = await _client.categories();
     if (!mounted) return;
+    final before = _themes.isEmpty ? null : _themes[_theme].id;
     if (cats != null) _setThemes(cats);
-    // VJOD 5.42 : tes chaînes et le thème ouvert se chargent ensemble
-    // (l'un après l'autre, Direct restait vide plus de 3 s).
+    final themeChanged = _themes.isNotEmpty && (early == null || _themes[_theme].id != before);
     await Future.wait([
-      _refreshMine(),
-      if (_themes.isNotEmpty) _openTheme(_theme),
+      mine,
+      ?early,
+      if (themeChanged) _openTheme(_theme),
     ]);
     if (mounted) setState(() => _loading = false);
     await _loadRecordings();

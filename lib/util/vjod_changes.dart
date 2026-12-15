@@ -24,6 +24,7 @@ const vjodReleases = <VjodRelease>[
     'Téléphone : les images qui défilent ne passent plus sous l’heure et les icônes du téléphone.',
     '« Quitter VJOD ? » prend le style de VJOD.',
     'Replay : plus de « Replay · » sans date sur certaines vignettes.',
+    'Direct s’ouvre plus vite : tes chaînes n’attendent plus la liste des thèmes.',
   ]),
   VjodRelease('5.42', [
     'Films, « Télé et replay » : plus d’émissions d’info (Les grandes gueules, LCI Live, L’heure des pros), seulement des films.',
