@@ -47,4 +47,26 @@ void main() {
       expect(sportRecordLength(s) + const Duration(minutes: 5) <= const Duration(hours: 6), isTrue);
     }
   });
+
+  test('VJOD 5.41 : une grande compétition passe devant un match obscur', () {
+    tv.SportEvent other(String id, String comp, String country) => tv.SportEvent(
+          id: id,
+          sport: 'basketball',
+          sportName: 'Basketball',
+          competition: comp,
+          country: country,
+          home: 'A',
+          away: 'B',
+          start: DateTime(2026, 12, 15, 19),
+          state: 'live',
+        );
+    final ncaa = other('ncaa', 'NCAAW', 'USA');
+    final lituanie = other('lt', 'Coupe King Mindaugas', 'Lituanie');
+    final nba = other('nba', 'NBA', 'USA');
+    final l1 = ev('l1', 'PSG', 'OM', 19, state: 'live');
+    expect(sportHeroPick([ncaa, lituanie, nba], const [])?.id, 'nba');
+    expect(sportHeroPick([ncaa, l1, nba], const [])?.id, 'l1');
+    expect([for (final e in sportLiveRow([ncaa, lituanie, l1, nba], DateTime(2026, 12, 15, 20))) e.id].take(2), ['l1', 'nba']);
+    expect(sportHeroPick([ncaa, l1], ['A'])?.id, 'ncaa');
+  });
 }

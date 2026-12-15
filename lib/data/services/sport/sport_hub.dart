@@ -55,11 +55,38 @@ List<tv.SportEvent> sportLiveRow(Iterable<tv.SportEvent> events, DateTime now) {
       if (!e.finished && (e.live || (!e.start.toLocal().isBefore(today) && e.start.toLocal().isBefore(tomorrow))))
         e,
   ];
+  // VJOD 5.41 : à état égal, les grandes compétitions et les matchs
+  // diffusés en France passent devant (avant : un match de basket
+  // universitaire américain pouvait faire la Une).
+  final weight = {for (final e in kept) e.id: sportImportance(e)};
   kept.sort((a, b) {
     if (a.live != b.live) return a.live ? -1 : 1;
+    final w = (weight[b.id] ?? 0).compareTo(weight[a.id] ?? 0);
+    if (w != 0) return w;
     return a.start.compareTo(b.start);
   });
   return kept;
+}
+
+final _bigCompetition = RegExp(
+  r'ligue 1|ligue 2|ligue des champions|champions league|europa|conference league|premier league|la ?liga|laliga|serie a|bundesliga|coupe de france|top 14|pro d2|six nations|6 nations|champions cup|nba|euroleague|formul|\bf1\b|motogp|ufc|roland|\batp\b|\bwta\b|open d.australie|australian open|wimbledon|us open|coupe du monde|world cup|\beuro\b|olympi|tour de france|biathlon|starligue|nfl',
+);
+final _frenchChannel = RegExp(r'canal|bein|rmc|eurosport|equipe|france ?[2345]|tf1|m6|dazn|amazon|prime|ligue 1\+|w9|tmc|tfx');
+
+String _foldSport(String s) => s
+    .toLowerCase()
+    .replaceAll(RegExp('[éèêë]'), 'e')
+    .replaceAll(RegExp('[àâ]'), 'a')
+    .replaceAll('’', "'");
+
+/// Le poids d'un match pour le tri : 3 pour une grande compétition, 2 pour
+/// une chaîne française qui le diffuse, 1 pour un match en France.
+int sportImportance(tv.SportEvent e) {
+  var w = 0;
+  if (_bigCompetition.hasMatch(_foldSport('${e.competition} ${e.sportName}'))) w += 3;
+  if (e.channels.any((c) => _frenchChannel.hasMatch(_foldSport(c.name)))) w += 2;
+  if (_foldSport(e.country) == 'france') w += 1;
+  return w;
 }
 
 /// Les événements Sportarr encore à venir, du plus proche au plus lointain.
@@ -128,7 +155,14 @@ tv.SportEvent? sportHeroPick(List<tv.SportEvent> today, List<String> teams) {
   for (final e in live) {
     if (sportFollows(e, teams)) return e;
   }
-  if (live.isNotEmpty) return live.first;
+  if (live.isNotEmpty) {
+    // Le match en direct le plus important, le premier à poids égal.
+    var best = live.first;
+    for (final e in live) {
+      if (sportImportance(e) > sportImportance(best)) best = e;
+    }
+    return best;
+  }
   final soon = [for (final e in today) if (!e.live && !e.finished) e]
     ..sort((a, b) => a.start.compareTo(b.start));
   for (final e in soon) {
