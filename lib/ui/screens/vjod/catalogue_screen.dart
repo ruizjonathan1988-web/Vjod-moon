@@ -364,7 +364,11 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             (widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toUpperCase(),
             style: vjodDisplay(48 * s),
           ),
-          if (!simple) VjodSegmented(
+          // Largeur bornée : sur un écran étroit les filtres passent à la
+          // ligne au lieu de sortir de l'écran.
+          if (!simple) ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: width - 2 * left),
+            child: VjodSegmented(
             scale: s,
             options: [
               l10n.all,
@@ -376,7 +380,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             ],
             selected: _filter,
             onSelect: _pickFilter,
-          ),
+          )),
           if (library != null)
             VjodFocusable(
               onTap: () => context.push(library),
@@ -476,7 +480,10 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             ..add(grid(later, first: now.isEmpty));
         }
       } else if (_filter == _tvFilter) {
-        final cards = _tvCards(s, isMobile ? width - 2 * left : 300 * s);
+        // VJOD 5.39 : sur téléphone, des vignettes deux par ligne comme les
+        // affiches de Films et Séries, plus de grandes cartes pleine largeur.
+        final gap = isMobile ? 12 * s : 16 * s;
+        final cards = _tvCards(s, isMobile ? ((width - 2 * left - gap) / 2).floorToDouble() : 300 * s);
         if (cards.isEmpty) {
           children.add(Padding(
             padding: EdgeInsets.only(top: 24 * s),
@@ -494,7 +501,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
                   ),
           ));
         } else {
-          children.add(Wrap(spacing: 16 * s, runSpacing: 18 * s, children: cards));
+          children.add(Wrap(spacing: gap, runSpacing: 18 * s, children: cards));
         }
       } else if (_filter == _soonFilter) {
         final soon = _upcoming;
@@ -526,7 +533,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         if (server.isNotEmpty) children..add(section(onServer))..add(grid(server, first: true));
         // « Tout » shows a line of what is on TV or in replay, the filter
         // has the rest.
-        final tv = _tvCards(s, isMobile ? (width - 2 * left) * 0.62 : 300 * s);
+        final tv = _tvCards(s, isMobile ? (width - 2 * left) * 0.44 : 300 * s);
         if (tv.isNotEmpty) {
           children
             ..add(section(vjodText(context, fr: 'Télé et replay', en: 'TV and replay', ru: 'ТВ и повтор', zh: '电视与回看')))
