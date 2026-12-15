@@ -29,7 +29,7 @@ const vjodReleases = <VjodRelease>[
     'Sport en direct : « Regarder » ouvre la chaîne qui passe vraiment le match.',
     'Lecteur : le score du match ne reste plus affiché pendant toute la lecture, il suit le bandeau de la chaîne.',
     'Lecteur : la liste des chaînes a tous ses thèmes en haut, même ouverte depuis Sport ou Direct.',
-    'TV : la barre du haut garde tous ses onglets visibles (« En route » n’est plus coupé par la recherche).',
+    'TV : la barre du haut montre toutes les catégories, Jeux compris, sans « En route » coupé par la recherche.',
     'Distribution : un acteur aux rôles multiples n’apparaît plus qu’une fois.',
   ]),
   VjodRelease('5.42', [

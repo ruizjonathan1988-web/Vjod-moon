@@ -34,6 +34,7 @@ import '../../preference/seerr_preferences.dart';
 import '../../preference/user_preferences.dart';
 import '../../util/audio_artwork_url.dart';
 import '../../util/clock_format.dart';
+import '../../util/games/merged_game_library.dart' show localGamesLibraryId;
 import '../../util/game_library.dart';
 import '../../util/secondary_library.dart';
 import '../../util/live_tv_library.dart';
@@ -1206,14 +1207,21 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
       ),
       // VJOD 5.31 : « Jeux » dès que des jeux sont joignables (RomM,
       // SeerrNG, l'appareil ou une bibliothèque du serveur).
-      if (games != null)
+      // VJOD 5.43 : Jon veut toutes les catégories partout ; sans jeux
+      // joignables depuis cet appareil (la TV), « Jeux » ouvre la page des
+      // jeux de l'appareil, d'où l'on relie RomM ou demande un jeu.
+      if (games != null || !_kidsMode)
         VjodNavItem(
           label: 'Jeux',
           icon: Icons.sports_esports_outlined,
           selected: _isGamesActive,
           onTap: () {
             if (_isGamesActive) return;
-            _openLibrary(games);
+            if (games != null) {
+              _openLibrary(games);
+            } else {
+              context.navigateTopLevel(Destinations.gamesLibrary(localGamesLibraryId));
+            }
           },
         ),
       // VJOD 5.32 : « Sport » dès que Sportarr est relié.
