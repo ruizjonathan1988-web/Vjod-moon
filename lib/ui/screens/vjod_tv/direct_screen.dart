@@ -12,6 +12,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/services/vjod/direct_hub.dart';
 import '../../../data/services/vjod/ma_tv.dart';
+import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_replay.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
@@ -78,6 +79,15 @@ class _DirectScreenState extends State<DirectScreen> {
     await _refreshMine();
     if (_themes.isNotEmpty) await _openTheme(_theme);
     if (mounted) setState(() => _loading = false);
+    await _loadRecordings();
+  }
+
+  /// Ce qui est programmé, pour le point rouge des cartes « Juste après ».
+  MaTvRecordings? _recs = MaTvRecorder.last;
+
+  Future<void> _loadRecordings() async {
+    final r = await MaTvRecorder().list();
+    if (mounted && r != null) setState(() => _recs = r);
   }
 
   void _setThemes(List<MaTvCategory> server) {
@@ -175,7 +185,9 @@ class _DirectScreenState extends State<DirectScreen> {
   Future<void> _recordNext(List<MaTvChannel> row, int i) async {
     final c = row[i];
     final msg = await maTvRecordProgram(context, c, c.next!, onWatch: () => unawaited(_play(row, i)));
-    if (!mounted || msg == null) return;
+    if (!mounted) return;
+    unawaited(_loadRecordings());
+    if (msg == null) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(msg)));
@@ -317,8 +329,12 @@ class _DirectScreenState extends State<DirectScreen> {
               logo: c.logo,
               fallback: c.name,
               corner: '${c.number} · ${c.name}',
-              status: 'À ${hm.format(c.next!.start)} sur ${c.name}',
-              statusColor: AppColorScheme.statusRequested,
+              status: _recs?.of(c.id, c.next!.start) != null
+                  ? '⏺ Enregistrement prévu · ${hm.format(c.next!.start)}'
+                  : 'À ${hm.format(c.next!.start)} sur ${c.name}',
+              statusColor: _recs?.of(c.id, c.next!.start) != null
+                  ? vjodRed
+                  : AppColorScheme.statusRequested,
               title: c.next!.title,
               // VJOD 5.37 : pas encore commencé, donc on peut le programmer
               // (la seedbox enregistre, même télé éteinte) ou regarder la

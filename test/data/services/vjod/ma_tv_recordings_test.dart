@@ -42,4 +42,13 @@ void main() {
     expect(all.of('m6', end), isNull);
     expect(rec('c', 'failed').playable, isFalse);
   });
+
+  test('VJOD 5.37 : la ligne des cartes « Mes enregistrements »', () {
+    MaTvRecording rec(String status) => MaTvRecording.fromJson({
+      'id': 'x', 'chan': 'tf1', 'title': 'Match', 'start': s(start), 'end': s(end), 'status': status, 'size': 1,
+    })!;
+    expect(recordingCardStatus(rec('recording')), '● En cours');
+    expect(recordingCardStatus(rec('done')), 'ven. 30 oct.');
+    expect(recordingCardStatus(rec('partial')), 'Incomplet · ven. 30 oct.');
+  });
 }

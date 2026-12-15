@@ -23,6 +23,9 @@ const vjodReleases = <VjodRelease>[
     'Sport : les matchs de ce que tu suis passent en premier, dans la Une et sur l’Accueil.',
     'Enregistrer : bouton « Enregistrer » sur le match de la Une dans Sport, et un appui sur un programme « Juste après » dans Direct pour le programmer (ou regarder la chaîne tout de suite).',
     'Direct : bouton « Enregistrements » pour voir et gérer ce qui est programmé ou déjà enregistré. La seedbox enregistre même télé éteinte.',
+    'Sport : un appui sur un match pas encore commencé propose de l’enregistrer ou de regarder la chaîne.',
+    'Point rouge « Enregistrement prévu » sur les matchs et programmes déjà programmés.',
+    'Accueil : rangée « Mes enregistrements » dès qu’un enregistrement est prêt à regarder.',
   ]),
   VjodRelease('5.36', [
     'Accueil : une seule rangée « Reprendre » qui mêle films, séries, chaînes et replay (fini « Continuer » à part).',

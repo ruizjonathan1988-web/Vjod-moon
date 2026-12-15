@@ -23,6 +23,7 @@ import '../../widgets/vjod/vjod_widgets.dart';
 import '../settings/sport_config_screen.dart';
 import '../vjod_tv/ma_tv_player_screen.dart';
 import '../vjod_tv/ma_tv_sports_screen.dart';
+import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../vjod_tv/ma_tv_recordings_screen.dart' show maTvRecordProgram;
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 import '../../navigation/tab_scroll_memory.dart';
@@ -61,6 +62,7 @@ class _SportScreenState extends State<SportScreen> {
   SportFilter _filter = SportFilter.all;
 
   List<tv.SportEvent> _live = const [];
+  MaTvRecordings? _recs = MaTvRecorder.last;
   List<arr.SportEvent> _upcoming = const [];
   List<_Replay> _replays = const [];
   List<arr.SportLeague> _leagues = const [];
@@ -117,10 +119,20 @@ class _SportScreenState extends State<SportScreen> {
         _choices = c;
         _live = sportLiveRow(data.events, DateTime.now());
       });
+      await _loadRecordings();
     } catch (e) {
       debugPrint('[Sport] Ma TV: $e');
     }
   }
+
+  /// Ce que la seedbox va enregistrer, pour le point rouge des cartes.
+  Future<void> _loadRecordings() async {
+    final r = await MaTvRecorder().list();
+    if (mounted && r != null) setState(() => _recs = r);
+  }
+
+  bool _recorded(tv.SportEvent e) =>
+      e.channels.isNotEmpty && _recs?.of(e.channels.first.id, e.start) != null;
 
   Future<void> _loadArr() async {
     final client = _arr;
@@ -210,7 +222,7 @@ class _SportScreenState extends State<SportScreen> {
   /// VJOD 5.37 : enregistrer un match sur sa chaîne. La seedbox enregistre
   /// (télé éteinte comprise), de 5 minutes avant le coup d'envoi jusqu'à la
   /// fin prévue du sport, avec de la marge.
-  Future<void> _recordMatch(tv.SportEvent e) async {
+  Future<void> _recordMatch(tv.SportEvent e, {VoidCallback? onWatch}) async {
     final chans = await _tv.channelsByIds([for (final c in e.channels) c.id]);
     if (!mounted) return;
     if (chans == null || chans.isEmpty) {
@@ -229,8 +241,11 @@ class _SportScreenState extends State<SportScreen> {
         start: e.start.subtract(const Duration(minutes: 5)),
         end: e.start.add(sportRecordLength(e.sport)),
       ),
+      onWatch: onWatch,
     );
-    if (mounted && msg != null) _say(msg);
+    if (!mounted) return;
+    if (msg != null) _say(msg);
+    unawaited(_loadRecordings());
   }
 
   /// Un match du jour : il se regarde sur sa chaîne ; sans chaîne, on est
@@ -246,6 +261,23 @@ class _SportScreenState extends State<SportScreen> {
       }
       return _openTvSports();
     }
+    // Pas encore commencé : l'enregistrer, ou regarder la chaîne déjà.
+    if (!e.live) {
+      return _recordMatch(e, onWatch: () => unawaited(_watchChannel(e)));
+    }
+    return _watchChannel(e);
+  }
+
+  /// « Me prévenir » de la Une : au coup d'envoi, une alerte.
+  Future<void> _remind(tv.SportEvent e) async {
+    final was = _choices.reminders.contains(e.id);
+    await tv.SportsChoices.toggleReminder(e.id);
+    if (!mounted) return;
+    setState(() => _choices = tv.SportsChoices.read());
+    _say(was ? 'Tu ne seras plus prévenu.' : 'Tu seras prévenu au coup d’envoi de ${e.home} – ${e.away}.');
+  }
+
+  Future<void> _watchChannel(tv.SportEvent e) async {
     final chans = await _tv.channelsByIds([for (final c in e.channels) c.id]);
     if (!mounted) return;
     if (chans == null || chans.isEmpty) {
@@ -576,8 +608,8 @@ class _SportScreenState extends State<SportScreen> {
             width: wideW,
             scale: s,
             autofocus: takeFocus(),
-            dot: e.live ? _liveRed : AppColorScheme.statusRequested,
-            status: sportLiveLine(e, now),
+            dot: e.live || _recorded(e) ? _liveRed : AppColorScheme.statusRequested,
+            status: _recorded(e) ? '⏺ Enregistrement prévu · ${sportLiveLine(e, now)}' : sportLiveLine(e, now),
             title: '${e.home} – ${e.away}',
             art: _MatchArt(event: e, scale: s),
             onTap: () => unawaited(_openLive(e)),
@@ -798,7 +830,7 @@ class _SportScreenState extends State<SportScreen> {
                       children: [
                         VjodFocusable(
                           autofocus: autofocus,
-                          onTap: () => unawaited(_openLive(e)),
+                          onTap: () => unawaited(e.live ? _openLive(e) : _remind(e)),
                           builder: (context, focused) => VjodButton(
                             label: label,
                             icon: e.live ? Icons.play_arrow_rounded : Icons.notifications_none_rounded,
@@ -806,14 +838,14 @@ class _SportScreenState extends State<SportScreen> {
                             ringed: focused,
                             scale: s,
                             compact: isMobile,
-                            onTap: () => unawaited(_openLive(e)),
+                            onTap: () => unawaited(e.live ? _openLive(e) : _remind(e)),
                           ),
                         ),
                         if (e.channels.isNotEmpty)
                           VjodFocusable(
                             onTap: () => unawaited(_recordMatch(e)),
                             builder: (context, focused) => VjodButton(
-                              label: 'Enregistrer',
+                              label: _recorded(e) ? 'Enregistrement prévu' : 'Enregistrer',
                               icon: Icons.fiber_manual_record_rounded,
                               light: focused,
                               scale: s,

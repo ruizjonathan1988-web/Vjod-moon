@@ -857,6 +857,12 @@ class _ContentRowsState extends State<_ContentRows>
   Future<void> _openTvNow(BuildContext context, AggregatedItem item) async {
     final r = item.rawData[HomeViewModel.tvNowKey];
     if (r is! Map) return;
+    // VJOD 5.37 : une carte de « Mes enregistrements » lit l'enregistrement.
+    final rec = '${r['rec'] ?? ''}';
+    if (rec.isNotEmpty) {
+      unawaited(context.push(Destinations.providerPlayer(url: rec, title: '${r['title'] ?? item.name}')));
+      return;
+    }
     final ids = [for (final x in (r['ids'] as List? ?? const [])) '$x'];
     if (ids.isEmpty) return;
     final chans = await MaTvClient().channelsByIds(ids);
@@ -4994,7 +5000,9 @@ class _ContentRowsState extends State<_ContentRows>
                       rowChild = _buildReplayRow(row, rowIndex: rowIndex, rows: rows);
                     } else if (row.id == homeMoreRowId) {
                       rowChild = _buildMoreRow(row, rowIndex: rowIndex, rows: rows);
-                    } else if (row.id == HomeViewModel.tvNowRowId || row.id == HomeViewModel.sportLiveRowId) {
+                    } else if (row.id == HomeViewModel.tvNowRowId ||
+                        row.id == HomeViewModel.sportLiveRowId ||
+                        row.id == HomeViewModel.recordingsRowId) {
                       rowChild = _buildLiveNowRow(row, rowIndex: rowIndex, rows: rows);
                     } else if (row.rowType == HomeRowType.libraryTilesSmall) {
                       rowChild = _buildLibraryButtonsRow(

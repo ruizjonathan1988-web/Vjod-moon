@@ -197,3 +197,14 @@ class MaTvRecorder {
     }
   }
 }
+
+/// VJOD 5.37 : la ligne d'une carte « Mes enregistrements » (« En cours »,
+/// « Mar. 15 déc. », « Incomplet · 14 déc. »).
+String recordingCardStatus(MaTvRecording r) {
+  const days = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'];
+  const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+  if (r.status == 'recording') return '● En cours';
+  final d = r.start.toLocal();
+  final day = '${days[d.weekday - 1]} ${d.day} ${months[d.month - 1]}';
+  return r.status == 'partial' ? 'Incomplet · $day' : day;
+}

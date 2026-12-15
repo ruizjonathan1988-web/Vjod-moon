@@ -54,6 +54,7 @@ import '../../../data/services/vjod/iptv_progress.dart';
 import '../../../data/services/sport/sport_hub.dart';
 import '../../../data/services/vjod/direct_hub.dart';
 import '../../../data/services/vjod/ma_tv.dart';
+import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_replay.dart';
 import '../../../data/services/vjod/ma_tv_sports.dart' as tv;
 import '../../../util/vjod_timings.dart';
@@ -1245,7 +1246,8 @@ class HomeViewModel extends ChangeNotifier {
             row.id == iptvResumeRowId ||
             row.id == replayRowId ||
             row.id == tvNowRowId ||
-            row.id == sportLiveRowId;
+            row.id == sportLiveRowId ||
+            row.id == recordingsRowId;
       case HomeSectionType.resumeAudio:
         return row.rowType == HomeRowType.resumeAudio;
       case HomeSectionType.nextUp:
@@ -1696,9 +1698,52 @@ class HomeViewModel extends ChangeNotifier {
   /// Both live rows, brought up to date (after the rows load, and every few
   /// minutes while the Home is open).
   Future<void> refreshLiveRows() async {
-    final rows = await Future.wait([_loadSportLiveRow(), _loadTvNowRow()]);
+    final rows = await Future.wait([_loadSportLiveRow(), _loadTvNowRow(), _loadRecordingsRow()]);
     _placeLiveRow(sportLiveRowId, rows[0]);
     _placeLiveRow(tvNowRowId, rows[1]);
+    _placeLiveRow(recordingsRowId, rows[2]);
+  }
+
+  /// VJOD 5.37 : « Mes enregistrements », ce que la seedbox a enregistré
+  /// (ou enregistre en ce moment), le plus récent d'abord. La rangée n'est
+  /// là que quand il y a quelque chose à regarder.
+  static const recordingsRowId = 'vjod_recordings';
+
+  Future<HomeRow?> _loadRecordingsRow() async {
+    if (_prefs.get(UserPreferences.kidsModeEnabled)) return null;
+    final client = MaTvClient();
+    if (!client.isConfigured) return null;
+    try {
+      final recorder = MaTvRecorder(client: client);
+      final recs = await recorder.list().timeout(const Duration(seconds: 8), onTimeout: () => null);
+      final ready = [for (final r in recs?.items ?? const <MaTvRecording>[]) if (r.playable) r]
+        ..sort((a, b) => b.start.compareTo(a.start));
+      if (ready.isEmpty) return null;
+      final cards = [
+        for (final r in ready.take(12))
+          AggregatedItem(
+            id: 'rec-${r.id}',
+            serverId: 'seerr',
+            rawData: {
+              'Name': r.title,
+              'Type': 'Folder',
+              'Overview': r.subtitle,
+              'BackdropPath': '',
+              liveChannelKey: r.channelName,
+              liveStatusKey: recordingCardStatus(r),
+              vjodWhyKey: '${r.channelName} · ${recordingCardStatus(r)}',
+              tvNowKey: {
+                'rec': recorder.playUri(r)?.toString() ?? '',
+                'title': r.subtitle.isNotEmpty ? '${r.title} · ${r.subtitle}' : r.title,
+              },
+            },
+          ),
+      ];
+      return _seerrRow(recordingsRowId, 'Mes enregistrements', cards, totalCount: cards.length);
+    } catch (e) {
+      debugPrint('[Home] Enregistrements : $e');
+      return null;
+    }
   }
 
   /// Off since VJOD 4.30 (the Replay tab).
