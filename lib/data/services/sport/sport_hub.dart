@@ -153,3 +153,14 @@ List<String> sportTeamSuggestions(List<tv.SportEvent> today, List<String> teams,
   }
   return out;
 }
+
+/// VJOD 5.37 : combien de temps enregistrer un match de [sport] (identifiant
+/// Ma TV) après le coup d'envoi, prolongations et marge comprises.
+Duration sportRecordLength(String sport) => switch (sport.toLowerCase()) {
+  'football' => const Duration(hours: 2, minutes: 30),
+  'rugby_union' || 'rugby_league' || 'rugby' => const Duration(hours: 2, minutes: 15),
+  'basketball' || 'ice_hockey' || 'handball' || 'volleyball' => const Duration(hours: 3),
+  'tennis' || 'american_football' || 'baseball' || 'cricket' => const Duration(hours: 4),
+  'ufc_mma' || 'mma' || 'boxing' || 'cycling' || 'motorsport' || 'formula_1' => const Duration(hours: 5),
+  _ => const Duration(hours: 3),
+};

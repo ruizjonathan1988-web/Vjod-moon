@@ -22,6 +22,7 @@ import '../../widgets/vjod/vjod_wide_card.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import 'ma_tv_player_screen.dart';
 import 'ma_tv_replay_screen.dart' show playReplay;
+import 'ma_tv_recordings_screen.dart' show MaTvRecordingsScreen, maTvRecordProgram;
 import 'ma_tv_widgets.dart' show maTvRoute;
 import '../../navigation/tab_scroll_memory.dart';
 
@@ -165,6 +166,21 @@ class _DirectScreenState extends State<DirectScreen> {
     if (mounted) unawaited(_refreshMine());
   }
 
+
+  void _openRecordings() {
+    unawaited(Navigator.of(context, rootNavigator: true)
+        .push<void>(maTvRoute((_) => const MaTvRecordingsScreen())));
+  }
+
+  Future<void> _recordNext(List<MaTvChannel> row, int i) async {
+    final c = row[i];
+    final msg = await maTvRecordProgram(context, c, c.next!, onWatch: () => unawaited(_play(row, i)));
+    if (!mounted || msg == null) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -217,6 +233,17 @@ class _DirectScreenState extends State<DirectScreen> {
               compact: isMobile,
               scale: s,
               onTap: () => context.go(Destinations.liveTvGuide),
+            ),
+          ),
+          VjodFocusable(
+            onTap: _openRecordings,
+            builder: (context, focused) => VjodButton(
+              label: 'Enregistrements',
+              icon: Icons.fiber_manual_record_rounded,
+              light: focused,
+              compact: isMobile,
+              scale: s,
+              onTap: _openRecordings,
             ),
           ),
           VjodFocusable(
@@ -293,7 +320,10 @@ class _DirectScreenState extends State<DirectScreen> {
               status: 'À ${hm.format(c.next!.start)} sur ${c.name}',
               statusColor: AppColorScheme.statusRequested,
               title: c.next!.title,
-              onTap: () => _play(nextRow, i),
+              // VJOD 5.37 : pas encore commencé, donc on peut le programmer
+              // (la seedbox enregistre, même télé éteinte) ou regarder la
+              // chaîne tout de suite.
+              onTap: () => unawaited(_recordNext(nextRow, i)),
             ),
         ],
       ));

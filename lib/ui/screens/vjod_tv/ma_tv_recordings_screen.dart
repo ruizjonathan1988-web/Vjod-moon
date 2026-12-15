@@ -29,7 +29,10 @@ String _when(DateTime start, DateTime end, DateTime now) =>
 /// Asks how to record [program] on [channel] (this airing, or every airing
 /// of the title) and schedules it. Returns what to tell the viewer, or null
 /// when left without choosing.
-Future<String?> maTvRecordProgram(BuildContext context, MaTvChannel channel, MaTvProgram program) async {
+///
+/// VJOD 5.37 : [onWatch] ajoute « Regarder la chaîne maintenant » (pour un
+/// programme « Juste après » de Direct).
+Future<String?> maTvRecordProgram(BuildContext context, MaTvChannel channel, MaTvProgram program, {VoidCallback? onWatch}) async {
   final recorder = MaTvRecorder();
   final known = MaTvRecorder.last?.of(channel.id, program.start);
   final choice = await showDialog<String>(
@@ -43,11 +46,16 @@ Future<String?> maTvRecordProgram(BuildContext context, MaTvChannel channel, MaT
           ('one', Icons.fiber_manual_record_rounded, _tn('Enregistrer cette émission', 'Record this programme', 'Записать эту передачу', '录制此节目')),
           ('series', Icons.repeat_rounded, '${_tn('Toutes les diffusions sur', 'Every airing on', 'Все показы на', '所有播出：')} ${channel.name}'),
         ],
+        if (onWatch != null) ('watch', Icons.play_arrow_rounded, _tn('Regarder la chaîne maintenant', 'Watch the channel now', 'Смотреть канал сейчас', '现在观看频道')),
         ('none', Icons.close_rounded, _tn('Retour', 'Back', 'Назад', '返回')),
       ],
     ),
   );
   if (choice == null || choice == 'none') return null;
+  if (choice == 'watch') {
+    onWatch?.call();
+    return null;
+  }
   if (choice == 'cancel') {
     final ok = await recorder.remove(known!.id);
     unawaited(recorder.list());

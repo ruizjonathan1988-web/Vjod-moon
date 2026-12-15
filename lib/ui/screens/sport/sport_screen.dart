@@ -23,6 +23,7 @@ import '../../widgets/vjod/vjod_widgets.dart';
 import '../settings/sport_config_screen.dart';
 import '../vjod_tv/ma_tv_player_screen.dart';
 import '../vjod_tv/ma_tv_sports_screen.dart';
+import '../vjod_tv/ma_tv_recordings_screen.dart' show maTvRecordProgram;
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 import '../../navigation/tab_scroll_memory.dart';
 
@@ -204,6 +205,32 @@ class _SportScreenState extends State<SportScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// VJOD 5.37 : enregistrer un match sur sa chaîne. La seedbox enregistre
+  /// (télé éteinte comprise), de 5 minutes avant le coup d'envoi jusqu'à la
+  /// fin prévue du sport, avec de la marge.
+  Future<void> _recordMatch(tv.SportEvent e) async {
+    final chans = await _tv.channelsByIds([for (final c in e.channels) c.id]);
+    if (!mounted) return;
+    if (chans == null || chans.isEmpty) {
+      _say('Ma TV ne répond pas pour le moment.');
+      return;
+    }
+    final at = chans.indexWhere((c) => c.id == e.channels.first.id);
+    final ch = chans[at < 0 ? 0 : at];
+    final title = e.away.isEmpty ? e.home : '${e.home} – ${e.away}';
+    final msg = await maTvRecordProgram(
+      context,
+      ch,
+      MaTvProgram(
+        title: title,
+        subtitle: e.competition,
+        start: e.start.subtract(const Duration(minutes: 5)),
+        end: e.start.add(sportRecordLength(e.sport)),
+      ),
+    );
+    if (mounted && msg != null) _say(msg);
   }
 
   /// Un match du jour : il se regarde sur sa chaîne ; sans chaîne, on est
@@ -782,6 +809,18 @@ class _SportScreenState extends State<SportScreen> {
                             onTap: () => unawaited(_openLive(e)),
                           ),
                         ),
+                        if (e.channels.isNotEmpty)
+                          VjodFocusable(
+                            onTap: () => unawaited(_recordMatch(e)),
+                            builder: (context, focused) => VjodButton(
+                              label: 'Enregistrer',
+                              icon: Icons.fiber_manual_record_rounded,
+                              light: focused,
+                              scale: s,
+                              compact: isMobile,
+                              onTap: () => unawaited(_recordMatch(e)),
+                            ),
+                          ),
                         VjodFocusable(
                           onTap: () => unawaited(_openTvSports()),
                           builder: (context, focused) => VjodButton(
