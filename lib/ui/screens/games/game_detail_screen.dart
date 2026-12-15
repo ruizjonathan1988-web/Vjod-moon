@@ -36,9 +36,9 @@ import '../../../util/game_cores.dart';
 import '../../../util/device_performance.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/game_weight.dart';
+import '../../../util/games/recent_games.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/tv_image_cache_stub.dart'
-import '../../../util/games/recent_games.dart';
     if (dart.library.io) '../../../util/tv_image_cache_io.dart';
 
 /// Premium, responsive game detail screen. Builds a cinematic hero from keyless libretro
