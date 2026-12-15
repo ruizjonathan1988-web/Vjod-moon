@@ -20,6 +20,7 @@ import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart' hide ImageType;
 import 'package:window_manager/window_manager.dart';
 
+import '../../../data/services/vjod/ma_tv.dart' show MaTvClient;
 import '../../../data/services/vjod/ma_tv_alerts.dart';
 import '../../../data/services/vjod/item_prefetch.dart';
 import '../../../data/services/vjod/replay_alerts.dart';
@@ -112,7 +113,8 @@ import '../../../util/startup_timeline.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart' show currentProviderCatalog;
 import '../../widgets/vjod/vjod_whats_new.dart';
 import '../vjod_tv/ma_tv_replay_screen.dart' show openReplayCard, resumeReplay;
-import '../vjod_tv/ma_tv_widgets.dart' show MaTvColors;
+import '../vjod_tv/ma_tv_player_screen.dart' show MaTvPlayerScreen;
+import '../vjod_tv/ma_tv_widgets.dart' show MaTvColors, maTvRoute;
 import '../../../data/services/vjod/ma_tv_replay.dart' show ReplayOrder;
 import '../../../util/vjod_light.dart';
 
@@ -829,6 +831,29 @@ class _ContentRowsState extends State<_ContentRows>
     implements AudioOwnable {
   /// The TMDB id of a Seerr card for a title the library doesn't hold, the
   /// ones a provider copy can stand in for; null otherwise.
+  /// VJOD 5.33 : a card of « En ce moment à la télé » or « Sport en
+  /// direct » plays its channel, with the row's other channels to zap to.
+  Future<void> _openTvNow(BuildContext context, AggregatedItem item) async {
+    final r = item.rawData[HomeViewModel.tvNowKey];
+    if (r is! Map) return;
+    final ids = [for (final x in (r['ids'] as List? ?? const [])) '$x'];
+    if (ids.isEmpty) return;
+    final chans = await MaTvClient().channelsByIds(ids);
+    if (chans == null || chans.isEmpty || !context.mounted) return;
+    final wanted = ids[((r['index'] as num?)?.toInt() ?? 0).clamp(0, ids.length - 1)];
+    final at = chans.indexWhere((c) => c.id == wanted);
+    await Navigator.of(context, rootNavigator: true).push(
+      maTvRoute<void>(
+        (_) => MaTvPlayerScreen(
+          channels: chans,
+          startIndex: at < 0 ? 0 : at,
+          categoryId: 'all',
+          categoryLabel: '',
+        ),
+      ),
+    );
+  }
+
   /// A card of the « Reprendre (IPTV) » row: the film picks up where it was
   /// left, the series opens on the episode to go on with.
   void _openIptvResume(BuildContext context, AggregatedItem item) {
@@ -5791,6 +5816,8 @@ class _ContentRowsState extends State<_ContentRows>
             _openIptvResume(context, item);
           } else if (item.rawData[HomeViewModel.replayKey] is Map) {
             _openReplay(context, item);
+          } else if (item.rawData[HomeViewModel.tvNowKey] is Map) {
+            unawaited(_openTvNow(context, item));
           } else if (item.serverId == 'seerr') {
             _navigateToSeerrItem(
               context,
@@ -5912,6 +5939,8 @@ class _ContentRowsState extends State<_ContentRows>
                       _openIptvResume(context, item);
                     } else if (item.rawData[HomeViewModel.replayKey] is Map) {
                       _openReplay(context, item);
+                    } else if (item.rawData[HomeViewModel.tvNowKey] is Map) {
+                      unawaited(_openTvNow(context, item));
                     } else if (item.serverId == 'seerr') {
                       _navigateToSeerrItem(
                         context,
@@ -6705,7 +6734,8 @@ class _ContentRowsState extends State<_ContentRows>
       item.rawData['SeerrShortcut'] == null &&
       item.rawData['FilterType'] == null &&
       item.rawData[HomeViewModel.iptvResumeKey] == null &&
-      item.rawData[HomeViewModel.replayKey] == null;
+      item.rawData[HomeViewModel.replayKey] == null &&
+      item.rawData[HomeViewModel.tvNowKey] == null;
 
   /// Long press on a title the library lacks: « Voir la fiche » first, then
   /// watching it now at the IPTV provider and asking for it (the « Pour

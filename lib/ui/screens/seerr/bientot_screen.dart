@@ -8,10 +8,13 @@ import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
+import '../../../data/services/sport/sport_hub.dart';
+import '../../../data/services/sport/sportarr_client.dart' as arr;
 import '../../../l10n/app_localizations.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
+import '../../../util/vjod_text.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
@@ -20,13 +23,36 @@ import '../../widgets/vjod/vjod_widgets.dart';
 const _tmdbPoster = 'https://image.tmdb.org/t/p/w342';
 
 class _Coming {
-  final SeerrDiscoverItem item;
+  final SeerrDiscoverItem? item;
   final bool isTv;
   final DateTime date;
-  const _Coming(this.item, this.isTv, this.date);
 
-  String get title => item.title ?? item.name ?? '';
+  /// VJOD 5.34 : un événement suivi par Sportarr (match, combat, Grand Prix).
+  final arr.SportEvent? event;
+
+  const _Coming(SeerrDiscoverItem this.item, this.isTv, this.date) : event = null;
+  _Coming.sport(arr.SportEvent this.event)
+      : item = null,
+        isTv = false,
+        date = event.date;
+
+  bool get isSport => event != null;
+  String get title => event?.title ?? item?.title ?? item?.name ?? '';
+  String? get posterUrl {
+    if (event != null) return event!.imageUrl;
+    final p = item?.posterPath;
+    return p == null ? null : '$_tmdbPoster$p';
+  }
 }
+
+/// Bientôt's filters, in the order shown: Tout, Films, Séries, then Sport
+/// when Sportarr is linked. A pure function, tested.
+bool bientotShows({required int filter, required bool isTv, required bool isSport}) => switch (filter) {
+  0 => true,
+  1 => !isTv && !isSport,
+  2 => isTv,
+  _ => isSport,
+};
 
 /// Bientôt, as in the mock-up: what comes out in the months ahead, month by
 /// month, each with its date and a press to ask for it before it's out.
@@ -39,13 +65,38 @@ class BientotScreen extends StatefulWidget {
 
 class _BientotScreenState extends State<BientotScreen> {
   List<_Coming>? _all;
+  List<_Coming> _sport = const [];
   bool _failed = false;
   int _filter = 0;
+
+  late final arr.SportarrClient? _arr =
+      GetIt.instance.isRegistered<arr.SportarrClient>() ? GetIt.instance<arr.SportarrClient>() : null;
+  bool get _sportOn => (_arr?.isConfigured ?? false) && sportTabVisible();
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
+    unawaited(_loadSport());
+  }
+
+  /// The events Sportarr follows, from today on: one calendar for films,
+  /// series and sport.
+  Future<void> _loadSport() async {
+    final client = _arr;
+    if (client == null || !_sportOn) return;
+    try {
+      final events = await client.upcoming();
+      final today = DateTime.now();
+      final start = DateTime(today.year, today.month, today.day);
+      final list = [
+        for (final e in events)
+          if (!e.date.isBefore(start)) _Coming.sport(e),
+      ];
+      if (mounted) setState(() => _sport = list);
+    } catch (e) {
+      debugPrint('[Bientot] Sportarr: $e');
+    }
   }
 
   Future<void> _load() async {
@@ -84,9 +135,14 @@ class _BientotScreenState extends State<BientotScreen> {
   }
 
   void _open(_Coming c) {
+    final item = c.item;
+    if (item == null) {
+      context.go(Destinations.sport);
+      return;
+    }
     context.push(
       Destinations.seerrMedia(
-        '${c.item.id}',
+        '${item.id}',
         mediaType: c.isTv ? 'tv' : 'movie',
         title: c.title,
       ),
@@ -119,12 +175,14 @@ class _BientotScreenState extends State<BientotScreen> {
     final left = isMobile ? 16.0 : 64 * s;
     final top = MediaQuery.paddingOf(context).top + navbarHeight + 12;
 
-    final all = _all;
+    final all = _all == null && _sport.isEmpty
+        ? null
+        : ([...?_all, ..._sport]..sort((a, b) => a.date.compareTo(b.date)));
     final shown = all == null
         ? const <_Coming>[]
         : [
             for (final c in all)
-              if (_filter == 0 || (_filter == 2) == c.isTv) c,
+              if (bientotShows(filter: _filter, isTv: c.isTv, isSport: c.isSport)) c,
           ];
     final months = <String, List<_Coming>>{};
     for (final c in shown) {
@@ -145,7 +203,12 @@ class _BientotScreenState extends State<BientotScreen> {
           ),
           VjodSegmented(
             scale: s,
-            options: [l10n.all, l10n.vjodTabMovies, l10n.vjodTabSeries],
+            options: [
+              l10n.all,
+              l10n.vjodTabMovies,
+              l10n.vjodTabSeries,
+              if (_sportOn) vjodText(context, fr: 'Sport', en: 'Sport', ru: 'Спорт', zh: '体育'),
+            ],
             selected: _filter,
             onSelect: (i) => setState(() => _filter = i),
           ),
@@ -234,8 +297,15 @@ class _ComingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final s = scale;
-    final status = coming.item.mediaInfo?.status;
-    final (label, color) = switch (status) {
+    final status = coming.item?.mediaInfo?.status;
+    final (label, color) = coming.isSport
+        ? (
+            coming.event!.hasFile
+                ? l10n.seerrTagReady
+                : vjodText(context, fr: 'Arrive tout seul', en: 'Comes by itself', ru: 'Придёт сам', zh: '自动获取'),
+            coming.event!.hasFile ? AppColorScheme.statusAvailable : AppColorScheme.statusRequested,
+          )
+        : switch (status) {
       SeerrMediaStatus.available ||
       SeerrMediaStatus.partiallyAvailable => (
         l10n.seerrTagReady,
@@ -246,9 +316,9 @@ class _ComingCard extends StatelessWidget {
         l10n.seerrTagRequested,
         AppColorScheme.statusRequested,
       ),
-      _ => (l10n.vjodRequestIt, AppColorScheme.accent),
+      _ => (l10n.vjodToRequest, AppColorScheme.accent),
     };
-    final poster = coming.item.posterPath;
+    final poster = coming.posterUrl;
     return VjodFocusable(
       autofocus: autofocus,
       onTap: onTap,
@@ -270,10 +340,23 @@ class _ComingCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (poster != null)
+                  if (poster != null && poster.isNotEmpty)
                     OfflineAwareImage(
-                      imageUrl: '$_tmdbPoster$poster',
+                      imageUrl: poster,
                       fit: BoxFit.cover,
+                    )
+                  else if (coming.isSport)
+                    // No picture yet: the competition's name, in VJOD's face.
+                    Padding(
+                      padding: EdgeInsets.all(10 * s),
+                      child: Align(
+                        alignment: Alignment.bottomLeft,
+                        child: Text(
+                          (coming.event!.leagueName ?? coming.title).toUpperCase(),
+                          maxLines: 4,
+                          style: vjodDisplay(22 * s),
+                        ),
+                      ),
                     ),
                   Positioned(
                     left: 0,

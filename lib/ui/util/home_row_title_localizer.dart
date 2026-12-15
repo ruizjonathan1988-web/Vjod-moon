@@ -160,6 +160,6 @@ String localizeHomeRowTitle({
 String _localizeLatestRowTitle(String title, AppLocalizations l10n) {
   const latestPrefix = 'Latest ';
   if (!title.startsWith(latestPrefix)) return title;
-  final libraryName = title.substring(latestPrefix.length);
+  final libraryName = title.substring(latestPrefix.length).trim();
   return l10n.latestLibraryName(libraryName);
 }

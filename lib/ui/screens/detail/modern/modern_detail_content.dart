@@ -5766,10 +5766,11 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
   }) {
     final l10n = AppLocalizations.of(context);
     final (label, color) = switch (kind) {
+      // Les mêmes mots et couleurs que sous les affiches de Films et Séries.
       0 => (l10n.seerrTagReady, AppColorScheme.statusAvailable),
-      1 => (l10n.seerrTagRequested, const Color(0xFFE8C46A)),
+      1 => (l10n.seerrTagRequested, AppColorScheme.statusRequested),
       3 => ('IPTV', const Color(0xFF5BD18B)),
-      _ => (l10n.vjodRequestIt, AppColorScheme.accent),
+      _ => (l10n.vjodToRequest, AppColorScheme.accent),
     };
     final u = _vjodU;
     final w = 108.0 * u;

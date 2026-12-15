@@ -1,21 +1,36 @@
 import 'dart:async';
 
+import 'package:custom_tv_text_field/custom_tv_text_field.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
+import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart';
+import 'package:server_core/server_core.dart';
 
-import '../../../data/services/sport/sportarr_client.dart';
+import '../../../data/repositories/user_views_repository.dart';
+import '../../../data/services/sport/sport_hub.dart';
+import '../../../data/services/sport/sportarr_client.dart' as arr;
+import '../../../data/services/vjod/ma_tv.dart';
+import '../../../data/services/vjod/ma_tv_sports.dart' as tv;
+import '../../../preference/preference_constants.dart';
+import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
-import '../../widgets/horizontal_scroll_section.dart';
-import '../../widgets/media_card.dart';
-import '../../widgets/seerr/seerr_text_field.dart';
-import '../../widgets/vjod/vjod_request_button.dart';
+import '../../navigation/destinations.dart';
+import '../../widgets/navigation_layout.dart';
+import '../../widgets/offline_aware_image.dart';
+import '../../widgets/vjod/vjod_widgets.dart';
 import '../settings/sport_config_screen.dart';
+import '../vjod_tv/ma_tv_player_screen.dart';
+import '../vjod_tv/ma_tv_sports_screen.dart';
+import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 
-/// VJOD 5.32 — l'onglet « Sport » : chercher une compétition et la
-/// demander à Sportarr, voir celles déjà suivies et les prochains
-/// événements. Comme pour les films, VJOD ne fait que demander : le serveur
-/// récupère, Jellyfin range.
+/// VJOD 5.33 — l'onglet « Sport », dans le style de Films : un grand titre,
+/// les filtres, puis des rangées d'affiches.
+/// - En direct : les matchs du jour de Ma TV, « Regarder » sur la chaîne ;
+/// - Bientôt : les prochains événements des compétitions suivies (Sportarr) ;
+/// - À revoir : ce que Sportarr a récupéré, dans la médiathèque Sport ;
+/// - Mes compétitions, et la recherche pour en demander une nouvelle.
 class SportScreen extends StatefulWidget {
   const SportScreen({super.key});
 
@@ -23,304 +38,1030 @@ class SportScreen extends StatefulWidget {
   State<SportScreen> createState() => _SportScreenState();
 }
 
-class _SportScreenState extends State<SportScreen> {
-  late final SportarrClient _client = GetIt.instance<SportarrClient>();
-  final TextEditingController _query = TextEditingController();
+/// Un match récupéré, lu dans la médiathèque Sport de Jellyfin.
+class _Replay {
+  final String id;
+  final String title;
+  final String subtitle;
+  final String? imageUrl;
 
-  List<SportLeague> _library = const [];
-  List<SportEvent> _upcoming = const [];
-  List<SportLeague>? _results;
-  bool _loading = false;
-  bool _searching = false;
+  const _Replay({required this.id, required this.title, required this.subtitle, this.imageUrl});
+}
+
+const _liveRed = Color(0xFFE5484D);
+
+class _SportScreenState extends State<SportScreen> {
+  late final arr.SportarrClient? _arr =
+      GetIt.instance.isRegistered<arr.SportarrClient>() ? GetIt.instance<arr.SportarrClient>() : null;
+  final MaTvClient _tv = MaTvClient();
+
+  SportFilter _filter = SportFilter.all;
+
+  List<tv.SportEvent> _live = const [];
+  List<arr.SportEvent> _upcoming = const [];
+  List<_Replay> _replays = const [];
+  List<arr.SportLeague> _leagues = const [];
+  bool _loading = true;
   String? _error;
+  tv.SportsChoices _choices = tv.SportsChoices.read();
+  Timer? _refresh;
+
+  // Recherche d'une compétition à demander.
+  bool _searching = false;
+  bool _searchBusy = false;
+  String? _searchedFor;
+  List<arr.SportLeague> _results = const [];
+  final _searchCtl = TextEditingController();
+  final _searchFocus = FocusNode();
+  final _searchTvKey = GlobalKey<CustomTVTextFieldState>();
+
+  bool get _arrReady => _arr?.isConfigured ?? false;
 
   @override
   void initState() {
     super.initState();
-    if (_client.isConfigured) unawaited(_loadAll());
+    unawaited(_loadAll());
+    // Les scores bougent : « En direct » se relit chaque minute.
+    _refresh = Timer.periodic(const Duration(minutes: 1), (_) => unawaited(_loadLive()));
   }
 
   @override
   void dispose() {
-    _query.dispose();
+    _refresh?.cancel();
+    _searchCtl.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
+
+  // ── Chargement ───────────────────────────────────────────────────────
 
   Future<void> _loadAll() async {
     setState(() {
       _loading = true;
       _error = null;
     });
+    await Future.wait([_loadLive(), _loadArr(), _loadReplays()]);
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _loadLive() async {
+    final c = tv.SportsChoices.read();
     try {
-      final results = await Future.wait([
-        _client.library(),
-        _client.upcoming(),
-      ]);
-      if (!mounted) return;
+      final data = await _tv.sports(kinds: c.kinds, teams: c.teams, limit: 120);
+      if (!mounted || data == null) return;
       setState(() {
-        _library = results[0] as List<SportLeague>;
-        _upcoming = results[1] as List<SportEvent>;
+        _choices = c;
+        _live = sportLiveRow(data.events, DateTime.now());
       });
-    } on SportException catch (error) {
-      if (mounted) setState(() => _error = error.message);
-    } finally {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      debugPrint('[Sport] Ma TV: $e');
     }
   }
 
-  Future<void> _search() async {
-    final text = _query.text.trim();
-    if (text.length < 2) {
-      setState(() => _results = null);
+  Future<void> _loadArr() async {
+    final client = _arr;
+    if (client == null || !client.isConfigured) return;
+    try {
+      final results = await Future.wait([client.library(), client.upcoming()]);
+      if (!mounted) return;
+      setState(() {
+        _leagues = results[0] as List<arr.SportLeague>;
+        _upcoming = sportUpcomingRow(results[1] as List<arr.SportEvent>, DateTime.now());
+      });
+    } on arr.SportException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  Future<void> _loadReplays() async {
+    final getIt = GetIt.instance;
+    if (!getIt.isRegistered<MediaServerClient>() || !getIt.isRegistered<UserViewsRepository>()) return;
+    try {
+      final libs = await getIt<UserViewsRepository>().getUserViews();
+      final lib = libs.where((l) => isSportLibraryName(l.name)).firstOrNull;
+      if (lib == null) return;
+      final client = getIt<MediaServerClient>();
+      final res = await client.itemsApi.getItems(
+        parentId: lib.id,
+        includeItemTypes: const ['Episode', 'Movie', 'Video'],
+        sortBy: 'DateCreated',
+        sortOrder: 'Descending',
+        recursive: true,
+        limit: 40,
+        enableTotalRecordCount: false,
+        enableImageTypes: 'Primary,Thumb,Backdrop',
+      );
+      final items = (res['Items'] as List? ?? const []).whereType<Map>();
+      final list = <_Replay>[];
+      for (final raw in items) {
+        final m = Map<String, dynamic>.from(raw);
+        final id = m['Id']?.toString() ?? '';
+        if (id.isEmpty) continue;
+        final series = m['SeriesName']?.toString();
+        final name = m['Name']?.toString() ?? '';
+        list.add(_Replay(
+          id: id,
+          title: name,
+          subtitle: series ?? '',
+          imageUrl: _replayImage(client, m),
+        ));
+      }
+      if (mounted) setState(() => _replays = list);
+    } catch (e) {
+      debugPrint('[Sport] médiathèque Sport: $e');
+    }
+  }
+
+  /// L'image d'un match récupéré : la sienne, sinon celle de la compétition.
+  String? _replayImage(MediaServerClient client, Map<String, dynamic> m) {
+    final id = m['Id'].toString();
+    final tags = m['ImageTags'];
+    final primary = tags is Map ? tags['Primary']?.toString() : null;
+    if (primary != null) return client.imageApi.getPrimaryImageUrl(id, maxWidth: 520, tag: primary);
+    final thumbId = m['ParentThumbItemId']?.toString();
+    if (thumbId != null) {
+      return client.imageApi.getThumbImageUrl(thumbId, maxWidth: 520, tag: m['ParentThumbImageTag']?.toString());
+    }
+    final backdropId = m['ParentBackdropItemId']?.toString();
+    final backdrops = m['ParentBackdropImageTags'];
+    if (backdropId != null && backdrops is List && backdrops.isNotEmpty) {
+      return client.imageApi.getBackdropImageUrl(backdropId, maxWidth: 520, tag: backdrops.first.toString());
+    }
+    final seriesId = m['SeriesId']?.toString();
+    final seriesTag = m['SeriesPrimaryImageTag']?.toString();
+    if (seriesId != null && seriesTag != null) {
+      return client.imageApi.getPrimaryImageUrl(seriesId, maxWidth: 360, tag: seriesTag);
+    }
+    return null;
+  }
+
+  // ── Actions ──────────────────────────────────────────────────────────
+
+  void _say(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// Un match du jour : il se regarde sur sa chaîne ; sans chaîne, on est
+  /// prévenu au coup d'envoi, ou l'on cherche la chaîne dans TV › Sports.
+  Future<void> _openLive(tv.SportEvent e) async {
+    if (e.channels.isEmpty) {
+      if (!e.live && !_choices.reminders.contains(e.id)) {
+        await tv.SportsChoices.toggleReminder(e.id);
+        if (!mounted) return;
+        setState(() => _choices = tv.SportsChoices.read());
+        _say('Tu seras prévenu au coup d’envoi de ${e.home} – ${e.away}.');
+        return;
+      }
+      return _openTvSports();
+    }
+    final chans = await _tv.channelsByIds([for (final c in e.channels) c.id]);
+    if (!mounted) return;
+    if (chans == null || chans.isEmpty) {
+      _say('Ma TV ne répond pas pour le moment.');
       return;
     }
-    setState(() {
-      _searching = true;
-      _error = null;
-    });
-    try {
-      final found = await _client.search(text, library: _library);
-      if (mounted) setState(() => _results = found);
-    } on SportException catch (error) {
-      if (mounted) setState(() => _error = error.message);
-    } finally {
-      if (mounted) setState(() => _searching = false);
-    }
+    final at = chans.indexWhere((c) => c.id == e.channels.first.id);
+    await _play(chans, at < 0 ? 0 : at);
+  }
+
+  Future<void> _play(List<MaTvChannel> chans, int index) async {
+    await Navigator.of(context, rootNavigator: true).push(
+      maTvRoute<void>(
+        (_) => MaTvPlayerScreen(
+          channels: chans,
+          startIndex: index,
+          categoryId: 'sports',
+          categoryLabel: 'Sport',
+        ),
+      ),
+    );
+    if (mounted) unawaited(_loadLive());
+  }
+
+  /// Tous les matchs du jour, avec les cotes, les équipes suivies et les
+  /// réglages : l'écran Sports de la TV.
+  Future<void> _openTvSports() async {
+    final pick = await Navigator.of(context, rootNavigator: true).push<MaTvSportsPick>(
+      maTvRoute((_) => const MaTvSportsScreen()),
+    );
+    if (!mounted) return;
+    setState(() => _choices = tv.SportsChoices.read());
+    if (pick != null) await _play(pick.channels, pick.index);
+  }
+
+  void _openUpcoming(arr.SportEvent e) {
+    _say('${e.title} arrivera tout seul dans « À revoir » après l’événement.');
   }
 
   Future<void> _openSettings() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const SportConfigScreen()),
-    );
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SportConfigScreen()));
     if (!mounted) return;
     setState(() {});
-    if (_client.isConfigured) unawaited(_loadAll());
+    unawaited(_loadArr());
   }
 
-  Future<void> _open(SportLeague league) async {
+  Future<void> _openLeague(arr.SportLeague league) async {
+    final client = _arr;
+    if (client == null) return;
     final requested = await showDialog<bool>(
       context: context,
-      builder: (context) => _LeagueDialog(league: league, client: _client),
+      builder: (context) => _LeagueSheet(league: league, client: client),
     );
     if (requested == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${league.name} est demandée : ses prochains événements '
-            'arriveront tout seuls.',
-          ),
-        ),
-      );
-      await _loadAll();
-      if (_results != null) await _search();
+      _say('${league.name} est demandée : ses prochains événements arriveront tout seuls.');
+      await _loadArr();
+      final q = _searchedFor;
+      if (q != null) unawaited(_search(q));
     }
   }
 
+  // ── Recherche ────────────────────────────────────────────────────────
+
+  void _toggleSearch() {
+    if (_searching) {
+      _searchCtl.clear();
+      setState(() {
+        _searching = false;
+        _searchedFor = null;
+        _results = const [];
+      });
+      return;
+    }
+    setState(() => _searching = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _searchFocus.requestFocus();
+      if (PlatformDetection.isTV) _searchTvKey.currentState?.openKeyboard();
+    });
+  }
+
+  Future<void> _search(String text) async {
+    final client = _arr;
+    final q = text.trim();
+    if (client == null || q.length < 2) return;
+    setState(() {
+      _searchBusy = true;
+      _searchedFor = q;
+    });
+    try {
+      final found = await client.search(q, library: _leagues);
+      if (mounted) setState(() => _results = found);
+    } on arr.SportException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _searchBusy = false);
+    }
+  }
+
+  KeyEventResult _onSearchKey(FocusNode node, KeyEvent event) {
+    if (!PlatformDetection.isTV || event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.select) {
+      _searchTvKey.currentState?.openKeyboard();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   // ── Affichage ────────────────────────────────────────────────────────
-
-  bool get _compact =>
-      !PlatformDetection.isTV &&
-      (PlatformDetection.useMobileUi || MediaQuery.sizeOf(context).width < 600);
-
-  double get _side => _compact ? 16.0 : 48.0;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColorScheme.background,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-        title: const Text('Sport'),
-        actions: [
-          IconButton(
-            tooltip: 'Réglages Sportarr',
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: _openSettings,
-          ),
-        ],
+      body: NavigationLayout(
+        activeRoute: Destinations.sport,
+        child: Builder(builder: _buildBody),
       ),
-      body: _client.isConfigured ? _buildContent() : _buildNotConfigured(),
     );
   }
 
-  Widget _buildNotConfigured() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
+  Widget _buildBody(BuildContext context) {
+    final prefs = GetIt.instance<UserPreferences>();
+    final isMobile = PlatformDetection.useMobileUi;
+    final width = MediaQuery.sizeOf(context).width;
+    final s = isMobile ? 0.8 : (width / 1280).clamp(0.6, 1.2);
+    final navbarIsTop = prefs.get(UserPreferences.navbarPosition) == NavbarPosition.top;
+    final navbarHeight = navbarIsTop ? (PlatformDetection.isTV ? 95.0 : (isMobile ? 60.0 : 80.0)) : 0.0;
+    final left = isMobile ? 16.0 : 64 * s;
+    final top = MediaQuery.paddingOf(context).top + navbarHeight + 12;
+
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(left, top, left, 16 * s),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 20 * s,
+        runSpacing: 10,
+        children: [
+          Text('SPORT', style: vjodDisplay(48 * s)),
+          if (_arrReady)
+            VjodRoundButton(
+              size: 48 * s.clamp(0.8, 1.2),
+              scale: s,
+              background: _searching ? vjodInk.withValues(alpha: 0.18) : Colors.white,
+              semanticLabel: _searching ? 'Fermer la recherche' : 'Demander une compétition',
+              onTap: _toggleSearch,
+              child: Icon(
+                _searching ? Icons.close_rounded : Icons.search_rounded,
+                color: _searching ? vjodInk : const Color(0xFF141414),
+                size: 26 * s.clamp(0.8, 1.2),
+              ),
+            ),
+          if (_searching) _searchField(s),
+          if (!_searching)
+            VjodSegmented(
+              scale: s,
+              options: const ['Tout', 'En direct', 'Bientôt', 'À revoir', 'Mes suivis'],
+              selected: _filter.index,
+              onSelect: (i) => setState(() => _filter = SportFilter.values[i]),
+            ),
+          VjodFocusable(
+            onTap: _openSettings,
+            builder: (context, focused) => VjodButton(
+              label: _arrReady ? 'Sportarr' : 'Relier Sportarr',
+              icon: _arrReady ? Icons.tune_rounded : Icons.link_rounded,
+              compact: true,
+              ringed: focused,
+              scale: s,
+              onTap: _openSettings,
+            ),
+          ),
+          if (!_searching)
+            Text(
+              'Tout le sport : les matchs en direct, ceux qui arrivent, ceux à revoir et tes compétitions.',
+              style: TextStyle(color: vjodInk.withValues(alpha: 0.55), fontSize: 17 * s),
+            ),
+        ],
+      ),
+    );
+
+    final children = _searching ? _searchContent(s) : _hubContent(s);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        header,
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _loadAll,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(left, 0, left, 40),
+              children: children,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _searchField(double s) {
+    const hint = 'Une compétition : Ligue 1, UFC, F1…';
+    final big = (PlatformDetection.isTV ? 28.0 : 22.0) * s.clamp(0.85, 1.2);
+    final style = TextStyle(color: vjodInk, fontSize: big, fontWeight: FontWeight.w600);
+    final hintStyle = TextStyle(color: vjodInk.withValues(alpha: 0.55), fontSize: big * 0.75);
+    final icon = Icon(Icons.search_rounded, color: vjodInk, size: big);
+    final height = big * 2.4;
+    return SizedBox(
+      width: (480 * s).clamp(260.0, 600.0),
+      height: height,
+      child: PlatformDetection.isTV
+          ? Focus(
+              focusNode: _searchFocus,
+              onKeyEvent: _onSearchKey,
+              child: ListenableBuilder(
+                listenable: _searchFocus,
+                builder: (context, _) => CustomTVTextField(
+                  key: _searchTvKey,
+                  controller: _searchCtl,
+                  isFocused: _searchFocus.hasFocus,
+                  inputPurpose: InputPurpose.search,
+                  preferSystemIme: GetIt.instance<UserPreferences>().get(UserPreferences.preferSystemImeKeyboard),
+                  hint: hint,
+                  textStyle: style,
+                  hintStyle: hintStyle,
+                  prefixIcon: icon,
+                  filled: true,
+                  fillColor: AppColorScheme.surfaceVariant,
+                  borderRadius: height / 2,
+                  focusedBorderColor: vjodInk,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+                  popParentOnKeyboardClose: false,
+                  onFieldSubmitted: (v) => unawaited(_search(v)),
+                ),
+              ),
+            )
+          : TextField(
+              controller: _searchCtl,
+              focusNode: _searchFocus,
+              autofocus: true,
+              textInputAction: TextInputAction.search,
+              onSubmitted: (v) => unawaited(_search(v)),
+              style: style,
+              decoration: InputDecoration(
+                hintText: hint,
+                hintStyle: hintStyle,
+                prefixIcon: icon,
+                filled: true,
+                fillColor: AppColorScheme.surfaceVariant,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(height / 2),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+    );
+  }
+
+  Widget _section(String title, double s) => Padding(
+    padding: EdgeInsets.only(top: 24 * s, bottom: 10 * s),
+    child: Text(title, style: TextStyle(color: vjodInk, fontSize: 22 * s, fontWeight: FontWeight.w700)),
+  );
+
+  Widget _note(String text, double s) => Padding(
+    padding: EdgeInsets.only(top: 8 * s, bottom: 8 * s),
+    child: Text(text, style: TextStyle(color: vjodInk.withValues(alpha: 0.6), fontSize: 16 * s)),
+  );
+
+  /// Une rangée qui défile de côté sous « Tout », une grille sous un filtre.
+  Widget _cards(List<Widget> cards, double height, double s, {required bool row}) {
+    if (!row) return Wrap(spacing: 15 * s, runSpacing: 18 * s, children: cards);
+    return SizedBox(
+      height: height,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        itemCount: cards.length,
+        separatorBuilder: (_, _) => SizedBox(width: 15 * s),
+        itemBuilder: (context, i) => cards[i],
+      ),
+    );
+  }
+
+  List<Widget> _searchContent(double s) {
+    final q = _searchedFor;
+    if (_searchBusy) {
+      return [Padding(padding: EdgeInsets.only(top: 24 * s), child: const Align(alignment: Alignment.centerLeft, child: CircularProgressIndicator()))];
+    }
+    if (q == null) return [_note('Tape le nom d’une compétition, puis valide.', s)];
+    if (_results.isEmpty) return [_note('Rien trouvé pour « $q ».', s)];
+    return [
+      _section('Compétitions', s),
+      _cards([for (final l in _results) _leagueCard(l, s, autofocus: false)], 0, s, row: false),
+    ];
+  }
+
+  List<Widget> _hubContent(double s) {
+    final all = _filter == SportFilter.all;
+    final out = <Widget>[];
+    var focusGiven = false;
+    bool takeFocus() {
+      if (focusGiven || !PlatformDetection.isTV) return false;
+      focusGiven = true;
+      return true;
+    }
+
+    final wideW = 300 * s;
+    final wideH = wideW * 9 / 16 + 62 * s;
+    final posterW = 165 * s;
+    final posterH = posterW * 1.5 + 52 * s;
+
+    if (_error != null) out.add(_note(_error!, s));
+    if (_loading && _live.isEmpty && _upcoming.isEmpty && _replays.isEmpty && _leagues.isEmpty) {
+      out.add(Padding(padding: EdgeInsets.only(top: 24 * s), child: const Align(alignment: Alignment.centerLeft, child: CircularProgressIndicator())));
+      return out;
+    }
+
+    // La Une : un match à la fois, proposé, jamais lancé tout seul.
+    final hero = all ? sportHeroPick(_live, _choices.teams) : null;
+    if (hero != null) out.add(_hero(hero, s, autofocus: takeFocus()));
+
+    if (all || _filter == SportFilter.live) {
+      out.add(_section('En direct et aujourd’hui', s));
+      final now = DateTime.now();
+      final cards = <Widget>[
+        for (final e in _live)
+          _WideCard(
+            width: wideW,
+            scale: s,
+            autofocus: takeFocus(),
+            dot: e.live ? _liveRed : AppColorScheme.statusRequested,
+            status: sportLiveLine(e, now),
+            title: '${e.home} – ${e.away}',
+            art: _MatchArt(event: e, scale: s),
+            onTap: () => unawaited(_openLive(e)),
+          ),
+        _MoreCard(
+          width: wideW * 0.6,
+          height: wideW * 9 / 16,
+          scale: s,
+          label: 'Tous les matchs du jour',
+          icon: Icons.sports_soccer_rounded,
+          onTap: () => unawaited(_openTvSports()),
+        ),
+      ];
+      if (_live.isEmpty) out.add(_note('Aucun match aujourd’hui dans les sports que tu suis.', s));
+      out.add(_cards(cards, wideH, s, row: all));
+    }
+
+    if (all || _filter == SportFilter.upcoming) {
+      if (_upcoming.isNotEmpty || !all) out.add(_section('Bientôt', s));
+      if (!_arrReady && !all) {
+        out.add(_note('Relie Sportarr pour voir les prochains événements de tes compétitions.', s));
+      } else if (_upcoming.isEmpty && !all) {
+        out.add(_note('Rien de prévu pour l’instant dans tes compétitions.', s));
+      } else if (_upcoming.isNotEmpty) {
+        final now = DateTime.now();
+        out.add(_cards([
+          for (final e in _upcoming.take(all ? 20 : 60))
+            _WideCard(
+              width: wideW,
+              scale: s,
+              autofocus: takeFocus(),
+              imageUrl: e.imageUrl,
+              dot: AppColorScheme.statusRequested,
+              status: [sportWhen(e.date, now), ?e.leagueName].join(' · '),
+              title: e.title,
+              onTap: () => _openUpcoming(e),
+            ),
+        ], wideH, s, row: all));
+      }
+    }
+
+    if (all || _filter == SportFilter.replay) {
+      if (_replays.isNotEmpty || !all) out.add(_section('À revoir', s));
+      if (_replays.isEmpty && !all) {
+        out.add(_note('Les matchs récupérés par Sportarr arriveront ici.', s));
+      } else if (_replays.isNotEmpty) {
+        out.add(_cards([
+          for (final r in _replays)
+            _WideCard(
+              width: wideW,
+              scale: s,
+              autofocus: takeFocus(),
+              imageUrl: r.imageUrl,
+              dot: AppColorScheme.statusAvailable,
+              status: r.subtitle.isEmpty ? 'Prêt' : 'Prêt · ${r.subtitle}',
+              title: r.title,
+              onTap: () => context.push(Destinations.item(r.id)),
+            ),
+        ], wideH, s, row: all));
+      }
+    }
+
+    if (all || _filter == SportFilter.mine) {
+      // Suivre une équipe : ses matchs passent en premier, dans la Une, et
+      // sur l'Accueil (« Sport en direct ») pendant qu'elle joue.
+      final suggestions = sportTeamSuggestions(_live, _choices.teams);
+      if (_choices.teams.isNotEmpty || suggestions.isNotEmpty) {
+        out.add(_section('Mes équipes', s));
+        out.add(Wrap(
+          spacing: 10 * s,
+          runSpacing: 10 * s,
+          children: [
+            for (final t in _choices.teams) _teamChip(t, followed: true, s: s),
+            for (final t in suggestions) _teamChip(t, followed: false, s: s),
+          ],
+        ));
+      }
+      out.add(_section('Mes compétitions', s));
+      if (!_arrReady) {
+        out.add(_note('Relie Sportarr (bouton en haut) pour suivre des compétitions.', s));
+      } else if (_leagues.isEmpty) {
+        out.add(_note('Aucune compétition suivie. Appuie sur la loupe pour en demander une.', s));
+      } else {
+        out.add(_cards([
+          for (final l in _leagues) _leagueCard(l, s, autofocus: takeFocus()),
+        ], posterH, s, row: all));
+      }
+    }
+    return out;
+  }
+
+  Widget _teamChip(String team, {required bool followed, required double s}) => VjodFocusable(
+    onTap: () => unawaited(_toggleTeam(team)),
+    builder: (context, focused) => AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      height: 46 * s,
+      padding: EdgeInsets.symmetric(horizontal: 18 * s),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: followed || focused ? vjodInk : vjodButton,
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: vjodFocusRing(s, on: focused),
+      ),
+      child: Text(
+        '${followed ? '✓' : '+'} $team',
+        style: TextStyle(color: followed || focused ? vjodPage : vjodInk, fontSize: 17 * s, fontWeight: FontWeight.w700),
+      ),
+    ),
+  );
+
+  Future<void> _toggleTeam(String team) async {
+    final was = _choices.teams.any((t) => t.toLowerCase() == team.toLowerCase());
+    await tv.SportsChoices.toggleTeam(team);
+    if (!mounted) return;
+    setState(() => _choices = tv.SportsChoices.read());
+    _say(was ? 'Tu ne suis plus $team.' : 'Tu suis $team : ses matchs passent en premier.');
+  }
+
+  /// La Une : le match du moment, en grand, avec un seul bouton évident.
+  Widget _hero(tv.SportEvent e, double s, {required bool autofocus}) {
+    final reminded = _choices.reminders.contains(e.id);
+    final chan = e.channels.isEmpty ? '' : e.channels.first.name;
+    final tag = e.live
+        ? ['● EN DIRECT', if (e.clockText.isNotEmpty) e.clockText, if (chan.isNotEmpty) chan.toUpperCase()].join(' · ')
+        : [sportWhen(e.start, DateTime.now()).toUpperCase(), if (chan.isNotEmpty) chan.toUpperCase()].join(' · ');
+    final title = [e.away.isEmpty ? e.home : '${e.home} – ${e.away}', if (e.live && e.scoreText.isNotEmpty) e.scoreText].join('  ');
+    final label = e.live ? 'Regarder' : (reminded ? 'Tu seras prévenu' : 'Me prévenir');
+    final isMobile = PlatformDetection.useMobileUi;
+    return Padding(
+      padding: EdgeInsets.only(top: 4 * s, bottom: 8 * s),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: SizedBox(
+          height: (isMobile ? 220 : 280) * s,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [
+                      e.live ? _liveRed.withValues(alpha: 0.30) : AppColorScheme.surfaceVariant,
+                      AppColorScheme.surface,
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.all(28 * s),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      tag,
+                      style: TextStyle(
+                        color: e.live ? _liveRed : AppColorScheme.statusRequested,
+                        fontSize: 16 * s,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1,
+                      ),
+                    ),
+                    SizedBox(height: 8 * s),
+                    Text(title.toUpperCase(), maxLines: 2, overflow: TextOverflow.ellipsis, style: vjodDisplay((isMobile ? 40 : 60) * s)),
+                    SizedBox(height: 6 * s),
+                    Text(e.competition, style: TextStyle(color: vjodInk.withValues(alpha: 0.75), fontSize: 18 * s)),
+                    SizedBox(height: 14 * s),
+                    Wrap(
+                      spacing: 12 * s,
+                      runSpacing: 10 * s,
+                      children: [
+                        VjodFocusable(
+                          autofocus: autofocus,
+                          onTap: () => unawaited(_openLive(e)),
+                          builder: (context, focused) => VjodButton(
+                            label: label,
+                            icon: e.live ? Icons.play_arrow_rounded : Icons.notifications_none_rounded,
+                            light: true,
+                            ringed: focused,
+                            scale: s,
+                            compact: isMobile,
+                            onTap: () => unawaited(_openLive(e)),
+                          ),
+                        ),
+                        VjodFocusable(
+                          onTap: () => unawaited(_openTvSports()),
+                          builder: (context, focused) => VjodButton(
+                            label: 'Tous les matchs du jour',
+                            light: focused,
+                            scale: s,
+                            compact: isMobile,
+                            onTap: () => unawaited(_openTvSports()),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _leagueCard(arr.SportLeague l, double s, {required bool autofocus}) {
+    final (label, color) = !l.inLibrary
+        ? ('À demander', AppColorScheme.accent)
+        : l.monitored
+            ? ('Suivie', AppColorScheme.statusAvailable)
+            : ('En pause', vjodInk.withValues(alpha: 0.5));
+    return _PosterCard(
+      width: 165 * s,
+      scale: s,
+      autofocus: autofocus,
+      imageUrl: l.imageUrl,
+      dot: color,
+      status: label,
+      title: l.name,
+      onTap: () => unawaited(_openLeague(l)),
+    );
+  }
+}
+
+/// La pastille de couleur et son mot, comme sous les affiches de Films.
+class _StatusLine extends StatelessWidget {
+  final Color dot;
+  final String text;
+  final double scale;
+
+  const _StatusLine({required this.dot, required this.text, required this.scale});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = scale;
+    return Row(
+      children: [
+        Container(width: 7 * s, height: 7 * s, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+        SizedBox(width: 6 * s),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: dot == AppColorScheme.accent ? vjodInk : dot,
+              fontSize: 15 * s,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Une affiche (compétition), comme celles de Films.
+class _PosterCard extends StatelessWidget {
+  final double width;
+  final double scale;
+  final bool autofocus;
+  final String? imageUrl;
+  final Color dot;
+  final String status;
+  final String title;
+  final VoidCallback onTap;
+
+  const _PosterCard({
+    required this.width,
+    required this.scale,
+    required this.autofocus,
+    required this.imageUrl,
+    required this.dot,
+    required this.status,
+    required this.title,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = scale;
+    final url = imageUrl;
+    return VjodFocusable(
+      autofocus: autofocus,
+      onTap: onTap,
+      builder: (context, focused) => SizedBox(
+        width: width,
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.sports_soccer_outlined,
-              size: 56,
-              color: AppColorScheme.onSurface.withValues(alpha: 0.7),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              height: width * 1.5,
+              width: width,
+              decoration: BoxDecoration(
+                color: AppColorScheme.surface,
+                borderRadius: BorderRadius.circular(4),
+                boxShadow: vjodFocusRing(s, on: focused),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: url == null
+                  ? Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(12 * s),
+                        child: Text(title, textAlign: TextAlign.center, style: vjodDisplay(26 * s)),
+                      ),
+                    )
+                  : OfflineAwareImage(imageUrl: url, fit: BoxFit.cover),
             ),
-            const SizedBox(height: 16),
-            const Text(
-              'Pour demander du sport, relie d’abord ton serveur Sportarr.',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 20),
-            VjodRequestButton(
-              label: 'Relier Sportarr',
-              icon: Icons.link,
-              primary: true,
-              autofocus: true,
-              onPressed: _openSettings,
+            SizedBox(height: 6 * s),
+            _StatusLine(dot: dot, text: status, scale: s),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 14 * s),
             ),
           ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildContent() {
-    return RefreshIndicator(
-      onRefresh: _loadAll,
-      child: ListView(
-        padding: const EdgeInsets.only(bottom: 32),
-        children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(_side, 8, _side, 12),
-            child: SeerrTextField(
-              controller: _query,
-              hint: 'Chercher une compétition (Ligue 1, UFC, F1…)',
-              onSubmitted: (_) => _search(),
-            ),
-          ),
-          if (_error != null)
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: _side, vertical: 8),
-              child: Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+/// Une vignette large (match, événement), comme « Prêts tout de suite ».
+class _WideCard extends StatelessWidget {
+  final double width;
+  final double scale;
+  final bool autofocus;
+  final String? imageUrl;
+  final Widget? art;
+  final Color dot;
+  final String status;
+  final String title;
+  final VoidCallback onTap;
+
+  const _WideCard({
+    required this.width,
+    required this.scale,
+    required this.autofocus,
+    required this.dot,
+    required this.status,
+    required this.title,
+    required this.onTap,
+    this.imageUrl,
+    this.art,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = scale;
+    final url = imageUrl;
+    return VjodFocusable(
+      autofocus: autofocus,
+      onTap: onTap,
+      builder: (context, focused) => SizedBox(
+        width: width,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              height: width * 9 / 16,
+              width: width,
+              decoration: BoxDecoration(
+                color: AppColorScheme.surface,
+                borderRadius: BorderRadius.circular(4),
+                boxShadow: vjodFocusRing(s, on: focused),
               ),
+              clipBehavior: Clip.antiAlias,
+              child: art ??
+                  (url == null
+                      ? Center(child: Icon(Icons.emoji_events_outlined, size: 48 * s, color: vjodInk.withValues(alpha: 0.4)))
+                      : OfflineAwareImage(imageUrl: url, fit: BoxFit.cover)),
             ),
-          if (_searching)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_results != null)
-            _results!.isEmpty
-                ? Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: _side,
-                      vertical: 16,
-                    ),
-                    child: const Text('Aucune compétition trouvée.'),
-                  )
-                : _row('Résultats', [
-                    for (final league in _results!) _leagueCard(league),
-                  ]),
-          if (_loading && _library.isEmpty && _upcoming.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: CircularProgressIndicator()),
+            SizedBox(height: 6 * s),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: vjodInk, fontSize: 17 * s, fontWeight: FontWeight.w700),
             ),
-          if (_upcoming.isNotEmpty)
-            _row('À venir', [
-              for (final event in _upcoming.take(40)) _eventCard(event),
-            ], wide: true),
-          if (_library.isNotEmpty)
-            _row('Mes compétitions', [
-              for (final league in _library) _leagueCard(league),
-            ]),
-          if (!_loading && _library.isEmpty && _results == null)
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: _side, vertical: 16),
-              child: const Text(
-                'Aucune compétition suivie pour l’instant. Cherche-en une '
-                'ci-dessus et demande-la.',
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _leagueCard(SportLeague league) {
-    final status = league.inLibrary
-        ? (league.monitored ? 'Suivie' : 'En pause')
-        : null;
-    return MediaCard(
-      title: league.name,
-      subtitle: [?status, league.subtitle]
-          .where((s) => s.isNotEmpty)
-          .join(' · '),
-      imageUrl: league.imageUrl,
-      width: _compact ? 110 : 130,
-      aspectRatio: 2 / 3,
-      onTap: () => _open(league),
-    );
-  }
-
-  Widget _eventCard(SportEvent event) {
-    final local = event.date.toLocal();
-    final when =
-        '${_weekday(local)} ${local.day}/${local.month} · '
-        '${local.hour.toString().padLeft(2, '0')}h'
-        '${local.minute.toString().padLeft(2, '0')}';
-    return MediaCard(
-      title: event.title,
-      subtitle: [
-        when,
-        event.statusText(DateTime.now()),
-      ].join(' · '),
-      imageUrl: event.imageUrl,
-      width: _compact ? 200 : 240,
-      aspectRatio: 16 / 9,
-      onTap: () {},
-    );
-  }
-
-  Widget _row(String title, List<Widget> cards, {bool wide = false}) {
-    final height = wide
-        ? (_compact ? 190.0 : 215.0)
-        : (_compact ? 248.0 : 280.0);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: HorizontalScrollSection(
-        title: title,
-        headerPadding: EdgeInsets.symmetric(horizontal: _side),
-        builder: (context, controller) => SizedBox(
-          height: height,
-          child: ListView.separated(
-            controller: controller,
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: _side, vertical: 8),
-            itemCount: cards.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 14),
-            itemBuilder: (context, index) => cards[index],
-          ),
+            _StatusLine(dot: dot, text: status, scale: s),
+          ],
         ),
       ),
     );
   }
 }
 
-String _weekday(DateTime date) =>
-    const ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'][date
-        .weekday -
-        1];
+/// Un match de Ma TV n'a pas d'image : la compétition, les deux équipes et
+/// le score, écrits en grand.
+class _MatchArt extends StatelessWidget {
+  final tv.SportEvent event;
+  final double scale;
 
-/// La fiche d'une compétition : description et bouton « Demander ».
-class _LeagueDialog extends StatefulWidget {
-  const _LeagueDialog({required this.league, required this.client});
-
-  final SportLeague league;
-  final SportarrClient client;
+  const _MatchArt({required this.event, required this.scale});
 
   @override
-  State<_LeagueDialog> createState() => _LeagueDialogState();
+  Widget build(BuildContext context) {
+    final s = scale;
+    final e = event;
+    final score = e.scoreText;
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            e.live ? _liveRed.withValues(alpha: 0.35) : AppColorScheme.surfaceVariant,
+            AppColorScheme.surface,
+          ],
+        ),
+      ),
+      padding: EdgeInsets.all(14 * s),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            e.competition.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 12 * s, fontWeight: FontWeight.w700, letterSpacing: 1),
+          ),
+          const Spacer(),
+          Text(e.home, maxLines: 1, overflow: TextOverflow.ellipsis, style: vjodDisplay(26 * s)),
+          Text(e.away, maxLines: 1, overflow: TextOverflow.ellipsis, style: vjodDisplay(26 * s)),
+          const Spacer(),
+          Text(
+            score.isNotEmpty ? score : e.clockText,
+            style: TextStyle(color: e.live ? _liveRed : vjodInk, fontSize: 18 * s, fontWeight: FontWeight.w800),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-class _LeagueDialogState extends State<_LeagueDialog> {
+/// La dernière case d'une rangée : ouvrir l'écran complet.
+class _MoreCard extends StatelessWidget {
+  final double width;
+  final double height;
+  final double scale;
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  const _MoreCard({
+    required this.width,
+    required this.height,
+    required this.scale,
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = scale;
+    return VjodFocusable(
+      onTap: onTap,
+      builder: (context, focused) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: AppColorScheme.surface,
+            borderRadius: BorderRadius.circular(4),
+            boxShadow: vjodFocusRing(s, on: focused),
+          ),
+          padding: EdgeInsets.all(12 * s),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 36 * s, color: vjodInk),
+              SizedBox(height: 8 * s),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: vjodInk, fontSize: 16 * s, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+        )],
+      ),
+    );
+  }
+}
+
+/// La fiche d'une compétition, au style VJOD : son nom en grand, ce qu'on
+/// en a, et « Demander » quand elle n'est pas encore suivie.
+class _LeagueSheet extends StatefulWidget {
+  const _LeagueSheet({required this.league, required this.client});
+
+  final arr.SportLeague league;
+  final arr.SportarrClient client;
+
+  @override
+  State<_LeagueSheet> createState() => _LeagueSheetState();
+}
+
+class _LeagueSheetState extends State<_LeagueSheet> {
   bool _busy = false;
   String? _error;
 
   Future<void> _request() async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -328,11 +1069,11 @@ class _LeagueDialogState extends State<_LeagueDialog> {
     try {
       await widget.client.request(widget.league);
       if (mounted) Navigator.of(context).pop(true);
-    } on SportException catch (error) {
+    } on arr.SportException catch (e) {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = error.message;
+          _error = e.message;
         });
       }
     }
@@ -340,66 +1081,99 @@ class _LeagueDialogState extends State<_LeagueDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final league = widget.league;
-    final theme = Theme.of(context);
-    final description = league.description ?? '';
-    return AlertDialog(
-      title: Text(league.name),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+    final l = widget.league;
+    final description = l.description ?? '';
+    final url = l.imageUrl;
+    final status = !l.inLibrary
+        ? null
+        : l.monitored
+            ? 'Suivie : ${l.fileCount} événement(s) récupéré(s) sur ${l.eventCount}.'
+            : 'En pause dans Sportarr : réactive-la là-bas pour reprendre.';
+    return Dialog(
+      backgroundColor: AppColorScheme.background,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (league.subtitle.isNotEmpty)
-                Text(league.subtitle, style: theme.textTheme.bodySmall),
-              if (league.inLibrary) ...[
-                const SizedBox(height: 8),
-                Text(
-                  league.monitored
-                      ? 'Déjà suivie : ${league.fileCount} événement(s) '
-                            'récupéré(s) sur ${league.eventCount}.'
-                      : 'En pause dans Sportarr : réactive-la là-bas pour '
-                            'reprendre.',
+              if (url != null) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: SizedBox(width: 150, height: 225, child: OfflineAwareImage(imageUrl: url, fit: BoxFit.cover)),
                 ),
+                const SizedBox(width: 24),
               ],
-              if (description.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text(
-                  description,
-                  maxLines: 8,
-                  overflow: TextOverflow.ellipsis,
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (l.subtitle.isNotEmpty)
+                      Text(
+                        l.subtitle.toUpperCase(),
+                        style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 13, fontWeight: FontWeight.w700, letterSpacing: 1),
+                      ),
+                    const SizedBox(height: 6),
+                    Text(l.name.toUpperCase(), style: vjodDisplay(40)),
+                    if (status != null) ...[
+                      const SizedBox(height: 10),
+                      _StatusLine(
+                        dot: l.monitored ? AppColorScheme.statusAvailable : vjodInk.withValues(alpha: 0.5),
+                        text: status,
+                        scale: 1,
+                      ),
+                    ],
+                    if (description.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Text(
+                        description,
+                        maxLines: 6,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: vjodInk.withValues(alpha: 0.85), fontSize: 15, height: 1.35),
+                      ),
+                    ],
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_error!, style: const TextStyle(color: _liveRed)),
+                    ],
+                    const SizedBox(height: 22),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      children: [
+                        if (!l.inLibrary)
+                          VjodFocusable(
+                            autofocus: true,
+                            onTap: _request,
+                            builder: (context, focused) => VjodButton(
+                              label: _busy ? 'Demande…' : 'Demander',
+                              icon: Icons.add_rounded,
+                              light: true,
+                              ringed: focused,
+                              onTap: _request,
+                            ),
+                          ),
+                        VjodFocusable(
+                          autofocus: l.inLibrary,
+                          onTap: () => Navigator.of(context).pop(false),
+                          builder: (context, focused) => VjodButton(
+                            label: 'Fermer',
+                            ringed: focused,
+                            onTap: () => Navigator.of(context).pop(false),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-              ],
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _error!,
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
-              ],
+              ),
             ],
           ),
         ),
       ),
-      actions: [
-        VjodRequestButton(
-          label: 'Fermer',
-          compact: true,
-          autofocus: league.inLibrary,
-          onPressed: () => Navigator.of(context).pop(false),
-        ),
-        if (!league.inLibrary)
-          VjodRequestButton(
-            label: _busy ? 'Demande…' : 'Demander',
-            icon: Icons.add,
-            primary: true,
-            compact: true,
-            autofocus: true,
-            onPressed: _busy ? () {} : _request,
-          ),
-      ],
     );
   }
 }

@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../data/services/sport/sport_hub.dart';
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/tv_sources.dart' show maTvAccessCut;
 import '../../../util/focus/dpad_keys.dart';
@@ -195,8 +196,11 @@ class _MaTvBrowserScreenState extends State<MaTvBrowserScreen> {
     return [
       // First of the list: OK on it opens the search.
       MaTvCategory(id: 'search', label: _tn('Rechercher', 'Search', 'Поиск', '搜索'), kind: 'search', count: 0),
-      // The day's matches with the score, the odds and the channel (Ma TV 3.55).
-      MaTvCategory(id: 'sports', label: _tn('Sports', 'Sports', 'Спорт', '体育'), kind: 'sports', count: 0),
+      // The day's matches with the score, the odds and the channel (Ma TV
+      // 3.55). VJOD 5.33 : quand l'onglet Sport est là, les matchs y vivent ;
+      // TV garde les chaînes (dont la catégorie des chaînes de sport).
+      if (!sportTabVisible())
+        MaTvCategory(id: 'sports', label: _tn('Sports', 'Sports', 'Спорт', '体育'), kind: 'sports', count: 0),
       // Opens the recordings Ma TV made on the seedbox, and those to come.
       MaTvCategory(id: 'rec', label: _tn('Enregistrements', 'Recordings', 'Записи', '录像'), kind: 'rec', count: 0),
       if (fav.isNotEmpty) MaTvCategory(id: 'fav', label: _tn('Favoris', 'Favourites', 'Избранное', '收藏'), kind: 'fav', count: fav.length),

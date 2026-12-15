@@ -1,0 +1,151 @@
+// VJOD 5.33 : l'onglet Sport rassemble tout le sport de la maison, comme
+// Films rassemble tout le cinéma :
+// - « En direct » : les matchs du jour de Ma TV, avec la chaîne qui les passe ;
+// - « À venir » : les prochains événements des compétitions suivies (Sportarr) ;
+// - « À revoir » : ce que Sportarr a récupéré, rangé par Jellyfin ;
+// - « Mes compétitions ».
+// Les décisions sont de simples fonctions, testées sans appareil.
+import 'package:get_it/get_it.dart';
+
+import '../../../preference/sport_preferences.dart';
+import '../../../preference/user_preferences.dart';
+import '../vjod/ma_tv.dart';
+import '../vjod/ma_tv_sports.dart' as tv;
+import 'sportarr_client.dart' as arr;
+
+/// Un seul endroit pour le sport : l'onglet Sport se montre dès qu'il a
+/// quelque chose à dire (les matchs du jour de Ma TV, ou Sportarr relié),
+/// jamais en mode enfant. Quand il est là, TV ne garde que les chaînes et
+/// laisse les matchs à Sport.
+bool sportTabShown({
+  required bool kids,
+  required bool sportarr,
+  required bool maTv,
+  required bool maTvSports,
+}) =>
+    !kids && (sportarr || (maTv && maTvSports));
+
+/// [sportTabShown] avec les réglages de cet appareil.
+bool sportTabVisible() {
+  try {
+    final getIt = GetIt.instance;
+    final prefs = getIt.isRegistered<UserPreferences>() ? getIt<UserPreferences>() : null;
+    return sportTabShown(
+      kids: prefs?.get(UserPreferences.kidsModeEnabled) ?? false,
+      sportarr: getIt.isRegistered<SportPreferences>() && getIt<SportPreferences>().isConfigured,
+      maTv: MaTvClient().isConfigured,
+      maTvSports: prefs?.get(UserPreferences.vjodSportsOn) ?? true,
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Les filtres en haut de l'onglet, dans l'ordre affiché.
+enum SportFilter { all, live, upcoming, replay, mine }
+
+/// Les matchs de Ma TV à montrer dans « En direct » : ceux qui se jouent,
+/// puis ceux qui restent aujourd'hui, du plus proche au plus lointain. Les
+/// matchs finis n'y sont plus.
+List<tv.SportEvent> sportLiveRow(Iterable<tv.SportEvent> events, DateTime now) {
+  final today = DateTime(now.year, now.month, now.day);
+  final tomorrow = today.add(const Duration(days: 1));
+  final kept = [
+    for (final e in events)
+      if (!e.finished && (e.live || (!e.start.toLocal().isBefore(today) && e.start.toLocal().isBefore(tomorrow))))
+        e,
+  ];
+  kept.sort((a, b) {
+    if (a.live != b.live) return a.live ? -1 : 1;
+    return a.start.compareTo(b.start);
+  });
+  return kept;
+}
+
+/// Les événements Sportarr encore à venir, du plus proche au plus lointain.
+List<arr.SportEvent> sportUpcomingRow(Iterable<arr.SportEvent> events, DateTime now) {
+  final kept = [for (final e in events) if (!e.hasFile && e.date.isAfter(now)) e];
+  kept.sort((a, b) => a.date.compareTo(b.date));
+  return kept;
+}
+
+/// Une médiathèque Jellyfin de sport : son nom parle de sport.
+bool isSportLibraryName(String name) {
+  final n = name.toLowerCase();
+  return n.contains('sport');
+}
+
+/// Quand, dit comme à la maison : « Ce soir 21:00 », « Demain 20:45 »,
+/// « Sam. 20/12 · 21:00 ». [at] est converti à l'heure de l'appareil.
+String sportWhen(DateTime at, DateTime now) {
+  final t = at.toLocal();
+  final hm = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  final day = DateTime(t.year, t.month, t.day);
+  final today = DateTime(now.year, now.month, now.day);
+  final diff = day.difference(today).inDays;
+  if (diff == 0) return t.hour >= 18 ? 'Ce soir $hm' : 'Aujourd’hui $hm';
+  if (diff == 1) return 'Demain $hm';
+  const days = ['Lun.', 'Mar.', 'Mer.', 'Jeu.', 'Ven.', 'Sam.', 'Dim.'];
+  return '${days[t.weekday - 1]} ${t.day.toString().padLeft(2, '0')}/${t.month.toString().padLeft(2, '0')} · $hm';
+}
+
+/// La ligne d'état sous un match de Ma TV : « En direct · 63’ · 2 – 1 »,
+/// « Ce soir 21:00 · Canal+ ».
+String sportLiveLine(tv.SportEvent e, DateTime now) {
+  if (e.live) {
+    return [
+      'En direct',
+      if (e.clockText.isNotEmpty) e.clockText,
+      if (e.scoreText.isNotEmpty) e.scoreText,
+    ].join(' · ');
+  }
+  return [
+    sportWhen(e.start, now),
+    if (e.channels.isNotEmpty) e.channels.first.name,
+  ].join(' · ');
+}
+
+/// Une équipe suivie joue dans [e] (sans tenir compte des majuscules).
+bool sportFollows(tv.SportEvent e, List<String> teams) {
+  final home = e.home.toLowerCase(), away = e.away.toLowerCase();
+  for (final t in teams) {
+    final x = t.toLowerCase().trim();
+    if (x.isEmpty) continue;
+    if (home.contains(x) || away.contains(x)) return true;
+  }
+  return false;
+}
+
+/// La Une de l'onglet Sport (VJOD 5.33) : un match en cours de tes équipes,
+/// sinon un match en cours, sinon le prochain du jour. Rien ne se lance tout
+/// seul : la Une propose, l'appui décide (le garde-fou de la maquette).
+tv.SportEvent? sportHeroPick(List<tv.SportEvent> today, List<String> teams) {
+  final live = [for (final e in today) if (e.live) e];
+  for (final e in live) {
+    if (sportFollows(e, teams)) return e;
+  }
+  if (live.isNotEmpty) return live.first;
+  final soon = [for (final e in today) if (!e.live && !e.finished) e]
+    ..sort((a, b) => a.start.compareTo(b.start));
+  for (final e in soon) {
+    if (sportFollows(e, teams)) return e;
+  }
+  return soon.isEmpty ? null : soon.first;
+}
+
+/// Les équipes à proposer de suivre : celles des matchs du jour qu'on ne
+/// suit pas encore, chacune une fois, dans l'ordre des matchs.
+List<String> sportTeamSuggestions(List<tv.SportEvent> today, List<String> teams, {int limit = 12}) {
+  final followed = {for (final t in teams) t.toLowerCase().trim()};
+  final seen = <String>{};
+  final out = <String>[];
+  for (final e in today) {
+    for (final name in [e.home, e.away]) {
+      final key = name.toLowerCase().trim();
+      if (key.isEmpty || followed.contains(key) || !seen.add(key)) continue;
+      out.add(name);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
+}

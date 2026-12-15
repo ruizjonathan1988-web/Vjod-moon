@@ -19,6 +19,7 @@ import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
+import '../../widgets/vjod/vjod_widgets.dart';
 
 const _tmdbPoster = 'https://image.tmdb.org/t/p/w342';
 
@@ -235,31 +236,27 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
         : 0.0;
     final navbarIsLeft =
         prefs.get(UserPreferences.navbarPosition) == NavbarPosition.left;
-    final left = isMobile ? 16.0 : (navbarIsLeft ? 120.0 : 64.0);
-    final top = MediaQuery.paddingOf(context).top + navbarHeight + 16;
-    final ink = AppColorScheme.onBackground;
+    // Same frame as Films, Séries and Bientôt: the scale of the mock-up.
+    final s = isMobile ? 0.8 : (MediaQuery.sizeOf(context).width / 1280).clamp(0.6, 1.2);
+    final left = isMobile ? 16.0 : (navbarIsLeft ? 120.0 : 64 * s);
+    final top = MediaQuery.paddingOf(context).top + navbarHeight + 12;
 
     final header = Padding(
-      padding: EdgeInsets.fromLTRB(left, top, left, 20),
+      padding: EdgeInsets.fromLTRB(left, top, left, 16 * s),
       child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.end,
-        spacing: 16,
-        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 20 * s,
+        runSpacing: 10,
         children: [
           Text(
             l10n.enRouteTitle.toUpperCase(),
-            style: TextStyle(
-              color: ink,
-              fontSize: isMobile ? 30 : 40,
-              fontWeight: FontWeight.w900,
-              height: 1,
-            ),
+            style: vjodDisplay(48 * s),
           ),
           Text(
             l10n.enRouteSubtitle,
             style: TextStyle(
-              color: ink.withValues(alpha: 0.6),
-              fontSize: isMobile ? 14 : 17,
+              color: vjodInk.withValues(alpha: 0.55),
+              fontSize: 17 * s,
             ),
           ),
         ],
