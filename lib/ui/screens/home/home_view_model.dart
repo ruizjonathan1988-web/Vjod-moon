@@ -1481,6 +1481,12 @@ class HomeViewModel extends ChangeNotifier {
   static const sportLiveRowId = 'vjod_sport_live';
   static const tvNowKey = 'VjodTvNow';
 
+  /// Ce que dessine la carte « en direct » de l'Accueil.
+  static const liveImageKey = 'VjodLiveImage';
+  static const liveLogoKey = 'VjodLiveLogo';
+  static const liveChannelKey = 'VjodLiveChannel';
+  static const liveStatusKey = 'VjodLiveStatus';
+
   Future<HomeRow?> _loadTvNowRow() async {
     if (_prefs.get(UserPreferences.kidsModeEnabled)) return null;
     final client = MaTvClient();
@@ -1489,13 +1495,17 @@ class HomeViewModel extends ChangeNotifier {
       final ids = <String>{...MaTvMemory.favorites, ...MaTvMemory.recent}.toList();
       List<MaTvChannel>? chans;
       if (ids.isNotEmpty) chans = await client.channelsByIds(ids).timeout(const Duration(seconds: 8), onTimeout: () => null);
-      if (chans == null || chans.isEmpty) {
+      final now = DateTime.now();
+      // Tes chaînes d'abord ; s'il y en a peu, le premier thème complète.
+      if (directNowRow(chans ?? const [], now).length < 6) {
         final cats = await client.categories().timeout(const Duration(seconds: 8), onTimeout: () => null);
         final themes = directThemes(cats ?? const [], hasFavorites: false, hasRecent: false);
-        if (themes.isEmpty) return null;
-        chans = await client.channels(themes.first.id).timeout(const Duration(seconds: 8), onTimeout: () => null);
+        if (themes.isNotEmpty) {
+          final more = await client.channels(themes.first.id).timeout(const Duration(seconds: 8), onTimeout: () => null);
+          final seen = {for (final c in chans ?? const <MaTvChannel>[]) c.id};
+          chans = [...?chans, for (final c in more ?? const <MaTvChannel>[]) if (seen.add(c.id)) c];
+        }
       }
-      final now = DateTime.now();
       final row = directNowRow(chans ?? const [], now, limit: 12);
       if (row.isEmpty) return null;
       final rowIds = [for (final c in row) c.id];
@@ -1509,6 +1519,10 @@ class HomeViewModel extends ChangeNotifier {
               'Type': 'Folder',
               'Overview': c.now!.description,
               'BackdropPath': c.now!.image.isNotEmpty ? c.now!.image : c.logo,
+              liveImageKey: c.now!.image,
+              liveLogoKey: c.logo,
+              liveChannelKey: c.name,
+              liveStatusKey: directRemaining(c.now!, now),
               vjodWhyKey: '● ${c.name} · ${directRemaining(c.now!, now)}',
               'UserData': {'PlayedPercentage': directProgress(c.now!, now) * 100},
               tvNowKey: {'ids': rowIds, 'index': i},
@@ -1544,6 +1558,8 @@ class HomeViewModel extends ChangeNotifier {
               'Type': 'Folder',
               'Overview': e.competition,
               'BackdropPath': '',
+              liveChannelKey: e.channels.first.name,
+              liveStatusKey: sportLiveLine(e, now),
               vjodWhyKey: '● ${sportLiveLine(e, now)} · ${e.channels.first.name}',
               tvNowKey: {'ids': [for (final c in e.channels) c.id], 'index': 0},
             },
