@@ -22,6 +22,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../../data/services/vjod/ma_tv.dart' show MaTvClient;
 import '../../../data/services/vjod/ma_tv_alerts.dart';
+import '../../../data/services/vjod/vjod_alerts.dart';
 import '../../../data/services/vjod/item_prefetch.dart';
 import '../../../data/services/vjod/replay_alerts.dart';
 import '../../../data/services/vjod/provider_catalog_refresher.dart';
@@ -244,6 +245,7 @@ class _HomeShellState extends State<_HomeShell>
     }
     // Alertes de Ma TV (nuit ratée, compte qui expire…), pour l'administrateur.
     MaTvAlerts.start();
+    VjodAlerts.start();
     // « Nouvel épisode » des émissions suivies, sur le téléphone (VJOD 4.28).
     ReplayAlerts.start();
     // Once after an update: what the new VJOD version brings.
@@ -5457,6 +5459,25 @@ class _ContentRowsState extends State<_ContentRows>
       builder: (sheetContext) => StatefulBuilder(
         builder: (ctx, setSheet) {
           final rows = vm.homeRowsForArranging;
+          final narrow = MediaQuery.sizeOf(ctx).width < 600;
+          Widget iconAction(IconData icon, String tip, VoidCallback onTap, {bool autofocus = false}) => VjodFocusable(
+            autofocus: autofocus,
+            onTap: onTap,
+            builder: (context, focused) => Tooltip(
+              message: tip,
+              child: Container(
+                  width: 44,
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: focused ? vjodInk : vjodButton,
+                    shape: BoxShape.circle,
+                    boxShadow: vjodFocusRing(1, on: focused),
+                  ),
+                  child: Icon(icon, size: 22, color: focused ? vjodPage : vjodInk),
+              ),
+            ),
+          );
           Widget action(String label, VoidCallback onTap, {bool autofocus = false}) => VjodFocusable(
             autofocus: autofocus,
             onTap: onTap,
@@ -5478,19 +5499,21 @@ class _ContentRowsState extends State<_ContentRows>
                 children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(24, 20, 24, 4),
-                    child: Text('RANGER L’ACCUEIL', style: vjodDisplay(30)),
+                    child: Text('RANGER L’ACCUEIL', style: vjodDisplay(narrow ? 24 : 30)),
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
                     child: Text(
-                      'Toutes les rangées de l’Accueil, dans l’ordre. Monter et Descendre les déplacent d’un cran ; une rangée masquée revient ici quand tu veux.',
+                      narrow
+                          ? '↑ et ↓ déplacent la rangée, l’œil la masque ou l’affiche.'
+                          : 'Toutes les rangées de l’Accueil, dans l’ordre. Monter et Descendre les déplacent d’un cran ; une rangée masquée revient ici quand tu veux.',
                       style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 14),
                     ),
                   ),
                   Flexible(
                     child: ListView(
                       shrinkWrap: true,
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 24),
                       children: [
                         for (final (i, r) in rows.indexed)
                           Padding(
@@ -5503,7 +5526,7 @@ class _ContentRowsState extends State<_ContentRows>
                                 Expanded(
                                   child: Text(
                                     _localizedRowTitle(r, l10n),
-                                    maxLines: 1,
+                                    maxLines: narrow ? 2 : 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       color: vm.isHomeRowHidden(r.id) ? vjodInk.withValues(alpha: 0.4) : vjodInk,
@@ -5512,27 +5535,55 @@ class _ContentRowsState extends State<_ContentRows>
                                     ),
                                   ),
                                 ),
-                                if (i > 0)
-                                  action('Monter', () async {
-                                    await vm.moveHomeRow(r.id, -1);
-                                    setSheet(() {});
-                                  }, autofocus: i == 1),
-                                const SizedBox(width: 8),
-                                if (i < rows.length - 1)
-                                  action('Descendre', () async {
-                                    await vm.moveHomeRow(r.id, 1);
-                                    setSheet(() {});
-                                  }, autofocus: i == 0),
-                                const SizedBox(width: 8),
-                                vm.isHomeRowHidden(r.id)
-                                    ? action('Afficher', () async {
-                                        await vm.showHomeRow(r.id);
-                                        setSheet(() {});
-                                      })
-                                    : action('Masquer', () async {
-                                        await vm.hideHomeRow(r.id);
-                                        setSheet(() {});
-                                      }),
+                                // Écran étroit (téléphone, Fold fermé) : des
+                                // icônes, pour que le titre garde sa place.
+                                if (narrow) ...[
+                                  i > 0
+                                      ? iconAction(Icons.arrow_upward_rounded, 'Monter', () async {
+                                          await vm.moveHomeRow(r.id, -1);
+                                          setSheet(() {});
+                                        }, autofocus: i == 1)
+                                      : const SizedBox(width: 44),
+                                  const SizedBox(width: 6),
+                                  i < rows.length - 1
+                                      ? iconAction(Icons.arrow_downward_rounded, 'Descendre', () async {
+                                          await vm.moveHomeRow(r.id, 1);
+                                          setSheet(() {});
+                                        }, autofocus: i == 0)
+                                      : const SizedBox(width: 44),
+                                  const SizedBox(width: 6),
+                                  vm.isHomeRowHidden(r.id)
+                                      ? iconAction(Icons.visibility_off_rounded, 'Afficher', () async {
+                                          await vm.showHomeRow(r.id);
+                                          setSheet(() {});
+                                        })
+                                      : iconAction(Icons.visibility_rounded, 'Masquer', () async {
+                                          await vm.hideHomeRow(r.id);
+                                          setSheet(() {});
+                                        }),
+                                ] else ...[
+                                  if (i > 0)
+                                    action('Monter', () async {
+                                      await vm.moveHomeRow(r.id, -1);
+                                      setSheet(() {});
+                                    }, autofocus: i == 1),
+                                  const SizedBox(width: 8),
+                                  if (i < rows.length - 1)
+                                    action('Descendre', () async {
+                                      await vm.moveHomeRow(r.id, 1);
+                                      setSheet(() {});
+                                    }, autofocus: i == 0),
+                                  const SizedBox(width: 8),
+                                  vm.isHomeRowHidden(r.id)
+                                      ? action('Afficher', () async {
+                                          await vm.showHomeRow(r.id);
+                                          setSheet(() {});
+                                        })
+                                      : action('Masquer', () async {
+                                          await vm.hideHomeRow(r.id);
+                                          setSheet(() {});
+                                        }),
+                                ],
                               ],
                             ),
                           ),

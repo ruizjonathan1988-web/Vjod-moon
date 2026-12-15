@@ -61,11 +61,16 @@ class SearchScreen extends StatefulWidget {
   final String? scopedLibraryId;
   final RemoteSearchSession? remoteSearch;
 
+  /// VJOD 5.38 : ouverte par le bouton micro (ou Recherche) de la
+  /// télécommande, la recherche écoute tout de suite.
+  final bool startVoice;
+
   const SearchScreen({
     super.key,
     this.initialQuery,
     this.scopedLibraryId,
     this.remoteSearch,
+    this.startVoice = false,
   });
 
   @override
@@ -142,6 +147,11 @@ class _SearchScreenState extends State<SearchScreen>
     _initSeerr();
     unawaited(_loadTvChannels());
 
+    if (widget.startVoice) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_toggleVoiceSearch());
+      });
+    }
     if (widget.initialQuery != null && widget.initialQuery!.isNotEmpty) {
       _searchController.text = widget.initialQuery!;
       _vm.searchImmediate(widget.initialQuery!);

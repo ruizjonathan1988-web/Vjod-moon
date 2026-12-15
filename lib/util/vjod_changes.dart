@@ -15,6 +15,17 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.38', [
+    'Une seule fiche partout : un appui sur un match ou un programme à venir ouvre la même fiche (Regarder, Enregistrer, Me prévenir, Suivre l’équipe ou la compétition).',
+    'Démarrage direct : ce que tu as laissé en cours ces deux derniers jours ouvre la Une, « Reprendre » en un appui.',
+    'Alertes sur le téléphone : « C’est parti » quand un match suivi commence, « Enregistrement prêt » quand la seedbox a fini.',
+    'TV : la touche Recherche ou micro de la télécommande ouvre la recherche et écoute tout de suite.',
+    'Chaque profil a son propre Accueil rangé (rangées masquées, ordre) et ses jeux récents.',
+    'Vérification avant publication : les filtres, la barre du bas et la fiche sont testés sur écran étroit (Fold fermé).',
+    'Fold fermé et téléphone : les filtres de Films, Séries, Sport et Direct passent à la ligne, plus rien n’est caché hors de l’écran (Bientôt, À demander…).',
+    'Barre du bas : l’onglet ouvert (Films, Séries) reste allumé, et « Plus » ne reste plus allumé après un appui.',
+    'Ranger l’Accueil sur téléphone et Fold fermé : des boutons ↑ ↓ et œil, pour que le nom de chaque rangée reste lisible et que Monter soit toujours visible.',
+  ]),
   VjodRelease('5.37', [
     'Ranger l’Accueil : toutes les rangées sont listées, dans l’ordre où tu les vois, même celles pas encore chargées.',
     'Ranger l’Accueil : « Monter » et « Descendre » déplacent la rangée d’un cran et la liste suit tout de suite.',

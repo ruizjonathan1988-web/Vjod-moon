@@ -825,6 +825,16 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
       return true;
     }
 
+    // VJOD 5.38 : la touche Recherche ou micro de la télécommande ouvre la
+    // recherche, qui écoute tout de suite.
+    if (PlatformDetection.isTV &&
+        (key == LogicalKeyboardKey.browserSearch ||
+            key == LogicalKeyboardKey.find ||
+            key == LogicalKeyboardKey.launchAssistant)) {
+      unawaited(appRouter.push('${Destinations.search}?voix=1'));
+      return true;
+    }
+
     // ? and F1 list the keyboard shortcuts on every screen, trimmed to the
     // ones that work where the user is. ? is a character, so a text field
     // keeps it. F1 isn't, so it still opens the list there.
