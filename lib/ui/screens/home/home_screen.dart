@@ -5475,7 +5475,7 @@ class _ContentRowsState extends State<_ContentRows>
                   Padding(
                     padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
                     child: Text(
-                      'Monter place la rangée juste sous « Reprendre ». Une rangée masquée revient ici quand tu veux.',
+                      'Toutes les rangées de l’Accueil, dans l’ordre. Monter et Descendre les déplacent d’un cran ; une rangée masquée revient ici quand tu veux.',
                       style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 14),
                     ),
                   ),
@@ -5486,6 +5486,9 @@ class _ContentRowsState extends State<_ContentRows>
                       children: [
                         for (final (i, r) in rows.indexed)
                           Padding(
+                            // La ligne suit sa rangée : le focus reste sur
+                            // le bouton pressé quand elle monte ou descend.
+                            key: ValueKey(r.id),
                             padding: const EdgeInsets.symmetric(vertical: 6),
                             child: Row(
                               children: [
@@ -5501,10 +5504,17 @@ class _ContentRowsState extends State<_ContentRows>
                                     ),
                                   ),
                                 ),
-                                action('Monter', () async {
-                                  await vm.raiseHomeRow(r.id);
-                                  setSheet(() {});
-                                }, autofocus: i == 0),
+                                if (i > 0)
+                                  action('Monter', () async {
+                                    await vm.moveHomeRow(r.id, -1);
+                                    setSheet(() {});
+                                  }, autofocus: i == 1),
+                                const SizedBox(width: 8),
+                                if (i < rows.length - 1)
+                                  action('Descendre', () async {
+                                    await vm.moveHomeRow(r.id, 1);
+                                    setSheet(() {});
+                                  }, autofocus: i == 0),
                                 const SizedBox(width: 8),
                                 vm.isHomeRowHidden(r.id)
                                     ? action('Afficher', () async {

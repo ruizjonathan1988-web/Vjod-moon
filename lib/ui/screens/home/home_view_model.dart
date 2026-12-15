@@ -187,7 +187,7 @@ class HomeViewModel extends ChangeNotifier {
       tidy,
       now: now,
       hidden: {for (final id in hidden.split('|')) if (id.isNotEmpty) id},
-      raised: [for (final id in raised.split('|')) if (id.isNotEmpty) id],
+      order: _homeOrder,
       showAll: _allIdeas,
     );
   }
@@ -208,10 +208,23 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Monte la rangée [id] juste sous « Reprendre ».
-  Future<void> raiseHomeRow(String id) async {
-    final list = [id, ..._prefs.get(UserPreferences.vjodHomeRaised).split('|').where((e) => e.isNotEmpty && e != id)];
-    await _prefs.set(UserPreferences.vjodHomeRaised, list.take(12).join('|'));
+  List<String> get _homeOrder => [
+    for (final id in _prefs.get(UserPreferences.vjodHomeRaised).split('|'))
+      if (id.isNotEmpty) id,
+  ];
+
+  /// Déplace la rangée [id] d'un cran ([by] = -1 monte, +1 descend) dans
+  /// l'ordre de l'Accueil. L'ordre entier est retenu : il prime ensuite sur
+  /// l'ordre selon l'heure.
+  Future<void> moveHomeRow(String id, int by) async {
+    final ids = [for (final r in homeRowsForArranging) r.id];
+    final from = ids.indexOf(id);
+    final to = from + by;
+    if (from < 0 || to < 0 || to >= ids.length) return;
+    ids
+      ..removeAt(from)
+      ..insert(to, id);
+    await _prefs.set(UserPreferences.vjodHomeRaised, ids.join('|'));
     notifyListeners();
   }
 
@@ -222,9 +235,11 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Toutes les rangées, masquées comprises, pour « Ranger l'Accueil ».
+  /// Toutes les rangées, dans l'ordre de l'Accueil, masquées et pas encore
+  /// chargées comprises : tout se choisit.
   List<HomeRow> get homeRowsForArranging => [
-    for (final r in _arrangeSource ?? const <HomeRow>[]) if (!r.isLoading && r.id != homeMoreRowId) r,
+    for (final r in orderHomeRows(rows, now: DateTime.now(), order: _homeOrder))
+      if (r.id != homeMoreRowId) r,
   ];
 
   bool isHomeRowHidden(String id) => _prefs.get(UserPreferences.vjodHomeHidden).split('|').contains(id);

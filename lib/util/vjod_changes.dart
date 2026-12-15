@@ -15,6 +15,11 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.37', [
+    'Ranger l’Accueil : toutes les rangées sont listées, dans l’ordre où tu les vois, même celles pas encore chargées.',
+    'Ranger l’Accueil : « Monter » et « Descendre » déplacent la rangée d’un cran et la liste suit tout de suite.',
+    'Ton ordre est gardé : l’heure de la journée ne déplace plus les rangées une fois que tu as rangé l’Accueil.',
+  ]),
   VjodRelease('5.36', [
     'Accueil : une seule rangée « Reprendre » qui mêle films, séries, chaînes et replay (fini « Continuer » à part).',
     'Accueil plus court : les huit rangées les plus utiles, puis une carte « Plus d’idées » pour voir le reste.',
