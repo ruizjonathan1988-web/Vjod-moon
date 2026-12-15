@@ -107,6 +107,10 @@ String _foldAll(String s) => _fold(s)
     .replaceAll(RegExp('[ûüù]'), 'u')
     .replaceAll('ç', 'c');
 
+final _newsChannel = RegExp(
+  r'\blci\b|cnews|bfm|franceinfo|france ?info|\brmc\b(?! ?(sport|story|decouverte))|sud ?radio|europe ?1|grandes gueules|heure des pros|\blive\b|journal|info',
+);
+
 bool _isSportChannel(String chan) => _sportChannel.hasMatch(_foldAll(chan));
 
 /// Un épisode ou une vidéo du replay.
@@ -127,6 +131,10 @@ DirectKind directReplayKind(ReplayItem e) {
     // Le serveur met en « Cinéma » tout ce qui dure plus de 75 min : un
     // match sans catégorie y tombait.
     if (c.isEmpty && _sportWords.hasMatch(_foldAll('${e.show} ${e.title}'))) return DirectKind.sport;
+    // VJOD 5.42 : sans catégorie de la chaîne, une longue émission
+    // enregistrée par l'IPTV ou passée sur une chaîne d'info (Les grandes
+    // gueules, LCI Live, L'heure des pros) n'est pas un film.
+    if (c.isEmpty && (e.isIptv || _newsChannel.hasMatch(_foldAll('${e.chan} ${e.show}')))) return DirectKind.other;
     return DirectKind.film;
   }
   return DirectKind.other;
