@@ -873,26 +873,25 @@ class _SportScreenState extends State<SportScreen> {
       padding: EdgeInsets.only(top: 4 * s, bottom: 8 * s),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(10),
-        child: SizedBox(
-          height: (isMobile ? 220 : 280) * s,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                    colors: [
-                      e.live ? _liveRed.withValues(alpha: 0.30) : AppColorScheme.surfaceVariant,
-                      AppColorScheme.surface,
-                    ],
-                  ),
-                ),
-              ),
-              Padding(
-                padding: EdgeInsets.all(28 * s),
+        // VJOD 5.42 : hauteur minimale seulement. Sur le Fold fermé, les
+        // boutons passent sur deux lignes et étaient coupés en bas.
+        child: Container(
+          constraints: BoxConstraints(minHeight: (isMobile ? 220 : 280) * s),
+          alignment: Alignment.centerLeft,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [
+                e.live ? _liveRed.withValues(alpha: 0.30) : AppColorScheme.surfaceVariant,
+                AppColorScheme.surface,
+              ],
+            ),
+          ),
+          child: Padding(
+                padding: EdgeInsets.all((isMobile ? 20 : 28) * s),
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -954,8 +953,6 @@ class _SportScreenState extends State<SportScreen> {
                   ],
                 ),
               ),
-            ],
-          ),
         ),
       ),
     );

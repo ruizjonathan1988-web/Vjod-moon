@@ -18,6 +18,7 @@ import '../../../data/repositories/seerr_repository.dart';
 import '../home/home_view_model.dart';
 import '../vjod_tv/ma_tv_replay_screen.dart' show showReplaySheet;
 import '../../../data/services/vjod/ma_tv_replay.dart' show MaTvReplay, ReplayItem;
+import '../../../util/accent_folding.dart' show foldForSearch;
 import '../../../data/services/recent_searches_store.dart';
 import '../../../data/services/remote_search_session.dart';
 import '../../../data/services/voice_search_controller.dart';
@@ -435,7 +436,15 @@ class _SearchScreenState extends State<SearchScreen>
     }
     unawaited(MaTvReplay().search(q).then((found) {
       if (!mounted || _replayQuery != q) return;
-      setState(() => _replayHits = found.take(12).toList());
+      // VJOD 5.42 : seulement les émissions dont le nom ou le titre contient
+      // ce qu'on cherche. « Mario » sortait « C à vous » et « C dans l'air »
+      // parce qu'un invité s'appelait ainsi : ils passaient devant les films.
+      final want = foldForSearch(q);
+      final named = [
+        for (final e in found)
+          if (foldForSearch('${e.show} ${e.title}').contains(want)) e,
+      ];
+      setState(() => _replayHits = named.take(12).toList());
     }).catchError((Object _) {}));
   }
 
