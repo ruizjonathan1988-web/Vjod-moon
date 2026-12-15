@@ -102,7 +102,8 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Enregistrer'));
     expect(pressed, ['Enregistrer']);
-    await tester.scrollUntilVisible(find.text('43  Canal+ Sport'), 100);
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -400));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('43  Canal+ Sport'));
     expect(picked?.id, 'c3');
   });
