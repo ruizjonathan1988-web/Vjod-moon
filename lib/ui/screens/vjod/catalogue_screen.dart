@@ -404,7 +404,15 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           if (!simple) Text(
             vjodText(
               context,
-              fr: 'Tout le catalogue : ce qu\'on a, ce qu\'on regarde tout de suite, ce qu\'on peut demander.',
+              // VJOD 5.41 : la phrase suit le filtre choisi.
+              fr: const [
+                'Tout le catalogue : ce qu\'on a, ce qu\'on regarde tout de suite, ce qu\'on peut demander.',
+                'Ce qui est déjà sur le serveur, prêt à lire.',
+                'À regarder tout de suite avec l\'IPTV.',
+                'Ce qui passe à la télé maintenant, juste après, et le replay.',
+                'Ce qui sort bientôt.',
+                'Ce qu\'on peut demander : il arrivera sur le serveur.',
+              ][_filter.clamp(0, 5)],
               en: 'The whole catalogue: what we have, what plays right now, what you can ask for.',
               ru: 'Весь каталог: что у нас есть, что можно смотреть сразу и что можно запросить.',
               zh: '完整片库：已有的、可立即观看的、可以申请的。',
