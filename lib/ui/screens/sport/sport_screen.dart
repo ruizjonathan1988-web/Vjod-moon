@@ -24,6 +24,7 @@ import '../settings/sport_config_screen.dart';
 import '../vjod_tv/ma_tv_player_screen.dart';
 import '../vjod_tv/ma_tv_sports_screen.dart';
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
+import '../../navigation/tab_scroll_memory.dart';
 
 /// VJOD 5.33 — l'onglet « Sport », dans le style de Films : un grand titre,
 /// les filtres, puis des rangées d'affiches.
@@ -51,6 +52,7 @@ class _Replay {
 const _liveRed = Color(0xFFE5484D);
 
 class _SportScreenState extends State<SportScreen> {
+  late final ScrollController _tabScroll = TabScrollMemory.controller('sport');
   late final arr.SportarrClient? _arr =
       GetIt.instance.isRegistered<arr.SportarrClient>() ? GetIt.instance<arr.SportarrClient>() : null;
   final MaTvClient _tv = MaTvClient();
@@ -87,6 +89,7 @@ class _SportScreenState extends State<SportScreen> {
 
   @override
   void dispose() {
+    _tabScroll.dispose();
     _refresh?.cancel();
     _searchCtl.dispose();
     _searchFocus.dispose();
@@ -405,6 +408,7 @@ class _SportScreenState extends State<SportScreen> {
           child: RefreshIndicator(
             onRefresh: _loadAll,
             child: ListView(
+              controller: _tabScroll,
               padding: EdgeInsets.fromLTRB(left, 0, left, 40),
               children: children,
             ),

@@ -63,6 +63,7 @@ import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../widgets/exit_confirmation_dialog.dart';
 import '../../widgets/overlay_sheet.dart';
+import '../../navigation/tab_scroll_memory.dart';
 import '../../widgets/quick_return_wrapper.dart';
 import '../../../util/app_exit.dart';
 import '../../../util/global_shortcut_focus.dart';
@@ -232,6 +233,7 @@ class _HomeShellState extends State<_HomeShell>
   @override
   void initState() {
     super.initState();
+    InlineBackInterceptor.push(_backToTabs);
     _viewModel = GetIt.instance<HomeViewModel>();
     // The IPTV provider's catalogue loads only once home and its artwork are
     // up, then refreshes daily.
@@ -342,6 +344,7 @@ class _HomeShellState extends State<_HomeShell>
 
   @override
   void dispose() {
+    InlineBackInterceptor.remove(_backToTabs);
     ProviderCatalogRefresher.webMaTvAddress.removeListener(_onWebMaTvAddress);
     if (_observedRoute != null) {
       routeLifecycleObserver.unsubscribe(this);
@@ -623,6 +626,7 @@ class _HomeShellState extends State<_HomeShell>
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_backToTabs()) return;
         _showExitConfirmation(context);
       },
       child: Scaffold(
@@ -683,6 +687,22 @@ class _HomeShellState extends State<_HomeShell>
         ),
       ),
     );
+  }
+
+  /// Back on the Accueil climbs before it leaves: first to the top of the
+  /// page, then (with a remote or keyboard) to the tabs, and only then to
+  /// « Quitter VJOD ? ».
+  bool _backToTabs() {
+    if (!mounted || !_isHomeRouteActive()) return false;
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    if (!_isScrolledToTopNotifier.value) {
+      _contentRowsKey.currentState?.returnToTop();
+      return true;
+    }
+    if (PlatformDetection.useMobileUi) return false;
+    final inTabs = NavigationLayout.chromeFocusRoots.any((n) => n.hasFocus);
+    if (inTabs) return false;
+    return NavigationLayout.focusNavbar();
   }
 
   Future<void> _showExitConfirmation(BuildContext context) async {
@@ -1149,7 +1169,7 @@ class _ContentRowsState extends State<_ContentRows>
   static const Duration _focusedRowSpacingDuration = Duration(
     milliseconds: 200,
   );
-  final _scrollController = ScrollController();
+  final _scrollController = WheelTargetScrollController();
   final _mediaBarFocusNode = FocusNode(debugLabel: 'home_media_bar_focus');
   final _playbackManager = GetIt.instance<PlaybackManager>();
   final _audioArbiter = GetIt.instance<PlaybackArbiter>();

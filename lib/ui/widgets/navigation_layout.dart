@@ -22,6 +22,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 import 'package:playback_core/playback_core.dart';
 import '../navigation/destinations.dart';
 import '../navigation/route_lifecycle_observer.dart';
+import '../navigation/tab_scroll_memory.dart';
 
 class NavigationLayout extends StatefulWidget {
   final String? activeRoute;
@@ -332,7 +333,7 @@ class _NavigationLayoutState extends State<NavigationLayout>
     child: Focus(
       focusNode: _contentFocusNode,
       skipTraversal: true,
-      child: widget.child,
+      child: WebWheelFallback(child: widget.child),
     ),
   );
 
