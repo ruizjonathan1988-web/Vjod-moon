@@ -34,6 +34,7 @@ import '../../preference/seerr_preferences.dart';
 import '../../preference/user_preferences.dart';
 import '../../util/audio_artwork_url.dart';
 import '../../util/clock_format.dart';
+import '../../util/games/merged_game_library.dart' show localGamesLibraryId;
 import '../../util/game_library.dart';
 import '../../util/secondary_library.dart';
 import '../../util/live_tv_library.dart';
@@ -272,7 +273,14 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     // that it targets this live one.
     NavigationLayout.focusNavbarNotifier.value = _focusNavbarCallback;
     NavigationLayout.focusNavbarAvatarNotifier.value = _focusAvatarCallback;
+    // VJOD 5.43 : la barre du bas reprend les onglets de cet écran.
+    if (mounted) setState(() {});
   }
+
+  /// La barre qui a publié les onglets du bas (VJOD 5.43).
+  static _TopToolbarState? _bottomTabsPublisher;
+
+  bool get _isCurrentRoute => ModalRoute.of(context)?.isCurrent ?? true;
 
   Timer? _enRouteTimer;
 
@@ -342,6 +350,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
 
   @override
   void dispose() {
+    if (identical(_bottomTabsPublisher, this)) _bottomTabsPublisher = null;
     LocalGamesStore.instance.removeListener(_onLocalGamesChanged);
     _enRouteTimer?.cancel();
     TopToolbar.vjodEnRouteCount.removeListener(_onEnRouteCount);
@@ -1198,14 +1207,21 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
       ),
       // VJOD 5.31 : « Jeux » dès que des jeux sont joignables (RomM,
       // SeerrNG, l'appareil ou une bibliothèque du serveur).
-      if (games != null)
+      // VJOD 5.43 : Jon veut toutes les catégories partout ; sans jeux
+      // joignables depuis cet appareil (la TV), « Jeux » ouvre la page des
+      // jeux de l'appareil, d'où l'on relie RomM ou demande un jeu.
+      if (games != null || !_kidsMode)
         VjodNavItem(
           label: 'Jeux',
           icon: Icons.sports_esports_outlined,
           selected: _isGamesActive,
           onTap: () {
             if (_isGamesActive) return;
-            _openLibrary(games);
+            if (games != null) {
+              _openLibrary(games);
+            } else {
+              context.navigateTopLevel(Destinations.gamesLibrary(localGamesLibraryId));
+            }
           },
         ),
       // VJOD 5.32 : « Sport » dès que Sportarr est relié.
@@ -1291,9 +1307,16 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           ),
       ];
     }
-    if (!_sameTabs(TopToolbar.vjodBottomTabs.value, published)) {
+    // VJOD 5.43 : les onglets publiés appellent la barre qui les a publiés.
+    // Après Plus → Sport → recherche → Retour ×2, ceux d'une barre fermée
+    // restaient (mêmes noms, même onglet allumé) : plus rien ne répondait.
+    // Une barre republie donc dès qu'elle n'est pas celle qui a publié.
+    if (!identical(_bottomTabsPublisher, this) ||
+        !_sameTabs(TopToolbar.vjodBottomTabs.value, published)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) TopToolbar.vjodBottomTabs.value = published;
+        if (!mounted || !_isCurrentRoute) return;
+        _bottomTabsPublisher = this;
+        TopToolbar.vjodBottomTabs.value = published;
       });
     }
     return VjodNavBar(

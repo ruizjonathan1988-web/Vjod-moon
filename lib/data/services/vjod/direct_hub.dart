@@ -113,11 +113,47 @@ final _newsChannel = RegExp(
 
 bool _isSportChannel(String chan) => _sportChannel.hasMatch(_foldAll(chan));
 
+/// VJOD 5.43 : ce qui n'est pas de la fiction, d'après la catégorie de la
+/// chaîne ou le genre que le serveur en a tiré (Documentaires, Société, Info,
+/// Arts & spectacles, Divertissement).
+final _notFiction = RegExp(
+  r'magazine|\binfos?\b|actualit|journal|docu|decouverte|societe|divertissement|\bjeux?\b|variete|concert|musique|spectacle|culture|\barts?\b|talk|emission|voyage|cuisine|telerealite|debat',
+);
+
+/// Les magazines et émissions du replay qui ont des numéros d'épisode mais
+/// n'ont pas de catégorie : C à vous, Échappées belles, les concerts…
+final _magazineShow = RegExp(
+  r"^c (a vous|ce soir|dans l'?air|l'hebdo|politique|mediatique|jamais trop tard)\b|echappees belles|^terres? de|des racines et des ailes|concert|festival|\blive\b|quotidien|telematin|journal|magazine|thalassa|faut pas rever|envoye special|complement d'enquete|cash investigation|13h15|sept a huit|zone interdite|^capital\b|66 minutes|enquete exclusive|la maison des maternelles|tout compte fait|la grande librairie|le grand echiquier|questions pour un champion|n'oubliez pas les paroles|tout le monde veut prendre sa place",
+);
+
+/// Les émissions de sport qui ne sont pas des matchs (chroniques, débats,
+/// résumés de plateau) : elles n'ont rien à faire dans « À revoir ».
+final _sportTalk = RegExp(
+  r"chronique|ca se passe|journal|magazine|debrief|l'equipe du soir|club|late|talk|le mag|90 minutes enquete|tele ?foot|stade 2|interview|plateau|l'integrale foot|l'apres-match|avant-match|reportage|portrait",
+);
+
+/// Un vrai match (ou une course, un combat) du replay télé, pour « À revoir »
+/// de Sport : pas les émissions de plateau, et seulement avec une image.
+bool directReplayIsMatch(ReplayItem e) {
+  if (directReplayKind(e) != DirectKind.sport) return false;
+  if (e.image.isEmpty && e.poster.isEmpty) return false;
+  final t = _foldAll('${e.show} ${e.title}');
+  if (_sportTalk.hasMatch(t)) return false;
+  return e.duration.inMinutes >= 75 || _sportWords.hasMatch(t) || RegExp(r'\bvs?\.?\b| - | / ').hasMatch(t);
+}
+
 /// Un épisode ou une vidéo du replay.
 DirectKind directReplayKind(ReplayItem e) {
   final g = _foldAll(e.genre), c = _foldAll(e.cat);
   if (g.contains('sport') || c.contains('sport') || _isSportChannel(e.chan)) return DirectKind.sport;
   if (c.contains('telefilm') || c.contains('cinema') || c.contains('film')) return DirectKind.film;
+  final fictionCat = c.contains('serie') || c.contains('fiction') || c.contains('feuilleton');
+  if (!fictionCat) {
+    // VJOD 5.43 : C à vous, Échappées belles ou un concert ont des numéros
+    // d'épisode mais ne sont pas des séries.
+    if (_notFiction.hasMatch(c) || _notFiction.hasMatch(g)) return DirectKind.other;
+    if (_magazineShow.hasMatch(_foldAll(e.show)) || _magazineShow.hasMatch(_foldAll(e.title))) return DirectKind.other;
+  }
   if (e.season > 0 || e.episode > 0) return DirectKind.series;
   final serie = g.contains('serie') || g.contains('fiction') || c.contains('serie') || c.contains('fiction');
   if (serie) {

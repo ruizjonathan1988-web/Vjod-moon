@@ -5648,6 +5648,40 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     );
   }
 
+  Future<void> _vjodPlayEpisode(
+    AggregatedItem ep,
+    List<AggregatedItem> shown,
+  ) async {
+    if (ep.serverId == 'seerr' || ep.id.startsWith('tmdb:')) {
+      _vjodOpen(ep);
+      return;
+    }
+    final manager = GetIt.instance<PlaybackManager>();
+    final hasProgress = !ep.isPlayed &&
+        ((ep.playbackPosition?.inMilliseconds ?? 0) > 0 ||
+            (ep.playedPercentage ?? 0) > 0);
+    final at = shown.indexWhere((e) => e.id == ep.id);
+    final queue = at < 0 ? [ep] : shown.sublist(at);
+    await launchPlayerWhilePreparing(
+      context,
+      manager: manager,
+      destination: Destinations.videoPlayer,
+      startPlayback: (launchSession) async {
+        await runPlaybackStart(
+          launchSession,
+          () => manager.playItems(
+            queue,
+            startIndex: 0,
+            startPosition: hasProgress
+                ? (ep.playbackPosition ?? Duration.zero)
+                : Duration.zero,
+          ),
+        );
+        return true;
+      },
+    );
+  }
+
   void _vjodOpen(AggregatedItem entry) {
     if (entry.serverId == 'seerr' || entry.id.startsWith('tmdb:')) {
       final mediaType =
@@ -5968,7 +6002,11 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
 
   /// An episode as the mock-up draws it: a wide picture with its number,
   /// "✓ Seen" when watched, a progress line, its title and what is left.
-  Widget _vjodEpisode(AggregatedItem ep, {FocusNode? focusNode}) {
+  Widget _vjodEpisode(
+    AggregatedItem ep, {
+    FocusNode? focusNode,
+    List<AggregatedItem> queue = const [],
+  }) {
     final l10n = AppLocalizations.of(context);
     final u = _vjodU;
     final w = (_landscape ? 290.0 : 260.0) * u;
@@ -5990,9 +6028,25 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     final muted = AppColorScheme.onSurface.withValues(alpha: 0.6);
     return Padding(
       padding: EdgeInsets.only(right: 16 * u),
-      child: VjodFocusable(
+      child: GestureDetector(
+        // Appui long (doigt) ou touche Menu/Info (télécommande) : la fiche
+        // de l'épisode.
+        onLongPress: () => _vjodOpen(ep),
+        child: VjodFocusable(
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent &&
+              (event.logicalKey == LogicalKeyboardKey.contextMenu ||
+                  event.logicalKey == LogicalKeyboardKey.info)) {
+            _vjodOpen(ep);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
         focusNode: focusNode,
-        onTap: () => _vjodOpen(ep),
+        // VJOD 5.43 : un épisode se lance d'un seul appui (là où il s'était
+        // arrêté), la saison suit ; la fiche de l'épisode ne servait qu'à
+        // appuyer une deuxième fois sur « Reprendre ».
+        onTap: () => unawaited(_vjodPlayEpisode(ep, queue)),
         builder: (context, focused) => SizedBox(
           width: w,
           child: Column(
@@ -6087,6 +6141,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -6221,6 +6276,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
           for (final (i, e) in shown.indexed)
             _vjodEpisode(
               e,
+              queue: shown,
               focusNode: i == (focusIndex < 0 ? -1 : focusIndex)
                   ? _vjodEpisodeFocus
                   : null,

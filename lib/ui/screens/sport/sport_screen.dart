@@ -27,7 +27,7 @@ import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 import '../../navigation/tab_scroll_memory.dart';
-import '../../../data/services/vjod/direct_hub.dart' show DirectKind, directReplayKind;
+import '../../../data/services/vjod/direct_hub.dart' show directReplayIsMatch;
 import '../../../data/services/vjod/ma_tv_replay.dart';
 import '../vjod_tv/ma_tv_replay_screen.dart' show playReplay;
 
@@ -164,7 +164,7 @@ class _SportScreenState extends State<SportScreen> {
       final seen = <String>{};
       final list = <ReplayItem>[
         for (final e in [...page.hero, for (final r in page.rows) ...r.items])
-          if (directReplayKind(e) == DirectKind.sport && seen.add(e.id)) e,
+          if (directReplayIsMatch(e) && seen.add(e.id)) e,
       ]..sort((a, b) => (b.aired ?? DateTime(0)).compareTo(a.aired ?? DateTime(0)));
       final names = {for (final c in page.channels) c.chan: c.name};
       if (mounted) {
@@ -358,8 +358,7 @@ class _SportScreenState extends State<SportScreen> {
       _say('Ma TV ne répond pas pour le moment.');
       return;
     }
-    final at = chans.indexWhere((c) => c.id == e.channels.first.id);
-    await _play(chans, at < 0 ? 0 : at);
+    await _play(chans, sportBestChannel(chans, e.channels.first.id, [e.home, e.away, e.competition]));
   }
 
   Future<void> _play(List<MaTvChannel> chans, int index) async {
