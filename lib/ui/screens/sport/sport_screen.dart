@@ -164,7 +164,7 @@ class _SportScreenState extends State<SportScreen> {
       final seen = <String>{};
       final list = <ReplayItem>[
         for (final e in [...page.hero, for (final r in page.rows) ...r.items])
-          if (directReplayKind(e) == DirectKind.sport && seen.add(e.id)) e,
+          if (directReplayIsMatch(e) && seen.add(e.id)) e,
       ]..sort((a, b) => (b.aired ?? DateTime(0)).compareTo(a.aired ?? DateTime(0)));
       final names = {for (final c in page.channels) c.chan: c.name};
       if (mounted) {

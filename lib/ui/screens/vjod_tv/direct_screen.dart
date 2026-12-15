@@ -365,7 +365,7 @@ class _DirectScreenState extends State<DirectScreen> {
               image: e.image.isNotEmpty ? e.image : null,
               fallback: e.show,
               corner: 'REPLAY · ${_replayNames[e.chan] ?? e.chan}',
-              status: 'Replay · ${e.dayLabel}',
+              status: e.dayLabel.isEmpty ? 'Replay' : 'Replay · ${e.dayLabel}',
               statusColor: AppColorScheme.statusAvailable,
               title: e.show,
               onTap: () => unawaited(playReplay(context, e)),

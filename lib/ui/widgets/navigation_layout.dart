@@ -599,6 +599,31 @@ class _NavigationLayoutState extends State<NavigationLayout>
                   left: 16,
                   child: SafeArea(child: _buildFloatingBackButton()),
                 ),
+              // VJOD 5.43 : sur téléphone, les images qui défilent passaient
+              // sous l'heure et les icônes du téléphone. Un fondu de la
+              // couleur de la page les garde lisibles.
+              if (vjodNarrow && MediaQuery.paddingOf(context).top > 0)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: MediaQuery.paddingOf(context).top + 8,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            AppColorScheme.background.withValues(alpha: 0.92),
+                            AppColorScheme.background.withValues(alpha: 0.0),
+                          ],
+                          stops: const [0.7, 1.0],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
