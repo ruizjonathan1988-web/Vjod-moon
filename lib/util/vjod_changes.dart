@@ -15,6 +15,17 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.36', [
+    'Accueil : une seule rangée « Reprendre » qui mêle films, séries, chaînes et replay (fini « Continuer » à part).',
+    'Accueil plus court : les huit rangées les plus utiles, puis une carte « Plus d’idées » pour voir le reste.',
+    'Accueil selon l’heure : le soir la télé et le sport en direct montent, le midi le replay, le week-end le sport et les films en famille.',
+    'Accueil : carte « Ranger l’Accueil » tout en bas pour masquer ou monter une rangée.',
+    'Panneau d’infos au survol plus discret : une seule ligne sur la TV, rien sur le téléphone.',
+    'Retour sur l’Accueil : d’abord le haut de la page, puis les onglets, et seulement ensuite « Quitter VJOD ? ».',
+    'Chaque onglet garde sa position : en revenant sur Films, Explorer ou Sport, tu reprends là où tu étais.',
+    'Téléphone : barre du bas Accueil, Films, Séries, Direct et « Plus » (Sport, Jeux, Explorer, Bientôt, En route).',
+    'Web : la molette fait défiler la page même quand la souris est sur une image ou un titre.',
+  ]),
   VjodRelease('5.35', [
     'Genres en français partout (« Aventure » au lieu de « Adventure »).',
     'Films et Séries : une seule loupe, celle du haut, qui cherche déjà films, séries, acteurs et chaînes.',

@@ -1184,7 +1184,8 @@ class _SearchScreenState extends State<SearchScreen>
         HomeViewModel.top10SeriesRowId,
         HomeViewModel.frenchMoviesRowId,
       };
-      for (final row in getIt<HomeViewModel>().rows) {
+      final home = getIt<HomeViewModel>();
+      for (final row in home.rows) {
         if (!ids.contains(row.id)) continue;
         for (final item in row.items.take(5)) {
           final name = item.name.trim();

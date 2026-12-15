@@ -73,6 +73,7 @@ import '../../util/focus/input_mode_tracker.dart';
 import '../navigation/app_router.dart';
 import 'adaptive/sf_symbol.dart';
 import 'vjod/vjod_widgets.dart';
+import 'vjod/vjod_phone_tabs.dart';
 import '../../util/vjod_light.dart';
 
 const _kToolbarHeightTV = 95.0;
@@ -1224,8 +1225,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
             context.navigateTopLevel(Destinations.explorer);
           },
         ),
-        if (!narrow)
-          VjodNavItem(
+        VjodNavItem(
             label: l10n.vjodTabSoon,
             icon: Icons.calendar_month_outlined,
             selected: _isActive(Destinations.bientot),
@@ -1246,22 +1246,43 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
         ),
       ],
     ];
-    // On a narrow screen the tabs go to the bottom bar, which the layout
-    // draws from what is published here. The TV tab lives in the avatar menu
-    // on a phone, so the bottom bar keeps Accueil, Films, Séries, Explorer
-    // and En route.
-    final published = narrow
-        ? [
-            for (final t in tabs)
-              if (_simple ||
-                  (t.label != l10n.vjodTvTab &&
-                      t.label != 'Replay' &&
-                      t.label != 'Direct' &&
-                      t.label != 'Jeux' &&
-                      t.label != 'Sport'))
-                t,
-          ]
-        : const <VjodNavItem>[];
+    // VJOD 5.36 : sur un écran étroit, la barre du bas garde Accueil,
+    // Films, Séries et Direct ; « Plus » ouvre Sport, Jeux, Explorer,
+    // Bientôt et En route. Le mode simple garde ses quatre onglets.
+    final List<VjodNavItem> published;
+    if (!narrow) {
+      published = const <VjodNavItem>[];
+    } else if (_simple) {
+      published = tabs;
+    } else {
+      final split = splitPhoneTabs(
+        tabs,
+        main: {
+          l10n.home,
+          l10n.vjodTabMovies,
+          l10n.vjodTabSeries,
+          'Direct',
+          l10n.vjodTvTab,
+        },
+        dropped: const {'Replay'},
+      );
+      final more = split.more;
+      final enRoute = TopToolbar.vjodEnRouteCount.value;
+      published = [
+        ...split.bar,
+        if (more.isNotEmpty)
+          VjodNavItem(
+            label: 'Plus',
+            icon: Icons.more_horiz_rounded,
+            selected: more.any((t) => t.selected),
+            badge: more.any((t) => t.label == l10n.enRouteTitle) &&
+                    enRoute > 0
+                ? enRoute
+                : null,
+            onTap: () => _openMoreTabs(more),
+          ),
+      ];
+    }
     if (!_sameTabs(TopToolbar.vjodBottomTabs.value, published)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) TopToolbar.vjodBottomTabs.value = published;
@@ -1300,6 +1321,94 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
         en: 'Movie, actor, channel…',
         ru: 'Фильм, актёр, канал…',
         zh: '电影、演员、频道…',
+      ),
+    );
+  }
+
+  /// La feuille « Plus » de la barre du bas : les onglets qui n'y tiennent
+  /// pas, au même style que le reste de VJOD.
+  Future<void> _openMoreTabs(List<VjodNavItem> more) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      backgroundColor: vjodPage,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                child: Text('PLUS', style: vjodDisplay(28)),
+              ),
+              for (final (i, t) in more.indexed)
+                VjodFocusable(
+                  autofocus: i == 0,
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    t.onTap();
+                  },
+                  builder: (context, focused) => Container(
+                    margin: const EdgeInsets.symmetric(vertical: 3),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: t.selected || focused
+                          ? vjodButton
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: vjodFocusRing(1, on: focused),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(t.icon ?? Icons.circle_outlined,
+                            color: vjodInk, size: 24),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Text(
+                            t.label,
+                            style: TextStyle(
+                              color: vjodInk,
+                              fontSize: 17,
+                              fontWeight: t.selected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        if ((t.badge ?? 0) > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: vjodRed,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '${t.badge}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -63,6 +63,7 @@ import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../widgets/exit_confirmation_dialog.dart';
 import '../../widgets/overlay_sheet.dart';
+import '../../navigation/tab_scroll_memory.dart';
 import '../../widgets/quick_return_wrapper.dart';
 import '../../../util/app_exit.dart';
 import '../../../util/global_shortcut_focus.dart';
@@ -117,6 +118,7 @@ import '../vjod_tv/ma_tv_player_screen.dart' show MaTvPlayerScreen;
 import '../vjod_tv/ma_tv_widgets.dart' show MaTvColors, maTvRoute;
 import '../../../data/services/vjod/ma_tv_replay.dart' show ReplayOrder;
 import '../../../util/vjod_light.dart';
+import 'home_arrange.dart';
 
 Color get _homeBackground => AppColorScheme.background;
 
@@ -231,6 +233,7 @@ class _HomeShellState extends State<_HomeShell>
   @override
   void initState() {
     super.initState();
+    InlineBackInterceptor.push(_backToTabs);
     _viewModel = GetIt.instance<HomeViewModel>();
     // The IPTV provider's catalogue loads only once home and its artwork are
     // up, then refreshes daily.
@@ -341,6 +344,7 @@ class _HomeShellState extends State<_HomeShell>
 
   @override
   void dispose() {
+    InlineBackInterceptor.remove(_backToTabs);
     ProviderCatalogRefresher.webMaTvAddress.removeListener(_onWebMaTvAddress);
     if (_observedRoute != null) {
       routeLifecycleObserver.unsubscribe(this);
@@ -622,6 +626,7 @@ class _HomeShellState extends State<_HomeShell>
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_backToTabs()) return;
         _showExitConfirmation(context);
       },
       child: Scaffold(
@@ -682,6 +687,22 @@ class _HomeShellState extends State<_HomeShell>
         ),
       ),
     );
+  }
+
+  /// Back on the Accueil climbs before it leaves: first to the top of the
+  /// page, then (with a remote or keyboard) to the tabs, and only then to
+  /// « Quitter VJOD ? ».
+  bool _backToTabs() {
+    if (!mounted || !_isHomeRouteActive()) return false;
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    if (!_isScrolledToTopNotifier.value) {
+      _contentRowsKey.currentState?.returnToTop();
+      return true;
+    }
+    if (PlatformDetection.useMobileUi) return false;
+    final inTabs = NavigationLayout.chromeFocusRoots.any((n) => n.hasFocus);
+    if (inTabs) return false;
+    return NavigationLayout.focusNavbar();
   }
 
   Future<void> _showExitConfirmation(BuildContext context) async {
@@ -1148,7 +1169,7 @@ class _ContentRowsState extends State<_ContentRows>
   static const Duration _focusedRowSpacingDuration = Duration(
     milliseconds: 200,
   );
-  final _scrollController = ScrollController();
+  final _scrollController = WheelTargetScrollController();
   final _mediaBarFocusNode = FocusNode(debugLabel: 'home_media_bar_focus');
   final _playbackManager = GetIt.instance<PlaybackManager>();
   final _audioArbiter = GetIt.instance<PlaybackArbiter>();
@@ -1369,7 +1390,7 @@ class _ContentRowsState extends State<_ContentRows>
       }
       widget.viewModel.onTastePrompt = _promptTaste;
     }
-    final rowsChanged = !listEquals(oldWidget.viewModel.rows, widget.viewModel.rows);
+    final rowsChanged = !listEquals(oldWidget.viewModel.rows, widget.viewModel.homeRows);
     if (rowsChanged || oldWidget.prefs != widget.prefs) {
       _invalidateStaticRowHeightCache();
     }
@@ -1667,7 +1688,7 @@ class _ContentRowsState extends State<_ContentRows>
   void _clearSelectionOnceEmpty() {
     final empty =
         !widget.viewModel.isLoading &&
-        widget.viewModel.rows.isEmpty &&
+        widget.viewModel.homeRows.isEmpty &&
         !_isMediaBarIncluded();
     if (empty && !_wasEmpty) widget.onItemSelected(null);
     _wasEmpty = empty;
@@ -1713,7 +1734,7 @@ class _ContentRowsState extends State<_ContentRows>
 
   void _updateOffsets() {
     if (!mounted) return;
-    final rows = widget.viewModel.rows;
+    final rows = widget.viewModel.homeRows;
     final prefs = widget.prefs;
     final posterSize = _homePosterSize();
 
@@ -2877,7 +2898,7 @@ class _ContentRowsState extends State<_ContentRows>
       return;
     }
 
-    final rows = widget.viewModel.rows;
+    final rows = widget.viewModel.homeRows;
     for (var rowIndex = 0; rowIndex < rows.length; rowIndex++) {
       if (!_rowHasFocusableItems(rows[rowIndex])) continue;
       if (_requestRowFocusFromMemory(rowIndex, preferredIndex: 0)) {
@@ -2952,7 +2973,7 @@ class _ContentRowsState extends State<_ContentRows>
     }
     // Focus moves right away and the row's own scroll clears the bar, so a
     // second Down during the scroll isn't lost.
-    await _focusAdjacentRowItem(widget.viewModel.rows, -1, 1);
+    await _focusAdjacentRowItem(widget.viewModel.homeRows, -1, 1);
   }
 
   void _onHomeRowTileFocused(AggregatedItem? item) {
@@ -3100,7 +3121,7 @@ class _ContentRowsState extends State<_ContentRows>
   }
 
   String _rowIdForIndex(int rowIndex) {
-    final rows = widget.viewModel.rows;
+    final rows = widget.viewModel.homeRows;
     if (rowIndex >= 0 && rowIndex < rows.length) return rows[rowIndex].id;
     return '__row_$rowIndex';
   }
@@ -3143,9 +3164,9 @@ class _ContentRowsState extends State<_ContentRows>
 
   void _maybeLoadMoreForRow(String rowId, ScrollController controller) {
     if (!controller.hasClients) return;
-    final rowIndex = widget.viewModel.rows.indexWhere((r) => r.id == rowId);
+    final rowIndex = widget.viewModel.homeRows.indexWhere((r) => r.id == rowId);
     if (rowIndex < 0) return;
-    if (!widget.viewModel.rows[rowIndex].hasMore) return;
+    if (!widget.viewModel.homeRows[rowIndex].hasMore) return;
     final remaining = controller.position.maxScrollExtent - controller.offset;
     if (remaining <= _loadMoreTriggerDistance) {
       widget.viewModel.loadMoreForRow(rowIndex);
@@ -3183,7 +3204,7 @@ class _ContentRowsState extends State<_ContentRows>
   }
 
   double _staticRowHeight(int rowIndex) {
-    final row = rowIndex < widget.viewModel.rows.length ? widget.viewModel.rows[rowIndex] : null;
+    final row = rowIndex < widget.viewModel.homeRows.length ? widget.viewModel.homeRows[rowIndex] : null;
     if (row == null) return 0.0;
 
     final cached = _staticRowHeightCache[rowIndex];
@@ -3307,7 +3328,7 @@ class _ContentRowsState extends State<_ContentRows>
 
   double _tvTargetTopForRow(int rowIndex) {
     final defaultTop = _overlayBottom + 8.0;
-    final row = rowIndex < widget.viewModel.rows.length ? widget.viewModel.rows[rowIndex] : null;
+    final row = rowIndex < widget.viewModel.homeRows.length ? widget.viewModel.homeRows[rowIndex] : null;
     if (row == null) return defaultTop;
     final isRowsV2 = _isRowModern(row, widget.prefs);
 
@@ -3400,7 +3421,7 @@ class _ContentRowsState extends State<_ContentRows>
 
     // By id first, since the return refresh can delete a row and leave any
     // remembered index naming the wrong one.
-    final rows = widget.viewModel.rows;
+    final rows = widget.viewModel.homeRows;
     var rowIndex = _returnScrollRowId == null
         ? -1
         : rows.indexWhere((r) => r.id == _returnScrollRowId);
@@ -3452,7 +3473,7 @@ class _ContentRowsState extends State<_ContentRows>
     final rowId = _lastFocusedRowId;
     if (rowId == null) return;
 
-    final rows = widget.viewModel.rows;
+    final rows = widget.viewModel.homeRows;
     final rowIndex = rows.indexWhere((r) => r.id == rowId);
     final ready =
         rowIndex >= 0 &&
@@ -3494,7 +3515,7 @@ class _ContentRowsState extends State<_ContentRows>
     // The media bar return path scrolls itself back to the top.
     if (_returnFocusToMediaBar) return;
     final rowIndex = _activeFocusedRowIndex;
-    final rows = widget.viewModel.rows;
+    final rows = widget.viewModel.homeRows;
     if (rowIndex == null || rowIndex < 0 || rowIndex >= rows.length) return;
     _returnScrollRowId = rows[rowIndex].id;
     // A scroll still running hasn't reached the row's resting place, so the
@@ -3550,7 +3571,7 @@ class _ContentRowsState extends State<_ContentRows>
   /// otherwise recurse forever when neither navbar nor content is focusable.
   void _focusFirstAvailableHomeTarget({bool allowNavbarFallback = true}) {
     if (!_mayRestoreHomeFocus()) return;
-    final rows = widget.viewModel.rows;
+    final rows = widget.viewModel.homeRows;
     if (rows.any(_rowHasFocusableItems)) {
       unawaited(_focusAdjacentRowItem(rows, -1, 1));
       return;
@@ -3861,7 +3882,7 @@ class _ContentRowsState extends State<_ContentRows>
         _finishSharedPreview();
       }
       _activeFocusedRowIndex = rowIndex;
-      final rows = widget.viewModel.rows;
+      final rows = widget.viewModel.homeRows;
       if (rowIndex >= 0 && rowIndex < rows.length) {
         _lastFocusedRowId = rows[rowIndex].id;
       }
@@ -3950,8 +3971,8 @@ class _ContentRowsState extends State<_ContentRows>
       if (_isMediaBarIncluded() && _mediaBarFocusNode.context != null) {
         _mediaBarFocusNode.requestFocus();
       } else {
-        for (var i = 0; i < widget.viewModel.rows.length; i++) {
-          if (!_rowHasFocusableItems(widget.viewModel.rows[i])) continue;
+        for (var i = 0; i < widget.viewModel.homeRows.length; i++) {
+          if (!_rowHasFocusableItems(widget.viewModel.homeRows[i])) continue;
           _rowStateOf(i)?.requestFocusFromMemory();
           break;
         }
@@ -4183,7 +4204,7 @@ class _ContentRowsState extends State<_ContentRows>
       _mediaBarFocusNode.requestFocus();
       return true;
     }
-    final rows = widget.viewModel.rows;
+    final rows = widget.viewModel.homeRows;
     for (var i = 0; i < rows.length; i++) {
       if (!_rowHasFocusableItems(rows[i])) continue;
       final rowState = _rowStateOf(i);
@@ -4691,7 +4712,7 @@ class _ContentRowsState extends State<_ContentRows>
 
   @override
   Widget build(BuildContext context) {
-    final rows = widget.viewModel.rows;
+    final rows = widget.viewModel.homeRows;
     // Guard against a stale focused-row index pointing past the end of the
     // (potentially shorter) new row list
     if (_activeFocusedRowIndex != null && _activeFocusedRowIndex! >= rows.length) {
@@ -4971,6 +4992,8 @@ class _ContentRowsState extends State<_ContentRows>
                       );
                     } else if (row.id == HomeViewModel.replayRowId && _vjodTheme) {
                       rowChild = _buildReplayRow(row, rowIndex: rowIndex, rows: rows);
+                    } else if (row.id == homeMoreRowId) {
+                      rowChild = _buildMoreRow(row, rowIndex: rowIndex, rows: rows);
                     } else if (row.id == HomeViewModel.tvNowRowId || row.id == HomeViewModel.sportLiveRowId) {
                       rowChild = _buildLiveNowRow(row, rowIndex: rowIndex, rows: rows);
                     } else if (row.rowType == HomeRowType.libraryTilesSmall) {
@@ -5303,6 +5326,217 @@ class _ContentRowsState extends State<_ContentRows>
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// La dernière rangée : « Plus d'idées » (déplie le reste de l'Accueil) et
+  /// « Ranger l'Accueil » (masquer ou monter une rangée).
+  Widget _buildMoreRow(
+    HomeRow row, {
+    required int rowIndex,
+    required List<HomeRow> rows,
+  }) {
+    final l10n = AppLocalizations.of(context);
+    final scale = _desktopUiScaleFactor();
+    final phone = PlatformDetection.useMobileUi;
+    final tileWidth = (phone ? 200.0 : 260.0) * scale;
+    final tileHeight = (phone ? 64.0 : 76.0) * scale;
+    final rowHeight = tileHeight + 22 * scale;
+    void open(AggregatedItem item) {
+      if (item.id == homeMoreIdeas) {
+        widget.viewModel.showAllIdeas();
+      } else {
+        unawaited(_openArrangeSheet());
+      }
+    }
+    return _buildTitledRow(
+      key: _rowContainerKey(rowIndex),
+      title: _localizedRowTitle(row, l10n),
+      rowIndex: rowIndex,
+      hasItems: row.items.isNotEmpty,
+      height: rowHeight,
+      child: LockedFocusRow<AggregatedItem>(
+        key: _rowKey(rowIndex),
+        items: row.items,
+        itemKey: _rowItemIdentity,
+        hubKey: _hubKeyForRow(row),
+        controller: _rowHorizontalController(rowIndex),
+        height: rowHeight,
+        itemExtent: tileWidth,
+        itemSpacing: 14 * scale,
+        leadingPadding: _isHomeRowsStyleV2() ? _kHomeRowLabelInset : 0,
+        clipBehavior: Clip.none,
+        padding: EdgeInsets.fromLTRB(_kHomeRowLabelInset, 12 * scale, 20, 8),
+        onFocusChange: (has) => _onRowFocusTracked(rowIndex, has),
+        onVerticalNavigation: (isUp) => _onRowVerticalNavigation(
+          rowIndex: rowIndex,
+          rows: rows,
+          isUp: isUp,
+        ),
+        onLeftEdge: _onRowLeftEdge,
+        onTap: (_, item) => open(item),
+        itemBuilder: (ctx, item, idx, isFocused) {
+          final first = item.id == homeMoreIdeas;
+          return Align(
+            alignment: Alignment.topLeft,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: () => open(item),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  width: tileWidth,
+                  height: tileHeight,
+                  padding: EdgeInsets.symmetric(horizontal: 18 * scale),
+                  decoration: BoxDecoration(
+                    color: isFocused || first ? vjodInk : vjodButton,
+                    borderRadius: BorderRadius.circular(12 * scale),
+                    border: Border.all(color: isFocused ? vjodRed : Colors.transparent, width: 3 * scale),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        first ? Icons.expand_more_rounded : Icons.tune_rounded,
+                        color: isFocused || first ? vjodPage : vjodInk,
+                        size: 26 * scale,
+                      ),
+                      SizedBox(width: 12 * scale),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(item.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: isFocused || first ? vjodPage : vjodInk,
+                                  fontSize: 17 * scale,
+                                  fontWeight: FontWeight.w800,
+                                )),
+                            Text('${item.rawData[HomeViewModel.vjodWhyKey] ?? ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: (isFocused || first ? vjodPage : vjodInk).withValues(alpha: 0.65),
+                                  fontSize: 13 * scale,
+                                )),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// « Ranger l'Accueil » : chaque rangée, avec Monter et Masquer (ou
+  /// Afficher). Marche à la télécommande comme au doigt.
+  Future<void> _openArrangeSheet() async {
+    final vm = widget.viewModel;
+    final l10n = AppLocalizations.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: vjodPage,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final rows = vm.homeRowsForArranging;
+          Widget action(String label, VoidCallback onTap, {bool autofocus = false}) => VjodFocusable(
+            autofocus: autofocus,
+            onTap: onTap,
+            builder: (context, focused) => VjodButton(
+              label: label,
+              compact: true,
+              ringed: focused,
+              light: focused,
+              scale: 1,
+              onTap: onTap,
+            ),
+          );
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.85),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 20, 24, 4),
+                    child: Text('RANGER L’ACCUEIL', style: vjodDisplay(30)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                    child: Text(
+                      'Monter place la rangée juste sous « Reprendre ». Une rangée masquée revient ici quand tu veux.',
+                      style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 14),
+                    ),
+                  ),
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      children: [
+                        for (final (i, r) in rows.indexed)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _localizedRowTitle(r, l10n),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: vm.isHomeRowHidden(r.id) ? vjodInk.withValues(alpha: 0.4) : vjodInk,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                action('Monter', () async {
+                                  await vm.raiseHomeRow(r.id);
+                                  setSheet(() {});
+                                }, autofocus: i == 0),
+                                const SizedBox(width: 8),
+                                vm.isHomeRowHidden(r.id)
+                                    ? action('Afficher', () async {
+                                        await vm.showHomeRow(r.id);
+                                        setSheet(() {});
+                                      })
+                                    : action('Masquer', () async {
+                                        await vm.hideHomeRow(r.id);
+                                        setSheet(() {});
+                                      }),
+                              ],
+                            ),
+                          ),
+                        if (vm.homeArranged)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: action('Revenir à l’ordre d’origine', () async {
+                                await vm.resetHomeArrangement();
+                                setSheet(() {});
+                              }),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -6463,7 +6697,7 @@ class _ContentRowsState extends State<_ContentRows>
 
   /// What the mock-up puts in a row's head: the Top 10's Films and Series.
   Widget? _vjodRowTrailing(int rowIndex) {
-    final rows = widget.viewModel.rows;
+    final rows = widget.viewModel.homeRows;
     final row = rows.elementAtOrNull(rowIndex);
     if (!_isTop10WithSwitch(row)) return null;
     final l10n = AppLocalizations.of(context);
@@ -7295,7 +7529,7 @@ class _ContentRowsState extends State<_ContentRows>
     final position = _scrollController.position;
     final from = position.pixels - position.viewportDimension;
     final to = position.pixels + 2 * position.viewportDimension;
-    final rows = viewModel.rows;
+    final rows = viewModel.homeRows;
     final tops = _rowTopOffsets;
     final extents = _rowExtents;
     viewModel.loadSectionsNear([
@@ -7319,7 +7553,7 @@ class _ContentRowsState extends State<_ContentRows>
     );
     if (budget == null) return;
 
-    final rows = widget.viewModel.rows;
+    final rows = widget.viewModel.homeRows;
     if (rows.isEmpty) return;
     final posterSize = _homePosterSize();
     final useSeriesThumbs = prefs.get(UserPreferences.seriesThumbnailsEnabled);

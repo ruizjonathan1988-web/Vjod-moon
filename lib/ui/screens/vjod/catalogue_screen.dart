@@ -34,6 +34,7 @@ import '../../widgets/vjod/vjod_widgets.dart';
 import '../vjod_tv/ma_tv_player_screen.dart';
 import '../vjod_tv/ma_tv_replay_screen.dart' show playReplay;
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
+import '../../navigation/tab_scroll_memory.dart';
 
 const _tmdbPoster = 'https://image.tmdb.org/t/p/w342';
 
@@ -50,6 +51,7 @@ class CatalogueScreen extends StatefulWidget {
 }
 
 class _CatalogueScreenState extends State<CatalogueScreen> {
+  late final ScrollController _tabScroll = TabScrollMemory.controller(widget.isTv ? 'series' : 'films');
   final _items = <SeerrDiscoverItem>[];
   final _seen = <int>{};
   int _nextPage = 1;
@@ -245,6 +247,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
 
   @override
   void dispose() {
+    _tabScroll.dispose();
     XtreamCatalog.loaded.removeListener(_onIptvAnswers);
     _iptvRedraw?.cancel();
     super.dispose();
@@ -581,6 +584,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         ));
       }
       content = ListView(
+        controller: _tabScroll,
         padding: EdgeInsets.fromLTRB(left, 0, left, 40),
         children: children,
       );
