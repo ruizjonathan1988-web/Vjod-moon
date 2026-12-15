@@ -469,6 +469,11 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     );
   }
 
+  void _retry() {
+    setState(() => _failed = false);
+    unawaited(_load(_firstPages));
+  }
+
   Future<void> _load(int pages) async {
     if (_loading || _end) return;
     setState(() => _loading = true);
@@ -715,9 +720,32 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     final searched = _searchedFor;
     if (_searching && searched != null) {
       content = _buildSearchResults(searched, s, left);
-    } else if (_items.isEmpty) {
+    } else if (_items.isEmpty && _filter != _tvFilter) {
+      // « Télé et replay » vient de Ma TV : il marche même sans Seerr.
+      // Au démarrage Seerr peut ne pas répondre tout de suite : on propose
+      // de réessayer au lieu de laisser la page vide.
       content = _failed
-          ? Center(child: Text(l10n.enRouteFailed))
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(l10n.enRouteFailed, style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 16 * s)),
+                  SizedBox(height: 14 * s),
+                  VjodFocusable(
+                    autofocus: PlatformDetection.isTV,
+                    onTap: _retry,
+                    builder: (context, focused) => VjodButton(
+                      label: l10n.retry,
+                      icon: Icons.refresh_rounded,
+                      compact: true,
+                      ringed: focused,
+                      scale: s,
+                      onTap: _retry,
+                    ),
+                  ),
+                ],
+              ),
+            )
           : const Center(child: CircularProgressIndicator());
     } else {
       final cardW = 165 * s;
