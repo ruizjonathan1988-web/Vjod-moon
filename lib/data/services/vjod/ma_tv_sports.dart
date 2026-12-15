@@ -198,9 +198,51 @@ String _norm(String s) {
   return b.toString().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
 }
 
-/// Whether [team] (as followed) is one of the two sides of [e].
+/// VJOD 5.37 : ce qu'on suit se range en trois sortes, dans la même liste :
+/// une équipe (le nom seul), une compétition (« ligue:Ligue 1 ») ou un
+/// joueur, une joueuse, un combattant (« joueur:Ciryl Gane »).
+const sportLeaguePrefix = 'ligue:';
+const sportPlayerPrefix = 'joueur:';
+
+enum SportFollowKind { team, league, player }
+
+SportFollowKind sportFollowKind(String follow) => follow.startsWith(sportLeaguePrefix)
+    ? SportFollowKind.league
+    : follow.startsWith(sportPlayerPrefix)
+        ? SportFollowKind.player
+        : SportFollowKind.team;
+
+/// Le nom à montrer, sans la sorte.
+String sportFollowLabel(String follow) => switch (sportFollowKind(follow)) {
+  SportFollowKind.league => follow.substring(sportLeaguePrefix.length),
+  SportFollowKind.player => follow.substring(sportPlayerPrefix.length),
+  SportFollowKind.team => follow,
+};
+
+/// Ce qui est stocké pour [name] de la sorte [kind].
+String sportFollowKey(SportFollowKind kind, String name) => switch (kind) {
+  SportFollowKind.league => '$sportLeaguePrefix${name.trim()}',
+  SportFollowKind.player => '$sportPlayerPrefix${name.trim()}',
+  SportFollowKind.team => name.trim(),
+};
+
+/// Les noms que Ma TV sait mettre en premier (les deux camps d'un match) :
+/// équipes et joueurs, sans les compétitions.
+List<String> sportServerTeams(List<String> follows) => [
+  for (final f in follows)
+    if (sportFollowKind(f) != SportFollowKind.league) sportFollowLabel(f),
+];
+
+/// Whether [team] (as followed) is one of the two sides of [e], or, for a
+/// followed competition, the competition of [e].
 bool followsTeam(SportEvent e, String team) {
-  final k = _norm(team);
+  if (sportFollowKind(team) == SportFollowKind.league) {
+    final k = _norm(sportFollowLabel(team));
+    final c = _norm(e.competition);
+    if (k.isEmpty || c.isEmpty) return false;
+    return c == k || c.contains(k) || k.contains(c);
+  }
+  final k = _norm(sportFollowLabel(team));
   if (k.isEmpty) return false;
   for (final side in [e.home, e.away]) {
     final n = _norm(side);

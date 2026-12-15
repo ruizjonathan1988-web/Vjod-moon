@@ -1487,7 +1487,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   // ---------------------------------------------------------------- layout
   Future<void> _readSports() async {
     final c = _sportsChoices;
-    final data = await _client.sports(kinds: c.kinds, teams: c.teams, limit: 60);
+    final data = await _client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams), limit: 60);
     if (!mounted || data == null || _list.isEmpty) return;
     final here = _channel.id;
     SportEvent? match;
