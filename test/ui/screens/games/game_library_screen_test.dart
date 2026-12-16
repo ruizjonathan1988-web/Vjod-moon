@@ -38,7 +38,7 @@ void main() {
 
   tearDown(() => GetIt.instance.reset());
 
-  testWidgets('uses system metadata and never loads games for card previews', (
+  testWidgets('uses system metadata for cards, loads each shelf once', (
     tester,
   ) async {
     when(() => gamesApi.getSystems('retro')).thenAnswer(
@@ -52,6 +52,9 @@ void main() {
       ],
     );
 
+    when(
+      () => gamesApi.getGames(any(), system: any(named: 'system')),
+    ).thenAnswer((_) async => const []);
     await tester.binding.setSurfaceSize(const Size(1280, 720));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
@@ -65,9 +68,12 @@ void main() {
     await tester.pump();
     await tester.pump();
 
+    // La tuile de la console vit des métadonnées. VJOD 5.45 : la rangée de
+    // jaquettes lit, elle, les jeux de la console, une seule fois, sans
+    // relire les consoles.
     expect(find.text('12 items'), findsOneWidget);
     verify(() => gamesApi.getSystems('retro')).called(1);
-    verifyNever(() => gamesApi.getGames(any(), system: any(named: 'system')));
+    verify(() => gamesApi.getGames('retro', system: 'nes')).called(1);
   });
 
   // Web opens a library with go, so nothing is left to pop and the bar drops

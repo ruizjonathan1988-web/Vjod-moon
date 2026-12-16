@@ -22,7 +22,6 @@ import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
-import '../../widgets/top_toolbar.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../../navigation/tab_scroll_memory.dart';
 
@@ -309,9 +308,9 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
 
     final children = <Widget>[];
 
-    // On a phone Bientôt has no tab of its own: it opens Explorer, where it
-    // is seen without scrolling.
-    if (TopToolbar.vjodNarrow(context)) {
+    // VJOD 5.45 : Bientôt n'a plus d'onglet nulle part ; son calendrier
+    // complet s'ouvre d'ici, en tête, sans défiler.
+    {
       children.add(
         Padding(
           padding: EdgeInsets.only(top: 6 * s),
