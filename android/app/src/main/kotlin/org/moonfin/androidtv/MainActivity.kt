@@ -508,6 +508,12 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
+            ExternalEmulatorLauncher.CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            ExternalEmulatorLauncher.handle(this, call, result)
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
             DeviceGamesStorage.CHANNEL,
         ).setMethodCallHandler { call, result ->
             DeviceGamesStorage.handle(this, call, result)
