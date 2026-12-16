@@ -15,6 +15,12 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.48', [
+    'Jeux : tes émulateurs installés sont utilisés tout seuls. GameCube s’ouvre dans Dolphin, PSP dans PPSSPP, DS dans melonDS, Dreamcast dans Flycast : meilleures performances, sans passer par leur menu.',
+    'Jeux : le bouton devient « Jouer avec Dolphin » (ou l’émulateur utilisé). Les petites consoles restent dans VJOD.',
+    'Jeux : un jeu ouvert dans un émulateur reste sur l’appareil, la partie suivante démarre tout de suite. Les plus anciens partent d’eux-mêmes au-delà de 20 Go (réglable).',
+    'Réglages › Émulateurs : choisir par console (automatique, toujours VJOD, toujours l’émulateur), installer l’émulateur depuis le Play Store, voir et libérer la place prise.',
+  ]),
   VjodRelease('5.47', [
     'Jeux : la Dreamcast arrive (émulateur Flycast, téléchargé au premier lancement, sur Android et ordinateur). Tes 40 jeux Dreamcast se lancent enfin.',
     'Jeux : la GameCube arrive aussi (émulateur Dolphin, téléchargé au premier lancement, Android et ordinateur ; un appareil puissant comme le Fold est conseillé).',
