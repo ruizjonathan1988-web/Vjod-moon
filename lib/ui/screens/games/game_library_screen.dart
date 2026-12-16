@@ -452,9 +452,9 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         ? 1.0
         : _prefs.get(UserPreferences.desktopUiScale).scaleFactor;
     final side = compact ? 16.0 : 48.0 * layoutScale;
+    // Pas de Clip.none ici : le contenu passerait sous l'en-tête « JEUX ».
     return ListView(
       padding: EdgeInsets.zero,
-      clipBehavior: Clip.none,
       children: [
         if (_showFilter)
           Padding(

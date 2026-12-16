@@ -211,6 +211,8 @@ const Map<String, List<String>> _folderAliases = {
     'snkneogeopocketcolor',
   ],
   'vb': ['vb', 'virtualboy', 'nintendovirtualboy'],
+  'dc': ['dc', 'dreamcast', 'segadreamcast'],
+  'gamecube': ['gamecube', 'ngc', 'gc', 'gcn', 'nintendogamecube'],
 };
 
 final Map<String, String> _systemByFolder = {
@@ -240,6 +242,8 @@ const Map<String, Set<String>> _folderExtensions = {
   'ws': {'ws', 'wsc', 'zip'},
   'ngp': {'ngp', 'ngc', 'zip'},
   'vb': {'vb', 'vboy', 'zip'},
+  'dc': {'chd', 'gdi', 'cdi', 'cue', 'm3u'},
+  'gamecube': {'iso', 'gcm', 'rvz', 'gcz', 'ciso', 'm3u'},
 };
 
 /// Extensions that name a single system on their own. Ambiguous ones are
@@ -265,6 +269,8 @@ const Map<String, String> _systemByExtension = {
   'ws': 'ws', 'wsc': 'ws',
   'ngp': 'ngp', 'ngc': 'ngp',
   'vb': 'vb', 'vboy': 'vb',
+  'gdi': 'dc', 'cdi': 'dc',
+  'gcm': 'gamecube', 'rvz': 'gamecube', 'gcz': 'gamecube',
 };
 
 /// BIOS and firmware files that keep a ROM-like name.

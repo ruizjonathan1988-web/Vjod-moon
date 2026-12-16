@@ -29,6 +29,14 @@ class GameLibrary {
       );
 }
 
+/// VJOD : le serveur (Moonbase) range la Dreamcast sous l'émulateur PS1,
+/// qui ne la lit pas. Une console Dreamcast reçoit le cœur « dc » (Flycast).
+String gameCoreForSystem(String system, String core) {
+  final key = system.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '');
+  if (key == 'dc' || key == 'dreamcast' || key == 'segadreamcast') return 'dc';
+  return core;
+}
+
 class GameSystem {
   final String id;
   final String name;
@@ -47,7 +55,10 @@ class GameSystem {
   factory GameSystem.fromJson(Map<String, dynamic> json) => GameSystem(
     id: (json['id'] as String?) ?? '',
     name: (json['name'] as String?) ?? '',
-    core: (json['core'] as String?) ?? '',
+    core: gameCoreForSystem(
+      (json['id'] as String?) ?? '',
+      (json['core'] as String?) ?? '',
+    ),
     gameCount: _intValue(json['gameCount']) ?? 0,
     previewArtwork: json['previewArtwork'] is Map
         ? GameSystemPreviewArtwork.fromJson(
@@ -294,7 +305,10 @@ class GameSummary {
         id: (json['id'] as String?) ?? '',
         title: (json['title'] as String?) ?? '',
         system: (json['system'] as String?) ?? '',
-        core: (json['core'] as String?) ?? '',
+        core: gameCoreForSystem(
+          (json['system'] as String?) ?? '',
+          (json['core'] as String?) ?? '',
+        ),
         fileName: (json['fileName'] as String?) ?? '',
       );
 }
@@ -402,8 +416,17 @@ class GameDetail {
     id: (json['id'] as String?) ?? '',
     title: (json['title'] as String?) ?? '',
     system: (json['system'] as String?) ?? '',
-    core: (json['core'] as String?) ?? '',
-    recommendedCore: json['recommendedCore'] as String?,
+    core: gameCoreForSystem(
+      (json['system'] as String?) ?? '',
+      (json['core'] as String?) ?? '',
+    ),
+    recommendedCore: gameCoreForSystem(
+              (json['system'] as String?) ?? '',
+              '',
+            ) ==
+            'dc'
+        ? 'dc'
+        : json['recommendedCore'] as String?,
     availableCores: ((json['availableCores'] as List?) ?? const [])
         .whereType<String>()
         .toList(growable: false),
