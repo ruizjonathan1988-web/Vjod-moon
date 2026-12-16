@@ -15,6 +15,8 @@ import '../../../data/services/retro_artwork/retro_artwork_cache.dart';
 import '../../../data/services/retro_artwork/retro_artwork_transport.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../preference/user_preferences.dart';
+import '../../../util/games/external_emulators.dart';
+import '../../../util/games/game_ready.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/grid_focus_node_mixin.dart';
 import '../../../util/games/game_pc_service.dart';
@@ -90,6 +92,11 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     unawaited(LocalGamesStore.instance.rescanIfStale());
     unawaited(_loadGamePc());
     unawaited(_loadRomm());
+    // VJOD 5.49 : les derniers jeux joués dans un émulateur installé se
+    // préparent en Wi-Fi, quelques secondes après l'ouverture.
+    if (ExternalEmulators.supported) {
+      unawaited(Future<void>.delayed(const Duration(seconds: 4), GameReady.prefetchRecents));
+    }
     _load();
   }
 

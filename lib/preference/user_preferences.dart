@@ -1669,6 +1669,8 @@ class UserPreferences extends ChangeNotifier {
 
   /// VJOD 5.48 : la place maximale des jeux gardés sur l'appareil, en Go.
   static final vjodGameKeepGb = Preference<int>(key: 'vjod_game_keep_gb', defaultValue: 20);
+  /// VJOD 5.49 : consoles pour lesquelles l'installation d'un émulateur a déjà été proposée.
+  static final vjodEmulatorSuggested = Preference<String>(key: 'vjod_emulator_suggested', defaultValue: '');
 
   /// Accueil : rangées masquées et rangées montées (appui long sur le titre),
   /// ids séparés par « | », la plus récente d'abord pour les montées.

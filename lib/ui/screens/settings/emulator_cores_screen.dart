@@ -262,9 +262,11 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
   String _externalSubtitle(String core) {
     final emulator = externalEmulatorsByCore[core]!.first;
     final choice = ExternalEmulators.choiceFor(core);
-    final picked = pickExternalEmulator(core, choice, _externalInstalled);
+    final strong = ExternalEmulators.strongDevice;
+    final picked = pickExternalEmulator(core, choice, _externalInstalled, strongDevice: strong);
     if (picked != null) return 'Avec ${picked.emulator.name}';
     if (choice == externalChoiceBuiltIn) return 'Dans VJOD (choisi)';
+    if (builtInIsEnough(core, strongDevice: strong)) return 'Dans VJOD · cet appareil est assez puissant';
     return 'Dans VJOD · ${emulator.name} n\'est pas installé';
   }
 
@@ -305,7 +307,7 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
         title: Text(externalEmulatorConsoleNames[core] ?? core),
         children: [
           _choiceOption(dialogContext, externalChoiceAuto,
-              'Automatique (l\'émulateur installé, sinon VJOD)', current),
+              'Automatique (le plus fluide pour cet appareil)', current),
           _choiceOption(dialogContext, externalChoiceBuiltIn, 'Toujours dans VJOD', current),
           for (final e in emulators)
             if (e.packages.any(_externalInstalled.contains))
