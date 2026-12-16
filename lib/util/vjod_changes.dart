@@ -15,6 +15,10 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.51', [
+    'Jeux : sous tes consoles, des rangées « À demander » avec les jeux populaires que tu n’as pas, comme le filtre À demander des Films. Un appui ouvre la fiche, « Demander » le fait arriver dans RomM.',
+    'Jeux : avec Ma TV 3.122, quand un jeu demandé arrive dans un pack, seul ce jeu est téléchargé.',
+  ]),
   VjodRelease('5.50', [
     'Jeux : VJOD installe lui-même l’émulateur utile (Dolphin, PPSSPP, melonDS, Flycast) depuis son site officiel : un seul appui sur « Installer ».',
     'Réglages : un seul écran « Jeux » (émulateurs, place sur l’appareil, dossier de tes jeux) au lieu de trois.',
