@@ -5,7 +5,7 @@ void main() {
   group('les secrets IPTV ne vont pas dans les journaux', () {
     test('la clé Ma TV', () {
       expect(
-        redactIptvSecrets('GET /tv/api/vod/tmdb?kind=movie&k=Ff6ME64EMuYowN4dlXjaKrry&ids=1'),
+        redactIptvSecrets('GET /tv/api/vod/tmdb?kind=movie&k=CleFictiveDeTest_0123ab&ids=1'),
         'GET /tv/api/vod/tmdb?kind=movie&k=[REDACTED]&ids=1',
       );
     });
