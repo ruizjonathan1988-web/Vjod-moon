@@ -11,6 +11,7 @@ import 'game_cores_abi_stub.dart'
     if (dart.library.io) 'game_cores_abi_io.dart';
 import 'game_storage.dart';
 import 'platform_detection.dart';
+import 'vjod_light.dart';
 
 /// Whether [core] is one of the server's arcade-family core names ("arcade"
 /// for FBNeo, "mame" for MAME), mirroring
@@ -447,17 +448,60 @@ const Map<String, Map<String, String>> windowsCoreOptionDefaults = {
   },
 };
 
-/// Apply app defaults without overriding stored user settings.
+/// VJOD 5.49 : la puissance de l'appareil, pour les préréglages des jeux.
+enum GameDeviceTier { light, normal, strong }
+
+/// Un appareil puissant reçoit une image plus fine (rempli seulement si le
+/// réglage n'a jamais été choisi).
+const Map<String, Map<String, String>> strongCoreOptionDefaults = {
+  'ppsspp': {'ppsspp_internal_resolution': '960x544'},
+  'flycast': {'reicast_internal_resolution': '1280x960'},
+  'pcsx_rearmed': {'pcsx_rearmed_neon_enhancement_enable': 'enabled'},
+  'mupen64plus_next': {'mupen64plus-43screensize': '960x720'},
+};
+
+/// Un petit appareil (box, vieille télé) garde la résolution d'origine et
+/// saute une image si besoin, même si un appareil plus puissant a enregistré
+/// mieux : les réglages des jeux suivent le compte, pas l'appareil.
+const Map<String, Map<String, String>> lightCoreOptionOverrides = {
+  'ppsspp': {'ppsspp_internal_resolution': '480x272', 'ppsspp_frameskip': '1'},
+  'flycast': {'reicast_internal_resolution': '640x480'},
+  'pcsx_rearmed': {'pcsx_rearmed_neon_enhancement_enable': 'disabled'},
+  'mupen64plus_next': {'mupen64plus-43screensize': '640x480'},
+};
+
+/// Toujours utile : la DS dessine sur un second cœur du processeur.
+const Map<String, Map<String, String>> vjodCoreOptionDefaults = {
+  'melonds': {'melonds_threaded_renderer': 'enabled'},
+};
+
+/// L'appareil courant : allégé, normal, ou puissant (pas une TV, 6 Go).
+GameDeviceTier get currentGameDeviceTier {
+  if (VjodLight.on) return GameDeviceTier.light;
+  final total = PlatformDetection.deviceMemory['totalMem'];
+  if (!PlatformDetection.isTV && total is num && total >= 6 * 1024 * 1024 * 1024 * 0.9) {
+    return GameDeviceTier.strong;
+  }
+  return GameDeviceTier.normal;
+}
+
+/// Apply app defaults without overriding stored user settings, then the
+/// device presets (VJOD 5.49). Pure given [tier].
 Map<String, String>? withCoreOptionDefaults(
   String coreId,
-  Map<String, String>? settings,
-) {
+  Map<String, String>? settings, {
+  GameDeviceTier? tier,
+}) {
+  final t = tier ?? currentGameDeviceTier;
   final defaults = {
     ...?coreOptionDefaults[coreId],
+    ...?vjodCoreOptionDefaults[coreId],
+    if (t == GameDeviceTier.strong) ...?strongCoreOptionDefaults[coreId],
     if (PlatformDetection.isWindows) ...?windowsCoreOptionDefaults[coreId],
   };
-  if (defaults.isEmpty) return settings;
-  return {...defaults, ...?settings};
+  final overrides = t == GameDeviceTier.light ? lightCoreOptionOverrides[coreId] : null;
+  if (defaults.isEmpty && overrides == null) return settings;
+  return {...defaults, ...?settings, ...?overrides};
 }
 
 /// The saved-settings key for [coreId], shared by every place that reads or

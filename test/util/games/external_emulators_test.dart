@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/util/game_cores.dart';
 import 'package:moonfin/util/games/external_emulators.dart';
+import 'package:moonfin/util/games/game_ready.dart';
 import 'package:moonfin/util/games/game_keep.dart';
 
 void main() {
@@ -55,6 +57,76 @@ void main() {
       expect(gamesToTrim(games, limitBytes: 3 * gb), ['a', 'c']);
       expect(gamesToTrim(games, limitBytes: 3 * gb, keepPath: 'a'), ['c', 'b']);
       expect(gamesToTrim(games, limitBytes: 9 * gb, reserveBytes: 2 * gb), ['a']);
+    });
+  });
+
+  group('Presque invisible (VJOD 5.49)', () {
+    test('sur un appareil puissant, DS et PSP restent dans VJOD ; GameCube et Dreamcast partent', () {
+      const all = {'me.magnum.melonds', 'org.ppsspp.ppsspp', 'org.dolphinemu.dolphinemu', 'com.flycast.emulator'};
+      expect(pickExternalEmulator('nds', 'auto', all, strongDevice: true), isNull);
+      expect(pickExternalEmulator('psp', 'auto', all, strongDevice: true), isNull);
+      expect(pickExternalEmulator('gamecube', 'auto', all, strongDevice: true)?.emulator.id, 'dolphin');
+      expect(pickExternalEmulator('dc', 'auto', all, strongDevice: true)?.emulator.id, 'flycast');
+      // Choisi à la main : respecté même sur un appareil puissant.
+      expect(pickExternalEmulator('nds', 'melonds', all, strongDevice: true)?.emulator.id, 'melonds');
+      expect(pickExternalEmulator('psp', 'auto', all)?.emulator.id, 'ppsspp');
+    });
+
+    test('appareil puissant : 8 cœurs, 6 Go, pas une TV, pas en marche allégée', () {
+      const gb = 1024 * 1024 * 1024;
+      expect(strongGameDevice(light: false, isTv: false, cpus: 8, totalMem: 12 * gb), isTrue);
+      expect(strongGameDevice(light: false, isTv: false, cpus: 8, totalMem: 5.6 * gb), isTrue);
+      expect(strongGameDevice(light: false, isTv: false, cpus: 8, totalMem: 4 * gb), isFalse);
+      expect(strongGameDevice(light: false, isTv: true, cpus: 8, totalMem: 12 * gb), isFalse);
+      expect(strongGameDevice(light: true, isTv: false, cpus: 8, totalMem: 12 * gb), isFalse);
+      expect(strongGameDevice(light: false, isTv: false, cpus: 4, totalMem: 12 * gb), isFalse);
+      expect(strongGameDevice(light: false, isTv: false, cpus: 8, totalMem: null), isFalse);
+    });
+
+    test('préréglages : image plus fine si puissant, sans écraser un choix', () {
+      final strong = withCoreOptionDefaults('ppsspp', null, tier: GameDeviceTier.strong)!;
+      expect(strong['ppsspp_internal_resolution'], '960x544');
+      final chosen = withCoreOptionDefaults('ppsspp', {'ppsspp_internal_resolution': '1440x816'},
+          tier: GameDeviceTier.strong)!;
+      expect(chosen['ppsspp_internal_resolution'], '1440x816');
+      expect(withCoreOptionDefaults('ppsspp', null, tier: GameDeviceTier.normal), isNull);
+    });
+
+    test('préréglages : un petit appareil garde la résolution d\'origine', () {
+      final light = withCoreOptionDefaults('flycast', {'reicast_internal_resolution': '1280x960'},
+          tier: GameDeviceTier.light)!;
+      expect(light['reicast_internal_resolution'], '640x480');
+      expect(withCoreOptionDefaults('melonds', null, tier: GameDeviceTier.normal)!['melonds_threaded_renderer'], 'enabled');
+      expect(withCoreOptionDefaults('snes9x', null, tier: GameDeviceTier.light), isNull);
+    });
+
+    test('chaque préréglage vise un cœur du catalogue', () {
+      final ids = gameCoreCatalog.map((c) => c.coreId).toSet();
+      for (final id in [...strongCoreOptionDefaults.keys, ...lightCoreOptionOverrides.keys, ...vjodCoreOptionDefaults.keys]) {
+        expect(ids, contains(id));
+      }
+    });
+
+    test('préchargement : la fiche d\'un jeu récent se relit depuis sa route', () {
+      expect(gameIdsFromRoute('/game/lib1/jeu%2042'), ('lib1', 'jeu 42'));
+      expect(gameIdsFromRoute('/game/lib1/42?server=9'), ('lib1', '42'));
+      expect(gameIdsFromRoute('/films/1'), isNull);
+      expect(gameIdsFromRoute('/game/lib1'), isNull);
+    });
+  });
+
+  group('Proposer un émulateur une seule fois', () {
+    test('proposé quand VJOD ne suffit pas et qu\'il manque', () {
+      bool ask(String core, {String choice = 'auto', Set<String> installed = const {}, bool strong = false, Set<String> asked = const {}}) =>
+          shouldSuggestEmulator(core, choice: choice, installed: installed, strongDevice: strong, alreadyAsked: asked);
+      expect(ask('gamecube'), isTrue);
+      expect(ask('gamecube', strong: true), isTrue);
+      expect(ask('nds', strong: true), isFalse); // VJOD suffit
+      expect(ask('psp'), isTrue);
+      expect(ask('gamecube', installed: {'org.dolphinemu.dolphinemu'}), isFalse); // déjà là
+      expect(ask('gamecube', asked: {'gamecube'}), isFalse); // déjà demandé
+      expect(ask('gamecube', choice: 'vjod'), isFalse); // choisi à la main
+      expect(ask('snes'), isFalse); // petite console
     });
   });
 }

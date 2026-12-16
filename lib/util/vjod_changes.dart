@@ -15,6 +15,13 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.49', [
+    'Jeux : VJOD choisit seul le plus fluide selon l’appareil. Sur un téléphone puissant, la DS et la PSP restent dans VJOD (sans changer d’appli) ; la GameCube et la Dreamcast vont à l’émulateur installé.',
+    'Jeux : un jeu déjà sur l’appareil part aussitôt, sans écran d’attente. Le bouton affiche « Jouer avec Dolphin · prêt ».',
+    'Jeux : en Wi-Fi, le jeu se prépare pendant que tu lis sa fiche, et tes derniers jeux se préparent à l’ouverture de Jeux.',
+    'Jeux : réglages automatiques selon l’appareil (image plus fine sur un appareil puissant, résolution d’origine sur une box ou une petite télé).',
+    'Jeux : quand un émulateur gratuit ferait nettement mieux, VJOD propose une seule fois de l’installer (« Non merci » joue tout de suite dans VJOD).',
+  ]),
   VjodRelease('5.48', [
     'Jeux : tes émulateurs installés sont utilisés tout seuls. GameCube s’ouvre dans Dolphin, PSP dans PPSSPP, DS dans melonDS, Dreamcast dans Flycast : meilleures performances, sans passer par leur menu.',
     'Jeux : le bouton devient « Jouer avec Dolphin » (ou l’émulateur utilisé). Les petites consoles restent dans VJOD.',
