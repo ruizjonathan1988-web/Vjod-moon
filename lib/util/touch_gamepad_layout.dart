@@ -621,6 +621,27 @@ TouchPadLayout touchPadLayoutFor(
         _tab(TouchCluster.shoulderRight, 'R', RetroPadId.r, vbGrey),
       ]);
       pills.addAll([_pill('SELECT', sel), _pill('START', start)]);
+    case 'dc':
+      // VJOD 5.47 : la manette Dreamcast (Flycast) : croix, stick, A B X Y,
+      // gâchettes L et R (L2 et R2 du RetroPad), Start.
+      faceCenterOnDpad = false;
+      L.add(_cross(TouchCluster.left, 0, tall ? 0 : -80, 128));
+      L.add(
+        _stick(TouchCluster.left, 'Stick', 0, tall ? 140 : 56, 44, digital: !analog),
+      );
+      F.addAll(
+        _face('diamond', [
+          ('Y', _bit(x), const Color(0xFF2F9E44), null),
+          ('B', _bit(a), const Color(0xFF2459C6), null),
+          ('A', _bit(b), const Color(0xFFD62828), null),
+          ('X', _bit(y), const Color(0xFFE0AC00), null),
+        ], fdy: tall ? 0 : -36),
+      );
+      sh.addAll([
+        _tab(TouchCluster.shoulderLeft, 'L', RetroPadId.l2, grey),
+        _tab(TouchCluster.shoulderRight, 'R', RetroPadId.r2, grey),
+      ]);
+      pills.add(_pill('START', start));
     default:
       // An unknown system gets the SNES shell, which has every common RetroPad
       // button.

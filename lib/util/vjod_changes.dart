@@ -15,6 +15,10 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.47', [
+    'Jeux : la Dreamcast arrive (émulateur Flycast, téléchargé au premier lancement, sur Android et ordinateur). Tes 40 jeux Dreamcast se lancent enfin.',
+    'Jeux : les rangées portent le vrai nom de la console (« Dreamcast » au lieu de « dc »).',
+  ]),
   VjodRelease('5.46', [
     'Jeux : une console n’apparaît plus deux fois quand RomM et le serveur ont les mêmes jeux.',
   ]),

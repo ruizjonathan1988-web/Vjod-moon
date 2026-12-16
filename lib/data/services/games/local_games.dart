@@ -211,6 +211,7 @@ const Map<String, List<String>> _folderAliases = {
     'snkneogeopocketcolor',
   ],
   'vb': ['vb', 'virtualboy', 'nintendovirtualboy'],
+  'dc': ['dc', 'dreamcast', 'segadreamcast'],
 };
 
 final Map<String, String> _systemByFolder = {
@@ -240,6 +241,7 @@ const Map<String, Set<String>> _folderExtensions = {
   'ws': {'ws', 'wsc', 'zip'},
   'ngp': {'ngp', 'ngc', 'zip'},
   'vb': {'vb', 'vboy', 'zip'},
+  'dc': {'chd', 'gdi', 'cdi', 'cue', 'm3u'},
 };
 
 /// Extensions that name a single system on their own. Ambiguous ones are
@@ -265,6 +267,7 @@ const Map<String, String> _systemByExtension = {
   'ws': 'ws', 'wsc': 'ws',
   'ngp': 'ngp', 'ngc': 'ngp',
   'vb': 'vb', 'vboy': 'vb',
+  'gdi': 'dc', 'cdi': 'dc',
 };
 
 /// BIOS and firmware files that keep a ROM-like name.

@@ -180,6 +180,15 @@ const List<GameCore> gameCoreCatalog = [
     emulatorJsSystemCores: {'psp'},
     bundledOnMacOS: true,
   ),
+  // VJOD 5.47 : la Dreamcast (Flycast, rendu OpenGL, recompilation : Android
+  // et ordinateur seulement).
+  GameCore(
+    coreId: 'flycast',
+    system: 'Sega Dreamcast',
+    approxSizeMb: 12,
+    needsJit: true,
+    emulatorJsSystemCores: {'dc'},
+  ),
   GameCore(
     coreId: 'melonds',
     system: 'Nintendo DS',

@@ -45,6 +45,7 @@ void main() {
       'ws': 'mednafen_wswan',
       'ngp': 'mednafen_ngp',
       'vb': 'mednafen_vb',
+      'dc': 'flycast',
     };
 
     test('chaque console a son core sur Android et PC', () {

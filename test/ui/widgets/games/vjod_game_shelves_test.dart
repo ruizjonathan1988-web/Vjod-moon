@@ -32,4 +32,15 @@ void main() {
     ], seen);
     expect(server.map((s) => s.id), ['gba']);
   });
+
+  test('un nom de dossier du serveur devient le nom de la console', () {
+    expect(vjodShelfTitle(const GameSystem(id: 'dc', name: 'dc', core: 'dc', gameCount: 40)), 'Dreamcast');
+    expect(vjodShelfTitle(const GameSystem(id: '3', name: 'Sega Mega Drive/Genesis', core: 'segaMD', gameCount: 1)), 'Sega Mega Drive/Genesis');
+  });
+
+  test('la Dreamcast du serveur reçoit son émulateur, plus celui de la PS1', () {
+    expect(GameSummary.fromJson({'id': '1', 'system': 'dc', 'core': 'psx'}).core, 'dc');
+    expect(GameSystem.fromJson({'id': 'dc', 'name': 'dc', 'core': 'psx', 'gameCount': 40}).core, 'dc');
+    expect(GameSummary.fromJson({'id': '2', 'system': 'psx', 'core': 'psx'}).core, 'psx');
+  });
 }
