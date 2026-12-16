@@ -9,12 +9,15 @@ import '../../../l10n/app_localizations.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/game_cores.dart';
 import '../../../util/game_storage.dart';
+import '../../../util/games/emulator_install.dart';
 import '../../../util/games/external_emulators.dart';
 import '../../../util/games/game_keep.dart';
 import '../../../util/platform_detection.dart';
 import '../../widgets/adaptive/adaptive_list_section.dart';
 import '../../widgets/focus/focusable_button.dart';
 import '../../widgets/focus/request_initial_focus.dart';
+import 'device_games_settings_screen.dart';
+import 'downloaded_games_screen.dart';
 import 'emulator_core_settings_screen.dart';
 import '../../widgets/settings/clean_settings_typography.dart';
 import '../../widgets/settings/preference_tiles.dart';
@@ -30,7 +33,7 @@ class EmulatorCoresScreen extends StatefulWidget {
   State<EmulatorCoresScreen> createState() => _EmulatorCoresScreenState();
 }
 
-class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
+class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> with WidgetsBindingObserver {
   late final CoreDownloadService _service =
       CoreDownloadService(GetIt.instance<PreferenceStore>());
 
@@ -50,6 +53,7 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
     super.initState();
     _installed.addAll(_service.installed);
     if (ExternalEmulators.supported) {
+      WidgetsBinding.instance.addObserver(this);
       ExternalEmulators.refresh().then((v) {
         if (mounted) setState(() => _externalInstalled = v);
       });
@@ -65,8 +69,18 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
     } catch (_) {}
   }
 
+  // De retour d'une installation : l'émulateur apparaît tout de suite.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !ExternalEmulators.supported) return;
+    ExternalEmulators.refresh().then((v) {
+      if (mounted) setState(() => _externalInstalled = v);
+    });
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     for (final token in _cancelTokens.values) {
       token.cancel();
     }
@@ -130,7 +144,7 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
 
   @override
   Widget build(BuildContext context) => RequestInitialFocus(
-        targetNode: PlatformDetection.isTV ? _firstTileFocusNode : null,
+        targetNode: PlatformDetection.isTV && !ExternalEmulators.supported ? _firstTileFocusNode : null,
         child: _buildContent(context),
       );
 
@@ -139,19 +153,71 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
     return withCleanSettingsTypography(
       context,
       Scaffold(
-        appBar: buildSettingsAppBar(context, Text(l10n.emulatorCores)),
+        // VJOD 5.50 : un seul écran « Jeux ». L'essentiel en haut, les
+        // moteurs intégrés (téléchargés tout seuls) en bas, sous « Avancé ».
+        appBar: buildSettingsAppBar(context, const Text('Jeux')),
         body: ListView(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Text(l10n.emulatorCoresDescription),
+            if (ExternalEmulators.supported) ..._buildExternalSection(),
+            adaptiveListSection(
+              children: [
+                _buildKeptTile(),
+                if (deviceGamesSettingsAvailable)
+                  TvFocusHighlight(
+                    builder: (_, focused) => ListTile(
+                      leading: Icon(
+                        Icons.folder_special,
+                        color: focused ? AppColors.black.withValues(alpha: 0.54) : null,
+                      ),
+                      title: Text(
+                        'Jeux sur l\'appareil',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: focused
+                              ? AppColors.black.withValues(alpha: 0.87)
+                              : AppColorScheme.onSurface,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Dossier de tes jeux, recherche de nouveaux jeux',
+                        style: TextStyle(color: focused ? AppColors.black.withValues(alpha: 0.54) : null),
+                      ),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(builder: (_) => const DeviceGamesSettingsScreen()),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 28, 16, 4),
+              child: Text('Avancé', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             ),
             adaptiveListSection(
               children: [
-                for (final core in downloadableCores) _buildCoreTile(core),
+                SwitchPreferenceTile(
+                  preference: UserPreferences.vjodGamesAdvanced,
+                  title: 'Options techniques sur la fiche des jeux',
+                  subtitle: 'Choix du moteur et rendu matériel. Sinon, VJOD choisit tout seul.',
+                  icon: Icons.tune,
+                ),
               ],
             ),
-            if (ExternalEmulators.supported) ..._buildExternalSection(),
+            if (supportsCoreDownloads) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Text(
+                  'Moteurs intégrés. VJOD les télécharge tout seul au premier lancement d\'une console ; '
+                  'rien à faire ici, sauf pour en retirer un. ${l10n.emulatorCoresDescription}',
+                ),
+              ),
+              adaptiveListSection(
+                children: [
+                  for (final core in downloadableCores) _buildCoreTile(core),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -254,7 +320,6 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
         adaptiveListSection(
           children: [
             for (final core in externalEmulatorsByCore.keys) _buildExternalTile(core),
-            _buildKeptTile(),
           ],
         ),
       ];
@@ -314,15 +379,17 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
               _choiceOption(dialogContext, e.id, 'Toujours avec ${e.name}', current)
             else
               SimpleDialogOption(
-                onPressed: () => Navigator.of(dialogContext).pop('store:${e.storePackage}'),
-                child: Text('Installer ${e.name} (Play Store)'),
+                onPressed: () => Navigator.of(dialogContext).pop('install:${e.id}'),
+                child: Text('Installer ${e.name} (gratuit, site officiel)'),
               ),
         ],
       ),
     );
     if (picked == null) return;
-    if (picked.startsWith('store:')) {
-      await ExternalEmulators.openStore(picked.substring(6));
+    if (picked.startsWith('install:')) {
+      final e = emulators.firstWhere((x) => x.id == picked.substring(8));
+      if (!mounted) return;
+      await installEmulatorWithProgress(context, e);
       return;
     }
     await ExternalEmulators.setChoice(core, picked);
@@ -398,6 +465,10 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
               ),
             ),
           SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(-1),
+            child: const Text('Voir les jeux gardés'),
+          ),
+          SimpleDialogOption(
             onPressed: () => Navigator.of(dialogContext).pop(0),
             child: const Text('Tout libérer maintenant'),
           ),
@@ -405,7 +476,12 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
       ),
     );
     if (picked == null) return;
-    if (picked == 0) {
+    if (picked == -1) {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const DownloadedGamesScreen()),
+      );
+    } else if (picked == 0) {
       await GameStorage.deleteAll();
     } else if (GetIt.instance.isRegistered<UserPreferences>()) {
       await GetIt.instance<UserPreferences>().set(UserPreferences.vjodGameKeepGb, picked);

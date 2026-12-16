@@ -6,20 +6,33 @@ import '../../preference/user_preferences.dart';
 
 /// Un jeu lancé récemment : de quoi revenir à sa fiche d'un appui.
 class RecentGame {
-  const RecentGame({required this.route, required this.title, this.system = ''});
+  const RecentGame({required this.route, required this.title, this.system = '', this.at});
 
   final String route;
   final String title;
   final String system;
 
-  Map<String, String> toJson() => {'route': route, 'title': title, 'system': system};
+  /// Quand il a été lancé (VJOD 5.50, pour la rangée Reprendre de l'Accueil).
+  final DateTime? at;
+
+  Map<String, String> toJson() => {
+    'route': route,
+    'title': title,
+    'system': system,
+    if (at != null) 'at': at!.toUtc().toIso8601String(),
+  };
 
   static RecentGame? fromJson(Object? json) {
     if (json is! Map) return null;
     final route = '${json['route'] ?? ''}';
     final title = '${json['title'] ?? ''}';
     if (route.isEmpty || title.isEmpty) return null;
-    return RecentGame(route: route, title: title, system: '${json['system'] ?? ''}');
+    return RecentGame(
+      route: route,
+      title: title,
+      system: '${json['system'] ?? ''}',
+      at: DateTime.tryParse('${json['at'] ?? ''}'),
+    );
   }
 }
 
@@ -54,6 +67,18 @@ List<RecentGame> readRecentGames() {
 Future<void> rememberGame(RecentGame game) async {
   final p = _prefs;
   if (p == null) return;
-  final next = pushRecentGame(readRecentGames(), game);
+  final dated = game.at != null
+      ? game
+      : RecentGame(route: game.route, title: game.title, system: game.system, at: DateTime.now());
+  final next = pushRecentGame(readRecentGames(), dated);
   await p.set(UserPreferences.vjodRecentGames, jsonEncode([for (final g in next) g.toJson()]));
 }
+
+/// VJOD 5.50 : les parties à reprendre depuis l'Accueil, mêlées aux films et
+/// séries : lancées depuis moins de [within], [max] au plus. Pur, testé.
+List<RecentGame> recentGamesForHome(List<RecentGame> list, DateTime now,
+        {Duration within = const Duration(days: 7), int max = 3}) =>
+    [
+      for (final g in list)
+        if (g.at != null && now.difference(g.at!) <= within) g,
+    ].take(max).toList();

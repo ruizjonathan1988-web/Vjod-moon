@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../../data/services/games/local_game_thumbnails.dart';
+import '../../../util/games/game_ready.dart';
 import '../game/game_poster_card.dart';
 import '../game/retro_artwork_shape.dart';
 import '../vjod/vjod_widgets.dart';
@@ -206,6 +207,8 @@ class VjodGameShelves extends StatelessWidget {
                   key: ValueKey('shelf-${shelves[r].libraryId}-${g.game.id}'),
                   imageUrl: g.cover.isEmpty ? null : g.cover,
                   loadArtwork: g.cover.isNotEmpty,
+                  // VJOD 5.50 : déjà sur l'appareil, part tout de suite.
+                  badge: GameReady.knownReady(g.game.id) ? const VjodReadyBadge() : null,
                   title: g.game.title,
                   fileName: g.game.fileName,
                   seed: g.game.id,
@@ -221,4 +224,23 @@ class VjodGameShelves extends StatelessWidget {
       ],
     );
   }
+}
+
+/// La pastille « Prêt » d'un jeu déjà sur l'appareil, au même endroit et du
+/// même style que les autres pastilles des jaquettes.
+class VjodReadyBadge extends StatelessWidget {
+  const VjodReadyBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: const Color(0xE6101012),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: const Text(
+          'PRÊT',
+          style: TextStyle(color: Color(0xFFF2EDE4), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.6),
+        ),
+      );
 }
