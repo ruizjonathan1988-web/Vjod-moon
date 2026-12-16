@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VJOD 5.48 : les jeux préparés pour un émulateur installé. -->
+<paths>
+    <cache-path name="jeux_cache" path="." />
+    <files-path name="jeux" path="." />
+</paths>

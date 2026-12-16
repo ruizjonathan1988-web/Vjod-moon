@@ -1663,6 +1663,13 @@ class UserPreferences extends ChangeNotifier {
   /// récent d'abord.
   static final vjodRecentGames = Preference<String>(key: 'vjod_recent_games', defaultValue: '[]');
 
+  /// VJOD 5.48 : l'émulateur choisi par console (« gamecube=dolphin|psp=vjod »),
+  /// automatique quand la console n'y est pas.
+  static final vjodExternalEmulators = Preference<String>(key: 'vjod_external_emulators', defaultValue: '');
+
+  /// VJOD 5.48 : la place maximale des jeux gardés sur l'appareil, en Go.
+  static final vjodGameKeepGb = Preference<int>(key: 'vjod_game_keep_gb', defaultValue: 20);
+
   /// Accueil : rangées masquées et rangées montées (appui long sur le titre),
   /// ids séparés par « | », la plus récente d'abord pour les montées.
   static final vjodHomeHidden = Preference<String>(key: 'vjod_home_hidden', defaultValue: '');

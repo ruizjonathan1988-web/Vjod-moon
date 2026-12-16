@@ -36,7 +36,9 @@ import '../../../util/game_cores.dart';
 import '../../../util/device_performance.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/game_weight.dart';
+import '../../../util/games/external_emulators.dart';
 import '../../../util/games/recent_games.dart';
+import 'external_game_launch_screen.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/tv_image_cache_stub.dart'
     if (dart.library.io) '../../../util/tv_image_cache_io.dart';
@@ -291,6 +293,12 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
         _saveReadiness = _SaveReadiness.checking;
         _loading = false;
       });
+      // VJOD 5.48 : un émulateur installé (Dolphin, PPSSPP…) change le
+      // bouton en « Jouer avec … ». Relu à chaque fiche : un émulateur
+      // installé entre-temps est vu tout de suite.
+      unawaited(ExternalEmulators.refresh().then((_) {
+        if (mounted) setState(() {});
+      }));
 
       // Land on Play/Continue. The button's own autofocus only wins when
       // nothing else holds focus by the time it is built, which depends on how
@@ -368,6 +376,32 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
 
   void _play({required bool fresh}) {
     final game = _game;
+    final external = game == null ? null : ExternalEmulators.resolvedNow(game.core);
+    if (game != null && external != null) {
+      // L'émulateur installé garde ses propres sauvegardes : pas besoin
+      // d'attendre celle du serveur.
+      unawaited(rememberGame(RecentGame(
+        route: Destinations.gameDetailOf(widget.libraryId, game.id),
+        title: game.title,
+        system: game.system,
+      )));
+      Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => ExternalGameLaunchScreen(
+          libraryId: widget.libraryId,
+          gameId: game.id,
+          title: game.title,
+          emulator: external.emulator,
+          package: external.package,
+          onUseBuiltIn: gameCoreSupported(game.core) ? () => _playBuiltIn(fresh: fresh) : null,
+        ),
+      ));
+      return;
+    }
+    _playBuiltIn(fresh: fresh);
+  }
+
+  void _playBuiltIn({required bool fresh}) {
+    final game = _game;
     if (game == null ||
         (_saveReadiness != _SaveReadiness.absent &&
             _saveReadiness != _SaveReadiness.available)) {
@@ -408,6 +442,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
   bool get _canPlayTogether {
     final game = _game;
     return game != null &&
+        ExternalEmulators.resolvedNow(game.core) == null &&
         netplaySupportedFor(game.core) &&
         !_usesEmulatorJsOverride(game) &&
         usesNativeGameBackendFor(game.core);
@@ -1420,15 +1455,20 @@ class _ActionRow extends StatelessWidget {
   }
 
   Widget _buildRow(BuildContext context) {
-    final hasSave = saveReadiness == _SaveReadiness.available;
-    final checking = saveReadiness == _SaveReadiness.checking;
-    final failed = saveReadiness == _SaveReadiness.failed;
-    final primaryLabel = switch (saveReadiness) {
-      _SaveReadiness.checking => 'Vérification…',
-      _SaveReadiness.failed => 'Réessayer',
-      _SaveReadiness.available => 'Continuer',
-      _SaveReadiness.absent => 'Jouer',
-    };
+    // VJOD 5.48 : avec un émulateur installé, un seul bouton « Jouer avec
+    // Dolphin » ; ses sauvegardes restent dans l'émulateur.
+    final external = ExternalEmulators.resolvedNow(game.core)?.emulator;
+    final hasSave = external == null && saveReadiness == _SaveReadiness.available;
+    final checking = external == null && saveReadiness == _SaveReadiness.checking;
+    final failed = external == null && saveReadiness == _SaveReadiness.failed;
+    final primaryLabel = external != null
+        ? 'Jouer avec ${external.name}'
+        : switch (saveReadiness) {
+            _SaveReadiness.checking => 'Vérification…',
+            _SaveReadiness.failed => 'Réessayer',
+            _SaveReadiness.available => 'Continuer',
+            _SaveReadiness.absent => 'Jouer',
+          };
     final primaryIcon = checking
         ? Icons.hourglass_top
         : failed

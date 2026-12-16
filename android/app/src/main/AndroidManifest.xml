@@ -162,6 +162,16 @@
         </receiver>
 
         <provider
+            android:name="org.moonfin.androidtv.VjodGameFileProvider"
+            android:authorities="${applicationId}.games"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/vjod_game_files" />
+        </provider>
+
+        <provider
             android:name="org.moonfin.androidtv.MoonfinArtProvider"
             android:authorities="${applicationId}.artwork"
             android:exported="true"
@@ -202,5 +212,13 @@
         <!-- PC de jeu : Moonlight, pour jouer sur le PC d'un ami (Sunshine). -->
         <package android:name="com.limelight"/>
         <package android:name="com.limelight.root"/>
+        <!-- VJOD 5.48 : émulateurs installés (GameCube, PSP, DS, Dreamcast). -->
+        <package android:name="org.dolphinemu.dolphinemu"/>
+        <package android:name="org.dolphinemu.handheld"/>
+        <package android:name="org.ppsspp.ppsspp"/>
+        <package android:name="org.ppsspp.ppssppgold"/>
+        <package android:name="me.magnum.melonds"/>
+        <package android:name="me.magnum.melonds.nightly"/>
+        <package android:name="com.flycast.emulator"/>
     </queries>
 </manifest>

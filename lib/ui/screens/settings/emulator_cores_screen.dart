@@ -6,7 +6,11 @@ import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/services/core_download_service.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../../preference/user_preferences.dart';
 import '../../../util/game_cores.dart';
+import '../../../util/game_storage.dart';
+import '../../../util/games/external_emulators.dart';
+import '../../../util/games/game_keep.dart';
 import '../../../util/platform_detection.dart';
 import '../../widgets/adaptive/adaptive_list_section.dart';
 import '../../widgets/focus/focusable_button.dart';
@@ -36,10 +40,29 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
 
   final FocusNode _firstTileFocusNode = FocusNode(debugLabel: 'first_core_tile');
 
+  /// VJOD 5.48 : les paquets des émulateurs installés et la place prise
+  /// par les jeux gardés sur l'appareil.
+  Set<String> _externalInstalled = const {};
+  int? _keptBytes;
+
   @override
   void initState() {
     super.initState();
     _installed.addAll(_service.installed);
+    if (ExternalEmulators.supported) {
+      ExternalEmulators.refresh().then((v) {
+        if (mounted) setState(() => _externalInstalled = v);
+      });
+      _measureKept();
+    }
+  }
+
+  Future<void> _measureKept() async {
+    try {
+      final games = await GameStorage.list();
+      final total = games.fold<int>(0, (s, g) => s + g.bytes);
+      if (mounted) setState(() => _keptBytes = total);
+    } catch (_) {}
   }
 
   @override
@@ -128,6 +151,7 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
                 for (final core in downloadableCores) _buildCoreTile(core),
               ],
             ),
+            if (ExternalEmulators.supported) ..._buildExternalSection(),
           ],
         ),
       ),
@@ -206,5 +230,185 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> {
         ),
       ],
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // VJOD 5.48 : émulateurs installés sur l'appareil
+
+  List<Widget> _buildExternalSection() => [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 28, 16, 4),
+          child: Text(
+            'Émulateurs de l\'appareil',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text(
+            'Pour les consoles lourdes, VJOD ouvre le jeu directement dans '
+            'l\'émulateur installé : il tourne mieux et garde ses réglages et '
+            'ses sauvegardes. Le jeu reste sur l\'appareil pour la fois suivante.',
+          ),
+        ),
+        adaptiveListSection(
+          children: [
+            for (final core in externalEmulatorsByCore.keys) _buildExternalTile(core),
+            _buildKeptTile(),
+          ],
+        ),
+      ];
+
+  String _externalSubtitle(String core) {
+    final emulator = externalEmulatorsByCore[core]!.first;
+    final choice = ExternalEmulators.choiceFor(core);
+    final picked = pickExternalEmulator(core, choice, _externalInstalled);
+    if (picked != null) return 'Avec ${picked.emulator.name}';
+    if (choice == externalChoiceBuiltIn) return 'Dans VJOD (choisi)';
+    return 'Dans VJOD · ${emulator.name} n\'est pas installé';
+  }
+
+  Widget _buildExternalTile(String core) {
+    return TvFocusHighlight(
+      builder: (_, focused) => ListTile(
+        leading: Icon(
+          Icons.open_in_new,
+          color: focused ? AppColors.black.withValues(alpha: 0.54) : null,
+        ),
+        title: Text(
+          externalEmulatorConsoleNames[core] ?? core,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: focused
+                ? AppColors.black.withValues(alpha: 0.87)
+                : AppColorScheme.onSurface,
+          ),
+        ),
+        subtitle: Text(
+          _externalSubtitle(core),
+          style: TextStyle(
+            color: focused ? AppColors.black.withValues(alpha: 0.54) : null,
+          ),
+        ),
+        onTap: () => _chooseExternal(core),
+      ),
+    );
+  }
+
+  Future<void> _chooseExternal(String core) async {
+    final emulators = externalEmulatorsByCore[core]!;
+    final current = ExternalEmulators.choiceFor(core);
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(externalEmulatorConsoleNames[core] ?? core),
+        children: [
+          _choiceOption(dialogContext, externalChoiceAuto,
+              'Automatique (l\'émulateur installé, sinon VJOD)', current),
+          _choiceOption(dialogContext, externalChoiceBuiltIn, 'Toujours dans VJOD', current),
+          for (final e in emulators)
+            if (e.packages.any(_externalInstalled.contains))
+              _choiceOption(dialogContext, e.id, 'Toujours avec ${e.name}', current)
+            else
+              SimpleDialogOption(
+                onPressed: () => Navigator.of(dialogContext).pop('store:${e.storePackage}'),
+                child: Text('Installer ${e.name} (Play Store)'),
+              ),
+        ],
+      ),
+    );
+    if (picked == null) return;
+    if (picked.startsWith('store:')) {
+      await ExternalEmulators.openStore(picked.substring(6));
+      return;
+    }
+    await ExternalEmulators.setChoice(core, picked);
+    if (mounted) setState(() {});
+  }
+
+  Widget _choiceOption(BuildContext dialogContext, String value, String label, String current) =>
+      SimpleDialogOption(
+        onPressed: () => Navigator.of(dialogContext).pop(value),
+        child: Row(
+          children: [
+            Icon(value == current ? Icons.radio_button_checked : Icons.radio_button_off, size: 20),
+            const SizedBox(width: 12),
+            Expanded(child: Text(label)),
+          ],
+        ),
+      );
+
+  static String _gb(int bytes) {
+    final gb = bytes / (1024 * 1024 * 1024);
+    return gb < 1 ? '${(bytes / (1024 * 1024)).round()} Mo' : '${gb.toStringAsFixed(1).replaceAll('.', ',')} Go';
+  }
+
+  int get _keepGb => GetIt.instance.isRegistered<UserPreferences>()
+      ? GetIt.instance<UserPreferences>().get(UserPreferences.vjodGameKeepGb)
+      : 20;
+
+  Widget _buildKeptTile() {
+    final used = _keptBytes;
+    return TvFocusHighlight(
+      builder: (_, focused) => ListTile(
+        leading: Icon(
+          Icons.sd_storage_outlined,
+          color: focused ? AppColors.black.withValues(alpha: 0.54) : null,
+        ),
+        title: Text(
+          'Jeux gardés sur l\'appareil',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: focused
+                ? AppColors.black.withValues(alpha: 0.87)
+                : AppColorScheme.onSurface,
+          ),
+        ),
+        subtitle: Text(
+          '${used == null ? '…' : _gb(used)} sur $_keepGb Go au plus · les plus anciens partent d\'eux-mêmes',
+          style: TextStyle(
+            color: focused ? AppColors.black.withValues(alpha: 0.54) : null,
+          ),
+        ),
+        onTap: _chooseKeep,
+      ),
+    );
+  }
+
+  Future<void> _chooseKeep() async {
+    final current = _keepGb;
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Jeux gardés sur l\'appareil'),
+        children: [
+          for (final gb in const [5, 10, 20, 50, 100])
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialogContext).pop(gb),
+              child: Row(
+                children: [
+                  Icon(gb == current ? Icons.radio_button_checked : Icons.radio_button_off, size: 20),
+                  const SizedBox(width: 12),
+                  Text('$gb Go au plus'),
+                ],
+              ),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(0),
+            child: const Text('Tout libérer maintenant'),
+          ),
+        ],
+      ),
+    );
+    if (picked == null) return;
+    if (picked == 0) {
+      await GameStorage.deleteAll();
+    } else if (GetIt.instance.isRegistered<UserPreferences>()) {
+      await GetIt.instance<UserPreferences>().set(UserPreferences.vjodGameKeepGb, picked);
+      await trimKeptGames();
+    }
+    await _measureKept();
   }
 }
