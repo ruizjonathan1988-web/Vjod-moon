@@ -133,6 +133,10 @@ const Map<String, LibretroThumbnailSystem> libretroThumbnailSystems = {
     folders: ['Sega - Dreamcast'],
     label: 'Dreamcast',
   ),
+  'gamecube': LibretroThumbnailSystem(
+    folders: ['Nintendo - GameCube'],
+    label: 'GameCube',
+  ),
   'arcade': LibretroThumbnailSystem(
     folders: ['FBNeo - Arcade Games', 'MAME'],
     label: 'Arcade',

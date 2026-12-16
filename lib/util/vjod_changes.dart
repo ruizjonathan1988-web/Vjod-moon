@@ -17,6 +17,7 @@ class VjodRelease {
 const vjodReleases = <VjodRelease>[
   VjodRelease('5.47', [
     'Jeux : la Dreamcast arrive (émulateur Flycast, téléchargé au premier lancement, sur Android et ordinateur). Tes 40 jeux Dreamcast se lancent enfin.',
+    'Jeux : la GameCube arrive aussi (émulateur Dolphin, téléchargé au premier lancement, Android et ordinateur ; un appareil puissant comme le Fold est conseillé).',
     'Jeux : les rangées portent le vrai nom de la console (« Dreamcast » au lieu de « dc »).',
     'Jeux : toutes les consoles ont leur rangée (la PS1 manquait), et les titres ne passent plus sous l’en-tête « JEUX » en défilant.',
   ]),
