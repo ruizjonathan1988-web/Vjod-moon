@@ -131,7 +131,11 @@ Future<void> _registerInstalledCores(List<String> installedCores) async {
   await store.init();
   await store.setStringList(installedCoresPreferenceKey, installedCores);
   GetIt.instance.registerSingleton<PreferenceStore>(store);
-  GetIt.instance.registerSingleton<UserPreferences>(UserPreferences(store));
+  final prefs = UserPreferences(store);
+  // VJOD 5.50 : ces tests portent sur le choix du moteur et le rendu
+  // matériel, montrés seulement en options avancées.
+  await prefs.set(UserPreferences.vjodGamesAdvanced, true);
+  GetIt.instance.registerSingleton<UserPreferences>(prefs);
 }
 
 /// Builds a [GameDetail] fixture for these tests. Named defaults mirror

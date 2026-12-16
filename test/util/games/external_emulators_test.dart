@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/util/game_cores.dart';
+import 'package:moonfin/util/games/emulator_install.dart';
 import 'package:moonfin/util/games/external_emulators.dart';
 import 'package:moonfin/util/games/game_ready.dart';
 import 'package:moonfin/util/games/game_keep.dart';
@@ -127,6 +128,37 @@ void main() {
       expect(ask('gamecube', asked: {'gamecube'}), isFalse); // déjà demandé
       expect(ask('gamecube', choice: 'vjod'), isFalse); // choisi à la main
       expect(ask('snes'), isFalse); // petite console
+    });
+  });
+
+  group('Installer l\'émulateur depuis VJOD (5.50)', () {
+    test('le bon APK d\'une version GitHub', () {
+      expect(pickGithubApk(['app-gitHub-prod-release.apk', '2.0.1.zip'], prefer: 'gitHub'), 'app-gitHub-prod-release.apk');
+      expect(pickGithubApk(['flycast-2.7.apk', 'flycast-2.7.appx', 'flycast-win64-2.7.zip']), 'flycast-2.7.apk');
+      expect(pickGithubApk(['x-x86_64.apk', 'x-arm64.apk']), 'x-arm64.apk');
+      expect(pickGithubApk(['source.zip']), isNull);
+    });
+
+    test('le lien d\'APK sur la page officielle', () {
+      final ppsspp = emulatorApkSources['ppsspp']!;
+      expect(
+        findApkLink('<a href="/files/2_0/ppsspp.apk">Télécharger</a>', ppsspp.pattern!, Uri.parse(ppsspp.page!)),
+        Uri.parse('https://www.ppsspp.org/files/2_0/ppsspp.apk'),
+      );
+      final dolphin = emulatorApkSources['dolphin']!;
+      expect(
+        findApkLink('<a href="https://dl.dolphin-emu.org/releases/2609b/dolphin-2609b.apk">', dolphin.pattern!, Uri.parse(dolphin.page!)),
+        Uri.parse('https://dl.dolphin-emu.org/releases/2609b/dolphin-2609b.apk'),
+      );
+      expect(findApkLink('<p>rien</p>', dolphin.pattern!, Uri.parse(dolphin.page!)), isNull);
+    });
+
+    test('chaque émulateur proposé a sa source officielle', () {
+      for (final list in externalEmulatorsByCore.values) {
+        for (final e in list) {
+          expect(emulatorApkSources.containsKey(e.id), isTrue, reason: e.id);
+        }
+      }
     });
   });
 }

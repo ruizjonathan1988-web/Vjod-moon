@@ -37,6 +37,7 @@ import '../../../util/device_performance.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/game_weight.dart';
 import '../../../util/games/external_emulators.dart';
+import '../../../util/games/emulator_install.dart';
 import '../../../util/games/game_ready.dart';
 import '../../../util/games/recent_games.dart';
 import 'external_game_launch_screen.dart';
@@ -457,7 +458,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     );
     if (!mounted || install == null) return;
     if (install) {
-      await ExternalEmulators.openStore(emulator.storePackage);
+      await installEmulatorWithProgress(context, emulator);
       return;
     }
     if (gameCoreSupported(game.core)) _playBuiltIn(fresh: fresh);
@@ -811,7 +812,7 @@ class _PortraitBody extends StatelessWidget {
               onPlayTogether: onPlayTogether,
             ),
           ),
-          if (PlatformDetection.isAndroid && _usesNativeBackend(game))
+          if (_gamesAdvanced && PlatformDetection.isAndroid && _usesNativeBackend(game))
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
               child: _HardwareRenderingToggle(
@@ -949,7 +950,8 @@ class _LandscapeBody extends StatelessWidget {
                               onSelectCore: onSelectCore,
                               onPlayTogether: onPlayTogether,
                             ),
-                            if (PlatformDetection.isAndroid &&
+                            if (_gamesAdvanced &&
+                                PlatformDetection.isAndroid &&
                                 _usesNativeBackend(game))
                               Padding(
                                 padding: const EdgeInsets.only(top: 12),
@@ -2165,7 +2167,13 @@ Color _coreButtonFillColor(bool native) =>
 /// Hidden when there is only one supported per-game player/core outcome. A
 /// backend choice and an arcade-core choice are separate capabilities: normal
 /// console games only write the former, while arcade games may write both.
-bool _canSelectCore(GameDetail game) => _buildCoreRows(game).length > 1;
+bool _canSelectCore(GameDetail game) => _gamesAdvanced && _buildCoreRows(game).length > 1;
+
+/// VJOD 5.50 : le choix du moteur et le rendu matériel ne se montrent que si
+/// on les a demandés (Réglages › Jeux › Avancé) ; sinon VJOD choisit seul.
+/// Sans préférences (tests de l'écran seul), tout reste visible.
+bool get _gamesAdvanced => !GetIt.instance.isRegistered<UserPreferences>() ||
+    GetIt.instance<UserPreferences>().get(UserPreferences.vjodGamesAdvanced);
 
 class _DetailRow extends StatelessWidget {
   const _DetailRow({required this.label, required this.value});

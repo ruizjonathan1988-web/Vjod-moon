@@ -108,33 +108,17 @@ class _PlaybackCategoryScreen extends StatelessWidget {
                           GamePlaybackOrientation.auto => l10n.auto,
                         },
                       ),
-                    if (supportsCoreDownloads && usesNativeGameBackend)
-                      _TvSettingsListTile(
-                        leading: const Icon(Icons.videogame_asset),
-                        title: Text(l10n.emulatorCores),
-                        subtitle: Text(l10n.emulatorCoresSubtitle),
-                        onTap: () => context.pushSettingsScreen(
-                          const EmulatorCoresScreen(),
-                        ),
-                      ),
+                    // VJOD 5.50 : un seul écran « Jeux » (émulateurs, place sur
+                    // l'appareil, dossier des jeux, moteurs intégrés).
                     if (usesNativeGameBackend)
                       _TvSettingsListTile(
-                        leading: const Icon(Icons.sd_storage),
-                        title: Text(l10n.downloadedGames),
-                        subtitle: Text(l10n.downloadedGamesSubtitle),
-                        onTap: () => context.pushSettingsScreen(
-                          const DownloadedGamesScreen(),
-                        ),
-                      ),
-                    if (usesNativeGameBackend && deviceGamesSettingsAvailable)
-                      _TvSettingsListTile(
-                        leading: const Icon(Icons.folder_special),
-                        title: const Text('Jeux sur l\'appareil'),
+                        leading: const Icon(Icons.videogame_asset),
+                        title: const Text('Jeux'),
                         subtitle: const Text(
-                          'Dossier de tes jeux, recherche de nouveaux jeux',
+                          'Émulateurs, place sur l\'appareil, dossier de tes jeux',
                         ),
                         onTap: () => context.pushSettingsScreen(
-                          const DeviceGamesSettingsScreen(),
+                          const EmulatorCoresScreen(),
                         ),
                       ),
                   ],

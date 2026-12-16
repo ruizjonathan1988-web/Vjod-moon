@@ -57,6 +57,9 @@ import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_replay.dart';
 import '../../../data/services/vjod/ma_tv_sports.dart' as tv;
+import '../../../util/game_library.dart';
+import '../../../util/games/game_ready.dart';
+import '../../../util/games/recent_games.dart';
 import '../../../util/vjod_timings.dart';
 import 'continue_merge.dart';
 import '../../../data/services/vjod/replay_alerts.dart';
@@ -1552,11 +1555,40 @@ class HomeViewModel extends ChangeNotifier {
             },
           ),
     ];
+    // VJOD 5.50 : les parties de jeux de la semaine rejoignent la même
+    // rangée, et donc « Continuer » (pas en mode enfant, comme l'onglet Jeux).
+    final games = _prefs.get(UserPreferences.kidsModeEnabled)
+        ? const <RecentGame>[]
+        : recentGamesForHome(readRecentGames(), DateTime.now());
+    for (final g in games) {
+      final ids = gameIdsFromRoute(g.route);
+      String cover = '';
+      if (ids != null) {
+        try {
+          cover = gamesApiForLibrary(ids.$1)?.thumbUrl(libraryId: ids.$1, gameId: ids.$2) ?? '';
+        } catch (_) {}
+      }
+      cards.add(AggregatedItem(
+        id: 'jeu-${g.route}',
+        serverId: 'seerr',
+        rawData: {
+          'Name': g.title,
+          'Type': 'Folder',
+          'Overview': '',
+          'PosterPath': cover,
+          vjodWhyKey: 'Jeu · reprendre la partie',
+          'UserData': {'LastPlayedDate': g.at!.toUtc().toIso8601String()},
+          iptvResumeKey: {'kind': 'game', 'route': g.route, 'name': g.title, 'poster': cover},
+        },
+      ));
+    }
     final replays = list.where((p) => p.kind == 'replay' && p.resumable).length;
     if (cards.isEmpty) return null;
     return _seerrRow(
       iptvResumeRowId,
-      replays == 0
+      games.length == cards.length
+          ? 'Reprendre une partie'
+          : replays == 0
           ? 'Reprendre (IPTV)'
           : replays == cards.length
           ? 'Reprendre (replay)'

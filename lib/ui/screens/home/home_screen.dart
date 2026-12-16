@@ -66,6 +66,7 @@ import '../../widgets/exit_confirmation_dialog.dart';
 import '../../widgets/overlay_sheet.dart';
 import '../../navigation/tab_scroll_memory.dart';
 import '../../widgets/quick_return_wrapper.dart';
+import '../../../util/games/recent_games.dart';
 import '../../../util/app_exit.dart';
 import '../../../util/global_shortcut_focus.dart';
 import '../../widgets/focus/context_menu_sheet.dart';
@@ -887,6 +888,11 @@ class _ContentRowsState extends State<_ContentRows>
   /// left, the series opens on the episode to go on with.
   void _openIptvResume(BuildContext context, AggregatedItem item) {
     final r = item.rawData[HomeViewModel.iptvResumeKey];
+    if (r is Map && r['kind'] == 'game') {
+      // VJOD 5.50 : une partie de jeu rouvre sa fiche (Jouer en un appui).
+      context.push('${r['route']}');
+      return;
+    }
     if (r is Map && r['kind'] == 'replay') {
       // A channel's replay picks up where it was left, from its source again.
       unawaited(resumeReplay(context, '${r['id']}'));
@@ -3924,6 +3930,16 @@ class _ContentRowsState extends State<_ContentRows>
 
   KeyEventResult _handleRowsKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    // VJOD 5.50 : Start sur la manette reprend la dernière partie de jeu.
+    if (event.logicalKey == LogicalKeyboardKey.gameButtonStart &&
+        !GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled)) {
+      final recent = readRecentGames();
+      if (recent.isNotEmpty) {
+        context.push(recent.first.route);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
     if (!event.logicalKey.isUpKey) return KeyEventResult.ignored;
 
     final current = FocusManager.instance.primaryFocus;
