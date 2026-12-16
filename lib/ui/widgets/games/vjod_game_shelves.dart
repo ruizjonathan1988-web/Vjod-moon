@@ -28,8 +28,9 @@ class VjodGameShelf {
 }
 
 /// Les consoles d'une source à montrer en rangées : celles qui ont des jeux,
-/// les mieux fournies d'abord, [maxRows] au plus. Pur, testé.
-List<GameSystem> vjodShelfSystems(List<GameSystem> systems, {int maxRows = 12}) {
+/// les mieux fournies d'abord, [maxRows] au plus (toutes en pratique : RomM
+/// en a une vingtaine, et la PS1 tombait au-delà de 12). Pur, testé.
+List<GameSystem> vjodShelfSystems(List<GameSystem> systems, {int maxRows = 40}) {
   final withGames = [for (final s in systems) if (s.gameCount > 0) s]
     ..sort((a, b) {
       final byCount = b.gameCount.compareTo(a.gameCount);
