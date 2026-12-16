@@ -524,14 +524,14 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: VjodFocusable(
-                onTap: () => context.go(Destinations.bientot),
+                onTap: () => context.push(Destinations.bientot),
                 builder: (context, focused) => VjodButton(
                   label: vjodText(context, fr: 'Tout le calendrier', en: 'The whole calendar', ru: 'Весь календарь', zh: '完整日历'),
                   icon: Icons.calendar_month_outlined,
                   compact: true,
                   ringed: focused,
                   scale: s,
-                  onTap: () => context.go(Destinations.bientot),
+                  onTap: () => context.push(Destinations.bientot),
                 ),
               ),
             ),

@@ -1,0 +1,190 @@
+// VJOD 5.45 : l'onglet Jeux présente ses jeux comme Films et Séries, en
+// rangées de jaquettes (une par console), au lieu d'une carte « RomM » et de
+// tuiles de consoles à ouvrir une à une. Les jeux de RomM et ceux du serveur
+// se suivent ; « Tout voir » ouvre la console entière.
+import 'package:flutter/material.dart';
+import 'package:server_core/server_core.dart';
+
+import '../game/game_poster_card.dart';
+import '../game/retro_artwork_shape.dart';
+import '../vjod/vjod_widgets.dart';
+
+/// Une source de jeux : une bibliothèque et l'API qui la sert.
+typedef VjodGameSource = ({String libraryId, GamesApi api});
+
+/// Un jeu prêt à afficher, avec l'adresse de sa jaquette (vide si aucune).
+typedef VjodShelfGame = ({GameSummary game, String cover});
+
+/// Une rangée : une console d'une bibliothèque et ses premiers jeux.
+class VjodGameShelf {
+  final String libraryId;
+  final GameSystem system;
+  final List<VjodShelfGame> games;
+
+  const VjodGameShelf({required this.libraryId, required this.system, required this.games});
+}
+
+/// Les consoles d'une source à montrer en rangées : celles qui ont des jeux,
+/// les mieux fournies d'abord, [maxRows] au plus. Pur, testé.
+List<GameSystem> vjodShelfSystems(List<GameSystem> systems, {int maxRows = 12}) {
+  final withGames = [for (final s in systems) if (s.gameCount > 0) s]
+    ..sort((a, b) {
+      final byCount = b.gameCount.compareTo(a.gameCount);
+      return byCount != 0 ? byCount : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+  return withGames.length > maxRows ? withGames.sublist(0, maxRows) : withGames;
+}
+
+/// Les jeux d'une rangée : avec jaquette d'abord (la rangée a de l'allure),
+/// l'ordre de la source gardé sinon, [perRow] au plus. Pur, testé.
+List<VjodShelfGame> vjodShelfGames(List<VjodShelfGame> games, {int perRow = 24}) {
+  final withCover = [for (final g in games) if (g.cover.isNotEmpty) g];
+  final without = [for (final g in games) if (g.cover.isEmpty) g];
+  final all = [...withCover, ...without];
+  return all.length > perRow ? all.sublist(0, perRow) : all;
+}
+
+/// Charge les rangées des sources, gardées 10 minutes le temps de la
+/// session : revenir sur Jeux ne recharge pas tout.
+class VjodGameShelvesLoader {
+  static final Map<String, ({DateTime at, List<VjodGameShelf> shelves})> _cache = {};
+
+  static List<VjodGameShelf>? cached(List<VjodGameSource> sources) {
+    final hit = _cache[_key(sources)];
+    if (hit == null || DateTime.now().difference(hit.at) > const Duration(minutes: 10)) return null;
+    return hit.shelves;
+  }
+
+  static String _key(List<VjodGameSource> sources) => sources.map((s) => s.libraryId).join('|');
+
+  static Future<List<VjodGameShelf>> load(List<VjodGameSource> sources) async {
+    final hit = cached(sources);
+    if (hit != null) return hit;
+    final out = <VjodGameShelf>[];
+    for (final source in sources) {
+      List<GameSystem> systems;
+      try {
+        systems = await source.api.getSystems(source.libraryId).timeout(const Duration(seconds: 12));
+      } catch (e) {
+        debugPrint('[Jeux] consoles de ${source.libraryId} : $e');
+        continue;
+      }
+      final picked = vjodShelfSystems(systems);
+      final rows = await Future.wait([
+        for (final system in picked)
+          source.api
+              .getGames(source.libraryId, system: system.id)
+              .timeout(const Duration(seconds: 15))
+              .then<VjodGameShelf?>((games) {
+                final shown = vjodShelfGames([
+                  for (final g in games)
+                    (
+                      game: g,
+                      cover: source.api.thumbUrl(libraryId: source.libraryId, gameId: g.id),
+                    ),
+                ]);
+                if (shown.isEmpty) return null;
+                return VjodGameShelf(libraryId: source.libraryId, system: system, games: shown);
+              })
+              .catchError((Object e) {
+                debugPrint('[Jeux] ${system.name} : $e');
+                return null;
+              }),
+      ]);
+      out.addAll(rows.whereType<VjodGameShelf>());
+    }
+    _cache[_key(sources)] = (at: DateTime.now(), shelves: out);
+    return out;
+  }
+}
+
+/// Les rangées de jaquettes, au style de Films et Séries (titre Anton).
+class VjodGameShelves extends StatelessWidget {
+  final List<VjodGameShelf> shelves;
+  final double scale;
+  final double side;
+  final void Function(VjodGameShelf shelf, GameSummary game) onOpenGame;
+  final void Function(VjodGameShelf shelf) onOpenSystem;
+  final bool autofocusFirst;
+
+  const VjodGameShelves({
+    super.key,
+    required this.shelves,
+    required this.onOpenGame,
+    required this.onOpenSystem,
+    this.scale = 1,
+    this.side = 16,
+    this.autofocusFirst = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = scale;
+    final cardW = 128 * s;
+    final imageH = cardW * RetroArtworkShape.portraitHeightRatio;
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
+    final rowH = imageH * 1.1 + 6 + 42 * textScale;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var r = 0; r < shelves.length; r++) ...[
+          Padding(
+            padding: EdgeInsets.fromLTRB(side, 22 * s, side, 8 * s),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: shelves[r].system.name.toUpperCase(), style: vjodDisplay(24 * s)),
+                      TextSpan(
+                        text: '   ${shelves[r].system.gameCount} jeux',
+                        style: TextStyle(color: vjodInk.withValues(alpha: 0.55), fontSize: 14 * s, fontWeight: FontWeight.w600),
+                      ),
+                    ]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                VjodFocusable(
+                  onTap: () => onOpenSystem(shelves[r]),
+                  builder: (context, focused) => VjodButton(
+                    label: 'Tout voir',
+                    compact: true,
+                    ringed: focused,
+                    scale: s,
+                    onTap: () => onOpenSystem(shelves[r]),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            height: rowH,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              padding: EdgeInsets.fromLTRB(side, imageH * 0.05, side, 0),
+              itemCount: shelves[r].games.length,
+              separatorBuilder: (_, _) => SizedBox(width: 14 * s),
+              itemBuilder: (context, i) {
+                final g = shelves[r].games[i];
+                return GamePosterCard(
+                  key: ValueKey('shelf-${shelves[r].libraryId}-${g.game.id}'),
+                  imageUrl: g.cover.isEmpty ? null : g.cover,
+                  loadArtwork: g.cover.isNotEmpty,
+                  title: g.game.title,
+                  fileName: g.game.fileName,
+                  seed: g.game.id,
+                  width: cardW,
+                  imageHeight: imageH,
+                  autofocus: autofocusFirst && r == 0 && i == 0,
+                  onTap: () => onOpenGame(shelves[r], g.game),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}

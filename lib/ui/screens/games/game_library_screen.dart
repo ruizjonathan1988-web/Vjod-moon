@@ -29,6 +29,7 @@ import '../../widgets/game/game_system_card.dart';
 import '../../widgets/games/game_origin_filter_bar.dart';
 import '../../widgets/games/game_pc_card.dart';
 import '../../widgets/games/romm_card.dart';
+import '../../widgets/games/vjod_game_shelves.dart';
 import '../../widgets/media_card.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../../../util/games/recent_games.dart';
@@ -114,10 +115,53 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     // La bibliothèque RomM s'ouvre avant la lecture des réglages : la
     // relancer une fois RomM prêt.
     if (_romm && _hasError && RommStore.configured) _load();
+    unawaited(_loadShelves());
   }
 
   bool get _showRomm =>
-      !_romm && _rommReady && (!_showFilter || _filter == GameOriginFilter.all);
+      !_romm &&
+      _rommReady &&
+      !_shelves.any((r) => isRommLibrary(r.libraryId)) &&
+      (!_showFilter || _filter == GameOriginFilter.all);
+
+  /// VJOD 5.45 : les jeux en rangées de jaquettes, comme Films et Séries
+  /// (RomM et serveur), au lieu de la seule carte RomM.
+  List<VjodGameShelf> _shelves = const [];
+
+  List<VjodGameSource> get _shelfSources {
+    final out = <VjodGameSource>[];
+    final romm = RommStore.configured ? RommStore.api : null;
+    if (romm != null) {
+      out.add((libraryId: rommLibraryId, api: romm));
+    }
+    if (!_romm && !_localOnly) {
+      final server = gamesApiForLibrary(widget.libraryId);
+      if (server != null) out.add((libraryId: widget.libraryId, api: server));
+    }
+    return out;
+  }
+
+  Future<void> _loadShelves() async {
+    final sources = _shelfSources;
+    if (sources.isEmpty) return;
+    final cached = VjodGameShelvesLoader.cached(sources);
+    if (cached != null) {
+      if (mounted) setState(() => _shelves = cached);
+      return;
+    }
+    final shelves = await VjodGameShelvesLoader.load(sources);
+    if (mounted) setState(() => _shelves = shelves);
+  }
+
+  void _openShelfGame(VjodGameShelf shelf, GameSummary game) {
+    context.push(Destinations.gameDetailOf(shelf.libraryId, game.id));
+  }
+
+  void _openShelfSystem(VjodGameShelf shelf) {
+    context.push(
+      Destinations.gameSystemOf(shelf.libraryId, shelf.system.id, systemName: shelf.system.name),
+    );
+  }
 
   Future<void> _openRommSettings() async {
     await context.push(Destinations.rommSettings);
@@ -381,7 +425,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         ),
       );
     }
-    if (_merged.isEmpty && !_showGamePc && !_showRomm) {
+    if (_merged.isEmpty && !_showGamePc && !_showRomm && _shelves.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -390,16 +434,19 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
       );
     }
 
-    final grid = _buildGrid();
     final recent = readRecentGames();
-    if (!_showFilter && !_showGamePc && !_showRomm && recent.isEmpty) return grid;
+    if (!_showFilter && !_showGamePc && !_showRomm && recent.isEmpty && _shelves.isEmpty) {
+      return _buildGrid();
+    }
+    final grid = _buildGrid(inList: true);
     final compact = MediaQuery.sizeOf(context).width < 600;
     final layoutScale = compact
         ? 1.0
         : _prefs.get(UserPreferences.desktopUiScale).scaleFactor;
     final side = compact ? 16.0 : 48.0 * layoutScale;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return ListView(
+      padding: EdgeInsets.zero,
+      clipBehavior: Clip.none,
       children: [
         if (_showFilter)
           Padding(
@@ -482,17 +529,29 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             ),
           ),
         ],
+        if (_shelves.isNotEmpty)
+          VjodGameShelves(
+            shelves: _shelves,
+            scale: layoutScale,
+            side: side,
+            autofocusFirst: PlatformDetection.isTV,
+            onOpenGame: _openShelfGame,
+            onOpenSystem: _openShelfSystem,
+          ),
         if (_systems.isNotEmpty)
           Padding(
             padding: EdgeInsets.fromLTRB(side, 22 * layoutScale, side, 0),
-            child: Text('CONSOLES', style: vjodDisplay(24 * layoutScale)),
+            child: Text(
+              _shelves.isEmpty ? 'CONSOLES' : 'TOUTES LES CONSOLES',
+              style: vjodDisplay(24 * layoutScale),
+            ),
           ),
-        Expanded(child: grid),
+        grid,
       ],
     );
   }
 
-  Widget _buildGrid() {
+  Widget _buildGrid({bool inList = false}) {
     final systems = _systems;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -530,6 +589,8 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
                 .ceil()
                 .clamp(1, 20);
         return GridView.builder(
+          shrinkWrap: inList,
+          physics: inList ? const NeverScrollableScrollPhysics() : null,
           padding: EdgeInsets.fromLTRB(
             horizontalPadding,
             topPadding,
@@ -561,7 +622,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
                   : null,
               libraryId: widget.libraryId,
               serverIdentity: _retroArtworkServerIdentity,
-              autofocus: PlatformDetection.isTV && index == 0,
+              autofocus: PlatformDetection.isTV && index == 0 && _shelves.isEmpty,
               focusNode: getGridItemFocusNode(index, prefix: 'game_system'),
               focusColor: focusColor,
               cardFocusExpansion: cardFocusExpansion,
