@@ -13,6 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 
 import '../../preference/user_preferences.dart';
+import '../platform_detection.dart';
+import '../vjod_light.dart';
 
 /// Comment l'émulateur reçoit le jeu.
 enum ExternalRomVia {
@@ -132,9 +134,11 @@ String encodeExternalChoices(Map<String, String> choices) => [
 ({ExternalEmulator emulator, String package})? pickExternalEmulator(
   String core,
   String choice,
-  Set<String> installed,
-) {
+  Set<String> installed, {
+  bool strongDevice = false,
+}) {
   if (choice == externalChoiceBuiltIn) return null;
+  if (choice == externalChoiceAuto && builtInIsEnough(core, strongDevice: strongDevice)) return null;
   for (final e in externalEmulatorsByCore[core] ?? const <ExternalEmulator>[]) {
     if (choice != externalChoiceAuto && choice != e.id) continue;
     for (final pkg in e.packages) {
@@ -142,6 +146,41 @@ String encodeExternalChoices(Map<String, String> choices) => [
     }
   }
   return null;
+}
+
+/// VJOD 5.49 : en automatique, sur un appareil puissant, la DS et la PSP
+/// tournent bien dans VJOD : pas de changement d'appli, sauvegardes sur le
+/// serveur. La GameCube et la Dreamcast vont toujours à l'émulateur installé.
+bool builtInIsEnough(String core, {required bool strongDevice}) =>
+    strongDevice && (core == 'nds' || core == 'psp');
+
+/// Gibioctets à partir desquels un téléphone est « puissant » pour les jeux.
+const strongDeviceMemoryBytes = 6 * 1024 * 1024 * 1024 * 0.9; // 6 Go annoncés
+
+/// Un appareil assez puissant pour la DS et la PSP intégrées. Pur, testé :
+/// pas en marche allégée, pas une box TV, 8 cœurs et 6 Go au moins.
+bool strongGameDevice({
+  required bool light,
+  required bool isTv,
+  required int cpus,
+  required Object? totalMem,
+}) =>
+    !light && !isTv && cpus >= 8 && totalMem is num && totalMem >= strongDeviceMemoryBytes;
+
+/// Proposer d'installer l'émulateur de [core] ? Seulement en automatique,
+/// s'il n'est pas déjà là, si VJOD ne suffit pas sur cet appareil, et une
+/// seule fois par console. Pur, testé.
+bool shouldSuggestEmulator(
+  String core, {
+  required String choice,
+  required Set<String> installed,
+  required bool strongDevice,
+  required Set<String> alreadyAsked,
+}) {
+  if (choice != externalChoiceAuto || alreadyAsked.contains(core)) return false;
+  if (!externalEmulatorsByCore.containsKey(core)) return false;
+  if (builtInIsEnough(core, strongDevice: strongDevice)) return false;
+  return pickExternalEmulator(core, choice, installed, strongDevice: strongDevice) == null;
 }
 
 /// Un fichier qu'un autre émulateur peut ouvrir seul : pas un .cue, .gdi ou
@@ -178,6 +217,13 @@ class ExternalEmulators {
     }
   }
 
+  static bool get strongDevice => strongGameDevice(
+        light: VjodLight.on,
+        isTv: PlatformDetection.isTV,
+        cpus: Platform.numberOfProcessors,
+        totalMem: PlatformDetection.deviceMemory['totalMem'],
+      );
+
   static UserPreferences? get _prefs =>
       GetIt.instance.isRegistered<UserPreferences>() ? GetIt.instance<UserPreferences>() : null;
 
@@ -197,14 +243,38 @@ class ExternalEmulators {
   static Future<({ExternalEmulator emulator, String package})?> resolve(String core) async {
     if (!supported || !externalEmulatorsByCore.containsKey(core)) return null;
     final installed = _installed ?? await refresh();
-    return pickExternalEmulator(core, choiceFor(core), installed);
+    return pickExternalEmulator(core, choiceFor(core), installed, strongDevice: strongDevice);
   }
 
   /// La même chose sans attendre, d'après la dernière lecture.
   static ({ExternalEmulator emulator, String package})? resolvedNow(String core) {
     final installed = _installed;
     if (!supported || installed == null) return null;
-    return pickExternalEmulator(core, choiceFor(core), installed);
+    return pickExternalEmulator(core, choiceFor(core), installed, strongDevice: strongDevice);
+  }
+
+  /// VJOD 5.49 : l'émulateur à proposer d'installer (une seule fois par
+  /// console), quand il ferait nettement mieux que VJOD ici. Null sinon.
+  static ExternalEmulator? suggestionFor(String core) {
+    final installed = _installed;
+    if (!supported || installed == null) return null;
+    if (!shouldSuggestEmulator(
+      core,
+      choice: choiceFor(core),
+      installed: installed,
+      strongDevice: strongDevice,
+      alreadyAsked: (_prefs?.get(UserPreferences.vjodEmulatorSuggested) ?? '').split('|').toSet(),
+    )) {
+      return null;
+    }
+    return externalEmulatorsByCore[core]!.first;
+  }
+
+  static Future<void> markSuggested(String core) async {
+    final p = _prefs;
+    if (p == null) return;
+    final asked = p.get(UserPreferences.vjodEmulatorSuggested).split('|').where((e) => e.isNotEmpty).toSet()..add(core);
+    await p.set(UserPreferences.vjodEmulatorSuggested, asked.join('|'));
   }
 
   /// Ouvre [filePath] dans l'émulateur. Faux si Android a refusé.

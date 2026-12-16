@@ -2,17 +2,11 @@
 // installé (Dolphin, PPSSPP, melonDS, Flycast). Le jeu est gardé : la partie
 // suivante démarre tout de suite. Au retour dans VJOD, l'écran se ferme.
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
-import 'package:server_core/server_core.dart';
 
-import '../../../playback/game_archive.dart';
-import '../../../util/game_library.dart';
-import '../../../util/game_storage.dart';
 import '../../../util/games/external_emulators.dart';
-import '../../../util/games/game_keep.dart';
+import '../../../util/games/game_ready.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 
 class ExternalGameLaunchScreen extends StatefulWidget {
@@ -46,6 +40,7 @@ class _ExternalGameLaunchScreenState extends State<ExternalGameLaunchScreen> wit
   String? _error;
   bool _launched = false;
   bool _multiFile = false;
+  bool _instant = false;
 
   @override
   void initState() {
@@ -74,11 +69,27 @@ class _ExternalGameLaunchScreenState extends State<ExternalGameLaunchScreen> wit
       _status = 'Préparation…';
       _progress = null;
     });
+    final progress = GameReady.progressOf(widget.libraryId, widget.gameId);
+    void onProgress() {
+      final v = progress.value;
+      if (!mounted || v == null) return;
+      setState(() {
+        _status = 'Téléchargement…';
+        _progress = v < 0 ? null : v;
+      });
+    }
+
+    progress.addListener(onProgress);
     try {
-      final path = await _prepare();
-      if (!mounted || path == null) return;
+      // VJOD 5.49 : un jeu déjà sur l'appareil part tout de suite, sans
+      // écran d'attente (juste le titre le temps que l'émulateur s'ouvre).
+      final ready = await GameReady.readyPath(widget.libraryId, widget.gameId);
+      if (mounted) setState(() => _instant = ready != null);
+      final path = await GameReady.prepare(widget.libraryId, widget.gameId);
+      if (!mounted) return;
       if (!externalCanOpen(path)) {
         setState(() {
+          _instant = false;
           _multiFile = true;
           _error = 'Ce jeu est fait de plusieurs fichiers : ${widget.emulator.name} ne peut pas l\'ouvrir depuis VJOD. Il se lance dans VJOD.';
         });
@@ -88,96 +99,50 @@ class _ExternalGameLaunchScreenState extends State<ExternalGameLaunchScreen> wit
       final ok = await ExternalEmulators.launch(widget.emulator, widget.package, path);
       if (!mounted) return;
       if (!ok) {
-        setState(() => _error = '${widget.emulator.name} n\'a pas pu ouvrir le jeu. Mets-le à jour, ou choisis l\'émulateur intégré dans Réglages › Émulateurs.');
+        setState(() {
+          _instant = false;
+          _error = '${widget.emulator.name} n\'a pas pu ouvrir le jeu. Mets-le à jour, ou choisis l\'émulateur intégré dans Réglages › Émulateurs.';
+        });
         return;
       }
       setState(() {
         _launched = true;
         _status = 'Bon jeu dans ${widget.emulator.name} !';
       });
-    } on GameArchiveException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+    } on GameReadyException catch (e) {
+      if (mounted) setState(() { _instant = false; _error = e.message; });
     } catch (e) {
       debugPrint('[Émulateur installé] $e');
-      if (mounted) setState(() => _error = 'Le jeu n\'a pas pu être préparé. Vérifie la connexion et réessaie.');
-    }
-  }
-
-  /// Le fichier à ouvrir, téléchargé et décompressé une seule fois.
-  Future<String?> _prepare() async {
-    final games = gamesApiForLibrary(widget.libraryId);
-    if (games == null) {
-      setState(() => _error = 'Ce serveur ne gère pas les jeux.');
-      return null;
-    }
-    final dir = await GameStorage.romDir(widget.libraryId, widget.gameId);
-    final reused = await reusableGameExtraction(dir);
-    if (reused != null) {
-      await markGameUsed(dir);
-      return reused;
-    }
-    final detail = await games.getGame(widget.libraryId, widget.gameId);
-    if (detail == null) {
-      setState(() => _error = 'Jeu introuvable.');
-      return null;
-    }
-    await GameStorage.writeMeta(dir, detail.title, detail.system);
-    final String name;
-    try {
-      name = sanitizeDownloadFileName(detail.fileName);
-    } on FormatException {
-      setState(() => _error = 'Le nom du fichier de ce jeu n\'est pas valide.');
-      return null;
-    }
-    final rom = File(p.join(dir.path, name));
-    if (!await rom.exists() || await File('${rom.path}.part').exists()) {
-      // Place d'abord : les jeux les plus anciens partent si besoin.
-      await trimKeptGames(keep: dir);
-      if (!mounted) return null;
-      setState(() => _status = 'Téléchargement…');
-      final part = File('${rom.path}.part');
-      await part.writeAsString('');
-      await games.downloadRom(
-        widget.libraryId,
-        widget.gameId,
-        rom.path,
-        onProgress: (received, total) {
-          if (mounted && total > 0) setState(() => _progress = received / total);
-        },
-      );
-      await part.delete();
-    }
-    if (!mounted) return null;
-    setState(() {
-      _status = 'Préparation…';
-      _progress = null;
-    });
-    String path = rom.path;
-    if (await _isZip(rom)) {
-      final extracted = await extractGameArchive(rom, dir, removeArchive: true);
-      if (extracted == null) {
-        setState(() => _error = 'L\'archive de ce jeu est vide.');
-        return null;
+      if (mounted) {
+        setState(() {
+          _instant = false;
+          _error = 'Le jeu n\'a pas pu être préparé. Vérifie la connexion et réessaie.';
+        });
       }
-      path = extracted;
-    }
-    await markGameUsed(dir);
-    return path;
-  }
-
-  static Future<bool> _isZip(File f) async {
-    final h = await f.open();
-    try {
-      final s = await h.read(4);
-      return s.length == 4 && s[0] == 0x50 && s[1] == 0x4B && s[2] == 0x03 && s[3] == 0x04;
     } finally {
-      await h.close();
+      progress.removeListener(onProgress);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final error = _error;
+    if (_instant && error == null) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Text(
+              widget.title.toUpperCase(),
+              textAlign: TextAlign.center,
+              maxLines: 3,
+              style: vjodDisplay(40),
+            ),
+          ),
+        ),
+      );
+    }
     return Scaffold(
       backgroundColor: vjodPage,
       body: SafeArea(

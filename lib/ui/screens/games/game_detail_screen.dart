@@ -37,6 +37,7 @@ import '../../../util/device_performance.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/game_weight.dart';
 import '../../../util/games/external_emulators.dart';
+import '../../../util/games/game_ready.dart';
 import '../../../util/games/recent_games.dart';
 import 'external_game_launch_screen.dart';
 import '../../../util/platform_detection.dart';
@@ -296,7 +297,14 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       // VJOD 5.48 : un émulateur installé (Dolphin, PPSSPP…) change le
       // bouton en « Jouer avec … ». Relu à chaque fiche : un émulateur
       // installé entre-temps est vu tout de suite.
-      unawaited(ExternalEmulators.refresh().then((_) {
+      unawaited(ExternalEmulators.refresh().then((_) async {
+        if (!mounted || ExternalEmulators.resolvedNow(game.core) == null) return;
+        setState(() {});
+        // VJOD 5.49 : « · prêt » si le jeu est déjà là ; sinon il se prépare
+        // en Wi-Fi pendant qu'on lit la fiche, et Jouer part aussitôt.
+        await GameReady.readyPath(widget.libraryId, game.id);
+        if (mounted) setState(() {});
+        await GameReady.prefetch(widget.libraryId, game.id, game.core);
         if (mounted) setState(() {});
       }));
 
@@ -376,6 +384,19 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
 
   void _play({required bool fresh}) {
     final game = _game;
+    // Un émulateur a pu être installé entre-temps (Play Store) : relire la
+    // liste avant de choisir. Un appel rapide, seulement pour ces consoles.
+    if (game != null && ExternalEmulators.supported && externalEmulatorsByCore.containsKey(game.core)) {
+      unawaited(ExternalEmulators.refresh().then((_) {
+        if (mounted) _playChosen(fresh: fresh);
+      }));
+      return;
+    }
+    _playChosen(fresh: fresh);
+  }
+
+  void _playChosen({required bool fresh}) {
+    final game = _game;
     final external = game == null ? null : ExternalEmulators.resolvedNow(game.core);
     if (game != null && external != null) {
       // L'émulateur installé garde ses propres sauvegardes : pas besoin
@@ -397,7 +418,49 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       ));
       return;
     }
+    if (game != null) {
+      final suggestion = ExternalEmulators.suggestionFor(game.core);
+      if (suggestion != null) {
+        unawaited(_suggestEmulator(game, suggestion, fresh: fresh));
+        return;
+      }
+    }
     _playBuiltIn(fresh: fresh);
+  }
+
+  /// VJOD 5.49 : une seule fois par console, proposer l'émulateur qui ferait
+  /// nettement mieux. « Non merci » joue dans VJOD et ne redemande plus.
+  Future<void> _suggestEmulator(GameDetail game, ExternalEmulator emulator, {required bool fresh}) async {
+    await ExternalEmulators.markSuggested(game.core);
+    if (!mounted) return;
+    final console = externalEmulatorConsoleNames[game.core] ?? 'cette console';
+    final install = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Jouer plus fluide'),
+        content: Text(
+          'Pour la $console, ${emulator.name} (gratuit) tourne mieux que VJOD sur cet appareil. '
+          'Installe-le une fois : VJOD l\'utilisera ensuite tout seul.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Non merci, jouer ici'),
+          ),
+          FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text('Installer ${emulator.name}'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || install == null) return;
+    if (install) {
+      await ExternalEmulators.openStore(emulator.storePackage);
+      return;
+    }
+    if (gameCoreSupported(game.core)) _playBuiltIn(fresh: fresh);
   }
 
   void _playBuiltIn({required bool fresh}) {
@@ -1462,7 +1525,7 @@ class _ActionRow extends StatelessWidget {
     final checking = external == null && saveReadiness == _SaveReadiness.checking;
     final failed = external == null && saveReadiness == _SaveReadiness.failed;
     final primaryLabel = external != null
-        ? 'Jouer avec ${external.name}'
+        ? 'Jouer avec ${external.name}${GameReady.knownReady(game.id) ? ' · prêt' : ''}'
         : switch (saveReadiness) {
             _SaveReadiness.checking => 'Vérification…',
             _SaveReadiness.failed => 'Réessayer',
