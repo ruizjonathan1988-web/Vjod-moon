@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.46', [
+    'Jeux : une console n’apparaît plus deux fois quand RomM et le serveur ont les mêmes jeux.',
+  ]),
   VjodRelease('5.45', [
     'Jeux : les jeux s’affichent en rangées de jaquettes, une par console, comme les films et les séries (RomM compris) ; « Tout voir » ouvre la console.',
     'Plus d’onglet « Bientôt » dans la barre du haut : chaque onglet a son filtre Bientôt, et le calendrier complet s’ouvre depuis Films, Séries ou Explorer.',
