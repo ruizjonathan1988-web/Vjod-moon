@@ -15,6 +15,10 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.45', [
+    'Jeux : les jeux s’affichent en rangées de jaquettes, une par console, comme les films et les séries (RomM compris) ; « Tout voir » ouvre la console.',
+    'Plus d’onglet « Bientôt » dans la barre du haut : chaque onglet a son filtre Bientôt, et le calendrier complet s’ouvre depuis Films, Séries ou Explorer.',
+  ]),
   VjodRelease('5.44', [
     'Nouvel écran de lecture du direct, au style de VJOD : le programme en grand, sa progression, l’heure et la fin.',
     'Tous les boutons du bandeau se pressent, au doigt comme à la télécommande : ◀ ▶ pour choisir, OK pour valider.',

@@ -1249,15 +1249,9 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
             context.navigateTopLevel(Destinations.explorer);
           },
         ),
-        VjodNavItem(
-            label: l10n.vjodTabSoon,
-            icon: Icons.calendar_month_outlined,
-            selected: _isActive(Destinations.bientot),
-            onTap: () {
-              if (_isActive(Destinations.bientot)) return;
-              context.navigateTopLevel(Destinations.bientot);
-            },
-          ),
+        // VJOD 5.45 : plus d'onglet « Bientôt » (Jon) : chaque onglet a son
+        // filtre Bientôt, le calendrier complet s'ouvre depuis Films, Séries
+        // et Explorer.
         VjodNavItem(
           label: l10n.enRouteTitle,
           badge: TopToolbar.vjodEnRouteCount.value,
