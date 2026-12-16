@@ -32,6 +32,7 @@ import '../../widgets/games/game_origin_filter_bar.dart';
 import '../../widgets/games/game_pc_card.dart';
 import '../../widgets/games/romm_card.dart';
 import '../../widgets/games/vjod_game_shelves.dart';
+import '../../widgets/games/vjod_request_shelves.dart';
 import '../../widgets/media_card.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../../../util/games/recent_games.dart';
@@ -557,6 +558,9 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             onOpenGame: _openShelfGame,
             onOpenSystem: _openShelfSystem,
           ),
+        // VJOD 5.51 : les jeux populaires qu'on n'a pas, à demander.
+        if (_shelves.isNotEmpty)
+          VjodRequestShelves(shelves: _shelves, scale: layoutScale, side: side),
         if (_systems.isNotEmpty)
           Padding(
             padding: EdgeInsets.fromLTRB(side, 22 * layoutScale, side, 0),
