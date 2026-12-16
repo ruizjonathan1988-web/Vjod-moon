@@ -37,6 +37,27 @@ List<GameSystem> vjodShelfSystems(List<GameSystem> systems, {int maxRows = 12}) 
   return withGames.length > maxRows ? withGames.sublist(0, maxRows) : withGames;
 }
 
+/// Les clés d'une console pour repérer un doublon : même nom (sans
+/// ponctuation), ou même émulateur et même nombre de jeux. RomM et le serveur
+/// lisent souvent le même dossier, et RomM garde parfois deux plateformes
+/// pour la même console. Pur, testé.
+Set<String> vjodShelfKeys(GameSystem s) => {
+  'nom:${s.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '')}',
+  if (s.core.isNotEmpty) 'emu:${s.core.toLowerCase()}#${s.gameCount}',
+};
+
+/// Retire d'une liste les consoles déjà montrées ([seen] est complété).
+List<GameSystem> vjodShelfDedupe(List<GameSystem> systems, Set<String> seen) {
+  final out = <GameSystem>[];
+  for (final s in systems) {
+    final keys = vjodShelfKeys(s);
+    if (keys.any(seen.contains)) continue;
+    seen.addAll(keys);
+    out.add(s);
+  }
+  return out;
+}
+
 /// Les jeux d'une rangée : avec jaquette d'abord (la rangée a de l'allure),
 /// l'ordre de la source gardé sinon, [perRow] au plus. Pur, testé.
 List<VjodShelfGame> vjodShelfGames(List<VjodShelfGame> games, {int perRow = 24}) {
@@ -63,6 +84,7 @@ class VjodGameShelvesLoader {
     final hit = cached(sources);
     if (hit != null) return hit;
     final out = <VjodGameShelf>[];
+    final seen = <String>{};
     for (final source in sources) {
       List<GameSystem> systems;
       try {
@@ -72,7 +94,7 @@ class VjodGameShelvesLoader {
         debugPrint('[Jeux] consoles de ${source.libraryId} : $e');
         continue;
       }
-      final picked = vjodShelfSystems(systems);
+      final picked = vjodShelfDedupe(vjodShelfSystems(systems), seen);
       final rows = await Future.wait([
         for (final system in picked)
           Future.sync(() => source.api.getGames(source.libraryId, system: system.id))
