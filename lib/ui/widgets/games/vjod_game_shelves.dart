@@ -10,7 +10,9 @@ import '../game/retro_artwork_shape.dart';
 import '../vjod/vjod_widgets.dart';
 
 /// Une source de jeux : une bibliothèque et l'API qui la sert.
-typedef VjodGameSource = ({String libraryId, GamesApi api});
+///
+/// [systems] : les consoles déjà lues par l'écran (pas de second appel).
+typedef VjodGameSource = ({String libraryId, GamesApi api, List<GameSystem>? systems});
 
 /// Un jeu prêt à afficher, avec l'adresse de sa jaquette (vide si aucune).
 typedef VjodShelfGame = ({GameSummary game, String cover});
@@ -64,7 +66,8 @@ class VjodGameShelvesLoader {
     for (final source in sources) {
       List<GameSystem> systems;
       try {
-        systems = await source.api.getSystems(source.libraryId).timeout(const Duration(seconds: 12));
+        systems = source.systems ??
+            await source.api.getSystems(source.libraryId).timeout(const Duration(seconds: 12));
       } catch (e) {
         debugPrint('[Jeux] consoles de ${source.libraryId} : $e');
         continue;
@@ -72,8 +75,7 @@ class VjodGameShelvesLoader {
       final picked = vjodShelfSystems(systems);
       final rows = await Future.wait([
         for (final system in picked)
-          source.api
-              .getGames(source.libraryId, system: system.id)
+          Future.sync(() => source.api.getGames(source.libraryId, system: system.id))
               .timeout(const Duration(seconds: 15))
               .then<VjodGameShelf?>((games) {
                 final shown = vjodShelfGames([

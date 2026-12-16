@@ -128,15 +128,21 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   /// (RomM et serveur), au lieu de la seule carte RomM.
   List<VjodGameShelf> _shelves = const [];
 
+  /// Les consoles du serveur, lues une fois par [_load].
+  List<GameSystem>? _serverSystems;
+
   List<VjodGameSource> get _shelfSources {
     final out = <VjodGameSource>[];
     final romm = RommStore.configured ? RommStore.api : null;
     if (romm != null) {
-      out.add((libraryId: rommLibraryId, api: romm));
+      out.add((libraryId: rommLibraryId, api: romm, systems: null));
     }
-    if (!_romm && !_localOnly) {
+    final serverSystems = _serverSystems;
+    if (!_romm && !_localOnly && serverSystems != null && serverSystems.isNotEmpty) {
       final server = gamesApiForLibrary(widget.libraryId);
-      if (server != null) out.add((libraryId: widget.libraryId, api: server));
+      if (server != null) {
+        out.add((libraryId: widget.libraryId, api: server, systems: serverSystems));
+      }
     }
     return out;
   }
@@ -294,6 +300,8 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
       _merged = merged;
       _loading = false;
     });
+    _serverSystems = serverSystems;
+    unawaited(_loadShelves());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) cleanupGridFocusNodes(_systems.length);
     });
