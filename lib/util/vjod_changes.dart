@@ -15,6 +15,14 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.50', [
+    'Jeux : VJOD installe lui-même l’émulateur utile (Dolphin, PPSSPP, melonDS, Flycast) depuis son site officiel : un seul appui sur « Installer ».',
+    'Réglages : un seul écran « Jeux » (émulateurs, place sur l’appareil, dossier de tes jeux) au lieu de trois.',
+    'Jeux : le choix du moteur et le rendu matériel disparaissent de la fiche ; VJOD choisit seul (à réactiver dans Réglages › Jeux › Avancé).',
+    'Jeux : pastille « PRÊT » sur les jaquettes des jeux déjà sur l’appareil.',
+    'Accueil : tes parties de la semaine rejoignent la rangée « Continuer », avec les films et séries.',
+    'Manette : Start sur l’Accueil reprend ta dernière partie.',
+  ]),
   VjodRelease('5.49', [
     'Jeux : VJOD choisit seul le plus fluide selon l’appareil. Sur un téléphone puissant, la DS et la PSP restent dans VJOD (sans changer d’appli) ; la GameCube et la Dreamcast vont à l’émulateur installé.',
     'Jeux : un jeu déjà sur l’appareil part aussitôt, sans écran d’attente. Le bouton affiche « Jouer avec Dolphin · prêt ».',

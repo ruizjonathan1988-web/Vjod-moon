@@ -24,4 +24,16 @@ void main() {
     expect(decodeRecentGames('[{"route":"","title":"x"}]'), isEmpty);
     expect(decodeRecentGames('[{"route":"/game/a/1","title":"Zelda","system":"snes"}]').single.title, 'Zelda');
   });
+
+  test('Accueil : seulement les parties de la semaine, trois au plus', () {
+    final now = DateTime(2026, 12, 16, 12);
+    final list = [
+      for (var i = 0; i < 5; i++) RecentGame(route: '/game/r/$i', title: 'Jeu $i', at: now.subtract(Duration(days: i * 2))),
+      const RecentGame(route: '/game/r/x', title: 'Sans date'),
+    ];
+    expect([for (final g in recentGamesForHome(list, now)) g.title], ['Jeu 0', 'Jeu 1', 'Jeu 2']);
+    expect(recentGamesForHome([list[4]], now), isEmpty); // 8 jours
+    final back = decodeRecentGames('[{"route":"/game/a/1","title":"Zelda","at":"2026-12-15T10:00:00Z"}]');
+    expect(back.single.at, DateTime.utc(2026, 12, 15, 10));
+  });
 }

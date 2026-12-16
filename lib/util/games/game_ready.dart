@@ -32,6 +32,9 @@ typedef GameReadyProgress = ValueNotifier<double?>;
 /// Le fichier qui retient le chemin du jeu prêt.
 const String gameReadyMarker = '.pret';
 
+/// Le fichier qui retient l'identifiant du jeu (le dossier porte un code).
+const String gameReadyIdFile = '.jeu';
+
 /// La fiche d'un jeu (libraryId, gameId) tirée de sa route `/game/a/b`.
 (String, String)? gameIdsFromRoute(String route) {
   final segments = Uri.tryParse(route)?.pathSegments ?? const [];
@@ -134,6 +137,7 @@ abstract final class GameReady {
       }
     }
     await File(p.join(dir.path, gameReadyMarker)).writeAsString(path);
+    await File(p.join(dir.path, gameReadyIdFile)).writeAsString(gameId);
     await markGameUsed(dir);
     _readyGameIds.add(gameId);
     return path;
@@ -170,6 +174,33 @@ abstract final class GameReady {
     } catch (e) {
       debugPrint('[Préchargement] $e');
     }
+  }
+
+  static bool _scanned = false;
+
+  /// Une fois par session : les jeux prêts sur l'appareil, pour la pastille
+  /// « Prêt » des jaquettes. Ne lit que deux petits fichiers par jeu gardé.
+  static Future<Set<String>> scanReady() async {
+    if (_scanned) return _readyGameIds;
+    _scanned = true;
+    try {
+      final root = await GameStorage.romsRoot();
+      if (!await root.exists()) return _readyGameIds;
+      await for (final library in root.list()) {
+        if (library is! Directory) continue;
+        await for (final game in library.list()) {
+          if (game is! Directory) continue;
+          final id = File(p.join(game.path, gameReadyIdFile));
+          final marker = File(p.join(game.path, gameReadyMarker));
+          if (await id.exists() && await marker.exists()) {
+            _readyGameIds.add((await id.readAsString()).trim());
+          }
+        }
+      }
+    } on FileSystemException {
+      // Pas de pastille : le jeu se lance quand même.
+    }
+    return _readyGameIds;
   }
 
   static bool _recentsDone = false;

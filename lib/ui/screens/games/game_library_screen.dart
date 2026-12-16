@@ -95,6 +95,10 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     // VJOD 5.49 : les derniers jeux joués dans un émulateur installé se
     // préparent en Wi-Fi, quelques secondes après l'ouverture.
     if (ExternalEmulators.supported) {
+      // Pastille « Prêt » sur les jaquettes des jeux déjà sur l'appareil.
+      unawaited(GameReady.scanReady().then((ready) {
+        if (mounted && ready.isNotEmpty) setState(() {});
+      }));
       unawaited(Future<void>.delayed(const Duration(seconds: 4), GameReady.prefetchRecents));
     }
     _load();
