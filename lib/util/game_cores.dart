@@ -57,6 +57,14 @@ const Map<String, CoreSupportFiles> coreSupportFiles = {
     markerFile: 'compat.ini',
     approxSizeMb: 11,
   ),
+  // VJOD 5.47 : Dolphin (GameCube) lit ses polices et sa ROM DSP de
+  // remplacement dans `<systemDir>/dolphin-emu/Sys`.
+  'dolphin': CoreSupportFiles(
+    url: 'https://buildbot.libretro.com/assets/system/Dolphin.zip',
+    folder: 'dolphin-emu',
+    markerFile: 'Sys/GC/dsp_coef.bin',
+    approxSizeMb: 12,
+  ),
 };
 
 /// The support files this platform has to fetch for [coreId], or null when
@@ -179,6 +187,24 @@ const List<GameCore> gameCoreCatalog = [
     needsJit: true,
     emulatorJsSystemCores: {'psp'},
     bundledOnMacOS: true,
+  ),
+  // VJOD 5.47 : la Dreamcast (Flycast, rendu OpenGL, recompilation : Android
+  // et ordinateur seulement).
+  GameCore(
+    coreId: 'flycast',
+    system: 'Sega Dreamcast',
+    approxSizeMb: 12,
+    needsJit: true,
+    emulatorJsSystemCores: {'dc'},
+  ),
+  // VJOD 5.47 : la GameCube (Dolphin, rendu OpenGL, recompilation : Android
+  // et ordinateur seulement, appareil puissant conseillé).
+  GameCore(
+    coreId: 'dolphin',
+    system: 'Nintendo GameCube',
+    approxSizeMb: 30,
+    needsJit: true,
+    emulatorJsSystemCores: {'gamecube'},
   ),
   GameCore(
     coreId: 'melonds',

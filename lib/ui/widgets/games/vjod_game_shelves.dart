@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 import 'package:server_core/server_core.dart';
 
+import '../../../data/services/games/local_game_thumbnails.dart';
 import '../game/game_poster_card.dart';
 import '../game/retro_artwork_shape.dart';
 import '../vjod/vjod_widgets.dart';
@@ -27,14 +28,23 @@ class VjodGameShelf {
 }
 
 /// Les consoles d'une source à montrer en rangées : celles qui ont des jeux,
-/// les mieux fournies d'abord, [maxRows] au plus. Pur, testé.
-List<GameSystem> vjodShelfSystems(List<GameSystem> systems, {int maxRows = 12}) {
+/// les mieux fournies d'abord, [maxRows] au plus (toutes en pratique : RomM
+/// en a une vingtaine, et la PS1 tombait au-delà de 12). Pur, testé.
+List<GameSystem> vjodShelfSystems(List<GameSystem> systems, {int maxRows = 40}) {
   final withGames = [for (final s in systems) if (s.gameCount > 0) s]
     ..sort((a, b) {
       final byCount = b.gameCount.compareTo(a.gameCount);
       return byCount != 0 ? byCount : a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
   return withGames.length > maxRows ? withGames.sublist(0, maxRows) : withGames;
+}
+
+/// Le nom affiché d'une console : celui de RomM (« Sega Mega Drive/Genesis »)
+/// tel quel ; un nom de dossier du serveur (« dc », « gba ») devient celui de
+/// sa console (« Dreamcast »). Pur, testé.
+String vjodShelfTitle(GameSystem s) {
+  if (s.name.contains(' ')) return s.name;
+  return libretroThumbnailSystem(s.core)?.label ?? libretroThumbnailSystem(s.id)?.label ?? s.name;
 }
 
 /// Les clés d'une console pour repérer un doublon : même nom (sans
@@ -159,7 +169,7 @@ class VjodGameShelves extends StatelessWidget {
                 Expanded(
                   child: Text.rich(
                     TextSpan(children: [
-                      TextSpan(text: shelves[r].system.name.toUpperCase(), style: vjodDisplay(24 * s)),
+                      TextSpan(text: vjodShelfTitle(shelves[r].system).toUpperCase(), style: vjodDisplay(24 * s)),
                       TextSpan(
                         text: '   ${shelves[r].system.gameCount} jeux',
                         style: TextStyle(color: vjodInk.withValues(alpha: 0.55), fontSize: 14 * s, fontWeight: FontWeight.w600),
