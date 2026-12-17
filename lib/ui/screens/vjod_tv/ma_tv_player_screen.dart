@@ -1791,6 +1791,15 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
                   Positioned.fill(
                     child: KeyedSubtree(key: ValueKey(_engine.name), child: _engine.view()),
                   ),
+                // VJOD 5.54 : en zappant, l'image du programme de la nouvelle
+                // chaîne (et son logo) au lieu d'un écran noir, le temps que
+                // l'image arrive.
+                if (!_picture && ch != null && !_portrait && _replaying == null)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: _ZapCover(channel: ch, now: _now),
+                    ),
+                  ),
                 if (!_picture && _status != null && _overlay == _Overlay.none)
                   const Center(child: CircularProgressIndicator(strokeWidth: 2)),
                 if (ch != null && !_portrait && (_banner || _number.isNotEmpty) && _overlay == _Overlay.none)
@@ -2034,3 +2043,37 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
 
 /// What an entry of the player's menu does.
 enum _GuideAction { live, fromStart, record, replay, favorite, grid, multiview, quality, engine, sources, list, report, sleep }
+
+/// L'écran du zapping : l'image du programme en cours, assombrie, et le logo
+/// de la chaîne au centre. Rien si le guide n'a pas d'image : le noir reste.
+class _ZapCover extends StatelessWidget {
+  final MaTvChannel channel;
+  final DateTime now;
+
+  const _ZapCover({required this.channel, required this.now});
+
+  @override
+  Widget build(BuildContext context) {
+    final image = channel.programAt(now)?.image ?? '';
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (image.isNotEmpty)
+          Image.network(
+            image,
+            fit: BoxFit.cover,
+            cacheWidth: 960,
+            gaplessPlayback: true,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
+        const ColoredBox(color: Color(0x99000000)),
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 120),
+            child: MaTvLogo(url: channel.logo, name: channel.name, size: 96),
+          ),
+        ),
+      ],
+    );
+  }
+}
