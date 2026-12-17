@@ -528,6 +528,9 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         if (!mounted) return;
         if (cmd == 'playPause') {
           unawaited(_engine.playOrPause());
+        } else if (cmd == 'pause') {
+          // VJOD 5.55 : écouteurs débranchés, ou son pas autorisé en fond.
+          if (_pausedAt == null) _playPause();
         } else if (cmd == 'stop') {
           Navigator.of(context).maybePop();
         }

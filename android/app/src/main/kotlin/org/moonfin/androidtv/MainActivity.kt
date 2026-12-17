@@ -478,8 +478,40 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
                     }
                     result.success(true)
                 }
+                "headphones" -> result.success(vjodHeadphones())
                 else -> result.notImplemented()
             }
+        }
+        // VJOD 5.55 : écouteurs branchés ou non (choix « Avec écouteurs »), et
+        // pause quand on les débranche, comme YouTube.
+        try {
+            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                audio.registerAudioDeviceCallback(object : AudioDeviceCallback() {
+                    override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) {
+                        vjodBackground.invokeMethod("headphones", vjodHeadphones())
+                    }
+
+                    override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) {
+                        vjodBackground.invokeMethod("headphones", vjodHeadphones())
+                    }
+                }, Handler(Looper.getMainLooper()))
+            }
+            val noisy = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                        vjodBackground.invokeMethod("noisy", null)
+                    }
+                }
+            }
+            val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(noisy, noisyFilter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(noisy, noisyFilter)
+            }
+        } catch (e: Exception) {
         }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -1249,6 +1281,27 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         }
 
         return builder.build()
+    }
+
+    /// Écouteurs filaires, Bluetooth ou USB (ou une enceinte Bluetooth).
+    private fun vjodHeadphones(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        return try {
+            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val kinds = mutableSetOf(
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_USB_HEADSET,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                kinds.add(AudioDeviceInfo.TYPE_BLE_HEADSET)
+                kinds.add(AudioDeviceInfo.TYPE_BLE_SPEAKER)
+            }
+            audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in kinds }
+        } catch (e: Exception) {
+            false
+        }
     }
 
     override fun onDestroy() {

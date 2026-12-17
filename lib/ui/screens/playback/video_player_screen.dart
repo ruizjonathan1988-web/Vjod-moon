@@ -100,6 +100,7 @@ import '../../util/error_message.dart';
 import '../../../playback/media3_player_backend.dart';
 import '../../../util/system_ui.dart';
 import '../../../util/vjod_recap.dart';
+import '../../../data/services/vjod/background_playback.dart';
 import '../../../util/vjod_sleep_timer.dart';
 import 'playback_takeover.dart';
 import 'episode_browser.dart';
@@ -930,6 +931,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final isMobilePlayback =
         (PlatformDetection.isAndroid && !PlatformDetection.isTV) ||
         PlatformDetection.isIOS;
+    // VJOD 5.55 : films et séries du serveur continuent aussi appli réduite
+    // ou écran éteint (le son seul), comme le direct ; la petite fenêtre
+    // reste proposée en quittant l'appli.
+    if (VjodBackgroundPlayback.supported) _startVjodBackground();
 
     _displayPlaying = _state.isPlaying;
     _subtitleLoadingSub = _state.subtitleLoadingStream.listen(
@@ -992,6 +997,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   @override
   void dispose() {
+    unawaited(VjodBackgroundPlayback.stop(this));
     _recapTimer?.cancel();
     _sleepTimer?.cancel();
     _vjodVoteTimer?.cancel();
@@ -3651,6 +3657,32 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       } catch (_) {}
     }
     await _manager.resume();
+  }
+
+  void _startVjodBackground() {
+    final item = _queue.currentItem;
+    var title = 'VJOD';
+    var text = '';
+    if (item is AggregatedItem) {
+      final series = item.seriesName ?? '';
+      title = series.isNotEmpty ? series : (item.name.isEmpty ? 'VJOD' : item.name);
+      text = series.isNotEmpty ? item.name : '';
+    }
+    unawaited(VjodBackgroundPlayback.start(
+      this,
+      title: title,
+      text: text,
+      onCommand: (cmd) {
+        if (!mounted) return;
+        if (cmd == 'playPause') {
+          _togglePlayPause();
+        } else if (cmd == 'pause') {
+          if (_state.isPlaying) _manager.pause();
+        } else if (cmd == 'stop') {
+          Navigator.of(context).maybePop();
+        }
+      },
+    ));
   }
 
   void _togglePlayPause() {

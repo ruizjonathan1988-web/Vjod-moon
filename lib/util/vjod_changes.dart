@@ -19,8 +19,9 @@ const vjodReleases = <VjodRelease>[
     'Accueil : la rangée « Reprendre » s’appelle simplement « Reprendre », même quand elle ne contient que des films IPTV et du replay (le titre du serveur en cours est dans la Une).',
     'Nouvel épisode : l’alerte arrive aussi quand VJOD est fermé (le téléphone vérifie tout seul environ toutes les 30 minutes).',
     'Rappel du 10 : Pop revient à chaque ouverture de VJOD (téléphone et TV) tant qu’on n’a pas appuyé sur « C’est fait » ; « Plus tard » le remet à la prochaine fois. Sur le téléphone, l’alerte reste affichée jusque-là.',
-    'Direct : l’image du programme pendant le zapping ne reste plus par-dessus une chaîne qui joue (image assombrie).',
-    'TV : le menu Plus ne se referme plus tout seul juste après s’être ouvert.',
+    'Direct : l’image du programme pendant le zapping disparaît dès que la chaîne joue (4 s au plus).',
+    'Direct : le menu Plus ne disparaît plus aussitôt ouvert sur le téléphone (il ne tenait pas en largeur) ni sur la TV.',
+    'Lecture en arrière-plan, comme YouTube : Toujours, Avec écouteurs ou Jamais (Réglages › Lecture). Les films et séries du serveur continuent aussi appli réduite ou écran éteint, plus seulement le direct. La petite fenêtre reste proposée en quittant l’appli, et la lecture se met en pause quand on débranche les écouteurs.',
     'Jeux : quand une demande échoue, le message dit d’où vient la panne (SeerrNG arrêté, ou l’erreur exacte).',
   ]),
   VjodRelease('5.54', [

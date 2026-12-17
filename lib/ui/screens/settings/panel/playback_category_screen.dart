@@ -165,32 +165,38 @@ class _VjodBackgroundTile extends StatefulWidget {
 class _VjodBackgroundTileState extends State<_VjodBackgroundTile> {
   @override
   Widget build(BuildContext context) {
-    final on = VjodBackgroundPlayback.enabled;
-    Future<void> set(bool v) async {
-      await VjodBackgroundPlayback.setEnabled(v);
+    // VJOD 5.55 : trois choix comme YouTube ; un appui passe au suivant.
+    final mode = VjodBackgroundPlayback.mode;
+    Future<void> next() async {
+      await VjodBackgroundPlayback.setMode(nextBackgroundMode(mode));
       if (mounted) setState(() {});
     }
 
+    final choice = switch (mode) {
+      VjodBackgroundMode.always => vjodText(context, fr: 'Toujours', en: 'Always', ru: 'Всегда', zh: '始终'),
+      VjodBackgroundMode.headphones => vjodText(context, fr: 'Avec écouteurs', en: 'With headphones', ru: 'С наушниками', zh: '戴耳机时'),
+      VjodBackgroundMode.off => vjodText(context, fr: 'Jamais', en: 'Never', ru: 'Никогда', zh: '从不'),
+    };
     return adaptiveListSection(
       children: [
         _TvSettingsListTile(
           leading: const Icon(Icons.headphones_rounded),
           title: Text(vjodText(
             context,
-            fr: 'Continuer écran éteint ou appli réduite',
-            en: 'Keep playing with the screen off or the app in the background',
-            ru: 'Играть с выключенным экраном или в фоне',
-            zh: '熄屏或后台时继续播放',
+            fr: 'Lecture en arrière-plan',
+            en: 'Background playback',
+            ru: 'Фоновое воспроизведение',
+            zh: '后台播放',
           )),
           subtitle: Text(vjodText(
             context,
-            fr: 'Chaînes de Ma TV et films IPTV : le son continue, une notification permet de mettre en pause ou d\'arrêter',
-            en: 'Ma TV channels and IPTV films: the sound goes on, a notification pauses or stops it',
-            ru: 'Каналы Ma TV и IPTV-фильмы: звук продолжается, уведомление ставит на паузу',
-            zh: 'Ma TV 频道和 IPTV 影片：声音继续，可在通知中暂停或停止',
+            fr: 'Appli réduite ou écran éteint, le son continue (films, séries, direct). Avec écouteurs : seulement quand des écouteurs ou une enceinte sont branchés, et pause si on les débranche.',
+            en: 'App in the background or screen off, the sound goes on (films, series, live). With headphones: only when headphones or a speaker are connected, paused when unplugged.',
+            ru: 'В фоне или с выключенным экраном звук продолжается. С наушниками: только когда они подключены.',
+            zh: '后台或熄屏时继续播放声音。戴耳机时：仅在连接耳机或音箱时。',
           )),
-          trailing: Switch(value: on, onChanged: (v) => unawaited(set(v))),
-          onTap: () => unawaited(set(!on)),
+          trailing: Text(choice, style: const TextStyle(fontWeight: FontWeight.w700)),
+          onTap: () => unawaited(next()),
         ),
       ],
     );

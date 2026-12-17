@@ -38,4 +38,25 @@ void main() {
     await VjodBackgroundPlayback.start(Object(), title: 'Dune', onCommand: (_) {});
     expect(VjodBackgroundPlayback.keepsPlaying, isFalse);
   });
+
+  test('5.55 : trois choix comme YouTube (toujours, avec écouteurs, jamais)', () async {
+    expect(backgroundSoundAllowed(VjodBackgroundMode.always, headphones: false), isTrue);
+    expect(backgroundSoundAllowed(VjodBackgroundMode.headphones, headphones: false), isFalse);
+    expect(backgroundSoundAllowed(VjodBackgroundMode.headphones, headphones: true), isTrue);
+    expect(backgroundSoundAllowed(VjodBackgroundMode.off, headphones: true), isFalse);
+    expect(nextBackgroundMode(VjodBackgroundMode.always), VjodBackgroundMode.headphones);
+    expect(nextBackgroundMode(VjodBackgroundMode.off), VjodBackgroundMode.always);
+  });
+
+  test('5.55 : l’ancien interrupteur est repris, le choix est gardé', () async {
+    expect(VjodBackgroundPlayback.mode, VjodBackgroundMode.always);
+    await VjodBackgroundPlayback.setMode(VjodBackgroundMode.headphones);
+    expect(VjodBackgroundPlayback.mode, VjodBackgroundMode.headphones);
+    expect(VjodBackgroundPlayback.enabled, isTrue);
+    // Sans écouteurs, le lecteur n'est pas gardé en arrière-plan.
+    final player = Object();
+    await VjodBackgroundPlayback.start(player, title: 'Dune', onCommand: (_) {});
+    expect(VjodBackgroundPlayback.keepsPlaying, isFalse);
+    await VjodBackgroundPlayback.stop(player);
+  });
 }

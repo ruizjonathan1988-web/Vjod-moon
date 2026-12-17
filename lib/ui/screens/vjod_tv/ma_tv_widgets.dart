@@ -682,8 +682,18 @@ class MaTvMiniGuide extends StatelessWidget {
     // VJOD 5.54 : le menu Plus au style du bandeau du lecteur (fond qui monte
     // en dégradé, titre en Anton, pastilles du bandeau).
     final pad = MediaQuery.paddingOf(context);
+    // VJOD 5.55 : sur le téléphone, l'image (260) et « Ensuite » (300) ne
+    // tenaient pas en largeur : la mise en page cassait et le menu
+    // disparaissait aussitôt ouvert. On les retire quand la place manque.
+    final screen = MediaQuery.sizeOf(context);
+    final side = screen.width < 700 ? 18.0 : 44.0;
+    final room = screen.width - 2 * side - pad.left - pad.right;
+    final showImage = room >= 760;
+    final showLater = room >= 620;
+    final titleSize = screen.width < 700 ? 26.0 : 38.0;
     return Container(
-      padding: EdgeInsets.fromLTRB(44 + pad.left, 70, 44 + pad.right, 26 + pad.bottom),
+      constraints: BoxConstraints(maxHeight: screen.height * 0.9),
+      padding: EdgeInsets.fromLTRB(side + pad.left, screen.width < 700 ? 40 : 70, side + pad.right, 26 + pad.bottom),
       decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
@@ -692,10 +702,12 @@ class MaTvMiniGuide extends StatelessWidget {
           stops: [0, 0.3, 1],
         ),
       ),
-      child: Row(
+      child: SingleChildScrollView(
+        reverse: true,
+        child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (cur != null && cur.image.isNotEmpty) ...[
+          if (showImage && cur != null && cur.image.isNotEmpty) ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: SizedBox(
@@ -724,7 +736,7 @@ class MaTvMiniGuide extends StatelessWidget {
                   (cur?.title ?? _tn('Pas de programme annoncé', 'No programme listed', 'Программа не указана', '暂无节目信息')).toUpperCase(),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: vjodDisplay(38, color: MaTvColors.ink, height: 1.08),
+                  style: vjodDisplay(titleSize, color: MaTvColors.ink, height: 1.08),
                 ),
                 if (cur != null) ...[
                   const SizedBox(height: 4),
@@ -765,7 +777,7 @@ class MaTvMiniGuide extends StatelessWidget {
               ],
             ),
           ),
-          if (later.isNotEmpty) ...[
+          if (showLater && later.isNotEmpty) ...[
             const SizedBox(width: 26),
             SizedBox(
               width: 300,
@@ -796,6 +808,7 @@ class MaTvMiniGuide extends StatelessWidget {
             ),
           ],
         ],
+        ),
       ),
     );
   }

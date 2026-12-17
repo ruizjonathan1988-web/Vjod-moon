@@ -10,13 +10,35 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 
 import '../../../util/platform_detection.dart';
 
+/// VJOD 5.55 : comme YouTube, la lecture en arrière-plan se règle en trois
+/// choix : toujours, seulement avec des écouteurs (ou une enceinte), jamais.
+enum VjodBackgroundMode { always, headphones, off }
+
+/// Le son peut-il continuer appli réduite ou écran éteint ?
+bool backgroundSoundAllowed(VjodBackgroundMode mode, {required bool headphones}) => switch (mode) {
+      VjodBackgroundMode.always => true,
+      VjodBackgroundMode.headphones => headphones,
+      VjodBackgroundMode.off => false,
+    };
+
+/// Le mode suivant, pour la ligne des réglages (un appui = le choix suivant).
+VjodBackgroundMode nextBackgroundMode(VjodBackgroundMode m) =>
+    VjodBackgroundMode.values[(m.index + 1) % VjodBackgroundMode.values.length];
+
 class VjodBackgroundPlayback {
   VjodBackgroundPlayback._();
+
+  static const modeKey = 'vjod_background_mode';
+  static bool _headphones = false;
+
+  /// Des écouteurs (filaires, Bluetooth, USB) ou une enceinte sont branchés.
+  static bool get headphones => _headphones;
 
   static const _channel = MethodChannel('vjod/background');
   static const prefKey = 'vjod_background_playback';
@@ -31,26 +53,42 @@ class VjodBackgroundPlayback {
   /// Android; set per device, on by default).
   static bool get supported => !kIsWeb && PlatformDetection.isAndroid && !PlatformDetection.isTV;
 
-  static bool get enabled {
-    if (!supported) return false;
+  static VjodBackgroundMode get mode {
+    if (!supported) return VjodBackgroundMode.off;
     final getIt = GetIt.instance;
-    if (!getIt.isRegistered<PreferenceStore>()) return true;
+    if (!getIt.isRegistered<PreferenceStore>()) return VjodBackgroundMode.always;
     try {
-      return getIt<PreferenceStore>().getBool(prefKey) ?? true;
+      final store = getIt<PreferenceStore>();
+      final saved = store.getString(modeKey);
+      for (final m in VjodBackgroundMode.values) {
+        if (m.name == saved) return m;
+      }
+      // Avant la 5.55 : un simple interrupteur.
+      return (store.getBool(prefKey) ?? true) ? VjodBackgroundMode.always : VjodBackgroundMode.off;
     } catch (_) {
-      return true;
+      return VjodBackgroundMode.always;
     }
   }
 
-  static Future<void> setEnabled(bool on) async {
+  static Future<void> setMode(VjodBackgroundMode m) async {
     final getIt = GetIt.instance;
-    if (getIt.isRegistered<PreferenceStore>()) await getIt<PreferenceStore>().setBool(prefKey, on);
-    if (!on && _owner != null) await _stopNative();
+    if (getIt.isRegistered<PreferenceStore>()) {
+      await getIt<PreferenceStore>().setString(modeKey, m.name);
+      await getIt<PreferenceStore>().setBool(prefKey, m != VjodBackgroundMode.off);
+    }
+    if (m == VjodBackgroundMode.off && _owner != null) await _stopNative();
   }
+
+  static bool get enabled => mode != VjodBackgroundMode.off;
+
+  static Future<void> setEnabled(bool on) => setMode(on ? VjodBackgroundMode.always : VjodBackgroundMode.off);
+
+  /// Le son a le droit de continuer maintenant (selon le mode et les écouteurs).
+  static bool get allowsSoundNow => backgroundSoundAllowed(mode, headphones: _headphones);
 
   /// Whether a VJOD player is open with background playback on: Moonfin's
   /// lifecycle handler must not release the player then.
-  static bool get keepsPlaying => _owner != null;
+  static bool get keepsPlaying => _owner != null && allowsSoundNow;
 
   /// A VJOD player opens: [onCommand] receives `playPause` and `stop` from
   /// the notification.
@@ -68,9 +106,21 @@ class VjodBackgroundPlayback {
     if (!_bound) {
       _bound = true;
       _channel.setMethodCallHandler((call) async {
-        if (call.method == 'command') _onCommand?.call('${call.arguments}');
+        switch (call.method) {
+          case 'command':
+            _onCommand?.call('${call.arguments}');
+          case 'headphones':
+            _headphones = call.arguments == true;
+          case 'noisy':
+            // Écouteurs débranchés : pause, comme YouTube.
+            _onCommand?.call('pause');
+        }
         return null;
       });
+      try {
+        _headphones = await _channel.invokeMethod<bool>('headphones') ?? false;
+      } catch (_) {}
+      WidgetsBinding.instance.addObserver(_Lifecycle());
     }
     await _send(playing: true);
   }
@@ -102,5 +152,18 @@ class VjodBackgroundPlayback {
     try {
       await _channel.invokeMethod<bool>('stop');
     } catch (_) {}
+  }
+}
+
+/// Appli réduite ou écran éteint alors que le son n'a pas le droit de
+/// continuer (mode « Jamais », ou « Avec écouteurs » sans écouteurs) : pause.
+/// La petite fenêtre (image dans l'image) n'est pas concernée : l'appli y
+/// reste « inactive », pas « en pause ».
+class _Lifecycle with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.paused && state != AppLifecycleState.hidden) return;
+    if (VjodBackgroundPlayback._owner == null || VjodBackgroundPlayback.allowsSoundNow) return;
+    VjodBackgroundPlayback._onCommand?.call('pause');
   }
 }
