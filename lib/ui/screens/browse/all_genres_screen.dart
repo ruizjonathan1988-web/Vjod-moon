@@ -26,6 +26,7 @@ import '../../widgets/quick_return_wrapper.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
 import '../../../l10n/app_localizations.dart';
 import 'package:moonfin/util/state_mounted.dart';
+import '../../../util/genre_fr.dart';
 
 Color get _navyBackground => AppColorScheme.background;
 const _horizontalPadding = 60.0;
@@ -135,9 +136,9 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
         if (total != null && startIndex >= total) break;
       }
 
-      final temp = items
+      final temp = mergeGenresFr(items)
           .map((g) {
-            final data = g as Map<String, dynamic>;
+            final data = g;
             final itemCount = browsableGenreCount(
               data,
               normalizedItemTypes: _videoGenreItemTypes,
@@ -241,7 +242,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
       // This genre has art of its own, so the count is all that is missing.
       if (!genre.isGenreFallback) {
         final response = await _client.itemsApi.getItems(
-          genreIds: [genre.id],
+          genreIds: genreIdList(genre.id),
           includeItemTypes: includeItemTypes,
           excludeItemTypes: kNonRootBrowseItemTypes,
           collapseBoxSetItems: groupCollections,
@@ -268,7 +269,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
 
       // Four random items to build the tile from, since this genre has none.
       final response = await _client.itemsApi.getItems(
-        genreIds: [genre.id],
+        genreIds: genreIdList(genre.id),
         includeItemTypes: includeItemTypes,
         excludeItemTypes: kNonRootBrowseItemTypes,
         sortBy: 'Random',
