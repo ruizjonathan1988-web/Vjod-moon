@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.58', [
+    'Jeux : « Jouer à deux en ligne » n’est plus proposé sur les jeux qui se jouent seul (d’après la base de jeux du serveur ou RomM). Quand on ne sait pas, le bouton reste.',
+  ]),
   VjodRelease('5.57', [
     'Jeux : jouer à deux en ligne sans Tailscale ni rien à installer. La partie passe par le serveur (il faut Ma TV 3.127).',
     'Jeux : nouvelle carte « Jouer à deux en ligne » en tête de Jeux, pour rejoindre la partie d’un ami en un appui (ou avec son code à 4 chiffres).',

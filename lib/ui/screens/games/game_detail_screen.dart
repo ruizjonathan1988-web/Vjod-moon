@@ -509,6 +509,8 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     final game = _game;
     return game != null &&
         netplaySupportedFor(game.core) &&
+        // VJOD 5.58 : pas sur un jeu connu comme solo.
+        netplayFitsPlayers(game.players) &&
         !_usesEmulatorJsOverride(game) &&
         usesNativeGameBackendFor(game.core);
   }
