@@ -439,7 +439,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
                 "hasHevcDecoder" -> result.success(hasHardwareDecoder("video/hevc"))
                 // VJOD 5.54 : le widget « Ce soir » relit la Une.
                 "refreshWidget" -> {
-                    try { VjodTonightWidget.refresh(this) } catch (_: Exception) {}
+                    try { VjodTonightWidget.refresh(this) } catch (e: Exception) { }
                     result.success(null)
                 }
                 else -> result.notImplemented()
