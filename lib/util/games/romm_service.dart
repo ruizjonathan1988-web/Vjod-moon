@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../auth/repositories/server_repository.dart';
 import '../../auth/repositories/session_repository.dart';
 import '../../auth/repositories/user_repository.dart';
+import '../../data/services/vjod/tv_sources.dart' show maTvServiceRelay;
 import '../../playback/local_game_saves.dart';
 import '../game_storage.dart';
 import '../vjod_home_server.dart';
@@ -59,11 +60,47 @@ class RommStore {
       _api = config.isSet && isRommToken(token)
           ? RommGamesApi(config.address, token, owner: _jellyfinUserId)
           : null;
+      _viaMaTv = false;
+      if (_api == null) await _tryMaTv();
       return config;
     } catch (_) {
       return const RommConfig();
     }
   }
+
+  static bool _viaMaTv = false;
+
+  /// VJOD 5.57 : RomM branché tout seul par Ma TV (3.127), qui garde le
+  /// jeton RomM sur la seedbox. Rien à taper sur l'appareil.
+  static bool get viaMaTv => _viaMaTv;
+
+  /// Le résultat du dernier essai par Ma TV, pour ne pas le refaire à chaque
+  /// écran (Ma TV sans jeton RomM répond 503).
+  static ({String url, bool ok})? _maTvProbe;
+
+  static Future<void> _tryMaTv() async {
+    final relay = maTvServiceRelay('romm');
+    if (relay == null) return;
+    final api = RommGamesApi(relay.url, rommMaTvToken, owner: _jellyfinUserId);
+    final known = _maTvProbe;
+    var ok = known != null && known.url == relay.url ? known.ok : null;
+    if (ok == null) {
+      try {
+        await api.getSystems(rommLibraryId).timeout(const Duration(seconds: 12));
+        ok = true;
+      } catch (_) {
+        ok = false;
+      }
+      _maTvProbe = (url: relay.url, ok: ok);
+    }
+    if (ok) {
+      _api = api;
+      _viaMaTv = true;
+    }
+  }
+
+  /// Relire Ma TV (après un changement de réglage sur la seedbox).
+  static void forgetMaTvProbe() => _maTvProbe = null;
 
   static Future<String> _readToken() async {
     try {

@@ -501,12 +501,13 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     );
   }
 
-  /// Jouer à deux en ligne : seulement avec l'émulateur intégré, sur une
-  /// console qui s'y prête, et une fois la sauvegarde vérifiée.
+  /// Jouer à deux en ligne : sur une console qui s'y prête, et une fois la
+  /// sauvegarde vérifiée. VJOD 5.57 : le bouton reste là même quand un
+  /// émulateur installé joue d'habitude ce jeu ; la partie à deux se joue
+  /// alors dans l'émulateur intégré.
   bool get _canPlayTogether {
     final game = _game;
     return game != null &&
-        ExternalEmulators.resolvedNow(game.core) == null &&
         netplaySupportedFor(game.core) &&
         !_usesEmulatorJsOverride(game) &&
         usesNativeGameBackendFor(game.core);

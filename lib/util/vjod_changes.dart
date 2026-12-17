@@ -15,6 +15,13 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.57', [
+    'Jeux : jouer à deux en ligne sans Tailscale ni rien à installer. La partie passe par le serveur (il faut Ma TV 3.127).',
+    'Jeux : nouvelle carte « Jouer à deux en ligne » en tête de Jeux, pour rejoindre la partie d’un ami en un appui (ou avec son code à 4 chiffres).',
+    'Jeux : le bouton « Jouer à deux en ligne » reste sur la fiche même quand Dolphin, PPSSPP ou un autre émulateur joue d’habitude le jeu ; la partie à deux se joue alors dans VJOD.',
+    'Jeux : la carte « PC de ton pote » est visible tout de suite pour juan et ava88 (et pour eux seuls), aussi sur la page RomM. Celui qui la règle le fait pour les deux.',
+    'Jeux : RomM se branche tout seul par Ma TV, sans identifiant ni mot de passe à taper.',
+  ]),
   VjodRelease('5.56', [
     'Demandes de jeux (SeerrNG) et de sport (Sportarr) : plus rien à remplir. VJOD passe par Ma TV, qui connaît les clés ; elles ne sont jamais envoyées aux appareils (il faut Ma TV 3.126).',
   ]),

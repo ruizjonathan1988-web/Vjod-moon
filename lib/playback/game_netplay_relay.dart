@@ -1,0 +1,441 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+
+import '../data/services/vjod/tv_sources.dart';
+
+/// VJOD 5.57 : le jeu à deux en ligne passe par Ma TV (3.127), sans Tailscale
+/// ni port ouvert sur la box. Chacun se connecte à Ma TV, qui recopie les
+/// octets de l'un vers l'autre.
+///
+/// Le moteur de jeu à deux (native/libretro_host/lh_netplay.c) ne change
+/// pas : il parle toujours en TCP, mais à ce pont, sur l'appareil même
+/// (127.0.0.1). Côté hôte, le pont se connecte au port du moteur dès que
+/// l'ami arrive ; côté invité, le moteur se connecte au pont.
+///
+/// Le pont parle à Ma TV par une WebSocket ; si le serveur web ne la laisse
+/// pas passer, par des requêtes ordinaires (envoi / attente d'une seconde).
+
+/// Une partie qui attend un ami, telle que Ma TV la liste.
+@immutable
+class NetplayRoom {
+  const NetplayRoom({
+    required this.code,
+    this.title = '',
+    this.system = '',
+    this.route = '',
+    this.who = '',
+    this.ageSeconds = 0,
+  });
+
+  final String code;
+  final String title;
+  final String system;
+
+  /// L'écran de jeu à ouvrir pour la rejoindre ('' si le jeu est sur
+  /// l'appareil de l'hôte seulement).
+  final String route;
+  final String who;
+  final int ageSeconds;
+
+  static NetplayRoom? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final code = json['code']?.toString() ?? '';
+    if (!isNetplayRoomCode(code)) return null;
+    return NetplayRoom(
+      code: code,
+      title: json['titre']?.toString() ?? '',
+      system: json['systeme']?.toString() ?? '',
+      route: json['route']?.toString() ?? '',
+      who: json['qui']?.toString() ?? '',
+      ageSeconds: (json['depuis'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Un code de partie Ma TV : 4 chiffres.
+bool isNetplayRoomCode(String text) => RegExp(r'^\d{4}$').hasMatch(text.trim());
+
+/// L'écran de jeu à rejoindre : celui de l'hôte, sans ses réglages de partie
+/// à deux ni « recommencer à zéro » (l'invité reçoit la partie de l'hôte).
+String netplayJoinRoute(String hostRoute, String code) {
+  final uri = Uri.tryParse(hostRoute);
+  if (uri == null || !uri.path.startsWith('/game-player/')) return '';
+  final query = Map<String, String>.of(uri.queryParameters)
+    ..removeWhere((k, _) => k.startsWith('np') || k == 'fresh')
+    ..['np'] = 'join'
+    ..['npCode'] = code;
+  return uri.replace(queryParameters: query).toString();
+}
+
+/// L'adresse de la WebSocket de Ma TV pour [code] et [role] (h ou i).
+Uri netplayRelaySocketUri(TvSourcesServer server, String code, String role) {
+  final http = server.endpoint('/tv/api/jeu2/ws', {'code': code, 'role': role});
+  return http.replace(scheme: http.scheme == 'https' ? 'wss' : 'ws');
+}
+
+/// Les appels à Ma TV pour les parties à deux.
+class NetplayRelayApi {
+  NetplayRelayApi({TvSourcesServer? server, HttpClient? client})
+    : _server = server,
+      _client = client;
+
+  final TvSourcesServer? _server;
+  final HttpClient? _client;
+
+  TvSourcesServer? get server {
+    if (_server != null) return _server;
+    try {
+      return TvSourcesClient().server;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Ma TV est connue de cet appareil (sinon : seulement Tailscale).
+  bool get available => !kIsWeb && server != null;
+
+  Future<Object?> _call(String method, String path, [Object? body]) async {
+    final s = server;
+    if (s == null) return null;
+    final client = _client ?? HttpClient();
+    try {
+      client.connectionTimeout = const Duration(seconds: 8);
+      final req = await client.openUrl(method, s.endpoint(path));
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.add(utf8.encode(jsonEncode(body)));
+      }
+      final res = await req.close().timeout(const Duration(seconds: 12));
+      final text = await res.transform(utf8.decoder).join();
+      if (res.statusCode != 200) return null;
+      return jsonDecode(text);
+    } catch (_) {
+      return null;
+    } finally {
+      if (_client == null) client.close(force: true);
+    }
+  }
+
+  /// Ouvre une partie ; null si Ma TV ne répond pas (ou trop ancienne).
+  Future<NetplayRoom?> create({
+    required String title,
+    required String system,
+    required String route,
+    required String who,
+  }) async => NetplayRoom.fromJson(
+    await _call('POST', '/tv/api/jeu2/salons', {
+      'titre': title,
+      'systeme': system,
+      'route': route,
+      'qui': who,
+    }),
+  );
+
+  /// Les parties qui attendent un ami ; null si Ma TV ne répond pas.
+  Future<List<NetplayRoom>?> list() async {
+    final json = await _call('GET', '/tv/api/jeu2/salons');
+    if (json is! Map || json['salons'] is! List) return null;
+    return [
+      for (final r in json['salons'] as List)
+        ?NetplayRoom.fromJson(r),
+    ];
+  }
+}
+
+/// Le lien avec Ma TV pour une place (hôte ou invité) d'une partie.
+abstract class _RelayLink {
+  void Function(Uint8List data)? onData;
+  void Function(String event)? onEvent;
+  void Function()? onDone;
+
+  void send(Uint8List data);
+  Future<void> close();
+}
+
+class _SocketLink extends _RelayLink {
+  _SocketLink(this._ws) {
+    _ws.listen(
+      (message) {
+        if (message is String) {
+          onEvent?.call(message.trim());
+        } else if (message is List<int>) {
+          onData?.call(message is Uint8List ? message : Uint8List.fromList(message));
+        }
+      },
+      onDone: () => onDone?.call(),
+      onError: (_) => onDone?.call(),
+      cancelOnError: true,
+    );
+  }
+
+  final WebSocket _ws;
+
+  @override
+  void send(Uint8List data) {
+    if (_ws.readyState == WebSocket.open) _ws.add(data);
+  }
+
+  @override
+  Future<void> close() async {
+    try {
+      await _ws.close(1000);
+    } catch (_) {}
+  }
+}
+
+/// Sans WebSocket : une requête d'envoi à la fois (les octets en attente
+/// partent ensemble) et une attente d'au plus une seconde pour recevoir.
+class _HttpLink extends _RelayLink {
+  _HttpLink(this._server, this._code, this._role) {
+    _client.connectionTimeout = const Duration(seconds: 8);
+    unawaited(_receiveLoop());
+  }
+
+  final TvSourcesServer _server;
+  final String _code;
+  final String _role;
+  final HttpClient _client = HttpClient();
+  final BytesBuilder _outgoing = BytesBuilder(copy: false);
+  bool _sending = false;
+  bool _closed = false;
+
+  Uri _uri(String what) =>
+      _server.endpoint('/tv/api/jeu2/$what', {'code': _code, 'role': _role});
+
+  Future<bool> hello() async => _post('envoi', Uint8List(0));
+
+  Future<bool> _post(String what, Uint8List body) async {
+    try {
+      final req = await _client.postUrl(_uri(what));
+      req.headers.contentType = ContentType.binary;
+      req.contentLength = body.length;
+      req.add(body);
+      final res = await req.close().timeout(const Duration(seconds: 20));
+      await res.drain<void>();
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  void send(Uint8List data) {
+    if (_closed) return;
+    _outgoing.add(data);
+    if (!_sending) unawaited(_flush());
+  }
+
+  Future<void> _flush() async {
+    _sending = true;
+    while (!_closed && _outgoing.isNotEmpty) {
+      final chunk = _outgoing.takeBytes();
+      if (!await _post('envoi', chunk)) {
+        _finish();
+        break;
+      }
+    }
+    _sending = false;
+  }
+
+  Future<void> _receiveLoop() async {
+    var failures = 0;
+    while (!_closed) {
+      try {
+        final req = await _client.getUrl(_uri('recoit'));
+        final res = await req.close().timeout(const Duration(seconds: 20));
+        final bytes = await res.fold<BytesBuilder>(
+          BytesBuilder(copy: false),
+          (b, chunk) => b..add(chunk),
+        );
+        if (res.statusCode != 200) {
+          _finish();
+          return;
+        }
+        failures = 0;
+        final events = (res.headers.value('X-Jeu2') ?? '')
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        final data = bytes.takeBytes();
+        // Les octets d'abord : ils sont arrivés avant le départ de l'autre.
+        if (data.isNotEmpty) onData?.call(data);
+        for (final e in events) {
+          onEvent?.call(e);
+        }
+        if (events.contains('parti')) {
+          _finish();
+          return;
+        }
+      } catch (_) {
+        if (++failures >= 5) {
+          _finish();
+          return;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+    }
+  }
+
+  void _finish() {
+    if (_closed) return;
+    _closed = true;
+    onDone?.call();
+    _client.close(force: true);
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    await _post('quitter', Uint8List(0));
+    _finish();
+  }
+}
+
+Future<_RelayLink?> _openLink(
+  TvSourcesServer server,
+  String code,
+  String role,
+) async {
+  try {
+    final ws = await WebSocket.connect(
+      netplayRelaySocketUri(server, code, role).toString(),
+    ).timeout(const Duration(seconds: 10));
+    ws.pingInterval = const Duration(seconds: 10);
+    return _SocketLink(ws);
+  } catch (_) {
+    // Pas de WebSocket (serveur web pas encore réglé) : requêtes ordinaires.
+  }
+  final link = _HttpLink(server, code, role);
+  if (await link.hello()) return link;
+  await link.close();
+  return null;
+}
+
+/// Le pont entre le moteur de jeu à deux (sur cet appareil) et Ma TV.
+class NetplayRelayBridge {
+  NetplayRelayBridge._(this.code, this.isHost);
+
+  final String code;
+  final bool isHost;
+  _RelayLink? _link;
+  Socket? _local;
+  ServerSocket? _listener;
+  final List<Uint8List> _pending = [];
+  bool _closed = false;
+
+  /// Invité : le port où le moteur doit se connecter (127.0.0.1).
+  int get localPort => _listener?.port ?? 0;
+
+  /// Hôte : branche la partie [code] ; le pont se connectera au moteur, sur
+  /// [enginePort], dès que l'ami arrive. Null si Ma TV ne répond pas.
+  static Future<NetplayRelayBridge?> host(
+    TvSourcesServer server,
+    String code, {
+    required int enginePort,
+  }) async {
+    final bridge = NetplayRelayBridge._(code, true);
+    final link = await _openLink(server, code, 'h');
+    if (link == null) return null;
+    bridge._attach(link);
+    link.onEvent = (event) {
+      if (event == 'ami' && bridge._local == null) {
+        unawaited(bridge._connectEngine(enginePort));
+      } else if (event == 'parti') {
+        unawaited(bridge.close());
+      }
+    };
+    return bridge;
+  }
+
+  /// Invité : rejoint la partie [code] ; le moteur se connecte ensuite à
+  /// 127.0.0.1:[localPort]. Null si Ma TV ne répond pas ou si le code est
+  /// faux.
+  static Future<NetplayRelayBridge?> join(
+    TvSourcesServer server,
+    String code,
+  ) async {
+    final bridge = NetplayRelayBridge._(code, false);
+    final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    bridge._listener = listener;
+    final link = await _openLink(server, code, 'i');
+    if (link == null) {
+      await listener.close();
+      return null;
+    }
+    bridge._attach(link);
+    link.onEvent = (event) {
+      if (event == 'parti') unawaited(bridge.close());
+    };
+    listener.listen((socket) {
+      if (bridge._local != null || bridge._closed) {
+        socket.destroy();
+        return;
+      }
+      bridge._plug(socket);
+    });
+    return bridge;
+  }
+
+  void _attach(_RelayLink link) {
+    _link = link;
+    link.onData = (data) {
+      final local = _local;
+      if (local != null) {
+        local.add(data);
+      } else {
+        _pending.add(data);
+      }
+    };
+    link.onDone = () => unawaited(close());
+  }
+
+  Future<void> _connectEngine(int port) async {
+    try {
+      final socket = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        port,
+        timeout: const Duration(seconds: 5),
+      );
+      _plug(socket);
+    } catch (_) {
+      await close();
+    }
+  }
+
+  void _plug(Socket socket) {
+    if (_closed) {
+      socket.destroy();
+      return;
+    }
+    try {
+      socket.setOption(SocketOption.tcpNoDelay, true);
+    } catch (_) {}
+    _local = socket;
+    for (final data in _pending) {
+      socket.add(data);
+    }
+    _pending.clear();
+    socket.listen(
+      (data) => _link?.send(data),
+      onDone: () => unawaited(close()),
+      onError: (_) => unawaited(close()),
+      cancelOnError: true,
+    );
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _local?.destroy();
+    _local = null;
+    await _listener?.close();
+    _listener = null;
+    await _link?.close();
+    _link = null;
+  }
+}

@@ -140,6 +140,10 @@ String rommBearer(String token) => 'Bearer $token';
 String rommBasicAuth(String user, String password) =>
     'Basic ${base64Encode(utf8.encode('$user:$password'))}';
 
+/// Par Ma TV (VJOD 5.57), la vraie clé RomM reste sur la seedbox : VJOD
+/// envoie ce jeton de remplacement, que Ma TV ignore.
+const String rommMaTvToken = 'rmm_par-ma-tv';
+
 /// Un jeton de client RomM commence par « rmm_ ».
 bool isRommToken(String token) =>
     token.startsWith('rmm_') && token.length > 8 && !token.contains(' ');
