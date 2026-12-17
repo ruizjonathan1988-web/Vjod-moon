@@ -102,6 +102,14 @@ class _GameRequestsConfigScreenState extends State<GameRequestsConfigScreen> {
         body: ListView(
           padding: const EdgeInsets.all(20),
           children: [
+            // VJOD 5.56 : branché tout seul par Ma TV, rien à remplir.
+            if (_prefs.usesMaTv) ...[
+              Text(
+                'Déjà branché par Ma TV : rien à remplir. Ces champs ne servent que pour un autre serveur.',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.green),
+              ),
+              const SizedBox(height: 16),
+            ],
             Text(
               'SeerrNG est l’équivalent de Seerr pour les jeux : tu y '
               'demandes un jeu, le serveur le récupère et il apparaît tout '
@@ -147,7 +155,7 @@ class _GameRequestsConfigScreenState extends State<GameRequestsConfigScreen> {
                   : const Icon(Icons.link),
               label: const Text('Enregistrer et vérifier'),
             ),
-            if (_prefs.isConfigured) ...[
+            if (_prefs.isManual) ...[
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: _busy ? null : _unlink,
