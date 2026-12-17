@@ -426,3 +426,20 @@ Future<bool> enrollMaTv({required String? token, http.Client? client, bool force
     return false;
   }
 }
+
+/// VJOD 5.56 (Ma TV 3.126) : SeerrNG et Sportarr passent par Ma TV, qui y
+/// ajoute leur vraie clé lue sur la seedbox. La clé Ma TV est dans l'adresse,
+/// pour que les images (sans en-tête possible) passent aussi.
+String maTvRelayUrl(TvSourcesServer server, String service) =>
+    '${server.url}/tv/api/svc/${Uri.encodeComponent(server.key)}/$service';
+
+/// Le relais de [service] par la Ma TV de la maison, ou null sans Ma TV.
+({String url, String key})? maTvServiceRelay(String service) {
+  try {
+    final s = TvSourcesClient().server;
+    if (s == null) return null;
+    return (url: maTvRelayUrl(s, service), key: s.key);
+  } catch (_) {
+    return null;
+  }
+}

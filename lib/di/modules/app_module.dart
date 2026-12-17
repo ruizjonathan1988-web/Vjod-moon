@@ -262,7 +262,7 @@ void registerAppModule() {
   _getIt.registerLazySingleton(
     () => SeerrngGamesClient(() {
       final prefs = _getIt<GameRequestsPreferences>();
-      return GameRequestsConfig(baseUrl: prefs.baseUrl, apiKey: prefs.apiKey);
+      return GameRequestsConfig(baseUrl: prefs.effectiveUrl, apiKey: prefs.effectiveKey);
     }),
   );
   // VJOD 5.32 : demandes de sport (Sportarr), relues à chaque appel.
@@ -275,7 +275,7 @@ void registerAppModule() {
   _getIt.registerLazySingleton(
     () => SportarrClient(() {
       final prefs = _getIt<SportPreferences>();
-      return SportConfig(baseUrl: prefs.baseUrl, apiKey: prefs.apiKey);
+      return SportConfig(baseUrl: prefs.effectiveUrl, apiKey: prefs.effectiveKey);
     }),
   );
   _getIt.registerLazySingleton(

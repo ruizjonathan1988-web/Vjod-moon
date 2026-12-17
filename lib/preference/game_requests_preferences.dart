@@ -3,6 +3,7 @@ import 'package:jellyfin_preference/jellyfin_preference.dart';
 
 import '../auth/repositories/server_repository.dart';
 import '../auth/repositories/session_repository.dart';
+import '../data/services/vjod/tv_sources.dart' show maTvServiceRelay;
 import '../util/vjod_home_server.dart';
 
 /// Le serveur SeerrNG des demandes de jeux, un par utilisateur.
@@ -24,7 +25,18 @@ class GameRequestsPreferences {
   /// Clé d'API de SeerrNG (Réglages › Général › Clé d'API).
   String get apiKey => _store.getString(_userKey('api_key')) ?? '';
 
-  bool get isConfigured => baseUrl.isNotEmpty && apiKey.isNotEmpty;
+  /// Réglé à la main sur cet appareil (adresse et clé).
+  bool get isManual => baseUrl.isNotEmpty && apiKey.isNotEmpty;
+
+  /// VJOD 5.56 : sans réglage à la main, VJOD passe par Ma TV (3.126), qui
+  /// connaît la clé : plus rien à taper.
+  bool get usesMaTv => !isManual && maTvServiceRelay('seerrng') != null;
+
+  /// L'adresse et la clé vraiment utilisées.
+  String get effectiveUrl => isManual ? baseUrl : (maTvServiceRelay('seerrng')?.url ?? '');
+  String get effectiveKey => isManual ? apiKey : (maTvServiceRelay('seerrng')?.key ?? '');
+
+  bool get isConfigured => effectiveUrl.isNotEmpty && effectiveKey.isNotEmpty;
 
   /// VJOD : l'adresse proposée d'office, SeerrNG étant installé à côté de
   /// Jellyfin (`/seerrng` à la place de `/jellyfin`). '' si rien ne convient.
