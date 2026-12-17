@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.55', [
+    'Accueil : la rangée « Reprendre » s’appelle simplement « Reprendre », même quand elle ne contient que des films IPTV et du replay (le titre du serveur en cours est dans la Une).',
+  ]),
   VjodRelease('5.54', [
     'Sport : l’alerte « C’est parti » des équipes, ligues et joueurs que tu suis sonne au coup d’envoi même quand VJOD est fermé (VJOD la programme sur le téléphone dès qu’il voit le match du jour).',
     'Nouvel épisode : chacun est prévenu quand un épisode sort d’une série qu’il suit (ses favoris ♥ et les séries qu’il regarde), sur son propre compte.',
