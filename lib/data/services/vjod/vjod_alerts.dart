@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart' show Icons;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
@@ -272,18 +273,33 @@ class VjodAlerts {
     // Toutes les 15 minutes suffisent : le serveur n'ajoute pas plus vite.
     if (_episodesCheckedAt != null && now.difference(_episodesCheckedAt!) < const Duration(minutes: 15)) return;
     _episodesCheckedAt = now;
+    final userId = getIt.isRegistered<UserRepository>() ? getIt<UserRepository>().currentUser?.id ?? '' : '';
+    final alerts = await newEpisodesSinceLastTime(getIt<MediaServerClient>(), userId);
+    for (final a in alerts.take(5)) {
+      notify.show(a.title, a.body, a.episodeId.isEmpty ? Destinations.item(a.seriesId) : Destinations.item(a.episodeId));
+    }
+    // VJOD 5.55 : la même vérification tourne VJOD fermé (Android).
+    if (PlatformDetection.isAndroid && !PlatformDetection.isTV) {
+      unawaited(const MethodChannel('vjod/matv').invokeMethod<void>('scheduleEpisodes').catchError((_) {}));
+    }
+  }
+
+  /// Les nouveaux épisodes des séries suivies par [userId] depuis la dernière
+  /// fois (premier passage : rien, on note juste l'heure). Sert dans
+  /// l'appli et dans la tâche de fond d'Android (VJOD fermé), avec la même
+  /// heure gardée : une alerte ne sonne qu'une fois.
+  static Future<List<NewEpisodeAlert>> newEpisodesSinceLastTime(MediaServerClient client, String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final userId = getIt.isRegistered<UserRepository>() ? getIt<UserRepository>().currentUser?.id ?? '' : '';
+      await prefs.reload();
       final key = '$_episodesSinceKey:$userId';
       final since = DateTime.tryParse(prefs.getString(key) ?? '');
-      final stamp = now.toUtc().toIso8601String();
-      // Premier passage sur ce compte : ce qui est déjà là ne sonne pas.
+      final stamp = DateTime.now().toUtc().toIso8601String();
       if (since == null) {
         await prefs.setString(key, stamp);
-        return;
+        return const [];
       }
-      final api = getIt<MediaServerClient>().itemsApi;
+      final api = client.itemsApi;
       final latest = await api.getItems(
         includeItemTypes: const ['Episode'],
         recursive: true,
@@ -296,7 +312,7 @@ class VjodAlerts {
       final episodes = latest['Items'];
       if (episodes is! List || episodes.isEmpty) {
         await prefs.setString(key, stamp);
-        return;
+        return const [];
       }
       final favs = await api.getItems(
         includeItemTypes: const ['Series'],
@@ -312,11 +328,10 @@ class VjodAlerts {
       }..remove('');
       final alerts = newEpisodeAlerts(episodes, followed, since);
       await prefs.setString(key, stamp);
-      for (final a in alerts.take(5)) {
-        notify.show(a.title, a.body, a.episodeId.isEmpty ? Destinations.item(a.seriesId) : Destinations.item(a.episodeId));
-      }
+      return alerts;
     } catch (_) {
       // Le prochain passage réessaie.
+      return const [];
     }
   }
 
