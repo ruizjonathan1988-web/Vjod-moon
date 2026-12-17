@@ -815,7 +815,7 @@ final appRouter = GoRouter(
     // VJOD 5.32 : demandes de sport (Sportarr)
     GoRoute(
       path: Destinations.sport,
-      builder: (context, state) => const SportScreen(),
+      builder: (context, state) => SportScreen(watchEventId: state.uri.queryParameters['watch']),
     ),
     // VJOD : demandes de jeux (SeerrNG)
     GoRoute(

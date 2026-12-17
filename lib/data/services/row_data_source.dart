@@ -33,6 +33,7 @@ import 'plugin_sync_service.dart';
 import 'home_highlights.dart';
 import 'seerr/abandoned.dart';
 import 'seerr/for_you_service.dart' show TasteHistory;
+import '../../util/genre_fr.dart';
 
 class RowDataSource {
   final MediaServerClient _client;
@@ -697,9 +698,7 @@ class RowDataSource {
     required List<String> includeItemTypes,
   }) async {
     final rawItems = response['Items'] as List? ?? const [];
-    final genres = rawItems
-        .whereType<Map>()
-        .map((item) => item.cast<String, dynamic>())
+    final genres = mergeGenresFr(rawItems)
         .where(
           (genre) => mayHaveBrowsableItems(
             genre,
@@ -744,7 +743,7 @@ class RowDataSource {
 
     try {
       final response = await _getItemsWithFallback(
-        genreIds: [genreId],
+        genreIds: genreIdList(genreId),
         includeItemTypes: includeItemTypes,
         excludeItemTypes: const ['Episode'],
         sortBy: 'Random',
@@ -939,7 +938,7 @@ class RowDataSource {
     int limit = _defaultLimit,
   }) async {
     final response = await _getItemsWithFallback(
-      genreIds: [genreId],
+      genreIds: genreIdList(genreId),
       sortBy: sortBy,
       sortOrder: sortOrder,
       recursive: true,
@@ -1620,7 +1619,7 @@ class RowDataSource {
               ? parsed.additionalData
               : row.id;
           response = await _getItemsWithFallback(
-            genreIds: [genreId],
+            genreIds: genreIdList(genreId),
             sortBy: sortBy,
             sortOrder: genresSortOrder,
             recursive: true,

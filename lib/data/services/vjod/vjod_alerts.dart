@@ -71,7 +71,8 @@ class VjodAlerts {
       _primed = true;
       for (final e in started) {
         final chan = e.channels.isEmpty ? '' : ' sur ${e.channels.first.name}';
-        notify.show('C’est parti : ${e.away.isEmpty ? e.home : '${e.home} – ${e.away}'}', '${e.competition}$chan', Destinations.sport);
+        notify.show('C’est parti : ${e.away.isEmpty ? e.home : '${e.home} – ${e.away}'}', '${e.competition}$chan',
+            e.channels.isEmpty ? Destinations.sport : '${Destinations.sport}?watch=${Uri.encodeQueryComponent(e.id)}');
       }
     } catch (_) {
       // Le prochain passage réessaie.
