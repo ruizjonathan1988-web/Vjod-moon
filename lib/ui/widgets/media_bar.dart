@@ -40,6 +40,8 @@ import '../../util/language_matching.dart';
 import '../../util/overlay_color_palette.dart';
 import '../../util/overview_text.dart';
 import '../../util/platform_detection.dart';
+import '../../util/vjod_genres.dart';
+import '../../util/vjod_home_widget.dart';
 import '../../l10n/app_localizations.dart';
 import '../util/error_message.dart';
 import '../../playback/appletv_preview_player.dart';
@@ -2447,6 +2449,19 @@ class _MediaBarState extends State<MediaBar>
             _trailerController != null) &&
         _trailerVideoOpacity > 0;
     final bg = AppColorScheme.background;
+
+    // VJOD 5.54 : le widget « Ce soir » du téléphone suit la proposition.
+    final widgetPick = items.where((e) => e.role == MediaBarSlideItem.rolePick).firstOrNull;
+    if (widgetPick != null) {
+      unawaited(VjodHomeWidget.publish(
+        widgetPick.title,
+        widgetLine(
+          series: widgetPick.itemType == 'Series',
+          year: widgetPick.year,
+          genre: widgetPick.genres.isEmpty ? null : vjodGenre(widgetPick.genres.first),
+        ),
+      ));
+    }
 
     // The evening, read off a pick's kicker: "Ce soir · Seul · Rire".
     final pickKicker = items

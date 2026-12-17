@@ -32,6 +32,7 @@ const vjodReleases = <VjodRelease>[
     'Zapping : en changeant de chaîne, l’image du programme et le logo de la nouvelle chaîne s’affichent au lieu d’un écran noir, le temps que l’image arrive.',
     'Accueil plus rapide quand on y revient : les fiches des titres à demander sont gardées 30 min au lieu de 10, VJOD ne les redemande plus au serveur à chaque passage.',
     'Regarder ici : quand tu regardes un film ou une série sur la TV, ton téléphone propose « Regarder ici » : un appui met la TV en pause et reprend sur le téléphone.',
+    'Widget « Ce soir sur VJOD » pour l’écran d’accueil du téléphone : la proposition de la Une, un appui ouvre VJOD (appui long sur l’écran d’accueil › Widgets › VJOD).',
   ]),
   VjodRelease('5.53', [
     'Genres : tous en français et sans doublon. « Comedy » et « Comédie » ne font plus qu’un, et ouvrir le genre montre les titres des deux.',

@@ -139,6 +139,18 @@
         <receiver
             android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
             android:exported="false" />
+        <!-- VJOD 5.54: the « Ce soir » widget on the phone's home screen. -->
+        <receiver
+            android:name="org.moonfin.androidtv.VjodTonightWidget"
+            android:label="VJOD · Ce soir"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/vjod_tonight_widget_info" />
+        </receiver>
 
         <!-- VJOD 4.17: a Ma TV channel or an IPTV film keeps playing with the
              screen off or the app in the background. -->
