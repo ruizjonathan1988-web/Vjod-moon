@@ -24,6 +24,8 @@ const vjodReleases = <VjodRelease>[
     'Direct : la dernière chaîne regardée est en tête d’« En ce moment », déjà sélectionnée : OK la relance.',
     'Les titres sans image (comme les combats MMA dans « Reprendre ») ont une vraie carte VJOD avec leur nom, au lieu d’un carré vide.',
     'Serveur en maintenance : un bandeau « Le serveur fait une petite pause » reste affiché tant qu’il ne répond pas, au lieu d’écrans vides, et part tout seul à son retour.',
+    'Pause du direct : jusqu’à 1 h 30 en arrière au lieu de 30 min (Ma TV 3.123), de quoi mettre un match entier en pause.',
+    'Administrateurs : une alerte sur le téléphone quand un service du serveur (Jellyfin, Sonarr, qBittorrent…) reste arrêté (Ma TV 3.123).',
   ]),
   VjodRelease('5.53', [
     'Genres : tous en français et sans doublon. « Comedy » et « Comédie » ne font plus qu’un, et ouvrir le genre montre les titres des deux.',
