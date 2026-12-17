@@ -2,12 +2,15 @@ import 'dart:async';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get_it/get_it.dart';
+import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../../auth/repositories/user_repository.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../ui/navigation/destinations.dart';
 import '../../../util/platform_detection.dart';
+import '../../../util/vjod_reminders.dart';
 import '../local_notification_bootstrap.dart';
 import '../seerr_notification_service.dart';
 import 'ma_tv.dart';
@@ -53,8 +56,11 @@ class VjodAlerts {
 
   static Future<void> check() async {
     final notify = _notify;
+    if (notify == null || _kids) return;
+    await _checkContribution(notify);
+    await _checkNewEpisodes(notify);
     final client = MaTvClient();
-    if (notify == null || !client.isConfigured || _kids) return;
+    if (!client.isConfigured) return;
     await _checkKickOffs(notify, client);
     await _checkRecordings(notify, client);
   }
@@ -165,6 +171,130 @@ class VjodAlerts {
       if (saved == null) return;
       for (final r in fresh) {
         notify.show('Enregistrement prêt', r.subtitle.isEmpty ? r.title : '${r.title} · ${r.subtitle}', Destinations.home);
+      }
+    } catch (_) {
+      // Le prochain passage réessaie.
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // VJOD 5.54 : le rappel du 10 du mois (participation au serveur).
+
+  static const _contribScheduledKey = 'vjod_contrib_scheduled';
+  static const _contribShownKey = 'vjod_contrib_banner_month';
+  static const _contribId = 0x0c0de10;
+
+  /// Pas pour les administrateurs (ceux qui paient le serveur).
+  static bool get _isAdmin {
+    final getIt = GetIt.instance;
+    if (!getIt.isRegistered<UserRepository>()) return true;
+    return getIt<UserRepository>().currentUser?.isAdministrator ?? true;
+  }
+
+  static Future<void> _checkContribution(SeerrNotificationService notify) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_isAdmin) {
+        if (PlatformDetection.isMobile && prefs.getString(_contribScheduledKey) != null) {
+          await LocalNotificationBootstrap.instance.plugin.cancel(id: _contribId);
+          await prefs.remove(_contribScheduledKey);
+        }
+        return;
+      }
+      final now = DateTime.now();
+      if (PlatformDetection.isMobile) {
+        // Programmé sur le téléphone : il sonne même VJOD fermé. Reprogrammé
+        // pour le mois suivant à chaque ouverture après le 10.
+        final next = nextContributionReminder(now);
+        final stamp = next.toIso8601String();
+        if (prefs.getString(_contribScheduledKey) == stamp) return;
+        await LocalNotificationBootstrap.instance.plugin.zonedSchedule(
+          id: _contribId,
+          title: contributionTitle,
+          body: contributionBody,
+          scheduledDate: tz.TZDateTime.from(next.toUtc(), tz.UTC),
+          notificationDetails: const NotificationDetails(
+            android: AndroidNotificationDetails(
+              'vjod_contribution',
+              'Rappel du serveur',
+              channelDescription: 'Un petit rappel le 10 de chaque mois',
+              importance: Importance.defaultImportance,
+              priority: Priority.defaultPriority,
+              autoCancel: true,
+            ),
+            iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+          ),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: Destinations.home,
+        );
+        await prefs.setString(_contribScheduledKey, stamp);
+        return;
+      }
+      // TV et web : un bandeau, une seule fois dans le mois.
+      if (!contributionBannerDue(now, prefs.getString(_contribShownKey))) return;
+      await prefs.setString(_contribShownKey, monthKey(now));
+      notify.show(contributionTitle, contributionBody, Destinations.home);
+    } catch (_) {
+      // Le prochain passage réessaie.
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // VJOD 5.54 : « nouvel épisode » pour les séries que chacun suit
+  // (ses favoris ♥ et les séries qu'il regarde), sur son propre compte.
+
+  static const _episodesSinceKey = 'vjod_alerts_episodes_since';
+  static DateTime? _episodesCheckedAt;
+
+  static Future<void> _checkNewEpisodes(SeerrNotificationService notify) async {
+    final getIt = GetIt.instance;
+    if (!getIt.isRegistered<MediaServerClient>()) return;
+    final now = DateTime.now();
+    // Toutes les 15 minutes suffisent : le serveur n'ajoute pas plus vite.
+    if (_episodesCheckedAt != null && now.difference(_episodesCheckedAt!) < const Duration(minutes: 15)) return;
+    _episodesCheckedAt = now;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userId = getIt.isRegistered<UserRepository>() ? getIt<UserRepository>().currentUser?.id ?? '' : '';
+      final key = '$_episodesSinceKey:$userId';
+      final since = DateTime.tryParse(prefs.getString(key) ?? '');
+      final stamp = now.toUtc().toIso8601String();
+      // Premier passage sur ce compte : ce qui est déjà là ne sonne pas.
+      if (since == null) {
+        await prefs.setString(key, stamp);
+        return;
+      }
+      final api = getIt<MediaServerClient>().itemsApi;
+      final latest = await api.getItems(
+        includeItemTypes: const ['Episode'],
+        recursive: true,
+        sortBy: 'DateCreated',
+        sortOrder: 'Descending',
+        limit: 60,
+        fields: 'DateCreated',
+        enableTotalRecordCount: false,
+      );
+      final episodes = latest['Items'];
+      if (episodes is! List || episodes.isEmpty) {
+        await prefs.setString(key, stamp);
+        return;
+      }
+      final favs = await api.getItems(
+        includeItemTypes: const ['Series'],
+        recursive: true,
+        isFavorite: true,
+        limit: 300,
+        enableTotalRecordCount: false,
+      );
+      final next = await api.getNextUp(limit: 100);
+      final followed = <String>{
+        for (final s in (favs['Items'] as List? ?? const [])) if (s is Map) s['Id']?.toString() ?? '',
+        for (final e in (next['Items'] as List? ?? const [])) if (e is Map) e['SeriesId']?.toString() ?? '',
+      }..remove('');
+      final alerts = newEpisodeAlerts(episodes, followed, since);
+      await prefs.setString(key, stamp);
+      for (final a in alerts.take(5)) {
+        notify.show(a.title, a.body, a.episodeId.isEmpty ? Destinations.item(a.seriesId) : Destinations.item(a.episodeId));
       }
     } catch (_) {
       // Le prochain passage réessaie.

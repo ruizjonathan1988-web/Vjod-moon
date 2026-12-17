@@ -17,6 +17,8 @@ class VjodRelease {
 const vjodReleases = <VjodRelease>[
   VjodRelease('5.54', [
     'Sport : l’alerte « C’est parti » des équipes, ligues et joueurs que tu suis sonne au coup d’envoi même quand VJOD est fermé (VJOD la programme sur le téléphone dès qu’il voit le match du jour).',
+    'Nouvel épisode : chacun est prévenu quand un épisode sort d’une série qu’il suit (ses favoris ♥ et les séries qu’il regarde), sur son propre compte.',
+    'Le 10 de chaque mois, un petit rappel pour la participation au serveur (pas pour les administrateurs).',
   ]),
   VjodRelease('5.53', [
     'Genres : tous en français et sans doublon. « Comedy » et « Comédie » ne font plus qu’un, et ouvrir le genre montre les titres des deux.',
