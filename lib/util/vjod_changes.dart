@@ -21,6 +21,9 @@ const vjodReleases = <VjodRelease>[
     'Le 10 de chaque mois, un petit rappel rigolo avec Pop pour la participation au serveur, payé le 13 : en image sur le téléphone, en grand sur la TV. Pas pour les administrateurs.',
     'Minuterie de sommeil : dans le direct (menu Plus) et dans les films et séries (bouton lune) : arrêt dans 30 min, 1 h, 1 h 30 ou à la fin de l’épisode.',
     'TV : l’écran suit la cadence de la vidéo (50 Hz pour les chaînes françaises, 24 Hz pour les films) au lieu de rester en 60 Hz. Se change dans Réglages › Lecture.',
+    'Direct : la dernière chaîne regardée est en tête d’« En ce moment », déjà sélectionnée : OK la relance.',
+    'Les titres sans image (comme les combats MMA dans « Reprendre ») ont une vraie carte VJOD avec leur nom, au lieu d’un carré vide.',
+    'Serveur en maintenance : un bandeau « Le serveur fait une petite pause » reste affiché tant qu’il ne répond pas, au lieu d’écrans vides, et part tout seul à son retour.',
   ]),
   VjodRelease('5.53', [
     'Genres : tous en français et sans doublon. « Comedy » et « Comédie » ne font plus qu’un, et ouvrir le genre montre les titres des deux.',
