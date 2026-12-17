@@ -9,7 +9,7 @@ import '../../../util/vjod_reminders.dart';
 class VjodContributionCard extends StatelessWidget {
   const VjodContributionCard({super.key});
 
-  static const asset = 'assets/images/vjod_rappel_serveur.jpg';
+  static const asset = 'assets/images/vjod_rappel_serveur.webp';
 
   /// Rend `true` si la personne a appuyé sur « C'est fait ».
   static Future<bool> show(BuildContext context) async =>
@@ -34,7 +34,9 @@ class VjodContributionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    final side = (size.shortestSide * 0.78).clamp(240.0, 560.0);
+    // VJOD 5.55 : la bannière animée de Jon (16:9).
+    final width = (size.width * 0.9).clamp(280.0, 720.0).toDouble();
+    final height = width * 9 / 16;
     return Dialog(
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.all(16),
@@ -42,8 +44,8 @@ class VjodContributionCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: side,
-            height: side,
+            width: width,
+            height: height,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(22),
               border: Border.all(color: const Color(0xFF141414), width: 5),

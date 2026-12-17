@@ -32,7 +32,7 @@ void main() {
     });
 
     test('l’image de Pop est bien livrée (TV et alerte du téléphone)', () {
-      expect(File('assets/images/vjod_rappel_serveur.jpg').existsSync(), isTrue);
+      expect(File('assets/images/vjod_rappel_serveur.webp').existsSync(), isTrue);
       expect(File('android/app/src/main/res/drawable-nodpi/vjod_rappel_serveur.jpg').existsSync(), isTrue);
       expect(File('android/app/src/main/res/raw/keep.xml').readAsStringSync(), contains('vjod_rappel_serveur'));
     });
