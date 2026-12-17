@@ -22,8 +22,17 @@ void main() {
       expect(monthKey(DateTime(2027, 1, 10)), '2027-01');
     });
 
+    test('5.55 : la carte revient jusqu’à « C’est fait », du 10 au soir à la fin du mois', () {
+      expect(contributionCardDue(DateTime(2026, 12, 9, 20), null), isFalse);
+      expect(contributionCardDue(DateTime(2026, 12, 10, 12), null), isFalse);
+      expect(contributionCardDue(DateTime(2026, 12, 10, 18), null), isTrue);
+      expect(contributionCardDue(DateTime(2026, 12, 28, 9), '2026-11'), isTrue);
+      expect(contributionCardDue(DateTime(2026, 12, 28, 9), '2026-12'), isFalse);
+      expect(contributionCardDue(DateTime(2027, 1, 10, 18), '2026-12'), isTrue);
+    });
+
     test('l’image de Pop est bien livrée (TV et alerte du téléphone)', () {
-      expect(File('assets/images/vjod_rappel_serveur.jpg').existsSync(), isTrue);
+      expect(File('assets/images/vjod_rappel_serveur.webp').existsSync(), isTrue);
       expect(File('android/app/src/main/res/drawable-nodpi/vjod_rappel_serveur.jpg').existsSync(), isTrue);
       expect(File('android/app/src/main/res/raw/keep.xml').readAsStringSync(), contains('vjod_rappel_serveur'));
     });

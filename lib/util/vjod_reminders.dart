@@ -30,6 +30,15 @@ bool contributionBannerDue(DateTime now, String? lastShownMonth) {
   return now.day > contributionDay || now.hour >= contributionHour;
 }
 
+/// VJOD 5.55 : la carte revient à chaque ouverture de VJOD, du 10 à 18 h à
+/// la fin du mois, tant que la personne n'a pas appuyé sur « C'est fait »
+/// ([doneMonth] = mois où elle l'a fait).
+bool contributionCardDue(DateTime now, String? doneMonth) {
+  if (doneMonth == monthKey(now)) return false;
+  if (now.day < contributionDay) return false;
+  return now.day > contributionDay || now.hour >= contributionHour;
+}
+
 /// Une alerte « nouvel épisode » : une par série, même s'il en sort plusieurs.
 class NewEpisodeAlert {
   const NewEpisodeAlert({

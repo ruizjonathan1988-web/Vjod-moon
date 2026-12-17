@@ -263,6 +263,9 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         if (!mounted) return;
         if (cmd == 'playPause') {
           unawaited(_engine.playOrPause());
+        } else if (cmd == 'pause') {
+          // VJOD 5.55 : écouteurs débranchés, ou son pas autorisé en fond.
+          if (_playing) unawaited(_engine.playOrPause());
         } else if (cmd == 'stop') {
           Navigator.of(context).maybePop();
         }

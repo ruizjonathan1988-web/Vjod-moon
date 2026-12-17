@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart' show Icons;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
@@ -187,7 +188,8 @@ class VjodAlerts {
   // VJOD 5.54 : le rappel du 10 du mois (participation au serveur).
 
   static const _contribScheduledKey = 'vjod_contrib_scheduled';
-  static const _contribShownKey = 'vjod_contrib_banner_month';
+  static const _contribDoneKey = 'vjod_contrib_done_month';
+  static bool _contribShownThisSession = false;
   static const _contribId = 0x0c0de10;
 
   /// Pas pour les administrateurs (ceux qui paient le serveur).
@@ -213,46 +215,56 @@ class VjodAlerts {
         // pour le mois suivant à chaque ouverture après le 10.
         final next = nextContributionReminder(now);
         final stamp = next.toIso8601String();
-        if (prefs.getString(_contribScheduledKey) == stamp) return;
-        await LocalNotificationBootstrap.instance.plugin.zonedSchedule(
-          id: _contribId,
-          title: contributionTitle,
-          body: contributionBody,
-          scheduledDate: tz.TZDateTime.from(next.toUtc(), tz.UTC),
-          notificationDetails: const NotificationDetails(
-            android: AndroidNotificationDetails(
-              'vjod_contribution',
-              'Rappel du serveur',
-              channelDescription: 'Un petit rappel le 10 de chaque mois',
-              importance: Importance.defaultImportance,
-              priority: Priority.defaultPriority,
-              autoCancel: true,
-              // L'image de Pop en bannière quand on déplie l'alerte.
-              largeIcon: DrawableResourceAndroidBitmap('vjod_rappel_serveur'),
-              styleInformation: BigPictureStyleInformation(
-                DrawableResourceAndroidBitmap('vjod_rappel_serveur'),
-                hideExpandedLargeIcon: true,
-                contentTitle: contributionTitle,
-                summaryText: 'Merci de faire vivre VJOD 💜',
+        if (prefs.getString(_contribScheduledKey) != stamp) {
+          await LocalNotificationBootstrap.instance.plugin.zonedSchedule(
+            id: _contribId,
+            title: contributionTitle,
+            body: contributionBody,
+            scheduledDate: tz.TZDateTime.from(next.toUtc(), tz.UTC),
+            notificationDetails: const NotificationDetails(
+              android: AndroidNotificationDetails(
+                'vjod_contribution',
+                'Rappel du serveur',
+                channelDescription: 'Un petit rappel le 10 de chaque mois',
+                importance: Importance.defaultImportance,
+                priority: Priority.defaultPriority,
+                // VJOD 5.55 : l'alerte reste tant qu'on n'a pas dit « C'est fait ».
+                autoCancel: false,
+                ongoing: true,
+                // L'image de Pop en bannière quand on déplie l'alerte.
+                largeIcon: DrawableResourceAndroidBitmap('vjod_rappel_serveur'),
+                styleInformation: BigPictureStyleInformation(
+                  DrawableResourceAndroidBitmap('vjod_rappel_serveur'),
+                  hideExpandedLargeIcon: true,
+                  contentTitle: contributionTitle,
+                  summaryText: 'Merci de faire vivre VJOD 💜',
+                ),
               ),
+              iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
             ),
-            iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
-          ),
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          payload: Destinations.home,
-        );
-        await prefs.setString(_contribScheduledKey, stamp);
-        return;
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            payload: Destinations.home,
+          );
+          await prefs.setString(_contribScheduledKey, stamp);
+        }
       }
-      // TV et web : un bandeau, une seule fois dans le mois.
-      if (!contributionBannerDue(now, prefs.getString(_contribShownKey))) return;
-      await prefs.setString(_contribShownKey, monthKey(now));
+      // VJOD 5.55 : partout (téléphone, TV, web), la carte revient à chaque
+      // ouverture de VJOD tant qu'on n'a pas appuyé sur « C'est fait ».
+      if (_contribShownThisSession) return;
+      if (!contributionCardDue(now, prefs.getString(_contribDoneKey))) return;
       final context = appRouter.routerDelegate.navigatorKey.currentContext;
-      if (context != null && context.mounted) {
-        unawaited(VjodContributionCard.show(context));
-      } else {
-        notify.show(contributionTitle, contributionBody, Destinations.home);
-      }
+      if (context == null || !context.mounted) return;
+      _contribShownThisSession = true;
+      // Sans attendre : les autres alertes continuent pendant que la carte est ouverte.
+      unawaited(VjodContributionCard.show(context).then((done) async {
+        if (!done) return;
+        await prefs.setString(_contribDoneKey, monthKey(DateTime.now()));
+        if (PlatformDetection.isMobile) {
+          // Retire l'alerte affichée ; le prochain passage programme le mois suivant.
+          await LocalNotificationBootstrap.instance.plugin.cancel(id: _contribId);
+          await prefs.remove(_contribScheduledKey);
+        }
+      }).catchError((Object _) {}));
     } catch (_) {
       // Le prochain passage réessaie.
     }
@@ -272,18 +284,33 @@ class VjodAlerts {
     // Toutes les 15 minutes suffisent : le serveur n'ajoute pas plus vite.
     if (_episodesCheckedAt != null && now.difference(_episodesCheckedAt!) < const Duration(minutes: 15)) return;
     _episodesCheckedAt = now;
+    final userId = getIt.isRegistered<UserRepository>() ? getIt<UserRepository>().currentUser?.id ?? '' : '';
+    final alerts = await newEpisodesSinceLastTime(getIt<MediaServerClient>(), userId);
+    for (final a in alerts.take(5)) {
+      notify.show(a.title, a.body, a.episodeId.isEmpty ? Destinations.item(a.seriesId) : Destinations.item(a.episodeId));
+    }
+    // VJOD 5.55 : la même vérification tourne VJOD fermé (Android).
+    if (PlatformDetection.isAndroid && !PlatformDetection.isTV) {
+      unawaited(const MethodChannel('vjod/matv').invokeMethod<void>('scheduleEpisodes').catchError((_) {}));
+    }
+  }
+
+  /// Les nouveaux épisodes des séries suivies par [userId] depuis la dernière
+  /// fois (premier passage : rien, on note juste l'heure). Sert dans
+  /// l'appli et dans la tâche de fond d'Android (VJOD fermé), avec la même
+  /// heure gardée : une alerte ne sonne qu'une fois.
+  static Future<List<NewEpisodeAlert>> newEpisodesSinceLastTime(MediaServerClient client, String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final userId = getIt.isRegistered<UserRepository>() ? getIt<UserRepository>().currentUser?.id ?? '' : '';
+      await prefs.reload();
       final key = '$_episodesSinceKey:$userId';
       final since = DateTime.tryParse(prefs.getString(key) ?? '');
-      final stamp = now.toUtc().toIso8601String();
-      // Premier passage sur ce compte : ce qui est déjà là ne sonne pas.
+      final stamp = DateTime.now().toUtc().toIso8601String();
       if (since == null) {
         await prefs.setString(key, stamp);
-        return;
+        return const [];
       }
-      final api = getIt<MediaServerClient>().itemsApi;
+      final api = client.itemsApi;
       final latest = await api.getItems(
         includeItemTypes: const ['Episode'],
         recursive: true,
@@ -296,7 +323,7 @@ class VjodAlerts {
       final episodes = latest['Items'];
       if (episodes is! List || episodes.isEmpty) {
         await prefs.setString(key, stamp);
-        return;
+        return const [];
       }
       final favs = await api.getItems(
         includeItemTypes: const ['Series'],
@@ -312,11 +339,10 @@ class VjodAlerts {
       }..remove('');
       final alerts = newEpisodeAlerts(episodes, followed, since);
       await prefs.setString(key, stamp);
-      for (final a in alerts.take(5)) {
-        notify.show(a.title, a.body, a.episodeId.isEmpty ? Destinations.item(a.seriesId) : Destinations.item(a.episodeId));
-      }
+      return alerts;
     } catch (_) {
       // Le prochain passage réessaie.
+      return const [];
     }
   }
 

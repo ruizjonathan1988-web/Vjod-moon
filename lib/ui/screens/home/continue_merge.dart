@@ -10,7 +10,16 @@ List<HomeRow> foldIntoContinue(List<HomeRow> rows, {required String extraRowId})
   final extraAt = rows.indexWhere((r) => r.id == extraRowId);
   if (extraAt < 0) return rows;
   final resumeAt = rows.indexWhere((r) => r.rowType == HomeRowType.resume);
-  if (resumeAt < 0) return rows;
+  if (resumeAt < 0) {
+    // VJOD 5.55 : pas de « Continuer » du serveur (son seul titre en cours
+    // est dans la Une) : la rangée s'appelle simplement « Reprendre », comme
+    // partout, sans « (IPTV et replay) ».
+    final extra = rows[extraAt];
+    if (!extra.title.startsWith('Reprendre (')) return rows;
+    return [
+      for (var i = 0; i < rows.length; i++) i == extraAt ? extra.copyWith(title: 'Reprendre') : rows[i],
+    ];
+  }
   final extra = rows[extraAt];
   final resume = rows[resumeAt];
   final items = mergeByLastWatched(resume.items, extra.items);

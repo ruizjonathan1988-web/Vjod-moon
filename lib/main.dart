@@ -26,6 +26,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 
 import 'background/auto_download_background.dart';
 import 'background/auto_download_background_main.dart' as auto_download_bg;
+import 'background/vjod_episodes_background_main.dart' as vjod_episodes_bg;
 import 'data/services/auto_download_service.dart';
 import 'data/services/background_download_coordinator.dart';
 import 'data/services/download_notification_service.dart';
@@ -888,6 +889,10 @@ class _PreferenceWriteFlushObserver with WidgetsBindingObserver {
 
 @pragma('vm:entry-point')
 Future<void> watchNextBackgroundMain() => watch_next_bg.watchNextBackgroundMain();
+
+/// VJOD 5.55 : les nouveaux épisodes, VJOD fermé (Android).
+@pragma('vm:entry-point')
+Future<void> vjodEpisodesBackgroundMain() => vjod_episodes_bg.vjodEpisodesBackgroundMain();
 
 /// Entry for the Android auto-download worker's headless engine.
 @pragma('vm:entry-point')
