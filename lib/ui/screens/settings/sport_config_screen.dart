@@ -101,6 +101,14 @@ class _SportConfigScreenState extends State<SportConfigScreen> {
         body: ListView(
           padding: const EdgeInsets.all(20),
           children: [
+            // VJOD 5.56 : branché tout seul par Ma TV, rien à remplir.
+            if (_prefs.usesMaTv) ...[
+              Text(
+                'Déjà branché par Ma TV : rien à remplir. Ces champs ne servent que pour un autre serveur.',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.green),
+              ),
+              const SizedBox(height: 16),
+            ],
             Text(
               'Sportarr est l’équivalent de Seerr pour le sport : tu y '
               'demandes une compétition, le serveur récupère chaque nouvel '
@@ -146,7 +154,7 @@ class _SportConfigScreenState extends State<SportConfigScreen> {
                   : const Icon(Icons.link),
               label: const Text('Enregistrer et vérifier'),
             ),
-            if (_prefs.isConfigured) ...[
+            if (_prefs.isManual) ...[
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: _busy ? null : _unlink,

@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.56', [
+    'Demandes de jeux (SeerrNG) et de sport (Sportarr) : plus rien à remplir. VJOD passe par Ma TV, qui connaît les clés ; elles ne sont jamais envoyées aux appareils (il faut Ma TV 3.126).',
+  ]),
   VjodRelease('5.55', [
     'Accueil : la rangée « Reprendre » s’appelle simplement « Reprendre », même quand elle ne contient que des films IPTV et du replay (le titre du serveur en cours est dans la Une).',
     'Nouvel épisode : l’alerte arrive aussi quand VJOD est fermé (le téléphone vérifie tout seul environ toutes les 30 minutes).',
