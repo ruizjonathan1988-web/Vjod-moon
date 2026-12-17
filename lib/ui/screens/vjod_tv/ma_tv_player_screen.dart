@@ -110,6 +110,10 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   Timer? _sleepTimer;
   DateTime? _sleepAt;
   int _sleepStep = 0;
+  // VJOD 5.55 : l'image du zapping ne reste que le temps du zapping (4 s au
+  // plus), pour ne jamais rester par-dessus une chaîne qui joue.
+  bool _zapCover = false;
+  Timer? _zapCoverTimer;
   Timer? _bannerTimer;
   Timer? _watchdog;
   Timer? _summaryTimer;
@@ -317,6 +321,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _subs.add(e.firstFrame.listen((_) {
       if (!identical(e, _engine) || _picture) return;
       _picture = true;
+      _zapCover = false;
       _armSmooth(false);
       final opened = _openedAt;
       if (!mounted) return;
@@ -544,7 +549,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _stopPip();
     unawaited(VjodBackgroundPlayback.stop(this));
     _screensaver(false);
-    for (final t in [_sleepTimer, _clock, _zapTimer, _bannerTimer, _watchdog, _summaryTimer, _numberTimer, _refreshTimer, _seekTimer, _freezeTimer, _smoothTimer, _sportsTimer, _flashTimer, _sportSoon]) {
+    for (final t in [_zapCoverTimer, _sleepTimer, _clock, _zapTimer, _bannerTimer, _watchdog, _summaryTimer, _numberTimer, _refreshTimer, _seekTimer, _freezeTimer, _smoothTimer, _sportsTimer, _flashTimer, _sportSoon]) {
       t?.cancel();
     }
     for (final s in _subs) {
@@ -619,6 +624,13 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _freezeTimer?.cancel();
     _freezeTimer = null;
     _picture = false;
+    if (!retry && _openedCh?.id != ch.id) {
+      _zapCover = true;
+      _zapCoverTimer?.cancel();
+      _zapCoverTimer = Timer(const Duration(seconds: 4), () {
+        if (mounted && _zapCover) setState(() => _zapCover = false);
+      });
+    }
     _openedCh = ch;
     _retried = retry;
     _openedAt = DateTime.now();
@@ -1110,7 +1122,13 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     ];
   }
 
+  /// VJOD 5.55 : l'heure d'ouverture du menu Plus. Les touches qui arrivent
+  /// juste après (fin d'appui, télécommande qui répète OK ou Retour) ne
+  /// referment plus le menu aussitôt ouvert.
+  DateTime? _guideOpenedAt;
+
   Future<void> _openGuide() async {
+    _guideOpenedAt = DateTime.now();
     setState(() {
       _overlay = _Overlay.guide;
       _guideAction = 0;
@@ -1535,6 +1553,12 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
 
   KeyEventResult _guideKey(LogicalKeyboardKey key, KeyEvent event) {
     final n = _guideActions.length;
+    final opened = _guideOpenedAt;
+    if ((key.isSelectKey || key.isBackKey) &&
+        opened != null &&
+        DateTime.now().difference(opened) < const Duration(milliseconds: 500)) {
+      return KeyEventResult.handled;
+    }
     if (key.isBackKey) {
       _close();
       return KeyEventResult.handled;
@@ -1794,7 +1818,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
                 // VJOD 5.54 : en zappant, l'image du programme de la nouvelle
                 // chaîne (et son logo) au lieu d'un écran noir, le temps que
                 // l'image arrive.
-                if (!_picture && ch != null && !_portrait && _replaying == null)
+                if (_zapCover && !_picture && ch != null && !_portrait && _replaying == null)
                   Positioned.fill(
                     child: IgnorePointer(
                       child: _ZapCover(channel: ch, now: _now),

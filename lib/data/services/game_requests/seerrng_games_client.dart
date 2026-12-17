@@ -266,6 +266,14 @@ String _statusMessage(int status, Map<dynamic, dynamic> body) {
   if (server.contains('Choose a system')) {
     return 'Cette console n’est pas ouverte aux demandes.';
   }
-  if (status >= 500) return 'SeerrNG a un souci, réessaie plus tard.';
+  // VJOD 5.55 : dire d'où vient la panne au lieu d'un message vague.
+  if (status == 502 || status == 504) {
+    return 'SeerrNG ne répond pas : le service est sans doute arrêté sur le serveur.';
+  }
+  if (status >= 500) {
+    if (server.isEmpty) return 'SeerrNG a un souci ($status), réessaie plus tard.';
+    final short = server.length > 120 ? '${server.substring(0, 120)}…' : server;
+    return 'SeerrNG a un souci ($status) : $short';
+  }
   return server.isNotEmpty ? server : 'Réponse inattendue de SeerrNG.';
 }
