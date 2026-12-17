@@ -123,4 +123,27 @@ void main() {
       expect(sportServerTeams(follows), ['Paris SG', 'Ciryl Gane']);
     });
   });
+
+  group('VJOD 5.54 : coup d’envoi programmé sur le téléphone', () {
+    final soon = SportEvent.fromJson(_json(state: 'pre', score: null, minute: null));
+
+    test('un match à venir d’une équipe ou d’une ligue suivie se programme', () {
+      final before = soon.start.subtract(const Duration(hours: 2));
+      expect(kickOffsToSchedule([soon], before, reminders: const {}, teams: ['Marseille']), [soon]);
+      expect(kickOffsToSchedule([soon], before, reminders: const {},
+          teams: [sportFollowKey(SportFollowKind.league, 'Ligue 1')]), [soon]);
+      expect(kickOffsToSchedule([soon], before, reminders: {'1'}, teams: const []), [soon]);
+      expect(kickOffsToSchedule([soon], before, reminders: const {}, teams: ['Lyon']), isEmpty);
+    });
+
+    test('ni un match passé, ni un match en cours, ni un match trop lointain', () {
+      final after = soon.start.add(const Duration(minutes: 1));
+      expect(kickOffsToSchedule([soon], after, reminders: {'1'}, teams: const []), isEmpty);
+      final live = SportEvent.fromJson(_json());
+      expect(kickOffsToSchedule([live], live.start.subtract(const Duration(hours: 1)),
+          reminders: {'1'}, teams: const []), isEmpty);
+      final far = soon.start.subtract(const Duration(days: 3));
+      expect(kickOffsToSchedule([soon], far, reminders: {'1'}, teams: const []), isEmpty);
+    });
+  });
 }

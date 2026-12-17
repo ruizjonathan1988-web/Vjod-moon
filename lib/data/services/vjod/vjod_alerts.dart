@@ -1,10 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get_it/get_it.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../../../preference/user_preferences.dart';
 import '../../../ui/navigation/destinations.dart';
+import '../../../util/platform_detection.dart';
+import '../local_notification_bootstrap.dart';
 import '../seerr_notification_service.dart';
 import 'ma_tv.dart';
 import 'ma_tv_recordings.dart';
@@ -69,11 +73,78 @@ class VjodAlerts {
         _states[e.id] = e.state;
       }
       _primed = true;
+      await _scheduleKickOffs(data.events, c);
       for (final e in started) {
+        // Déjà programmée sur le téléphone : elle a sonné toute seule.
+        if (_scheduled.contains(e.id)) continue;
         final chan = e.channels.isEmpty ? '' : ' sur ${e.channels.first.name}';
         notify.show('C’est parti : ${e.away.isEmpty ? e.home : '${e.home} – ${e.away}'}', '${e.competition}$chan',
             e.channels.isEmpty ? Destinations.sport : '${Destinations.sport}?watch=${Uri.encodeQueryComponent(e.id)}');
       }
+    } catch (_) {
+      // Le prochain passage réessaie.
+    }
+  }
+
+  static const _scheduledKey = 'vjod_alerts_kickoffs_scheduled';
+  static Set<String> _scheduled = <String>{};
+  static bool _scheduledRead = false;
+
+  static int _kickOffId(String eventId) => ('kick:$eventId').hashCode & 0x7fffffff;
+
+  /// VJOD 5.54 : le coup d'envoi des matchs suivis est programmé sur le
+  /// téléphone, l'alerte sonne même si VJOD est fermé ou en veille.
+  /// Un match qu'on ne suit plus est déprogrammé.
+  static Future<void> _scheduleKickOffs(List<SportEvent> events, SportsChoices c) async {
+    if (!PlatformDetection.isMobile) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!_scheduledRead) {
+        _scheduled = (prefs.getStringList(_scheduledKey) ?? const <String>[]).toSet();
+        _scheduledRead = true;
+      }
+      final now = DateTime.now();
+      final want = kickOffsToSchedule(events, now, reminders: c.reminders, teams: c.teams);
+      final wantIds = {for (final e in want) e.id};
+      final known = {for (final e in events) e.id: e};
+      final plugin = LocalNotificationBootstrap.instance.plugin;
+      for (final id in _scheduled.difference(wantIds)) {
+        final e = known[id];
+        // Encore à venir mais plus suivi : on retire l'alerte.
+        if (e != null && e.state == 'pre') await plugin.cancel(id: _kickOffId(id));
+      }
+      for (final e in want) {
+        if (_scheduled.contains(e.id)) continue;
+        final chan = e.channels.isEmpty ? '' : ' sur ${e.channels.first.name}';
+        final route = e.channels.isEmpty
+            ? Destinations.sport
+            : '${Destinations.sport}?watch=${Uri.encodeQueryComponent(e.id)}';
+        await plugin.zonedSchedule(
+          id: _kickOffId(e.id),
+          title: 'C’est parti : ${e.away.isEmpty ? e.home : '${e.home} – ${e.away}'}',
+          body: '${e.competition}$chan',
+          scheduledDate: tz.TZDateTime.from(e.start.toUtc(), tz.UTC),
+          notificationDetails: const NotificationDetails(
+            android: AndroidNotificationDetails(
+              'vjod_kickoffs',
+              'Coups d’envoi',
+              channelDescription: 'Les matchs de tes équipes et ligues suivies qui commencent',
+              importance: Importance.high,
+              priority: Priority.high,
+              autoCancel: true,
+            ),
+            iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+          ),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: route,
+        );
+      }
+      final keep = {
+        for (final id in _scheduled.union(wantIds))
+          if (wantIds.contains(id) || (known[id]?.state != 'end' && known[id] != null)) id,
+      };
+      _scheduled = keep;
+      await prefs.setStringList(_scheduledKey, keep.toList());
     } catch (_) {
       // Le prochain passage réessaie.
     }

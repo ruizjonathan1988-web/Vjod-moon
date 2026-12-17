@@ -135,6 +135,10 @@
         <receiver
             android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver"
             android:exported="false" />
+        <!-- VJOD 5.54: kick-off alerts scheduled ahead, they ring with VJOD closed. -->
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
+            android:exported="false" />
 
         <!-- VJOD 4.17: a Ma TV channel or an IPTV film keeps playing with the
              screen off or the app in the background. -->
