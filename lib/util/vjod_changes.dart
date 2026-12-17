@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.52', [
+    'Accueil : VJOD ne cherche plus la rangée Replay au démarrage (elle a son onglet), et la ligne « Rangée Replay » d’À propos disparaît.',
+  ]),
   VjodRelease('5.51', [
     'Jeux : sous tes consoles, des rangées « À demander » avec les jeux populaires que tu n’as pas, comme le filtre À demander des Films. Un appui ouvre la fiche, « Demander » le fait arriver dans RomM.',
     'Jeux : avec Ma TV 3.122, quand un jeu demandé arrive dans un pack, seul ce jeu est téléchargé.',
