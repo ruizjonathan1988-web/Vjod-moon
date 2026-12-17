@@ -190,3 +190,12 @@ DirectKind directLiveKind(MaTvProgram p, String channelName) {
   }
   return DirectKind.other;
 }
+
+/// VJOD 5.54 : la dernière chaîne regardée passe en tête d'« En ce moment »,
+/// déjà sélectionnée : OK la relance tout de suite.
+List<MaTvChannel> directLastFirst(List<MaTvChannel> row, String lastId) {
+  if (lastId.isEmpty) return row;
+  final i = row.indexWhere((c) => c.id == lastId);
+  if (i <= 0) return row;
+  return [row[i], ...row.sublist(0, i), ...row.sublist(i + 1)];
+}

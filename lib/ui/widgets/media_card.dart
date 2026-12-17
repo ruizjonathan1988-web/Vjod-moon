@@ -1012,41 +1012,73 @@ class _PlaceholderIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (itemType != 'Person') {
+      // VJOD 5.54 : une image de secours au style de VJOD (fond sombre, liseré
+      // rouge, titre en Anton) pour les titres sans visuel, comme les
+      // combats MMA dans « Reprendre ».
+      final name = title?.trim() ?? '';
       return Container(
-        decoration: BoxDecoration(
+        decoration: const BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [
-              Theme.of(context).colorScheme.primary.withValues(alpha: 0.25),
-              Theme.of(context).colorScheme.secondary.withValues(alpha: 0.05),
-              Colors.transparent,
-            ],
-            stops: const [0.0, 0.5, 1.0],
+            colors: [Color(0xFF3A1214), Color(0xFF17171A), Color(0xFF0D0D0E)],
+            stops: [0.0, 0.55, 1.0],
           ),
         ),
-        child: title != null && title!.isNotEmpty
-            ? Center(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              child: Container(width: 4, color: const Color(0xFFE5261F)),
+            ),
+            Positioned(
+              right: 8,
+              bottom: 6,
+              child: Icon(
+                MediaCard.iconForType(itemType),
+                size: 22,
+                color: Colors.white.withValues(alpha: 0.18),
+              ),
+            ),
+            if (name.isNotEmpty)
+              Center(
                 child: Padding(
-                  padding: const EdgeInsets.all(12.0),
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: Text(
-                      title!.toUpperCase(),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 2.5,
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onSurface.withValues(alpha: 0.5),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 220),
+                      child: Text(
+                        name.toUpperCase(),
+                        textAlign: TextAlign.center,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: 'Anton',
+                          fontSize: 22,
+                          height: 1.05,
+                          letterSpacing: 0.6,
+                          color: Color(0xFFF2EBDD),
+                          decoration: TextDecoration.none,
+                        ),
                       ),
                     ),
                   ),
                 ),
               )
-            : null,
+            else
+              Center(
+                child: Icon(
+                  MediaCard.iconForType(itemType),
+                  size: 32,
+                  color: Colors.white.withValues(alpha: 0.3),
+                ),
+              ),
+          ],
+        ),
       );
     }
 
