@@ -21,6 +21,7 @@ import '../utils/alphabet_bucket.dart';
 import '../utils/bounded_concurrency.dart';
 import '../utils/genre_browse_utils.dart';
 import '../utils/playlist_utils.dart';
+import '../../util/genre_fr.dart';
 
 enum LibraryBrowseState { loading, ready, error }
 
@@ -982,7 +983,7 @@ class LibraryBrowseViewModel extends ChangeNotifier {
       final results = await Future.wait([
         _fetchItemsWithFallback(
           parentId: _effectiveParentId,
-          genreIds: genreId != null ? [genreId!] : null,
+          genreIds: genreId != null ? genreIdList(genreId!) : null,
           studios: studioName != null ? [studioName!] : null,
           includeItemTypes: includeTypes,
           excludeItemTypes: excludeTypes,
@@ -1000,7 +1001,7 @@ class LibraryBrowseViewModel extends ChangeNotifier {
         if (fetchDirectories)
           _getFilteredItems(
             parentId: _effectiveParentId,
-            genreIds: genreId != null ? [genreId!] : null,
+            genreIds: genreId != null ? genreIdList(genreId!) : null,
             studios: studioName != null ? [studioName!] : null,
             includeItemTypes: kDirectoryItemTypes,
             sortBy: 'SortName',
@@ -1111,7 +1112,7 @@ class LibraryBrowseViewModel extends ChangeNotifier {
       final response = await _getFilteredItems(
         ids: chunk,
         parentId: _effectiveParentId,
-        genreIds: genreId != null ? [genreId!] : null,
+        genreIds: genreId != null ? genreIdList(genreId!) : null,
         studios: studioName != null ? [studioName!] : null,
         recursive: true,
         includeItemTypes: includeItemTypes,

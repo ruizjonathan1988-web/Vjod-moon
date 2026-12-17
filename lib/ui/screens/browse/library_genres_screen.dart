@@ -21,6 +21,7 @@ import '../../widgets/genre_grid_card.dart';
 import '../../widgets/focus/context_menu_sheet.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../../util/genre_fr.dart';
 
 Color get _navyBackground => AppColorScheme.background;
 const _horizontalPadding = 60.0;
@@ -119,8 +120,8 @@ class _LibraryGenresScreenState extends State<LibraryGenresScreen> {
       );
 
       final items = (response['Items'] as List?) ?? [];
-      final temp = items.map((g) {
-        final data = g as Map<String, dynamic>;
+      final temp = mergeGenresFr(items).map((g) {
+        final data = g;
         final count = data['ChildCount'] as int? ??
             (data['MovieCount'] as int? ?? 0) +
                 (data['SeriesCount'] as int? ?? 0) +
@@ -238,7 +239,7 @@ class _LibraryGenresScreenState extends State<LibraryGenresScreen> {
       if (!genre.isGenreFallback && _collectionType != 'music') {
         final response = await _client.itemsApi.getItems(
           parentId: widget.libraryId,
-          genreIds: [genre.id],
+          genreIds: genreIdList(genre.id),
           includeItemTypes: includeItemTypes,
           excludeItemTypes: kNonRootBrowseItemTypes,
           collapseBoxSetItems: groupCollections,
@@ -263,7 +264,7 @@ class _LibraryGenresScreenState extends State<LibraryGenresScreen> {
 
       final response = await _client.itemsApi.getItems(
         parentId: widget.libraryId,
-        genreIds: [genre.id],
+        genreIds: genreIdList(genre.id),
         includeItemTypes: includeItemTypes,
         excludeItemTypes: kNonRootBrowseItemTypes,
         sortBy: 'Random',

@@ -1,4 +1,5 @@
 import 'package:server_core/server_core.dart';
+import '../../util/genre_fr.dart';
 
 /// Every item type a genre row can be built from, across all the libraries
 /// that have one. Callers that only want part of this pass their own list,
@@ -301,7 +302,7 @@ resolveGenreOwnArtwork({
     return (null, null, false);
   }
 
-  final genreId = genreData['Id']?.toString() ?? '';
+  final genreId = genreIdList(genreData['Id']?.toString() ?? '').firstOrNull ?? '';
 
   String? imageUrl;
   if (customThumb != null && customThumb.isNotEmpty) {

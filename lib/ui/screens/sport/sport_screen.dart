@@ -38,7 +38,10 @@ import '../vjod_tv/ma_tv_replay_screen.dart' show playReplay;
 /// - À revoir : ce que Sportarr a récupéré, dans la médiathèque Sport ;
 /// - Mes compétitions, et la recherche pour en demander une nouvelle.
 class SportScreen extends StatefulWidget {
-  const SportScreen({super.key});
+  /// VJOD 5.53 : l'alerte « C'est parti » ouvre directement la chaîne du match.
+  final String? watchEventId;
+
+  const SportScreen({super.key, this.watchEventId});
 
   @override
   State<SportScreen> createState() => _SportScreenState();
@@ -92,9 +95,20 @@ class _SportScreenState extends State<SportScreen> {
   @override
   void initState() {
     super.initState();
+    _pendingWatch = widget.watchEventId;
     unawaited(_loadAll());
     // Les scores bougent : « En direct » se relit chaque minute.
     _refresh = Timer.periodic(const Duration(minutes: 1), (_) => unawaited(_loadLive()));
+  }
+
+  @override
+  void didUpdateWidget(SportScreen old) {
+    super.didUpdateWidget(old);
+    final want = widget.watchEventId;
+    if (want != null && want != old.watchEventId) {
+      _pendingWatch = want;
+      unawaited(_loadLive());
+    }
   }
 
   @override
@@ -117,6 +131,8 @@ class _SportScreenState extends State<SportScreen> {
     if (mounted) setState(() => _loading = false);
   }
 
+  String? _pendingWatch;
+
   Future<void> _loadLive() async {
     final c = tv.SportsChoices.read();
     try {
@@ -126,6 +142,12 @@ class _SportScreenState extends State<SportScreen> {
         _choices = c;
         _live = sportLiveRow(data.events, DateTime.now());
       });
+      final want = _pendingWatch;
+      if (want != null) {
+        _pendingWatch = null;
+        final e = data.events.where((e) => e.id == want && e.channels.isNotEmpty).firstOrNull;
+        if (e != null) unawaited(_watchChannel(e));
+      }
       await _loadRecordings();
     } catch (e) {
       debugPrint('[Sport] Ma TV: $e');

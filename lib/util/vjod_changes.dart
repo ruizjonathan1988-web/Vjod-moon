@@ -15,6 +15,11 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.53', [
+    'Genres : tous en français et sans doublon. « Comedy » et « Comédie » ne font plus qu’un, et ouvrir le genre montre les titres des deux.',
+    'Accueil : les rangées de nouveautés s’appellent « Nouveau dans Films », « Nouveau dans Séries »… au lieu de « Séries, ajouts récents ».',
+    'Sport : l’alerte « C’est parti » ouvre directement la chaîne du match.',
+  ]),
   VjodRelease('5.52', [
     'Accueil : VJOD ne cherche plus la rangée Replay au démarrage (elle a son onglet), et la ligne « Rangée Replay » d’À propos disparaît.',
   ]),

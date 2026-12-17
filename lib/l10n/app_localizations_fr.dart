@@ -11970,7 +11970,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String latestLibraryName(String libraryName) {
-    return '$libraryName, ajouts récents';
+    return 'Nouveau dans ${libraryName.trim()}';
   }
 
   @override

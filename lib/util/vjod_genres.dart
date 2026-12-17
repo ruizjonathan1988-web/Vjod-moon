@@ -43,6 +43,11 @@ const _fr = <String, String>{
   'game-show': 'Jeu télévisé',
   'children': 'Enfants',
   'mini-series': 'Mini-série',
+  'science-fiction': 'Science-fiction',
+  'food': 'Cuisine',
+  'game show': 'Jeu télévisé',
+  'reality-tv': 'Téléréalité',
+  'talk show': 'Talk-show',
 };
 
 /// [genre] en français, ou tel quel s'il l'est déjà ou est inconnu.
