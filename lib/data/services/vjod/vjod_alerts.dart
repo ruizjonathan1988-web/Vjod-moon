@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart' show Icons;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
@@ -10,9 +11,11 @@ import '../../../auth/repositories/user_repository.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../ui/navigation/app_router.dart';
 import '../../../ui/navigation/destinations.dart';
+import '../../../ui/widgets/floating_notification.dart';
 import '../../../ui/widgets/vjod/vjod_contribution_card.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/vjod_reminders.dart';
+import '../../../util/vjod_watch_here.dart';
 import '../local_notification_bootstrap.dart';
 import '../seerr_notification_service.dart';
 import 'ma_tv.dart';
@@ -61,6 +64,7 @@ class VjodAlerts {
     if (notify == null || _kids) return;
     await _checkContribution(notify);
     await _checkNewEpisodes(notify);
+    await _checkWatchHere();
     final client = MaTvClient();
     if (!client.isConfigured) return;
     await _checkKickOffs(notify, client);
@@ -311,6 +315,41 @@ class VjodAlerts {
       for (final a in alerts.take(5)) {
         notify.show(a.title, a.body, a.episodeId.isEmpty ? Destinations.item(a.seriesId) : Destinations.item(a.episodeId));
       }
+    } catch (_) {
+      // Le prochain passage réessaie.
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // VJOD 5.54 : « Regarder ici » : sur le téléphone, ce que le même compte
+  // regarde sur la TV. Un appui met la TV en pause et reprend ici.
+
+  static final Set<String> _watchShown = <String>{};
+
+  static Future<void> _checkWatchHere() async {
+    if (!PlatformDetection.isMobile) return;
+    final getIt = GetIt.instance;
+    if (!getIt.isRegistered<MediaServerClient>() || !getIt.isRegistered<UserRepository>()) return;
+    final userId = getIt<UserRepository>().currentUser?.id ?? '';
+    if (userId.isEmpty) return;
+    try {
+      final client = getIt<MediaServerClient>();
+      final sessions = await client.sessionApi.getSessions(activeWithinSeconds: 120);
+      final w = watchElsewhere(sessions, userId: userId, selfDeviceId: client.deviceInfo.id);
+      if (w == null || !_watchShown.add(w.key)) return;
+      final context = appRouter.routerDelegate.navigatorKey.currentContext;
+      if (context == null || !context.mounted) return;
+      FloatingNotification.show(
+        context,
+        'Sur ${w.deviceName} : ${w.title}',
+        'Regarder ici : la TV se met en pause et ça reprend sur ce téléphone',
+        () {
+          unawaited(client.sessionApi.sendPlayStateCommand(w.sessionId, 'Pause').catchError((_) {}));
+          // Laisse au serveur le temps de noter la position de la pause.
+          Timer(const Duration(seconds: 2), () => appRouter.go(Destinations.item(w.itemId, autoPlay: true)));
+        },
+        icon: Icons.phone_android_rounded,
+      );
     } catch (_) {
       // Le prochain passage réessaie.
     }
