@@ -17,7 +17,9 @@ import '../../../data/services/games/local_games.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import '../../../playback/game_archive.dart';
+import '../../../auth/repositories/user_repository.dart';
 import '../../../playback/game_netplay.dart';
+import '../../../playback/game_netplay_relay.dart';
 import '../../../playback/local_game_launch.dart';
 import '../../../playback/local_game_saves.dart';
 import '../../../playback/native_game_player.dart';
@@ -451,6 +453,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _startHoldTimer?.cancel();
     _coreMessageTimer?.cancel();
     _netplayTimer?.cancel();
+    unawaited(_relayBridge?.close());
     _inputNoticeTimer?.cancel();
     _overlayScroll.dispose();
     _settingsScroll.dispose();
@@ -1242,8 +1245,74 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (mounted) setState(() => _textureId = info.textureId);
   }
 
-  Future<void> _beginNetplay(NetplaySetup setup) async {
+  /// VJOD 5.57 : la partie à deux par Ma TV (pont local vers la seedbox).
+  NetplayRelayBridge? _relayBridge;
+  String? _relayCode;
+
+  String _jellyfinName() {
+    try {
+      final getIt = GetIt.instance;
+      if (!getIt.isRegistered<UserRepository>()) return '';
+      return getIt<UserRepository>().currentUser?.name ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Par Ma TV : ouvre ou rejoint la partie, puis rend le réglage à donner
+  /// au moteur. Null si Ma TV ne répond pas.
+  Future<NetplaySetup?> _relaySetup(NetplaySetup setup) async {
+    final api = NetplayRelayApi();
+    final server = api.server;
+    if (server == null) return null;
     if (setup.isHost) {
+      final room = await api.create(
+        title: widget.gameName ?? '',
+        system: widget.core,
+        // Un jeu de l'appareil n'a pas d'écran à rouvrir chez l'ami : il
+        // rejoint avec le code, depuis le même jeu chez lui.
+        route: _isLocalGame
+            ? ''
+            : Destinations.gamePlayerOf(
+                widget.libraryId,
+                widget.gameId,
+                core: widget.core,
+                name: widget.gameName,
+              ),
+        who: _jellyfinName(),
+      );
+      if (room == null) return null;
+      final bridge = await NetplayRelayBridge.host(
+        server,
+        room.code,
+        enginePort: setup.port,
+      );
+      if (bridge == null) return null;
+      _relayBridge = bridge;
+      _relayCode = room.code;
+      return setup;
+    }
+    final bridge = await NetplayRelayBridge.join(server, setup.code!);
+    if (bridge == null) return null;
+    _relayBridge = bridge;
+    return setup.localJoin(bridge.localPort);
+  }
+
+  Future<void> _beginNetplay(NetplaySetup setup) async {
+    if (setup.viaMaTv) {
+      final relayed = await _relaySetup(setup);
+      if (!mounted) return;
+      if (relayed == null) {
+        _showTransientMessage(
+          setup.isHost
+              ? 'Ma TV ne répond pas : impossible d\'ouvrir la partie à deux, tu joues seul.'
+              : 'Partie introuvable (code faux ou partie terminée) : tu joues seul.',
+        );
+        return;
+      }
+      setup = relayed;
+    }
+    if (setup.isHost && _relayCode == null) {
       final invite = await netplayInviteAddresses();
       _netplayInvite = [for (final a in invite) a.address];
     }
@@ -1279,7 +1348,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
   Widget _buildNetplayBadge(Rect pictureRect) {
     final status = _netplayStatus!;
-    final label = netplayLabel(status, invite: _netplayInvite);
+    final label = netplayLabel(
+      status,
+      invite: _netplayInvite,
+      roomCode: _relayCode,
+    );
     final alert = status.phase != NetplayPhase.playing || status.stalled;
     return Positioned(
       left: 16,
