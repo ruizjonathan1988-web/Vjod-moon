@@ -99,6 +99,7 @@ import '../../../l10n/app_localizations.dart';
 import '../../util/error_message.dart';
 import '../../../playback/media3_player_backend.dart';
 import '../../../util/system_ui.dart';
+import '../../../util/vjod_sleep_timer.dart';
 import 'playback_takeover.dart';
 import 'episode_browser.dart';
 import 'episode_browser_panel.dart';
@@ -443,6 +444,28 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   bool _seekbarFocused = false;
   bool _isDesktopFullscreen = false;
   bool _isAlwaysOnTop = false;
+
+  // VJOD 5.54 : minuterie de sommeil (0 = non, -1 = fin de l'épisode).
+  int _sleepStep = 0;
+  Timer? _sleepTimer;
+
+  void _cycleSleep() {
+    _sleepStep = nextVideoSleepStep(_sleepStep);
+    _sleepTimer?.cancel();
+    final delay = videoSleepDelay(_sleepStep, _state.position, _state.duration, speed: _state.playbackSpeed);
+    if (delay != null) {
+      _sleepTimer = Timer(delay - (_sleepStep == -1 ? const Duration(seconds: 2) : Duration.zero), () {
+        if (!mounted) return;
+        // Pause, puis on referme : l'épisode suivant ne se lance pas.
+        _manager.pause();
+        Navigator.of(context).maybePop();
+      });
+    } else {
+      _sleepStep = 0;
+    }
+    if (mounted) setState(() {});
+    _showControls();
+  }
   bool? _wasAlwaysOnTopOnEntry;
   bool? _wasDesktopFullscreenOnEntry;
 
@@ -968,6 +991,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   @override
   void dispose() {
+    _sleepTimer?.cancel();
     _vjodVoteTimer?.cancel();
     Tabletop.forced.removeListener(_onTabletopChanged);
     if (kIsWeb) unawaited(BrowserContextMenu.enableContextMenu());
@@ -6475,6 +6499,15 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                       l10n.playerTooltipEnterFullscreen,
                       shortcut: 'F11',
                     ),
+            ),
+          if (shows(OsdButton.sleep))
+            OsdButton.sleep: _controlButton(
+              _sleepStep == 0 ? Icons.bedtime_outlined : Icons.bedtime_rounded,
+              onPressed: _cycleSleep,
+              size: secondaryIconSize,
+              extent: secondaryExtent,
+              tooltip: videoSleepTip(_sleepStep),
+              iconColor: _sleepStep == 0 ? Colors.white : const Color(0xFFF2A93B),
             ),
           if (PlatformDetection.useDesktopUi &&
               !PlatformDetection.isWeb &&

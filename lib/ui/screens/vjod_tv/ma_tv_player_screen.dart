@@ -37,6 +37,7 @@ import 'ma_tv_recordings_screen.dart';
 import 'ma_tv_widgets.dart';
 import 'tv_engine.dart';
 import 'vjod_player_band.dart';
+import '../../../util/vjod_sleep_timer.dart';
 import '../../../playback/media3_fallback.dart';
 import '../../../playback/iptv_exo_policy.dart';
 
@@ -105,6 +106,10 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   DateTime _now = DateTime.now();
   Timer? _clock;
   Timer? _zapTimer;
+  // VJOD 5.54 : minuterie de sommeil.
+  Timer? _sleepTimer;
+  DateTime? _sleepAt;
+  int _sleepStep = 0;
   Timer? _bannerTimer;
   Timer? _watchdog;
   Timer? _summaryTimer;
@@ -539,7 +544,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _stopPip();
     unawaited(VjodBackgroundPlayback.stop(this));
     _screensaver(false);
-    for (final t in [_clock, _zapTimer, _bannerTimer, _watchdog, _summaryTimer, _numberTimer, _refreshTimer, _seekTimer, _freezeTimer, _smoothTimer, _sportsTimer, _flashTimer, _sportSoon]) {
+    for (final t in [_sleepTimer, _clock, _zapTimer, _bannerTimer, _watchdog, _summaryTimer, _numberTimer, _refreshTimer, _seekTimer, _freezeTimer, _smoothTimer, _sportsTimer, _flashTimer, _sportSoon]) {
       t?.cancel();
     }
     for (final s in _subs) {
@@ -1098,6 +1103,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         ),
       if (!widget.kids) (icon: Icons.tune_rounded, label: _t('Sources', 'Sources', 'Источники', '片源'), action: _GuideAction.sources),
       (icon: Icons.list_rounded, label: _t('Liste des chaînes', 'Channel list', 'Список каналов', '频道列表'), action: _GuideAction.list),
+      (icon: Icons.bedtime_rounded, label: sleepLabel(_sleepAt, _now), action: _GuideAction.sleep),
       // To the admin by WhatsApp, with the channel and what went wrong.
       if (!widget.kids && vjodSupportNumber.value != null)
         (icon: Icons.chat_rounded, label: _t('Signaler un problème', 'Report a problem', 'Сообщить о проблеме', '报告问题'), action: _GuideAction.report),
@@ -1173,6 +1179,19 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         }
       case _GuideAction.favorite:
         await _toggleFavorite();
+        if (mounted) setState(() {});
+      case _GuideAction.sleep:
+        _sleepStep = nextSleepStep(_sleepStep);
+        _sleepTimer?.cancel();
+        _sleepAt = _sleepStep == 0 ? null : DateTime.now().add(Duration(minutes: _sleepStep));
+        if (_sleepAt != null) {
+          _sleepTimer = Timer(Duration(minutes: _sleepStep), () {
+            if (!mounted) return;
+            // L'heure est passée : on coupe et on referme le lecteur.
+            unawaited(_engine.stop().catchError((_) {}));
+            Navigator.of(context).maybePop();
+          });
+        }
         if (mounted) setState(() {});
     }
   }
@@ -2014,4 +2033,4 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
 }
 
 /// What an entry of the player's menu does.
-enum _GuideAction { live, fromStart, record, replay, favorite, grid, multiview, quality, engine, sources, list, report }
+enum _GuideAction { live, fromStart, record, replay, favorite, grid, multiview, quality, engine, sources, list, report, sleep }

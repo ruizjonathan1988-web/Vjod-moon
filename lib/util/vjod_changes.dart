@@ -19,6 +19,8 @@ const vjodReleases = <VjodRelease>[
     'Sport : l’alerte « C’est parti » des équipes, ligues et joueurs que tu suis sonne au coup d’envoi même quand VJOD est fermé (VJOD la programme sur le téléphone dès qu’il voit le match du jour).',
     'Nouvel épisode : chacun est prévenu quand un épisode sort d’une série qu’il suit (ses favoris ♥ et les séries qu’il regarde), sur son propre compte.',
     'Le 10 de chaque mois, un petit rappel rigolo avec Pop pour la participation au serveur, payé le 13 : en image sur le téléphone, en grand sur la TV. Pas pour les administrateurs.',
+    'Minuterie de sommeil : dans le direct (menu Plus) et dans les films et séries (bouton lune) : arrêt dans 30 min, 1 h, 1 h 30 ou à la fin de l’épisode.',
+    'TV : l’écran suit la cadence de la vidéo (50 Hz pour les chaînes françaises, 24 Hz pour les films) au lieu de rester en 60 Hz. Se change dans Réglages › Lecture.',
   ]),
   VjodRelease('5.53', [
     'Genres : tous en français et sans doublon. « Comedy » et « Comédie » ne font plus qu’un, et ouvrir le genre montre les titres des deux.',
