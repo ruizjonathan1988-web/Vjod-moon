@@ -188,7 +188,8 @@ class VjodAlerts {
   // VJOD 5.54 : le rappel du 10 du mois (participation au serveur).
 
   static const _contribScheduledKey = 'vjod_contrib_scheduled';
-  static const _contribShownKey = 'vjod_contrib_banner_month';
+  static const _contribDoneKey = 'vjod_contrib_done_month';
+  static bool _contribShownThisSession = false;
   static const _contribId = 0x0c0de10;
 
   /// Pas pour les administrateurs (ceux qui paient le serveur).
@@ -214,46 +215,56 @@ class VjodAlerts {
         // pour le mois suivant à chaque ouverture après le 10.
         final next = nextContributionReminder(now);
         final stamp = next.toIso8601String();
-        if (prefs.getString(_contribScheduledKey) == stamp) return;
-        await LocalNotificationBootstrap.instance.plugin.zonedSchedule(
-          id: _contribId,
-          title: contributionTitle,
-          body: contributionBody,
-          scheduledDate: tz.TZDateTime.from(next.toUtc(), tz.UTC),
-          notificationDetails: const NotificationDetails(
-            android: AndroidNotificationDetails(
-              'vjod_contribution',
-              'Rappel du serveur',
-              channelDescription: 'Un petit rappel le 10 de chaque mois',
-              importance: Importance.defaultImportance,
-              priority: Priority.defaultPriority,
-              autoCancel: true,
-              // L'image de Pop en bannière quand on déplie l'alerte.
-              largeIcon: DrawableResourceAndroidBitmap('vjod_rappel_serveur'),
-              styleInformation: BigPictureStyleInformation(
-                DrawableResourceAndroidBitmap('vjod_rappel_serveur'),
-                hideExpandedLargeIcon: true,
-                contentTitle: contributionTitle,
-                summaryText: 'Merci de faire vivre VJOD 💜',
+        if (prefs.getString(_contribScheduledKey) != stamp) {
+          await LocalNotificationBootstrap.instance.plugin.zonedSchedule(
+            id: _contribId,
+            title: contributionTitle,
+            body: contributionBody,
+            scheduledDate: tz.TZDateTime.from(next.toUtc(), tz.UTC),
+            notificationDetails: const NotificationDetails(
+              android: AndroidNotificationDetails(
+                'vjod_contribution',
+                'Rappel du serveur',
+                channelDescription: 'Un petit rappel le 10 de chaque mois',
+                importance: Importance.defaultImportance,
+                priority: Priority.defaultPriority,
+                // VJOD 5.55 : l'alerte reste tant qu'on n'a pas dit « C'est fait ».
+                autoCancel: false,
+                ongoing: true,
+                // L'image de Pop en bannière quand on déplie l'alerte.
+                largeIcon: DrawableResourceAndroidBitmap('vjod_rappel_serveur'),
+                styleInformation: BigPictureStyleInformation(
+                  DrawableResourceAndroidBitmap('vjod_rappel_serveur'),
+                  hideExpandedLargeIcon: true,
+                  contentTitle: contributionTitle,
+                  summaryText: 'Merci de faire vivre VJOD 💜',
+                ),
               ),
+              iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
             ),
-            iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
-          ),
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          payload: Destinations.home,
-        );
-        await prefs.setString(_contribScheduledKey, stamp);
-        return;
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            payload: Destinations.home,
+          );
+          await prefs.setString(_contribScheduledKey, stamp);
+        }
       }
-      // TV et web : un bandeau, une seule fois dans le mois.
-      if (!contributionBannerDue(now, prefs.getString(_contribShownKey))) return;
-      await prefs.setString(_contribShownKey, monthKey(now));
+      // VJOD 5.55 : partout (téléphone, TV, web), la carte revient à chaque
+      // ouverture de VJOD tant qu'on n'a pas appuyé sur « C'est fait ».
+      if (_contribShownThisSession) return;
+      if (!contributionCardDue(now, prefs.getString(_contribDoneKey))) return;
       final context = appRouter.routerDelegate.navigatorKey.currentContext;
-      if (context != null && context.mounted) {
-        unawaited(VjodContributionCard.show(context));
-      } else {
-        notify.show(contributionTitle, contributionBody, Destinations.home);
-      }
+      if (context == null || !context.mounted) return;
+      _contribShownThisSession = true;
+      // Sans attendre : les autres alertes continuent pendant que la carte est ouverte.
+      unawaited(VjodContributionCard.show(context).then((done) async {
+        if (!done) return;
+        await prefs.setString(_contribDoneKey, monthKey(DateTime.now()));
+        if (PlatformDetection.isMobile) {
+          // Retire l'alerte affichée ; le prochain passage programme le mois suivant.
+          await LocalNotificationBootstrap.instance.plugin.cancel(id: _contribId);
+          await prefs.remove(_contribScheduledKey);
+        }
+      }).catchError((Object _) {}));
     } catch (_) {
       // Le prochain passage réessaie.
     }
