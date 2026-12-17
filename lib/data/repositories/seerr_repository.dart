@@ -623,7 +623,9 @@ class SeerrRepository {
   // Films, Séries et la Une demandaient chacun la même fiche (jusqu'à 6 s
   // par réponse sur la seedbox) : une seule demande par titre suffit, et deux
   // demandes en même temps partagent la même réponse.
-  static const detailsTtl = Duration(minutes: 10);
+  // VJOD 5.54 : 30 min (au lieu de 10) et 800 fiches : revenir sur l'Accueil
+  // ne redemande plus tout. Une demande vide le cache (forgetDetails).
+  static const detailsTtl = Duration(minutes: 30);
   final _detailsCache = <String, (DateTime, Future<Object>)>{};
 
   Future<T> _cachedDetails<T extends Object>(String key, Future<T> Function() load) {
@@ -636,7 +638,7 @@ class SeerrRepository {
     unawaited(future.then<void>((_) {}, onError: (Object _) {
       if (identical(_detailsCache[key]?.$2, future)) _detailsCache.remove(key);
     }));
-    if (_detailsCache.length > 400) _detailsCache.remove(_detailsCache.keys.first);
+    if (_detailsCache.length > 800) _detailsCache.remove(_detailsCache.keys.first);
     return future;
   }
 

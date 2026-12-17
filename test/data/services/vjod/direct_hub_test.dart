@@ -81,4 +81,12 @@ void main() {
     expect(directIsFilm('Documentaires'), isFalse);
     expect(directIsSeries('Documentaires'), isFalse);
   });
+
+  test('VJOD 5.54 : la dernière chaîne regardée passe en tête', () {
+    final row = [_c('a'), _c('b'), _c('c')];
+    expect(directLastFirst(row, 'c').map((c) => c.id), ['c', 'a', 'b']);
+    expect(directLastFirst(row, 'a').map((c) => c.id), ['a', 'b', 'c']);
+    expect(directLastFirst(row, 'z').map((c) => c.id), ['a', 'b', 'c']);
+    expect(directLastFirst(row, '').map((c) => c.id), ['a', 'b', 'c']);
+  });
 }

@@ -230,6 +230,21 @@ Future<void> _migrateAndroidMobileAudioDefaults(
   await store.setBool(migrationKey, true);
 }
 
+/// VJOD 5.54 : sur la TV Android, l'écran suit la cadence de la vidéo
+/// (50 Hz pour les chaînes françaises, 24 Hz pour les films) au lieu de
+/// rester en 60 Hz, ce qui saccade. Une seule fois : un choix fait à la main
+/// dans Réglages reste.
+Future<void> _migrateTvFrameRateDefault(PreferenceStore store) async {
+  const migrationKey = 'pref_vjod_tv_frame_rate_v1';
+  if (!PlatformDetection.isAndroid || !PlatformDetection.isTV) return;
+  if (store.getBool(migrationKey) == true) return;
+  if (!store.containsKey(UserPreferences.refreshRateSwitchingBehavior.key)) {
+    // Cadence seulement, la définition de l'écran ne change pas.
+    await store.set(UserPreferences.refreshRateSwitchingBehavior, RefreshRateSwitchingBehavior.scaleOnDevice);
+  }
+  await store.setBool(migrationKey, true);
+}
+
 Future<void> migrateAudioPreferenceSplit(PreferenceStore store) async {
   const migrationKey = 'pref_audio_preference_split_v3';
 
@@ -454,6 +469,7 @@ Future<void> configureDependencies() async {
   await _migrateLegacyBitrateCap(preferenceStore);
   await _migrateAndroidMobileStereoAacFallbackDefault(preferenceStore);
   await _migrateAndroidMobileAudioDefaults(preferenceStore);
+  await _migrateTvFrameRateDefault(preferenceStore);
   await migrateAudioPreferenceSplit(preferenceStore);
   await migrateAudioPassthroughMode(preferenceStore);
   await migrateTrickplayPreferenceConsolidation(preferenceStore);

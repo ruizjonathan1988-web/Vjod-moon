@@ -94,9 +94,13 @@ class _OfflineBannerState extends ConsumerState<OfflineBanner>
     if (_entrance.status == AnimationStatus.dismissed) {
       _entrance.forward();
     }
-    _autoDismissTimer ??= Timer(_autoDismissDuration, _dismiss);
-
     final isServerUnavailable = isOnline && !serverReachable;
+    // VJOD 5.54 : serveur en maintenance : le bandeau reste tant qu'il ne
+    // répond pas (sinon on croit à des écrans vides), et part tout seul au
+    // retour du serveur.
+    if (!isServerUnavailable) {
+      _autoDismissTimer ??= Timer(_autoDismissDuration, _dismiss);
+    }
     final tint = isServerUnavailable
         ? AppColorScheme.statusRequested
         : AppColorScheme.statusPending;
@@ -112,19 +116,21 @@ class _OfflineBannerState extends ConsumerState<OfflineBanner>
           : l10n.offlineBannerTitle,
       // TV can't download, so the downloads subtitle only shows on
       // platforms that can.
-      subtitle: isTv
+      subtitle: isServerUnavailable
+          ? l10n.serverUnreachableBannerSubtitle
+          : isTv
           ? null
           : isServerUnavailable
           ? l10n.serverUnreachableBannerSubtitle
           : l10n.offlineBannerSubtitle,
       trailing: [
-        if (isTv)
+        if (isTv && !isServerUnavailable)
           BannerCountdownBar(
             key: ValueKey(_epoch),
             duration: _autoDismissDuration,
             color: tint,
           )
-        else ...[
+        else if (!isTv) ...[
           if (isServerUnavailable) ...[
             BannerActionCapsule(
               label: l10n.offlineSwitchServer,

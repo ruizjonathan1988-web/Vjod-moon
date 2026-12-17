@@ -15,6 +15,25 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.54', [
+    'Sport : l’alerte « C’est parti » des équipes, ligues et joueurs que tu suis sonne au coup d’envoi même quand VJOD est fermé (VJOD la programme sur le téléphone dès qu’il voit le match du jour).',
+    'Nouvel épisode : chacun est prévenu quand un épisode sort d’une série qu’il suit (ses favoris ♥ et les séries qu’il regarde), sur son propre compte.',
+    'Le 10 de chaque mois, un petit rappel rigolo avec Pop pour la participation au serveur, payé le 13 : en image sur le téléphone, en grand sur la TV. Pas pour les administrateurs.',
+    'Minuterie de sommeil : dans le direct (menu Plus) et dans les films et séries (bouton lune) : arrêt dans 30 min, 1 h, 1 h 30 ou à la fin de l’épisode.',
+    'TV : l’écran suit la cadence de la vidéo (50 Hz pour les chaînes françaises, 24 Hz pour les films) au lieu de rester en 60 Hz. Se change dans Réglages › Lecture.',
+    'Direct : la dernière chaîne regardée est en tête d’« En ce moment », déjà sélectionnée : OK la relance.',
+    'Les titres sans image (comme les combats MMA dans « Reprendre ») ont une vraie carte VJOD avec leur nom, au lieu d’un carré vide.',
+    'Serveur en maintenance : un bandeau « Le serveur fait une petite pause » reste affiché tant qu’il ne répond pas, au lieu d’écrans vides, et part tout seul à son retour.',
+    'Pause du direct : jusqu’à 1 h 30 en arrière au lieu de 30 min (Ma TV 3.123), de quoi mettre un match entier en pause.',
+    'Administrateurs : une alerte sur le téléphone quand un service du serveur (Jellyfin, Sonarr, qBittorrent…) reste arrêté (Ma TV 3.123).',
+    '« Précédemment » : en reprenant une série laissée depuis plus de trois semaines, le résumé de l’épisode d’avant s’affiche quelques secondes.',
+    'Direct : le guide s’ouvre par-dessus l’image, la chaîne continue derrière.',
+    'Direct : le menu « Plus » du lecteur prend le style du bandeau (titre en grand, mêmes boutons).',
+    'Zapping : en changeant de chaîne, l’image du programme et le logo de la nouvelle chaîne s’affichent au lieu d’un écran noir, le temps que l’image arrive.',
+    'Accueil plus rapide quand on y revient : les fiches des titres à demander sont gardées 30 min au lieu de 10, VJOD ne les redemande plus au serveur à chaque passage.',
+    'Regarder ici : quand tu regardes un film ou une série sur la TV, ton téléphone propose « Regarder ici » : un appui met la TV en pause et reprend sur le téléphone.',
+    'Widget « Ce soir sur VJOD » pour l’écran d’accueil du téléphone : la proposition de la Une, un appui ouvre VJOD (appui long sur l’écran d’accueil › Widgets › VJOD).',
+  ]),
   VjodRelease('5.53', [
     'Genres : tous en français et sans doublon. « Comedy » et « Comédie » ne font plus qu’un, et ouvrir le genre montre les titres des deux.',
     'Accueil : les rangées de nouveautés s’appellent « Nouveau dans Films », « Nouveau dans Séries »… au lieu de « Séries, ajouts récents ».',

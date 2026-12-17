@@ -43,7 +43,17 @@ class MaTvGuideScreen extends StatefulWidget {
   final int startIndex;
   final String categoryLabel;
 
-  const MaTvGuideScreen({super.key, required this.channels, required this.startIndex, this.categoryLabel = ''});
+  /// VJOD 5.54 : ouvert depuis le lecteur, par-dessus l'image : la chaîne
+  /// continue derrière un voile sombre, rien n'est coupé.
+  final bool overPicture;
+
+  const MaTvGuideScreen({
+    super.key,
+    required this.channels,
+    required this.startIndex,
+    this.categoryLabel = '',
+    this.overPicture = false,
+  });
 
   @override
   State<MaTvGuideScreen> createState() => _MaTvGuideScreenState();
@@ -315,7 +325,7 @@ class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0B0B0D),
+      backgroundColor: widget.overPicture ? const Color(0xC70B0B0D) : const Color(0xFF0B0B0D),
       body: Focus(
         focusNode: _focus,
         autofocus: true,

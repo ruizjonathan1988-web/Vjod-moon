@@ -13,4 +13,4 @@
   skipToNext, skipToPrevious and fastForward, resolved the same way.
 -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@drawable/ic_notification,@drawable/ic_shuffle,@drawable/ic_shuffle_on,@drawable/ic_repeat,@drawable/ic_repeat_on,@drawable/ic_repeat_one,@drawable/audio_service_*" />
+    tools:keep="@drawable/ic_notification,@drawable/ic_shuffle,@drawable/ic_shuffle_on,@drawable/ic_repeat,@drawable/ic_repeat_on,@drawable/ic_repeat_one,@drawable/audio_service_*,@drawable/vjod_rappel_serveur" />

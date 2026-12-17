@@ -1865,7 +1865,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get carSignInPrompt => 'Connectez-vous à Moonfin sur votre téléphone';
 
   @override
-  String get carServerUnreachable => 'Impossible de joindre votre serveur';
+  String get carServerUnreachable => 'Le serveur fait une petite pause';
 
   @override
   String downloadsCount(int count) {
@@ -10941,7 +10941,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get serverUnreachableBannerSubtitle =>
-      'Lecture depuis vos téléchargements en attendant son retour';
+      'Maintenance en cours : VJOD revient tout seul dès qu’il répond';
 
   @override
   String get castGoogleCast => 'Google Cast';

@@ -8219,7 +8219,7 @@
     "@carSignInPrompt": {
         "description": "Shown in the car when no account is signed in"
     },
-    "carServerUnreachable": "Impossible de joindre votre serveur",
+    "carServerUnreachable": "Le serveur fait une petite pause",
     "@carServerUnreachable": {
         "description": "Shown in the car when the media server can't be reached"
     },
@@ -8856,7 +8856,7 @@
     "offlineBannerTitle": "Vous êtes hors ligne",
     "offlineBannerSubtitle": "Affichage de vos téléchargements",
     "serverUnreachableBannerTitle": "Impossible de joindre votre serveur",
-    "serverUnreachableBannerSubtitle": "Lecture depuis vos téléchargements en attendant son retour",
+    "serverUnreachableBannerSubtitle": "Maintenance en cours : VJOD revient tout seul dès qu’il répond",
     "contextMenuHideFromContinueWatching": "Masquer de « Continuer de regarder »",
     "@contextMenuHideFromContinueWatching": {
         "description": "Context menu action to hide an item from the Continue Watching section"

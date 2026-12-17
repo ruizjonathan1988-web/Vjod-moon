@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../util/vjod_text.dart';
+import '../../widgets/vjod/vjod_widgets.dart';
+import 'vjod_player_band.dart';
 
 String _tn(String fr, String en, String ru, String zh) =>
     vjodTextNow(fr: fr, en: en, ru: ru, zh: zh);
@@ -27,7 +29,9 @@ class MaTvColors {
 }
 
 /// Full-screen TV pages open at once, without the slide animation.
-Route<T> maTvRoute<T>(WidgetBuilder builder) => PageRouteBuilder<T>(
+Route<T> maTvRoute<T>(WidgetBuilder builder, {bool overPicture = false}) => PageRouteBuilder<T>(
+  // overPicture : l'écran d'en dessous (le lecteur) reste construit et visible.
+  opaque: !overPicture,
   pageBuilder: (context, _, _) => builder(context),
   transitionDuration: Duration.zero,
   reverseTransitionDuration: Duration.zero,
@@ -675,12 +679,18 @@ class MaTvMiniGuide extends StatelessWidget {
   Widget build(BuildContext context) {
     final cur = programs.where((p) => p.isOnAt(now)).firstOrNull ?? channel.programAt(now);
     final later = programs.where((p) => p.start.isAfter(now)).take(3).toList();
+    // VJOD 5.54 : le menu Plus au style du bandeau du lecteur (fond qui monte
+    // en dégradé, titre en Anton, pastilles du bandeau).
+    final pad = MediaQuery.paddingOf(context);
     return Container(
-      padding: const EdgeInsets.fromLTRB(28, 22, 28, 22),
-      decoration: BoxDecoration(
-        color: MaTvColors.panel,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-        border: Border.all(color: const Color(0x22EDEBE6)),
+      padding: EdgeInsets.fromLTRB(44 + pad.left, 70, 44 + pad.right, 26 + pad.bottom),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0x000D0D0E), Color(0xF00D0D0E), Color(0xFF0D0D0E)],
+          stops: [0, 0.3, 1],
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -711,10 +721,10 @@ class MaTvMiniGuide extends StatelessWidget {
                 Text('${channel.number}  ${channel.name}', style: const TextStyle(color: MaTvColors.mute, fontSize: 14)),
                 const SizedBox(height: 4),
                 Text(
-                  cur?.title ?? _tn('Pas de programme annoncé', 'No programme listed', 'Программа не указана', '暂无节目信息'),
-                  maxLines: 2,
+                  (cur?.title ?? _tn('Pas de programme annoncé', 'No programme listed', 'Программа не указана', '暂无节目信息')).toUpperCase(),
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: MaTvColors.ink, fontSize: 22, fontWeight: FontWeight.w800),
+                  style: vjodDisplay(38, color: MaTvColors.ink, height: 1.08),
                 ),
                 if (cur != null) ...[
                   const SizedBox(height: 4),
@@ -743,30 +753,11 @@ class MaTvMiniGuide extends StatelessWidget {
                   runSpacing: 8,
                   children: [
                     for (var i = 0; i < actions.length; i++)
-                      GestureDetector(
+                      KeyedSubtree(
                         key: actionKeys != null && i < actionKeys!.length ? actionKeys![i] : null,
-                        onTap: onAction == null ? null : () => onAction!(i),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                          decoration: BoxDecoration(
-                            color: i == selectedAction ? MaTvColors.ink : const Color(0x1AEDEBE6),
-                            borderRadius: BorderRadius.circular(22),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(actions[i].icon, size: 18, color: i == selectedAction ? Colors.black : MaTvColors.ink),
-                              const SizedBox(width: 8),
-                              Text(
-                                actions[i].label,
-                                style: TextStyle(
-                                  color: i == selectedAction ? Colors.black : MaTvColors.ink,
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
+                        child: VjodPlayerPill(
+                          action: VjodPlayerAction(actions[i].icon, actions[i].label, () => onAction?.call(i)),
+                          focused: i == selectedAction,
                         ),
                       ),
                   ],

@@ -97,6 +97,7 @@ dependencies:
 
   # Notifications
   flutter_local_notifications: ^21.0.0
+  timezone: ^0.11.0
   audio_service: ^0.18.18
   audio_session: ^0.2.3
   rxdart: ^0.28.0
