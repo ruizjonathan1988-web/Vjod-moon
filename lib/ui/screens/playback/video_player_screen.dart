@@ -99,6 +99,7 @@ import '../../../l10n/app_localizations.dart';
 import '../../util/error_message.dart';
 import '../../../playback/media3_player_backend.dart';
 import '../../../util/system_ui.dart';
+import '../../../util/vjod_recap.dart';
 import '../../../util/vjod_sleep_timer.dart';
 import 'playback_takeover.dart';
 import 'episode_browser.dart';
@@ -991,6 +992,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   @override
   void dispose() {
+    _recapTimer?.cancel();
     _sleepTimer?.cancel();
     _vjodVoteTimer?.cancel();
     Tabletop.forced.removeListener(_onTabletopChanged);
@@ -2502,6 +2504,72 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _checkSegments(position);
     _checkNextUp(position);
     _checkVjodVote(position);
+    _checkRecap(position);
+  }
+
+  // VJOD 5.54 : « Précédemment », une fois par épisode, au début.
+  String? _recapCheckedId;
+  VjodRecap? _recap;
+  Timer? _recapTimer;
+
+  void _checkRecap(Duration position) {
+    if (!_vjodOsd || _isCurrentPreroll || position > const Duration(minutes: 2)) return;
+    final item = _queue.currentItem;
+    final raw = _rawDataForQueueItem(item);
+    final id = _itemIdForQueueItem(item);
+    if (raw == null || id == null || raw['Type'] != 'Episode' || id == _recapCheckedId) return;
+    _recapCheckedId = id;
+    final seriesId = raw['SeriesId']?.toString();
+    if (seriesId == null || seriesId.isEmpty) return;
+    unawaited(() async {
+      try {
+        final data = await _clientForQueueItem(item).itemsApi.getEpisodes(seriesId, fields: 'Overview');
+        final recap = previouslyRecap(data['Items'] as List? ?? const [], id, DateTime.now());
+        if (recap == null || !mounted || _recapCheckedId != id) return;
+        setState(() => _recap = recap);
+        _recapTimer?.cancel();
+        _recapTimer = Timer(const Duration(seconds: 15), () {
+          if (mounted) setState(() => _recap = null);
+        });
+      } catch (_) {}
+    }());
+  }
+
+  Widget _buildRecap(VjodRecap r) {
+    final w = MediaQuery.sizeOf(context).width;
+    return Positioned(
+      top: 28,
+      left: 28,
+      child: IgnorePointer(
+        child: Container(
+          width: (w * 0.42).clamp(260.0, 560.0),
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+          decoration: BoxDecoration(
+            color: const Color(0xE6101012),
+            borderRadius: BorderRadius.circular(14),
+            border: const Border(left: BorderSide(color: Color(0xFFE5261F), width: 4)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('PRÉCÉDEMMENT',
+                  style: TextStyle(fontFamily: 'Anton', fontSize: 22, letterSpacing: 0.8, color: Color(0xFFF2EBDD))),
+              if (r.label.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2, bottom: 6),
+                  child: Text(r.label,
+                      style: const TextStyle(color: Color(0xFFF2A93B), fontSize: 14, fontWeight: FontWeight.w700)),
+                ),
+              Text(r.overview,
+                  maxLines: 6,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Color(0xFFE6E6E6), fontSize: 15, height: 1.35)),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   /// A film's credits have started: in the outro segment when the server
@@ -4487,6 +4555,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                       if (_isOsdLocked && !hideOsdForPreroll)
                         _buildLockedOverlay(),
                       if (_vjodVoteVisible) _buildVjodVotePrompt(),
+                      if (_recap != null && !_controlsVisible) _buildRecap(_recap!),
                       if (_isSkipSegmentButtonVisible)
                         SkipSegmentOverlay(
                           segment: _skipSegment!,

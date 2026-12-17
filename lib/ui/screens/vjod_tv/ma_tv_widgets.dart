@@ -27,7 +27,9 @@ class MaTvColors {
 }
 
 /// Full-screen TV pages open at once, without the slide animation.
-Route<T> maTvRoute<T>(WidgetBuilder builder) => PageRouteBuilder<T>(
+Route<T> maTvRoute<T>(WidgetBuilder builder, {bool overPicture = false}) => PageRouteBuilder<T>(
+  // overPicture : l'écran d'en dessous (le lecteur) reste construit et visible.
+  opaque: !overPicture,
   pageBuilder: (context, _, _) => builder(context),
   transitionDuration: Duration.zero,
   reverseTransitionDuration: Duration.zero,

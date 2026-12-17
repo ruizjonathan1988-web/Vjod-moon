@@ -1228,7 +1228,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   Future<void> _openGrid() async {
     setState(() => _overlay = _Overlay.none);
     final pick = await Navigator.of(context).push<MaTvGuidePick>(
-      maTvRoute((_) => MaTvGuideScreen(channels: _list, startIndex: _index, categoryLabel: _catLabel)),
+      maTvRoute((_) => MaTvGuideScreen(channels: _list, startIndex: _index, categoryLabel: _catLabel, overPicture: true), overPicture: true),
     );
     if (!mounted) return;
     _focus.requestFocus();

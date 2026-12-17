@@ -26,6 +26,8 @@ const vjodReleases = <VjodRelease>[
     'Serveur en maintenance : un bandeau « Le serveur fait une petite pause » reste affiché tant qu’il ne répond pas, au lieu d’écrans vides, et part tout seul à son retour.',
     'Pause du direct : jusqu’à 1 h 30 en arrière au lieu de 30 min (Ma TV 3.123), de quoi mettre un match entier en pause.',
     'Administrateurs : une alerte sur le téléphone quand un service du serveur (Jellyfin, Sonarr, qBittorrent…) reste arrêté (Ma TV 3.123).',
+    '« Précédemment » : en reprenant une série laissée depuis plus de trois semaines, le résumé de l’épisode d’avant s’affiche quelques secondes.',
+    'Direct : le guide s’ouvre par-dessus l’image, la chaîne continue derrière.',
   ]),
   VjodRelease('5.53', [
     'Genres : tous en français et sans doublon. « Comedy » et « Comédie » ne font plus qu’un, et ouvrir le genre montre les titres des deux.',
