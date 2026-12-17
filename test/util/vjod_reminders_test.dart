@@ -19,6 +19,16 @@ void main() {
       expect(contributionBannerDue(DateTime(2026, 12, 16, 20), null), isFalse);
       expect(monthKey(DateTime(2027, 1, 10)), '2027-01');
     });
+
+    test('un message différent chaque mois, qui parle toujours du 13', () {
+      final dec = contributionMessage(DateTime(2026, 12, 10));
+      final jan = contributionMessage(DateTime(2027, 1, 10));
+      expect(dec, isNot(jan));
+      for (final (title, body) in contributionMessages) {
+        expect(title, isNotEmpty);
+        expect(body, contains('13'));
+      }
+    });
   });
 
   group('VJOD 5.54 : nouvel épisode d’une série suivie', () {
