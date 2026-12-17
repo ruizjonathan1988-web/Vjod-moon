@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/util/vjod_reminders.dart';
 
@@ -18,6 +20,12 @@ void main() {
       expect(contributionBannerDue(DateTime(2026, 12, 14, 8), '2026-12'), isFalse);
       expect(contributionBannerDue(DateTime(2026, 12, 16, 20), null), isFalse);
       expect(monthKey(DateTime(2027, 1, 10)), '2027-01');
+    });
+
+    test('l’image de Pop est bien livrée (TV et alerte du téléphone)', () {
+      expect(File('assets/images/vjod_rappel_serveur.jpg').existsSync(), isTrue);
+      expect(File('android/app/src/main/res/drawable-nodpi/vjod_rappel_serveur.jpg').existsSync(), isTrue);
+      expect(File('android/app/src/main/res/raw/keep.xml').readAsStringSync(), contains('vjod_rappel_serveur'));
     });
 
     test('le message parle du 13', () {

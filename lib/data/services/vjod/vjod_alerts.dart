@@ -8,7 +8,9 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../../auth/repositories/user_repository.dart';
 import '../../../preference/user_preferences.dart';
+import '../../../ui/navigation/app_router.dart';
 import '../../../ui/navigation/destinations.dart';
+import '../../../ui/widgets/vjod/vjod_contribution_card.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/vjod_reminders.dart';
 import '../local_notification_bootstrap.dart';
@@ -221,6 +223,14 @@ class VjodAlerts {
               importance: Importance.defaultImportance,
               priority: Priority.defaultPriority,
               autoCancel: true,
+              // L'image de Pop en bannière quand on déplie l'alerte.
+              largeIcon: DrawableResourceAndroidBitmap('vjod_rappel_serveur'),
+              styleInformation: BigPictureStyleInformation(
+                DrawableResourceAndroidBitmap('vjod_rappel_serveur'),
+                hideExpandedLargeIcon: true,
+                contentTitle: contributionTitle,
+                summaryText: 'Merci de faire vivre VJOD 💜',
+              ),
             ),
             iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
           ),
@@ -233,7 +243,12 @@ class VjodAlerts {
       // TV et web : un bandeau, une seule fois dans le mois.
       if (!contributionBannerDue(now, prefs.getString(_contribShownKey))) return;
       await prefs.setString(_contribShownKey, monthKey(now));
-      notify.show(contributionTitle, contributionBody, Destinations.home);
+      final context = appRouter.routerDelegate.navigatorKey.currentContext;
+      if (context != null && context.mounted) {
+        unawaited(VjodContributionCard.show(context));
+      } else {
+        notify.show(contributionTitle, contributionBody, Destinations.home);
+      }
     } catch (_) {
       // Le prochain passage réessaie.
     }
