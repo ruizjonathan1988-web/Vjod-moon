@@ -88,7 +88,7 @@ class _AboutCategoryScreen extends StatelessWidget {
               const _StartupTimelineTile(),
               const _TimingsTile(),
               const _SmoothnessTile(),
-              const _ReplayTraceTile(),
+              if (HomeViewModel.replayRowOnHome) const _ReplayTraceTile(),
               // VJOD 4.27: the month at home, from Playback Reporting (admins).
               if (GetIt.instance<UserRepository>().currentUser?.isAdministrator ?? false)
                 _TvSettingsListTile(

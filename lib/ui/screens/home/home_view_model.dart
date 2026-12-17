@@ -1900,6 +1900,8 @@ class HomeViewModel extends ChangeNotifier {
   /// « Continuer », which builds its row by another road): replaced where it
   /// is, else added after the IPTV row or the library's Continue row.
   Future<void> refreshReplay() async {
+    // VJOD 5.52: the row lives in its own tab; no retry, no noise.
+    if (!replayRowOnHome) return;
     final row = await _loadReplayRow();
     final index = _rows.indexWhere((r) => r.id == replayRowId);
     if (row == null && index < 0 && !_replayRetried) {
