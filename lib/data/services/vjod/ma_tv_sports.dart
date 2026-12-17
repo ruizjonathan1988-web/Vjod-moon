@@ -285,6 +285,24 @@ List<SportEvent> kickOffs(
     if (e.live && before[e.id] == 'pre' && (reminders.contains(e.id) || followsAny(e, teams))) e,
 ];
 
+/// VJOD 5.54 : les matchs dont le coup d'envoi se programme sur le
+/// téléphone (alerte même VJOD fermé) : à venir, suivis (équipe, ligue,
+/// joueur) ou demandés, dans les [within] prochaines heures.
+List<SportEvent> kickOffsToSchedule(
+  List<SportEvent> events,
+  DateTime now, {
+  required Set<String> reminders,
+  required List<String> teams,
+  Duration within = const Duration(hours: 36),
+}) => [
+  for (final e in events)
+    if (e.state == 'pre' &&
+        e.start.isAfter(now) &&
+        e.start.difference(now) <= within &&
+        (reminders.contains(e.id) || followsAny(e, teams)))
+      e,
+];
+
 /// The settings of the profile signed in now.
 class SportsChoices {
   final bool on;

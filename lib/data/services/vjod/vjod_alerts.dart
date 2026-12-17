@@ -1,10 +1,22 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart' show Icons;
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get_it/get_it.dart';
+import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/timezone.dart' as tz;
 
+import '../../../auth/repositories/user_repository.dart';
 import '../../../preference/user_preferences.dart';
+import '../../../ui/navigation/app_router.dart';
 import '../../../ui/navigation/destinations.dart';
+import '../../../ui/widgets/floating_notification.dart';
+import '../../../ui/widgets/vjod/vjod_contribution_card.dart';
+import '../../../util/platform_detection.dart';
+import '../../../util/vjod_reminders.dart';
+import '../../../util/vjod_watch_here.dart';
+import '../local_notification_bootstrap.dart';
 import '../seerr_notification_service.dart';
 import 'ma_tv.dart';
 import 'ma_tv_recordings.dart';
@@ -49,8 +61,12 @@ class VjodAlerts {
 
   static Future<void> check() async {
     final notify = _notify;
+    if (notify == null || _kids) return;
+    await _checkContribution(notify);
+    await _checkNewEpisodes(notify);
+    await _checkWatchHere();
     final client = MaTvClient();
-    if (notify == null || !client.isConfigured || _kids) return;
+    if (!client.isConfigured) return;
     await _checkKickOffs(notify, client);
     await _checkRecordings(notify, client);
   }
@@ -69,11 +85,78 @@ class VjodAlerts {
         _states[e.id] = e.state;
       }
       _primed = true;
+      await _scheduleKickOffs(data.events, c);
       for (final e in started) {
+        // Déjà programmée sur le téléphone : elle a sonné toute seule.
+        if (_scheduled.contains(e.id)) continue;
         final chan = e.channels.isEmpty ? '' : ' sur ${e.channels.first.name}';
         notify.show('C’est parti : ${e.away.isEmpty ? e.home : '${e.home} – ${e.away}'}', '${e.competition}$chan',
             e.channels.isEmpty ? Destinations.sport : '${Destinations.sport}?watch=${Uri.encodeQueryComponent(e.id)}');
       }
+    } catch (_) {
+      // Le prochain passage réessaie.
+    }
+  }
+
+  static const _scheduledKey = 'vjod_alerts_kickoffs_scheduled';
+  static Set<String> _scheduled = <String>{};
+  static bool _scheduledRead = false;
+
+  static int _kickOffId(String eventId) => ('kick:$eventId').hashCode & 0x7fffffff;
+
+  /// VJOD 5.54 : le coup d'envoi des matchs suivis est programmé sur le
+  /// téléphone, l'alerte sonne même si VJOD est fermé ou en veille.
+  /// Un match qu'on ne suit plus est déprogrammé.
+  static Future<void> _scheduleKickOffs(List<SportEvent> events, SportsChoices c) async {
+    if (!PlatformDetection.isMobile) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!_scheduledRead) {
+        _scheduled = (prefs.getStringList(_scheduledKey) ?? const <String>[]).toSet();
+        _scheduledRead = true;
+      }
+      final now = DateTime.now();
+      final want = kickOffsToSchedule(events, now, reminders: c.reminders, teams: c.teams);
+      final wantIds = {for (final e in want) e.id};
+      final known = {for (final e in events) e.id: e};
+      final plugin = LocalNotificationBootstrap.instance.plugin;
+      for (final id in _scheduled.difference(wantIds)) {
+        final e = known[id];
+        // Encore à venir mais plus suivi : on retire l'alerte.
+        if (e != null && e.state == 'pre') await plugin.cancel(id: _kickOffId(id));
+      }
+      for (final e in want) {
+        if (_scheduled.contains(e.id)) continue;
+        final chan = e.channels.isEmpty ? '' : ' sur ${e.channels.first.name}';
+        final route = e.channels.isEmpty
+            ? Destinations.sport
+            : '${Destinations.sport}?watch=${Uri.encodeQueryComponent(e.id)}';
+        await plugin.zonedSchedule(
+          id: _kickOffId(e.id),
+          title: 'C’est parti : ${e.away.isEmpty ? e.home : '${e.home} – ${e.away}'}',
+          body: '${e.competition}$chan',
+          scheduledDate: tz.TZDateTime.from(e.start.toUtc(), tz.UTC),
+          notificationDetails: const NotificationDetails(
+            android: AndroidNotificationDetails(
+              'vjod_kickoffs',
+              'Coups d’envoi',
+              channelDescription: 'Les matchs de tes équipes et ligues suivies qui commencent',
+              importance: Importance.high,
+              priority: Priority.high,
+              autoCancel: true,
+            ),
+            iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+          ),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: route,
+        );
+      }
+      final keep = {
+        for (final id in _scheduled.union(wantIds))
+          if (wantIds.contains(id) || (known[id]?.state != 'end' && known[id] != null)) id,
+      };
+      _scheduled = keep;
+      await prefs.setStringList(_scheduledKey, keep.toList());
     } catch (_) {
       // Le prochain passage réessaie.
     }
@@ -95,6 +178,178 @@ class VjodAlerts {
       for (final r in fresh) {
         notify.show('Enregistrement prêt', r.subtitle.isEmpty ? r.title : '${r.title} · ${r.subtitle}', Destinations.home);
       }
+    } catch (_) {
+      // Le prochain passage réessaie.
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // VJOD 5.54 : le rappel du 10 du mois (participation au serveur).
+
+  static const _contribScheduledKey = 'vjod_contrib_scheduled';
+  static const _contribShownKey = 'vjod_contrib_banner_month';
+  static const _contribId = 0x0c0de10;
+
+  /// Pas pour les administrateurs (ceux qui paient le serveur).
+  static bool get _isAdmin {
+    final getIt = GetIt.instance;
+    if (!getIt.isRegistered<UserRepository>()) return true;
+    return getIt<UserRepository>().currentUser?.isAdministrator ?? true;
+  }
+
+  static Future<void> _checkContribution(SeerrNotificationService notify) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_isAdmin) {
+        if (PlatformDetection.isMobile && prefs.getString(_contribScheduledKey) != null) {
+          await LocalNotificationBootstrap.instance.plugin.cancel(id: _contribId);
+          await prefs.remove(_contribScheduledKey);
+        }
+        return;
+      }
+      final now = DateTime.now();
+      if (PlatformDetection.isMobile) {
+        // Programmé sur le téléphone : il sonne même VJOD fermé. Reprogrammé
+        // pour le mois suivant à chaque ouverture après le 10.
+        final next = nextContributionReminder(now);
+        final stamp = next.toIso8601String();
+        if (prefs.getString(_contribScheduledKey) == stamp) return;
+        await LocalNotificationBootstrap.instance.plugin.zonedSchedule(
+          id: _contribId,
+          title: contributionTitle,
+          body: contributionBody,
+          scheduledDate: tz.TZDateTime.from(next.toUtc(), tz.UTC),
+          notificationDetails: const NotificationDetails(
+            android: AndroidNotificationDetails(
+              'vjod_contribution',
+              'Rappel du serveur',
+              channelDescription: 'Un petit rappel le 10 de chaque mois',
+              importance: Importance.defaultImportance,
+              priority: Priority.defaultPriority,
+              autoCancel: true,
+              // L'image de Pop en bannière quand on déplie l'alerte.
+              largeIcon: DrawableResourceAndroidBitmap('vjod_rappel_serveur'),
+              styleInformation: BigPictureStyleInformation(
+                DrawableResourceAndroidBitmap('vjod_rappel_serveur'),
+                hideExpandedLargeIcon: true,
+                contentTitle: contributionTitle,
+                summaryText: 'Merci de faire vivre VJOD 💜',
+              ),
+            ),
+            iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+          ),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: Destinations.home,
+        );
+        await prefs.setString(_contribScheduledKey, stamp);
+        return;
+      }
+      // TV et web : un bandeau, une seule fois dans le mois.
+      if (!contributionBannerDue(now, prefs.getString(_contribShownKey))) return;
+      await prefs.setString(_contribShownKey, monthKey(now));
+      final context = appRouter.routerDelegate.navigatorKey.currentContext;
+      if (context != null && context.mounted) {
+        unawaited(VjodContributionCard.show(context));
+      } else {
+        notify.show(contributionTitle, contributionBody, Destinations.home);
+      }
+    } catch (_) {
+      // Le prochain passage réessaie.
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // VJOD 5.54 : « nouvel épisode » pour les séries que chacun suit
+  // (ses favoris ♥ et les séries qu'il regarde), sur son propre compte.
+
+  static const _episodesSinceKey = 'vjod_alerts_episodes_since';
+  static DateTime? _episodesCheckedAt;
+
+  static Future<void> _checkNewEpisodes(SeerrNotificationService notify) async {
+    final getIt = GetIt.instance;
+    if (!getIt.isRegistered<MediaServerClient>()) return;
+    final now = DateTime.now();
+    // Toutes les 15 minutes suffisent : le serveur n'ajoute pas plus vite.
+    if (_episodesCheckedAt != null && now.difference(_episodesCheckedAt!) < const Duration(minutes: 15)) return;
+    _episodesCheckedAt = now;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userId = getIt.isRegistered<UserRepository>() ? getIt<UserRepository>().currentUser?.id ?? '' : '';
+      final key = '$_episodesSinceKey:$userId';
+      final since = DateTime.tryParse(prefs.getString(key) ?? '');
+      final stamp = now.toUtc().toIso8601String();
+      // Premier passage sur ce compte : ce qui est déjà là ne sonne pas.
+      if (since == null) {
+        await prefs.setString(key, stamp);
+        return;
+      }
+      final api = getIt<MediaServerClient>().itemsApi;
+      final latest = await api.getItems(
+        includeItemTypes: const ['Episode'],
+        recursive: true,
+        sortBy: 'DateCreated',
+        sortOrder: 'Descending',
+        limit: 60,
+        fields: 'DateCreated',
+        enableTotalRecordCount: false,
+      );
+      final episodes = latest['Items'];
+      if (episodes is! List || episodes.isEmpty) {
+        await prefs.setString(key, stamp);
+        return;
+      }
+      final favs = await api.getItems(
+        includeItemTypes: const ['Series'],
+        recursive: true,
+        isFavorite: true,
+        limit: 300,
+        enableTotalRecordCount: false,
+      );
+      final next = await api.getNextUp(limit: 100);
+      final followed = <String>{
+        for (final s in (favs['Items'] as List? ?? const [])) if (s is Map) s['Id']?.toString() ?? '',
+        for (final e in (next['Items'] as List? ?? const [])) if (e is Map) e['SeriesId']?.toString() ?? '',
+      }..remove('');
+      final alerts = newEpisodeAlerts(episodes, followed, since);
+      await prefs.setString(key, stamp);
+      for (final a in alerts.take(5)) {
+        notify.show(a.title, a.body, a.episodeId.isEmpty ? Destinations.item(a.seriesId) : Destinations.item(a.episodeId));
+      }
+    } catch (_) {
+      // Le prochain passage réessaie.
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // VJOD 5.54 : « Regarder ici » : sur le téléphone, ce que le même compte
+  // regarde sur la TV. Un appui met la TV en pause et reprend ici.
+
+  static final Set<String> _watchShown = <String>{};
+
+  static Future<void> _checkWatchHere() async {
+    if (!PlatformDetection.isMobile) return;
+    final getIt = GetIt.instance;
+    if (!getIt.isRegistered<MediaServerClient>() || !getIt.isRegistered<UserRepository>()) return;
+    final userId = getIt<UserRepository>().currentUser?.id ?? '';
+    if (userId.isEmpty) return;
+    try {
+      final client = getIt<MediaServerClient>();
+      final sessions = await client.sessionApi.getSessions(activeWithinSeconds: 120);
+      final w = watchElsewhere(sessions, userId: userId, selfDeviceId: client.deviceInfo.id);
+      if (w == null || !_watchShown.add(w.key)) return;
+      final context = appRouter.routerDelegate.navigatorKey.currentContext;
+      if (context == null || !context.mounted) return;
+      FloatingNotification.show(
+        context,
+        'Sur ${w.deviceName} : ${w.title}',
+        'Regarder ici : la TV se met en pause et ça reprend sur ce téléphone',
+        () {
+          unawaited(client.sessionApi.sendPlayStateCommand(w.sessionId, 'Pause').catchError((_) {}));
+          // Laisse au serveur le temps de noter la position de la pause.
+          Timer(const Duration(seconds: 2), () => appRouter.go(Destinations.item(w.itemId, autoPlay: true)));
+        },
+        icon: Icons.phone_android_rounded,
+      );
     } catch (_) {
       // Le prochain passage réessaie.
     }

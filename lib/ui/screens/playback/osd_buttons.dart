@@ -30,7 +30,9 @@ enum OsdButton {
   orientation('orientation'),
   info('info'),
   fullscreen('fullscreen'),
-  floatOnTop('floatOnTop');
+  floatOnTop('floatOnTop'),
+  // VJOD 5.54 : minuterie de sommeil.
+  sleep('sleep');
 
   const OsdButton(this.id);
 
@@ -67,6 +69,7 @@ enum OsdButton {
     OsdButton.info => Icons.info_outline_rounded,
     OsdButton.fullscreen => Icons.fullscreen_rounded,
     OsdButton.floatOnTop => Icons.push_pin_outlined,
+    OsdButton.sleep => Icons.bedtime_outlined,
   };
 
   String label(AppLocalizations l10n) => switch (this) {
@@ -87,6 +90,7 @@ enum OsdButton {
     OsdButton.info => l10n.playbackInformation,
     OsdButton.fullscreen => l10n.fullscreen,
     OsdButton.floatOnTop => l10n.playerTooltipFloatOnTop,
+    OsdButton.sleep => 'Minuterie de sommeil',
   };
 }
 

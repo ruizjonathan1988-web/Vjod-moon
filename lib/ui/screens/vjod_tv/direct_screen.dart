@@ -232,7 +232,8 @@ class _DirectScreenState extends State<DirectScreen> {
     final cardW = isMobile ? (width - 2 * left) * 0.62 : 300 * s;
     final chanW = isMobile ? (width - 2 * left) * 0.44 : 220 * s;
 
-    final nowRow = directNowRow(_mine, now);
+    final last = MaTvMemory.lastChannel;
+    final nowRow = directLastFirst(directNowRow(_mine, now), last);
     final nextRow = directNextRow(_mine, now);
 
     final header = Padding(
@@ -319,7 +320,9 @@ class _DirectScreenState extends State<DirectScreen> {
               corner: '${c.number} · ${c.name}',
               live: true,
               progress: directProgress(c.now!, now),
-              status: '${c.name} · ${directRemaining(c.now!, now)}',
+              status: i == 0 && c.id == last
+                  ? 'Reprendre ${c.name} · ${directRemaining(c.now!, now)}'
+                  : '${c.name} · ${directRemaining(c.now!, now)}',
               statusColor: const Color(0xFFFF5A5F),
               title: c.now!.title,
               onTap: () => _play(nowRow, i),
