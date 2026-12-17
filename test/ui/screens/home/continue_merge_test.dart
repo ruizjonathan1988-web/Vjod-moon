@@ -30,6 +30,9 @@ void main() {
     expect(folded.map((r) => r.id), ['resume', 'latest']);
     expect(folded.first.items.map((i) => i.id), ['replay', 'malcolm']);
     expect(folded.first.totalCount, 2);
-    expect(foldIntoContinue([iptv, other], extraRowId: 'iptv_resume').map((r) => r.id), ['iptv_resume', 'latest']);
+    final alone = foldIntoContinue([iptv, other], extraRowId: 'iptv_resume');
+    expect(alone.map((r) => r.id), ['iptv_resume', 'latest']);
+    // VJOD 5.55 : seule, elle s'appelle simplement « Reprendre ».
+    expect(alone.first.title, 'Reprendre');
   });
 }
