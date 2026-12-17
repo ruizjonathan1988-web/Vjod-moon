@@ -10,7 +10,7 @@ const int contributionHour = 18;
 
 const String contributionTitle = 'Petit rappel du serveur 💜';
 const String contributionBody =
-    'Le serveur se paie ce mois-ci. Si tu peux, pense à ta petite participation. Merci !';
+    'Le paiement du serveur part le 13. Si tu peux, pense à ta petite participation d’ici là. Merci !';
 
 /// Le prochain rappel, le 10 à 18 h, strictement après [now] (heure locale).
 DateTime nextContributionReminder(DateTime now) {
