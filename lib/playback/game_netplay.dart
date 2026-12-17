@@ -18,6 +18,10 @@ const int netplayDefaultPort = 55436;
 /// Le délai par défaut, en images (LH_NP_DEFAULT_DELAY) : environ 50 ms.
 const int netplayDefaultDelay = 3;
 
+/// VJOD 5.57 : par Ma TV, le trajet passe par la seedbox (10 à 30 ms de
+/// plus) : une image d'avance en plus, environ 67 ms.
+const int netplayRelayDelay = 4;
+
 /// Les cœurs où jouer à deux a un sens et marche : consoles de salon et
 /// arcade. Pas les portables (Game Boy, DS, PSP…), qui se jouent seul.
 const Set<String> netplayCores = {
@@ -48,20 +52,54 @@ class NetplaySetup {
     this.port = netplayDefaultPort,
     this.delay = netplayDefaultDelay,
   }) : isHost = true,
-       address = null;
+       address = null,
+       viaMaTv = false,
+       code = null;
 
   const NetplaySetup.join(String this.address, {this.port = netplayDefaultPort})
     : isHost = false,
-      delay = netplayDefaultDelay;
+      delay = netplayDefaultDelay,
+      viaMaTv = false,
+      code = null;
+
+  /// VJOD 5.57 : créer la partie chez Ma TV (sans Tailscale). Le code à
+  /// donner à l'ami arrive au lancement du jeu.
+  const NetplaySetup.hostViaMaTv()
+    : isHost = true,
+      address = null,
+      port = netplayDefaultPort,
+      delay = netplayRelayDelay,
+      viaMaTv = true,
+      code = null;
+
+  /// VJOD 5.57 : rejoindre la partie [code] (4 chiffres) par Ma TV.
+  const NetplaySetup.joinViaMaTv(String this.code)
+    : isHost = false,
+      address = null,
+      port = netplayDefaultPort,
+      delay = netplayRelayDelay,
+      viaMaTv = true;
 
   final bool isHost;
   final String? address;
   final int port;
   final int delay;
 
+  /// La partie passe par Ma TV au lieu d'une adresse directe.
+  final bool viaMaTv;
+
+  /// Invité par Ma TV : le code de la partie.
+  final String? code;
+
+  /// Invité par Ma TV : la même partie, branchée sur le pont local.
+  NetplaySetup localJoin(int localPort) =>
+      NetplaySetup.join('127.0.0.1', port: localPort);
+
   /// Pour l'adresse de l'écran de jeu.
   Map<String, String> toQuery() => isHost
-      ? {'np': 'host'}
+      ? {'np': 'host', if (viaMaTv) 'npVia': 'matv'}
+      : viaMaTv
+      ? {'np': 'join', 'npCode': code!}
       : {
           'np': 'join',
           'npAddr': address!,
@@ -72,8 +110,14 @@ class NetplaySetup {
   static NetplaySetup? fromQuery(Map<String, String> query) {
     switch (query['np']) {
       case 'host':
-        return const NetplaySetup.host();
+        return query['npVia'] == 'matv'
+            ? const NetplaySetup.hostViaMaTv()
+            : const NetplaySetup.host();
       case 'join':
+        final code = query['npCode'] ?? '';
+        if (RegExp(r'^\d{4}$').hasMatch(code)) {
+          return NetplaySetup.joinViaMaTv(code);
+        }
         final parsed = parseNetplayAddress(query['npAddr'] ?? '');
         if (parsed == null) return null;
         final port = int.tryParse(query['npPort'] ?? '') ?? parsed.port;
@@ -89,10 +133,12 @@ class NetplaySetup {
       other.isHost == isHost &&
       other.address == address &&
       other.port == port &&
-      other.delay == delay;
+      other.delay == delay &&
+      other.viaMaTv == viaMaTv &&
+      other.code == code;
 
   @override
-  int get hashCode => Object.hash(isHost, address, port, delay);
+  int get hashCode => Object.hash(isHost, address, port, delay, viaMaTv, code);
 }
 
 /// Une adresse tapée par l'invité, lue : « 100.101.102.103 »,
@@ -263,9 +309,17 @@ class NetplayStatus {
 
 /// Ce qu'il faut afficher pour [status] : null quand tout va bien et qu'il
 /// n'y a rien à dire de plus que le petit badge « À deux ».
-String netplayLabel(NetplayStatus status, {List<String> invite = const []}) {
+String netplayLabel(
+  NetplayStatus status, {
+  List<String> invite = const [],
+  String? roomCode,
+}) {
   switch (status.phase) {
     case NetplayPhase.waiting:
+      if (roomCode != null) {
+        return 'En attente de ton ami… Code de la partie : $roomCode '
+            '(il la trouve aussi dans Jeux › Jouer à deux).';
+      }
       if (invite.isEmpty) {
         return 'En attente de ton ami… Installe Tailscale pour qu\'il te '
             'rejoigne de chez lui.';
@@ -292,8 +346,7 @@ String netplayEndMessage(NetplayEnd end, {required bool isHost}) {
           ? 'Ton ami est parti : tu continues seul.'
           : 'La partie de ton ami s\'est arrêtée : tu continues seul.';
     case NetplayEnd.unreachable:
-      return 'Impossible de joindre ton ami. Vérifie le code et que Tailscale '
-          'est allumé des deux côtés.';
+      return 'Impossible de joindre ton ami. Vérifie le code de la partie.';
     case NetplayEnd.otherGame:
       return 'Vous n\'avez pas le même fichier de jeu : il faut exactement le '
           'même des deux côtés.';

@@ -30,6 +30,9 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
   String? _message;
   bool _messageIsError = false;
 
+  /// VJOD 5.57 : RomM branché par Ma TV, rien à taper.
+  bool _viaMaTv = false;
+
   @override
   void initState() {
     super.initState();
@@ -46,6 +49,7 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
           : RommStore.suggestedAddress;
       _user.text = config.userName;
       _connected = RommStore.configured;
+      _viaMaTv = RommStore.viaMaTv;
       _loading = false;
     });
     if (_connected) unawaited(_check());
@@ -223,6 +227,16 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
                         style: hint,
                       ),
                       const SizedBox(height: 18),
+                      if (_viaMaTv)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 18),
+                          child: Text(
+                            'RomM est branché par Ma TV : rien à taper. La clé '
+                            'RomM reste sur le serveur.',
+                            style: hint.copyWith(color: vjodInk),
+                          ),
+                        )
+                      else ...[
                       _field(
                         _address,
                         'Adresse de RomM',
@@ -245,6 +259,7 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
                               'Utilisé une seule fois pour créer une clé « VJOD » '
                               'dans RomM ; il n\'est pas gardé.',
                         ),
+                      ],
                       const SizedBox(height: 6),
                       Wrap(
                         spacing: 12,
@@ -262,11 +277,12 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
                                   'Vérifier',
                                   onTap: _busy ? null : _check,
                                 ),
-                                _button(
-                                  Icons.link_off_rounded,
-                                  'Débrancher',
-                                  onTap: _busy ? null : _disconnect,
-                                ),
+                                if (!_viaMaTv)
+                                  _button(
+                                    Icons.link_off_rounded,
+                                    'Débrancher',
+                                    onTap: _busy ? null : _disconnect,
+                                  ),
                               ]
                             : [
                                 _button(

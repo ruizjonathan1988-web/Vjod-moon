@@ -6,12 +6,14 @@ import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../util/games/game_pc.dart';
 import '../../../util/games/game_pc_service.dart';
+import '../../../util/games/game_pc_share.dart';
 import '../../navigation/destinations.dart';
 import '../vjod/vjod_widgets.dart';
 
-/// La carte « PC de jeu » en tête de la bibliothèque de jeux : le voyant
+/// La carte « PC de ton pote » en tête de la bibliothèque de jeux : le voyant
 /// libre / occupé / éteint et le nombre de jeux, et un appui ouvre l'écran
-/// du PC. Rien ne s'affiche tant que le PC n'est pas réglé.
+/// du PC. VJOD 5.57 : visible d'emblée pour juan et ava88 (« À régler »
+/// tant que personne ne l'a réglé), jamais pour les autres.
 class GamePcCard extends StatefulWidget {
   final double scale;
   final FocusNode? focusNode;
@@ -33,9 +35,14 @@ class _GamePcCardState extends State<GamePcCard> {
   }
 
   Future<void> _load() async {
-    final config = await GamePcStore.load();
-    if (!mounted || !config.isSet) return;
+    if (!gamePcAllowed) return;
+    var config = await GamePcStore.load();
+    if (mounted) setState(() => _config = config);
+    // Le réglage fait par l'autre joueur arrive par Ma TV.
+    if (await GamePcShare.pull()) config = await GamePcStore.load();
+    if (!mounted) return;
     setState(() => _config = config);
+    if (!config.isSet) return;
     final status = await GamePcSunshine.status(config);
     if (mounted) setState(() => _status = status);
   }
@@ -52,7 +59,9 @@ class _GamePcCardState extends State<GamePcCard> {
     if (config == null) return const SizedBox.shrink();
     final s = widget.scale;
     final status = _status;
-    final label = gamePcCardSubtitle(status?.state, config.games.length);
+    final label = config.isSet
+        ? gamePcCardSubtitle(status?.state, config.games.length)
+        : 'À régler : appuie ici, une seule fois pour vous deux';
     final color = switch (status?.state) {
       GamePcState.free => const Color(0xFF3DDC84),
       GamePcState.busy => const Color(0xFFFFB020),
@@ -79,7 +88,7 @@ class _GamePcCardState extends State<GamePcCard> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'PC de jeu',
+                    'PC de ton pote',
                     style: TextStyle(
                       color: vjodInk,
                       fontSize: 19 * s,

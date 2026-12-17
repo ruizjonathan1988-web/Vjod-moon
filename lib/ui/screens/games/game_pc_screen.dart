@@ -6,6 +6,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../util/games/freebox_service.dart';
 import '../../../util/games/freebox_wol.dart';
+import '../../../util/games/game_pc_share.dart';
 import '../../../util/games/game_pc.dart';
 import '../../../util/games/game_pc_service.dart';
 import '../../../util/platform_detection.dart';
@@ -53,6 +54,8 @@ class _GamePcScreenState extends State<GamePcScreen> {
   }
 
   Future<void> _load() async {
+    // VJOD 5.57 : le réglage fait par l'autre joueur arrive par Ma TV.
+    await GamePcShare.pull();
     final config = await GamePcStore.load();
     final password = await GamePcStore.password();
     final moonlight = await MoonlightLauncher.isInstalled();
@@ -99,6 +102,7 @@ class _GamePcScreenState extends State<GamePcScreen> {
       config = config.copyWith(games: games);
       _covers.clear();
       await GamePcStore.save(config);
+      unawaited(GamePcShare.push());
     }
     if (!mounted) return;
     setState(() {
@@ -122,6 +126,7 @@ class _GamePcScreenState extends State<GamePcScreen> {
     );
     await GamePcStore.save(config);
     await GamePcStore.setPassword(result.password);
+    unawaited(GamePcShare.push());
     if (!mounted) return;
     setState(() {
       _config = config;
@@ -163,6 +168,7 @@ class _GamePcScreenState extends State<GamePcScreen> {
     );
     if (link == null || !mounted) return;
     setState(() => _freebox = link);
+    unawaited(GamePcShare.push());
   }
 
   /// Demande à la Freebox de réveiller le PC, puis surveille le voyant

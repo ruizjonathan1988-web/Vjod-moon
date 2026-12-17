@@ -20,6 +20,7 @@ import '../../../util/games/game_ready.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/grid_focus_node_mixin.dart';
 import '../../../util/games/game_pc_service.dart';
+import '../../../util/games/game_pc_share.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/merged_game_library.dart';
 import '../../../util/games/romm.dart';
@@ -30,6 +31,7 @@ import '../../navigation/route_lifecycle_observer.dart';
 import '../../widgets/game/game_system_card.dart';
 import '../../widgets/games/game_origin_filter_bar.dart';
 import '../../widgets/games/game_pc_card.dart';
+import '../../widgets/games/netplay_card.dart';
 import '../../widgets/games/romm_card.dart';
 import '../../widgets/games/vjod_game_shelves.dart';
 import '../../widgets/games/vjod_request_shelves.dart';
@@ -187,9 +189,18 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   }
 
   /// La carte du PC ne se range sous aucune console : elle n'apparaît que
-  /// sous « Tous » (ou sans filtre).
+  /// sous « Tous » (ou sans filtre). VJOD 5.57 : toujours là pour juan et
+  /// ava88, même PC pas encore réglé et sur la page RomM.
+  /// VJOD 5.57 : « Jouer à deux en ligne » en tête de Jeux (Android, avec
+  /// Ma TV), pas sur la seule bibliothèque de l'appareil.
+  bool get _showNetplay =>
+      !_localOnly &&
+      NetplayCard.available &&
+      (!_showFilter || _filter == GameOriginFilter.all);
+
   bool get _showGamePc =>
-      !_romm && _gamePc && (!_showFilter || _filter == GameOriginFilter.all);
+      gamePcAllowed &&
+      (!_showFilter || _filter == GameOriginFilter.all);
 
   Future<void> _initializePreviewArtwork() async {
     final client = _client;
@@ -445,7 +456,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         ),
       );
     }
-    if (_merged.isEmpty && !_showGamePc && !_showRomm && _shelves.isEmpty) {
+    if (_merged.isEmpty && !_showGamePc && !_showRomm && !_showNetplay && _shelves.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -455,7 +466,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     }
 
     final recent = readRecentGames();
-    if (!_showFilter && !_showGamePc && !_showRomm && recent.isEmpty && _shelves.isEmpty) {
+    if (!_showFilter && !_showGamePc && !_showRomm && !_showNetplay && recent.isEmpty && _shelves.isEmpty) {
       return _buildGrid();
     }
     final grid = _buildGrid(inList: true);
@@ -474,6 +485,14 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             child: GameOriginFilterBar(
               selected: _filter,
               onChanged: _selectFilter,
+            ),
+          ),
+        if (_showNetplay)
+          Padding(
+            padding: EdgeInsets.fromLTRB(side, 14 * layoutScale, side, 0),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 520 * layoutScale),
+              child: NetplayCard(scale: layoutScale),
             ),
           ),
         if (_showGamePc)
