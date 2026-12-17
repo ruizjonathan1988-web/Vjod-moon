@@ -44,6 +44,12 @@ bool netplaySupportedFor(String system, {bool? android}) {
   return coreId != null && netplayCores.contains(coreId);
 }
 
+/// VJOD 5.58 : « Jouer à deux » seulement si le jeu se joue à plusieurs.
+/// [players] vient de la fiche (base de jeux du serveur ou RomM) ; null
+/// quand on ne sait pas : le bouton reste, pour ne pas le perdre sur un jeu à
+/// deux mal renseigné.
+bool netplayFitsPlayers(int? players) => players == null || players >= 2;
+
 /// Ce que l'écran de jeu doit faire en plus : créer la partie, ou rejoindre
 /// celle d'un ami.
 @immutable

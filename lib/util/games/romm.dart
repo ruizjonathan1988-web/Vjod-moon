@@ -278,6 +278,12 @@ class RommRom {
   /// Date de première sortie, en millisecondes (IGDB), si connue.
   final int? firstReleaseMs;
 
+  /// VJOD 5.58 : les modes de jeu (IGDB : « Single player »,
+  /// « Multiplayer », « Co-operative », « Split screen »…) et le nombre de
+  /// joueurs (« 1-2 »), pour ne proposer le jeu à deux qu'à bon escient.
+  final List<String> gameModes;
+  final String playerCount;
+
   const RommRom({
     required this.id,
     required this.platformId,
@@ -295,6 +301,8 @@ class RommRom {
     this.publishers = const [],
     this.regions = const [],
     this.firstReleaseMs,
+    this.gameModes = const [],
+    this.playerCount = '',
   });
 
   /// La console VJOD.
@@ -341,6 +349,8 @@ class RommRom {
       publishers: list(metadata['publishers']),
       regions: list(json['regions']),
       firstReleaseMs: date is num ? date.toInt() : null,
+      gameModes: list(metadata['game_modes']),
+      playerCount: _str(metadata['player_count']),
     );
   }
 
@@ -370,11 +380,29 @@ class RommRom {
       publisher: publishers.isEmpty ? null : publishers.first,
       region: regions.isEmpty ? null : regions.join(', '),
       year: year,
+      players: rommPlayers(gameModes, playerCount),
       overview: summary.isEmpty ? null : summary,
       // La note de RomM n'est pas sur la même échelle que celle de la
       // fiche (sur 5) : elle n'est pas montrée.
     );
   }
+}
+
+/// VJOD 5.58 : le nombre de joueurs d'un jeu RomM, ou null si on ne sait
+/// pas. RomM met « 1 » par défaut dans player_count : un « 1 » seul ne prouve
+/// donc rien ; seuls les modes de jeu d'IGDB disent qu'un jeu est solo.
+int? rommPlayers(List<String> gameModes, String playerCount) {
+  final counts = RegExp(r'\d+')
+      .allMatches(playerCount)
+      .map((m) => int.parse(m.group(0)!))
+      .toList();
+  final most = counts.isEmpty ? 0 : counts.reduce((a, b) => a > b ? a : b);
+  if (most >= 2) return most;
+  final modes = gameModes.map((m) => m.toLowerCase()).toList();
+  const together = ['multi', 'co-op', 'coop', 'split', 'massively', 'battle'];
+  if (modes.any((m) => together.any(m.contains))) return 2;
+  if (modes.isNotEmpty && modes.every((m) => m.contains('single'))) return 1;
+  return null;
 }
 
 /// Une page de `GET /api/roms` : les jeux et le total.
