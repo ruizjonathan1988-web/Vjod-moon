@@ -8,20 +8,9 @@ const int contributionDay = 10;
 /// L'heure du rappel (heure du téléphone) : en fin de journée, pas au réveil.
 const int contributionHour = 18;
 
-/// Un message différent chaque mois (titre, texte), pour que le rappel reste
-/// sympa et ne devienne pas un bruit qu'on ignore.
-const List<(String, String)> contributionMessages = [
-  ('🍿 Le serveur a faim !', 'Il passe à la caisse le 13. Une petite participation et il te sert films et séries tout le mois. Merci !'),
-  ('📺 Toc toc, c’est le serveur', 'Mon loyer tombe le 13. Si tu peux glisser ta petite pièce d’ici là, je continue à tourner jour et nuit pour toi 😉'),
-  ('🎬 Pause pub (la seule de VJOD)', 'Le serveur se paie le 13. Ta petite participation garde VJOD sans pub et sans abonnement. Merci !'),
-  ('⚽ Le serveur demande une prolongation', 'Coup de sifflet le 13 : c’est le jour du paiement. Une petite participation et le match continue !'),
-  ('🎮 Insert coin pour continuer', 'Le serveur repasse en caisse le 13. Une petite pièce et c’est reparti pour un mois de films, séries, sport et jeux !'),
-  ('💜 Merci de faire vivre VJOD', 'Le 13, le serveur se paie. Ta petite participation, c’est ce qui fait tourner la maison. Merci à toi !'),
-];
-
-/// Le message du mois de [d].
-(String, String) contributionMessage(DateTime d) =>
-    contributionMessages[(d.year * 12 + d.month) % contributionMessages.length];
+const String contributionTitle = '🍿 Toc toc, c’est le serveur !';
+const String contributionBody =
+    'Mon loyer tombe le 13. Une petite pièce d’ici là et je continue à te servir films, séries, sport et jeux, sans pub ni abonnement. Merci de faire vivre VJOD 💜';
 
 /// Le prochain rappel, le 10 à 18 h, strictement après [now] (heure locale).
 DateTime nextContributionReminder(DateTime now) {

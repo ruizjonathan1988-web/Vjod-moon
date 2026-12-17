@@ -208,11 +208,10 @@ class VjodAlerts {
         final next = nextContributionReminder(now);
         final stamp = next.toIso8601String();
         if (prefs.getString(_contribScheduledKey) == stamp) return;
-        final (title, body) = contributionMessage(next);
         await LocalNotificationBootstrap.instance.plugin.zonedSchedule(
           id: _contribId,
-          title: title,
-          body: body,
+          title: contributionTitle,
+          body: contributionBody,
           scheduledDate: tz.TZDateTime.from(next.toUtc(), tz.UTC),
           notificationDetails: const NotificationDetails(
             android: AndroidNotificationDetails(
@@ -234,8 +233,7 @@ class VjodAlerts {
       // TV et web : un bandeau, une seule fois dans le mois.
       if (!contributionBannerDue(now, prefs.getString(_contribShownKey))) return;
       await prefs.setString(_contribShownKey, monthKey(now));
-      final (title, body) = contributionMessage(now);
-      notify.show(title, body, Destinations.home);
+      notify.show(contributionTitle, contributionBody, Destinations.home);
     } catch (_) {
       // Le prochain passage réessaie.
     }
