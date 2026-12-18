@@ -500,7 +500,27 @@ const Map<String, Map<String, String>> lightCoreOptionOverrides = {
 /// Toujours utile : la DS dessine sur un second cœur du processeur.
 const Map<String, Map<String, String>> vjodCoreOptionDefaults = {
   'melonds': {'melonds_threaded_renderer': 'enabled'},
+  // La trame de la PS1 rend l'image granuleuse sur une grande télé ; sans
+  // elle, l'image est plus propre et le calcul plus léger (réglable).
+  'pcsx_rearmed': {'pcsx_rearmed_dithering': 'disabled'},
 };
+
+/// Les consoles 3D, dont l'image est lissée à l'affichage : leurs polygones
+/// en escalier gagnent à être adoucis sur une grande télé, alors que le
+/// pixel art des consoles 2D reste net. Le lissage est fait par la puce
+/// graphique, sans coût pour l'émulation.
+const Set<String> smoothDisplayCores = {
+  'pcsx_rearmed',
+  'mupen64plus_next',
+  'ppsspp',
+  'flycast',
+  'dolphin',
+};
+
+/// Si l'image de la console [core] (nom du serveur, « psx »…) est lissée.
+/// Pur, testé.
+bool smoothGameDisplay(String core) =>
+    smoothDisplayCores.contains(_libretroCores[core]);
 
 /// L'appareil courant : allégé, normal, ou puissant (pas une TV, 6 Go).
 GameDeviceTier get currentGameDeviceTier {

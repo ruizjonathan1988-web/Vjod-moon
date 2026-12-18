@@ -3153,9 +3153,13 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
               // pixel art crisp. Scaling is still non-integer here, so
               // pixels land on uneven widths, and an integer prescale in the
               // host removes that separately.
+              // Les consoles 3D sont lissées (bilinéaire) : leurs polygones
+              // en escalier y gagnent, et c'est la puce graphique qui le fait.
               child: Texture(
                 textureId: _textureId!,
-                filterQuality: FilterQuality.none,
+                filterQuality: smoothGameDisplay(widget.core)
+                    ? FilterQuality.low
+                    : FilterQuality.none,
               ),
             ),
           if (_textureId == null && _error == null)
