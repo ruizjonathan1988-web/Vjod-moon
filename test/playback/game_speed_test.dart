@@ -236,5 +236,25 @@ void main() {
       expect(misfiledGameMessage(core: 'psp', fileName: 'GoW.iso', sizeBytes: 1600 * mo), isNull);
     });
   });
+
+  group('image plus jolie', () {
+    test('consoles 3D lissées, consoles 2D nettes', () {
+      for (final core in ['psx', 'n64', 'psp', 'dc', 'gamecube']) {
+        expect(smoothGameDisplay(core), isTrue, reason: core);
+      }
+      for (final core in ['nes', 'snes', 'gba', 'gb', 'segaMD', 'arcade', 'nds', 'inconnue']) {
+        expect(smoothGameDisplay(core), isFalse, reason: core);
+      }
+    });
+
+    test('PS1 sans trame par défaut, mais un choix enregistré l\'emporte', () {
+      expect(withCoreOptionDefaults('pcsx_rearmed', null, tier: GameDeviceTier.normal)!['pcsx_rearmed_dithering'],
+          'disabled');
+      expect(
+          withCoreOptionDefaults('pcsx_rearmed', {'pcsx_rearmed_dithering': 'enabled'},
+              tier: GameDeviceTier.light)!['pcsx_rearmed_dithering'],
+          'enabled');
+    });
+  });
 }
 
