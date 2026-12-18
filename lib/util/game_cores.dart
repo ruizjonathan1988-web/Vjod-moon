@@ -600,7 +600,28 @@ bool usesNativeGameBackendFor(String core) => resolveNativeGameBackend(
   nativeSupported: nativeCanPlay(core),
   emulatorAvailable: emulatorJsAvailable,
   nativeCoreAvailable: _nativeCoreIsAvailable(core),
+  downloadOnDemand: _heavyCoreOnSmallAndroid(core),
 );
+
+/// Petites box : une console lourde (N64, PSP, DS, Dreamcast, GameCube) fait
+/// tomber le lecteur web (« L'émulateur s'est arrêté »). Elle passe donc
+/// toujours par le moteur intégré, dont le cœur se télécharge au premier jeu.
+bool _heavyCoreOnSmallAndroid(String core) {
+  try {
+    if (!PlatformDetection.isAndroid || !supportsCoreDownloads || !VjodLight.on) {
+      return false;
+    }
+  } catch (_) {
+    return false;
+  }
+  return heavyNativeCore(core);
+}
+
+/// Si [core] est une console lourde, qui demande la recompilation. Pur, testé.
+bool heavyNativeCore(String core) {
+  final id = _libretroCores[core];
+  return gameCoreCatalog.any((c) => c.coreId == id && c.needsJit);
+}
 
 /// Pure routing decision shared with focused tests.
 ///
@@ -612,7 +633,11 @@ bool resolveNativeGameBackend({
   required bool nativeSupported,
   required bool emulatorAvailable,
   required bool nativeCoreAvailable,
+  bool downloadOnDemand = false,
 }) {
+  // Petite box et console lourde : le moteur intégré, même s'il faut d'abord
+  // télécharger son cœur, et même si le lecteur web a été choisi.
+  if (downloadOnDemand && nativeSupported) return true;
   if (!nativeSelected) return false;
   if (!emulatorAvailable) return true;
   return nativeSupported && nativeCoreAvailable;

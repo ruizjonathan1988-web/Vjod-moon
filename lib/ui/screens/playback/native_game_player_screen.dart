@@ -1053,15 +1053,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           return;
         }
         corePath = await installedCorePath(coreId);
-        if (corePath == null) {
-          _releaseGameplayArtworkBlock();
-          if (mounted) {
-            setState(
-              () => _error =
-                  'L\'émulateur de cette console n\'est pas installé. Ajoute-le dans Réglages › Lecture › Émulateurs.',
-            );
-          }
-          return;
+        if (corePath == null || !_cores.isInstalled(coreId)) {
+          // Petites box : le cœur se télécharge au premier jeu, comme pour
+          // les jeux de l'appareil.
+          corePath = await _downloadCoreForLocalGame(coreId);
+          if (corePath == null) return;
         }
       }
 

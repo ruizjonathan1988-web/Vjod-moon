@@ -15,8 +15,10 @@ import '../../widgets/adaptive/adaptive_glass.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import '../../../preference/preference_constants.dart';
+import '../../../playback/game_speed.dart';
 import '../../../util/game_cores.dart';
 import '../../../util/platform_detection.dart';
+import '../../../util/vjod_light.dart';
 import '../../../util/focus/gamepad/gamepad_suppressor.dart';
 import '../../../util/focus/gamepad/android_gamepad_channel.dart';
 import '../../../util/desktop_emulator_gamepad.dart';
@@ -1403,6 +1405,11 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
                     // WebView for the error branch above, which releases focus
                     // and makes the overlay reachable again.
                     onRenderProcessGone: (controller, detail) {
+                      // Petites box : la console est notée trop lourde ici,
+                      // pour proposer ensuite de jouer depuis le PC.
+                      if (VjodLight.on) {
+                        unawaited(GameSpeeds.record(widget.core, GameSpeedVerdict.tooHeavy));
+                      }
                       _setFatalError(
                         detail.didCrash == true
                             ? 'L\'émulateur s\'est arrêté. Ce jeu est peut-être '

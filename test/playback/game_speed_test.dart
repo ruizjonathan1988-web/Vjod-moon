@@ -167,4 +167,49 @@ void main() {
       expect(o.containsKey('mupen64plus-FrameDuping'), isFalse);
     });
   });
+
+  group('petites box : console lourde jamais dans le lecteur web', () {
+    test('moteur intégré, cœur téléchargé au premier jeu', () {
+      expect(
+        resolveNativeGameBackend(
+          nativeSelected: false,
+          nativeSupported: true,
+          emulatorAvailable: true,
+          nativeCoreAvailable: false,
+          downloadOnDemand: true,
+        ),
+        isTrue,
+      );
+      // Une console que le moteur intégré ne connaît pas reste au web.
+      expect(
+        resolveNativeGameBackend(
+          nativeSelected: true,
+          nativeSupported: false,
+          emulatorAvailable: true,
+          nativeCoreAvailable: false,
+          downloadOnDemand: true,
+        ),
+        isFalse,
+      );
+      // Ailleurs, rien ne change : cœur absent = lecteur web.
+      expect(
+        resolveNativeGameBackend(
+          nativeSelected: true,
+          nativeSupported: true,
+          emulatorAvailable: true,
+          nativeCoreAvailable: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('consoles lourdes', () {
+      for (final core in ['n64', 'psp', 'nds', 'dc', 'gamecube']) {
+        expect(heavyNativeCore(core), isTrue, reason: core);
+      }
+      for (final core in ['nes', 'snes', 'psx', 'gba', 'arcade', 'mame']) {
+        expect(heavyNativeCore(core), isFalse, reason: core);
+      }
+    });
+  });
 }
