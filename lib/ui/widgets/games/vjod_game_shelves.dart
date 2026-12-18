@@ -7,6 +7,7 @@ import 'package:server_core/server_core.dart';
 
 import '../../../data/services/games/local_game_thumbnails.dart';
 import '../../../util/games/game_ready.dart';
+import '../../../util/games/game_search.dart';
 import '../game/game_poster_card.dart';
 import '../game/retro_artwork_shape.dart';
 import '../vjod/vjod_widgets.dart';
@@ -81,12 +82,27 @@ List<VjodShelfGame> vjodShelfGames(List<VjodShelfGame> games, {int perRow = 24})
 /// Charge les rangées des sources, gardées 10 minutes le temps de la
 /// session : revenir sur Jeux ne recharge pas tout.
 class VjodGameShelvesLoader {
-  static final Map<String, ({DateTime at, List<VjodGameShelf> shelves})> _cache = {};
+  static final Map<String, ({DateTime at, List<VjodGameShelf> shelves, List<GameSearchItem> all})>
+      _cache = {};
 
-  static List<VjodGameShelf>? cached(List<VjodGameSource> sources) {
+  static List<VjodGameShelf>? cached(List<VjodGameSource> sources) => _hit(sources)?.shelves;
+
+  static ({DateTime at, List<VjodGameShelf> shelves, List<GameSearchItem> all})? _hit(
+    List<VjodGameSource> sources,
+  ) {
     final hit = _cache[_key(sources)];
     if (hit == null || DateTime.now().difference(hit.at) > const Duration(minutes: 10)) return null;
-    return hit.shelves;
+    return hit;
+  }
+
+  /// Tous les jeux des sources (pas seulement les 24 d'une rangée), pour la
+  /// recherche : lus en même temps que les rangées, donc rien de plus à
+  /// télécharger quand on revient de l'écran Jeux.
+  static Future<List<GameSearchItem>> searchItems(List<VjodGameSource> sources) async {
+    final hit = _hit(sources);
+    if (hit != null) return hit.all;
+    await load(sources);
+    return _hit(sources)?.all ?? const [];
   }
 
   static String _key(List<VjodGameSource> sources) => sources.map((s) => s.libraryId).join('|');
@@ -95,6 +111,7 @@ class VjodGameShelvesLoader {
     final hit = cached(sources);
     if (hit != null) return hit;
     final out = <VjodGameShelf>[];
+    final all = <GameSearchItem>[];
     final seen = <String>{};
     for (final source in sources) {
       List<GameSystem> systems;
@@ -111,6 +128,15 @@ class VjodGameShelvesLoader {
           Future.sync(() => source.api.getGames(source.libraryId, system: system.id))
               .timeout(const Duration(seconds: 15))
               .then<VjodGameShelf?>((games) {
+                final systemName = vjodShelfTitle(system);
+                for (final g in games) {
+                  all.add(GameSearchItem(
+                    libraryId: source.libraryId,
+                    systemName: systemName,
+                    game: g,
+                    cover: source.api.thumbUrl(libraryId: source.libraryId, gameId: g.id),
+                  ));
+                }
                 final shown = vjodShelfGames([
                   for (final g in games)
                     (
@@ -128,7 +154,7 @@ class VjodGameShelvesLoader {
       ]);
       out.addAll(rows.whereType<VjodGameShelf>());
     }
-    _cache[_key(sources)] = (at: DateTime.now(), shelves: out);
+    _cache[_key(sources)] = (at: DateTime.now(), shelves: out, all: all);
     return out;
   }
 }

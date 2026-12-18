@@ -410,6 +410,18 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
           style: vjodDisplay(mobile ? 30 : 44),
         ),
         actions: [
+          // VJOD : la loupe blanche de Direct, pour chercher un jeu dans
+          // toutes les consoles d'un coup.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: VjodRoundButton(
+              size: mobile ? 40 : 48,
+              background: Colors.white,
+              semanticLabel: 'Chercher un jeu',
+              onTap: () => context.push(Destinations.gameSearchOf(widget.libraryId)),
+              child: Icon(Icons.search_rounded, color: Colors.black, size: mobile ? 24 : 28),
+            ),
+          ),
           // VJOD : demander un jeu (SeerrNG), comme on demande un film.
           IconButton(
             tooltip: 'Demander un jeu',
