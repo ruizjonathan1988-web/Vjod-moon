@@ -85,6 +85,10 @@ if(LIBRETRO_HOST_TESTS)
     NAME libretro_host_test
     COMMAND libretro_host_test $<TARGET_FILE:stub_core> ${CMAKE_CURRENT_BINARY_DIR})
 
+  # Saut d'images automatique des petits appareils.
+  add_executable(libretro_host_frameskip_test test/test_frameskip.c)
+  add_test(NAME libretro_host_frameskip_test COMMAND libretro_host_frameskip_test)
+
   # Jeu en réseau à deux : deux joueurs simulés sur une liaison TCP locale.
   add_executable(libretro_host_netplay_test test/test_netplay.c)
   target_link_libraries(libretro_host_netplay_test PRIVATE libretro_host)

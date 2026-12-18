@@ -12,6 +12,7 @@ import 'package:moonfin_design/moonfin_design.dart' show GlassSettings;
 import 'package:server_core/server_core.dart';
 
 import '../../../playback/game_netplay.dart';
+import '../../../playback/game_speed.dart';
 import 'netplay_sheet.dart';
 import '../../navigation/destinations.dart';
 import '../../navigation/route_lifecycle_observer.dart';
@@ -1375,6 +1376,8 @@ class _MetaPills extends StatelessWidget {
       sizeBytes: game.sizeBytes,
       tier: _gameDeviceTier(),
     );
+    // Petites box : ce que cet appareil donne sur la console.
+    final speed = native ? GameSpeeds.forCore(game.core) : null;
     final pills = <Widget>[
       if (game.region != null && game.region!.isNotEmpty) _Pill(text: game.region!),
       if (game.sizeBytes > 0) _Pill(text: _formatBytes(game.sizeBytes)),
@@ -1382,6 +1385,8 @@ class _MetaPills extends StatelessWidget {
       if (game.bios.isNotEmpty) const _Pill(text: 'BIOS nécessaire'),
       _BackendPill(native: native, core: game.core),
       if (betterOnDevice) const _Pill(text: betterOnDeviceLabel, accent: true),
+      if (speed != null)
+        _Pill(text: gameSpeedLabel(speed), accent: speed == GameSpeedVerdict.playable),
     ];
     final wrap = Wrap(spacing: 7, runSpacing: 7, children: pills);
     if (!betterOnDevice) return wrap;

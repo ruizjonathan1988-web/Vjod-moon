@@ -6,6 +6,7 @@ import 'package:server_core/server_core.dart';
 import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import '../../../data/services/retro_artwork/retro_artwork_transport.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../../playback/game_speed.dart';
 import '../../../util/game_library.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/platform_detection.dart';
@@ -61,6 +62,8 @@ class _GameSystemCardState extends State<GameSystemCard> {
     final countLabel = widget.gameCount == null
         ? null
         : AppLocalizations.of(context).itemCountLabel(widget.gameCount!);
+    // Petites box : ce que cet appareil donne sur la console.
+    final speed = GameSpeeds.forCore(widget.system.core);
     final active = _hovered || _focused;
     final borders = ThemeRegistry.active.borders;
 
@@ -126,7 +129,8 @@ class _GameSystemCardState extends State<GameSystemCard> {
                         children: [
                           Text(
                             widget.system.name,
-                            maxLines: 2,
+                            // Une ligne de moins pour la place du verdict.
+                            maxLines: speed == null ? 2 : 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: Colors.white,
@@ -144,6 +148,22 @@ class _GameSystemCardState extends State<GameSystemCard> {
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.76),
                                 fontSize: 13,
+                                shadows: const [
+                                  Shadow(color: Colors.black, blurRadius: 4),
+                                ],
+                              ),
+                            ),
+                          ],
+                          if (speed != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              gameSpeedShortLabel(speed),
+                              style: TextStyle(
+                                color: speed == GameSpeedVerdict.playable
+                                    ? const Color(0xFFA9F0CC)
+                                    : const Color(0xFFFFD27F),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
                                 shadows: const [
                                   Shadow(color: Colors.black, blurRadius: 4),
                                 ],
