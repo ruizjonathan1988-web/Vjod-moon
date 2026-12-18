@@ -192,9 +192,7 @@ GameSpeedVerdict? gameSpeedFor(
   if (known != null) return known;
   if (tier != GameDeviceTier.light) return null;
   if (core == 'gamecube') return GameSpeedVerdict.tooHeavy;
-  final libretro = libretroCoreId(core);
-  final heavy = gameCoreCatalog.any((c) => c.coreId == libretro && c.needsJit);
-  return heavy ? GameSpeedVerdict.limit : null;
+  return heavyNativeCore(core) ? GameSpeedVerdict.limit : null;
 }
 
 /// Les verdicts gardés sur l'appareil (les préférences de VJOD ne suivent
