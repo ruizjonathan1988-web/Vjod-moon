@@ -337,7 +337,11 @@ class _GamePcScreenState extends State<GamePcScreen> {
   }
 
   Future<void> _copyFriendMessage() async {
-    await Clipboard.setData(ClipboardData(text: gamePcFriendMessage()));
+    // VJOD 5.61 : la ligne du détecteur sur place, si Ma TV la donne.
+    final detector = await GamePcPresenceClient.detectorUrl();
+    await Clipboard.setData(
+      ClipboardData(text: gamePcFriendMessage(detectorUrl: detector)),
+    );
     _toast('Message copié : colle-le au pote (SMS, WhatsApp…).');
   }
 
