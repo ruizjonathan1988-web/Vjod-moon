@@ -219,6 +219,50 @@ void main() {
       expect(fake.calls.last.uri.queryParameters['q'], 'metroid');
     });
 
+    test('toutes les consoles : une requête par catégorie, sans console, '
+        'jeux fusionnés avec leurs consoles', () async {
+      final (client, fake) = _client();
+      const ps4 = GameSystem(slug: 'ps4', name: 'PlayStation 4', group: 'modern');
+      fake.answers['GET $_api/request/software/catalog/search'] = (
+        200,
+        {
+          'results': [
+            {
+              ..._metroid(),
+              'emulationSystems': [
+                {'slug': 'snes', 'name': 'Super Nintendo', 'group': 'retro'},
+                {'slug': 'inconnue', 'name': 'Autre', 'group': 'retro'},
+              ],
+            },
+          ],
+        },
+      );
+      final found = await client.searchEverywhere('metroid', [_snes, ps4]);
+      expect(found.single.systemSlugs, ['snes']);
+      final searches = fake.calls
+          .where((c) => c.uri.path.endsWith('/catalog/search'))
+          .toList();
+      expect(
+        searches.map((c) => c.uri.queryParameters['category']).toSet(),
+        {'retro', 'modern'},
+      );
+      expect(
+        searches.every((c) => !c.uri.queryParameters.containsKey('system')),
+        isTrue,
+      );
+
+      // Une catégorie en panne n'efface pas l'autre.
+      final (client2, fake2) = _client();
+      fake2.answers['GET $_api/request/software/catalog/popular'] = (
+        500,
+        {'message': 'boom'},
+      );
+      await expectLater(
+        client2.popularEverywhere([_snes, ps4]),
+        throwsA(isA<GameRequestsException>()),
+      );
+    });
+
     test('demander : id IGDB, catégorie et console', () async {
       final (client, fake) = _client();
       fake.answers['POST $_api/request/software'] = (
@@ -344,7 +388,14 @@ void main() {
       fake.answers['GET $_api/request/software/catalog/search'] = (
         200,
         {
-          'results': [plain(_metroid())],
+          'results': [
+            {
+              ...plain(_metroid()),
+              'emulationSystems': [
+                {'slug': 'snes', 'name': 'Super Nintendo', 'group': 'retro'},
+              ],
+            },
+          ],
         },
       );
       fake.answers['GET $_api/request/software/catalog/games/1103'] = (
@@ -366,17 +417,30 @@ void main() {
       await tester.pumpWidget(app(client));
       await tester.pumpAndSettle();
 
-      // Les consoles ouvertes aux demandes, puis les populaires en affiches.
+      // Toutes les consoles d'office, puis chaque console ouverte aux
+      // demandes ; les populaires de partout, sans doublon.
+      final all = find.widgetWithText(ChoiceChip, 'Toutes les consoles');
+      expect(all, findsOneWidget);
+      expect(tester.widget<ChoiceChip>(all).selected, isTrue);
       expect(find.widgetWithText(ChoiceChip, 'Super Nintendo'), findsOneWidget);
       expect(find.widgetWithText(ChoiceChip, 'PlayStation 4'), findsOneWidget);
-      expect(find.text('Populaires · Super Nintendo'), findsOneWidget);
+      expect(find.text('Populaires'), findsOneWidget);
       expect(find.byType(MediaCard), findsNWidgets(2));
 
-      // Recherche : grille d'affiches pour la console choisie.
+      // Recherche sans choisir de console : chaque catégorie, sans console.
       await tester.enterText(find.byType(TextField), 'metroid');
       await tester.pump(const Duration(milliseconds: 700));
       await tester.pumpAndSettle();
       expect(find.byType(MediaCard), findsOneWidget);
+      expect(find.text('1994 · Super Nintendo'), findsOneWidget);
+      final searches = fake.calls
+          .where((c) => c.uri.path.endsWith('/catalog/search'))
+          .toList();
+      expect(searches, isNotEmpty);
+      expect(
+        searches.every((c) => !c.uri.queryParameters.containsKey('system')),
+        isTrue,
+      );
 
       // Fiche du jeu, puis le bouton « Demander » de VJOD.
       await tester.tap(find.byType(MediaCard));
@@ -391,6 +455,70 @@ void main() {
       expect((post.data as Map)['platformSlug'], 'snes');
       expect(find.textContaining('est demandé'), findsOneWidget);
       expect(find.text('Retirer la demande'), findsOneWidget);
+    });
+
+    testWidgets('jeu sur plusieurs consoles : on choisit laquelle', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final (client, fake) = _client();
+      fake.answers['GET $_api/request/software/catalog/systems'] = (
+        200,
+        _systemsAnswer(),
+      );
+      fake.answers['GET $_api/request/software/status'] = (
+        200,
+        {'results': []},
+      );
+      fake.answers['GET $_api/request/software/catalog/popular'] = (
+        200,
+        {'results': []},
+      );
+      fake.answers['GET $_api/request/software/catalog/search'] = (
+        200,
+        {
+          'results': [
+            {
+              'igdbId': 7346,
+              'title': 'Tetris',
+              'emulationSystems': [
+                {'slug': 'snes', 'name': 'Super Nintendo', 'group': 'retro'},
+                {'slug': 'ps4', 'name': 'PlayStation 4', 'group': 'modern'},
+              ],
+            },
+          ],
+        },
+      );
+      fake.answers['GET $_api/request/software/catalog/games/7346'] = (
+        200,
+        {
+          'game': {'igdbId': 7346, 'title': 'Tetris'},
+        },
+      );
+
+      await tester.pumpWidget(app(client));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'tetris');
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(find.text('2 consoles'), findsOneWidget);
+
+      await tester.tap(find.byType(MediaCard));
+      await tester.pumpAndSettle();
+      expect(find.text('Sur quelle console ?'), findsOneWidget);
+      await tester.tap(find.text('PlayStation 4').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(GameRequestDetailScreen), findsOneWidget);
+      expect(
+        tester
+            .widget<GameRequestDetailScreen>(
+              find.byType(GameRequestDetailScreen),
+            )
+            .system
+            .slug,
+        'ps4',
+      );
     });
 
     testWidgets('pas encore réglé : invite à relier SeerrNG', (tester) async {
