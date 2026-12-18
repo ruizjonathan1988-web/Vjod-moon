@@ -389,6 +389,16 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
 
   void _play({required bool fresh}) {
     final game = _game;
+    // Un jeu PS2 rangé avec la PS1 ne démarre nulle part : on le dit.
+    final misfiled = game == null
+        ? null
+        : misfiledGameMessage(core: game.core, fileName: game.fileName, sizeBytes: game.sizeBytes);
+    if (misfiled != null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(misfiled), duration: const Duration(seconds: 8)),
+      );
+      return;
+    }
     // Un émulateur a pu être installé entre-temps (Play Store) : relire la
     // liste avant de choisir. Un appel rapide, seulement pour ces consoles.
     if (game != null && ExternalEmulators.supported && externalEmulatorsByCore.containsKey(game.core)) {
@@ -1392,6 +1402,22 @@ class _MetaPills extends StatelessWidget {
         _Pill(text: gameSpeedLabel(speed), accent: speed == GameSpeedVerdict.playable),
     ];
     final wrap = Wrap(spacing: 7, runSpacing: 7, children: pills);
+    final misfiled = misfiledGameMessage(
+      core: game.core,
+      fileName: game.fileName,
+      sizeBytes: game.sizeBytes,
+    );
+    if (misfiled != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          wrap,
+          const SizedBox(height: 8),
+          Text(misfiled, style: const TextStyle(color: Color(0xFFFFD27F), fontSize: 12)),
+        ],
+      );
+    }
     if (!betterOnDevice) return wrap;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

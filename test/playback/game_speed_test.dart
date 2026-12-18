@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/playback/game_speed.dart';
 import 'package:moonfin/util/game_cores.dart';
+import 'package:moonfin/util/games/game_weight.dart';
 
 void main() {
   group('petites box : verdict de vitesse', () {
@@ -212,4 +213,28 @@ void main() {
       }
     });
   });
+
+  group('jeu rangé dans la mauvaise console', () {
+    const mo = 1024 * 1024;
+    test('un disque de 1,8 Go dans le dossier PS1 : sûrement un jeu PS2', () {
+      final m = misfiledGameMessage(
+        core: 'psx',
+        fileName: 'Legend of Spyro, The - A New Beginning (Europe).chd',
+        sizeBytes: 1800 * mo,
+      );
+      expect(m, contains('PS2'));
+    });
+
+    test('un vrai disque PS1 passe', () {
+      expect(misfiledGameMessage(core: 'psx', fileName: 'Spyro.chd', sizeBytes: 450 * mo), isNull);
+      expect(misfiledGameMessage(core: 'psx', fileName: 'Spyro.bin', sizeBytes: 700 * mo), isNull);
+    });
+
+    test('plusieurs disques ensemble ou autre console : rien', () {
+      expect(misfiledGameMessage(core: 'psx', fileName: 'FF7.zip', sizeBytes: 2000 * mo), isNull);
+      expect(misfiledGameMessage(core: 'psx', fileName: 'FF7.m3u', sizeBytes: 2000 * mo), isNull);
+      expect(misfiledGameMessage(core: 'psp', fileName: 'GoW.iso', sizeBytes: 1600 * mo), isNull);
+    });
+  });
 }
+
