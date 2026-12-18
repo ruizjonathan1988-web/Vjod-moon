@@ -24,8 +24,7 @@ import '../../widgets/vjod/vjod_widgets.dart';
 class GameSearchScreen extends StatefulWidget {
   const GameSearchScreen({super.key, required this.libraryId});
 
-  /// La bibliothèque d'où l'on vient : la bibliothèque RomM ne cherche que
-  /// dans RomM, celle de l'appareil que sur l'appareil, les autres partout.
+  /// La bibliothèque d'où l'on vient (voir [gameSearchScope]).
   final String libraryId;
 
   @override
@@ -56,26 +55,27 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
 
   Future<void> _load() async {
     final items = <GameSearchItem>[];
-    if (!_localOnly) {
+    final scope = gameSearchScope(rommLibrary: _romm, localLibrary: _localOnly);
+    // Mêmes sources, dans le même ordre, que les rangées de l'écran Jeux :
+    // ce qu'elles ont déjà lu resservira ici.
+    final sources = <VjodGameSource>[];
+    if (scope.romm) {
       await RommStore.preload();
-      // Mêmes sources, dans le même ordre, que les rangées de l'écran Jeux :
-      // ce qu'elles ont déjà lu resservira ici.
-      final sources = <VjodGameSource>[];
       final romm = RommStore.configured ? RommStore.api : null;
       if (romm != null) {
         sources.add((libraryId: rommLibraryId, api: romm, systems: null));
       }
-      if (!_romm) {
-        final server = gamesApiForLibrary(widget.libraryId);
-        if (server != null) {
-          sources.add((libraryId: widget.libraryId, api: server, systems: null));
-        }
-      }
-      if (sources.isNotEmpty) {
-        items.addAll(await VjodGameShelvesLoader.searchItems(sources));
+    }
+    if (scope.server) {
+      final server = gamesApiForLibrary(widget.libraryId);
+      if (server != null) {
+        sources.add((libraryId: widget.libraryId, api: server, systems: null));
       }
     }
-    if (!_romm) {
+    if (sources.isNotEmpty) {
+      items.addAll(await VjodGameShelvesLoader.searchItems(sources));
+    }
+    if (scope.device) {
       final store = LocalGamesStore.instance;
       await store.load();
       for (final g in store.games) {

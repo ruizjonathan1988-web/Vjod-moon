@@ -33,6 +33,16 @@ class GameSearchItem {
   String get duplicateKey => '${index.sortKey}#${foldForSearch(systemName)}';
 }
 
+/// Où chercher depuis une bibliothèque, comme les rangées de l'écran Jeux :
+/// RomM toujours (s'il est branché), y compris depuis la page « Jeux » de
+/// l'appareil, qui montre ses rangées quand le serveur n'a pas de jeux ; le
+/// serveur sauf depuis RomM ou l'appareil ; l'appareil sauf depuis RomM.
+/// Pur, testé.
+({bool romm, bool server, bool device}) gameSearchScope({
+  required bool rommLibrary,
+  required bool localLibrary,
+}) => (romm: true, server: !rommLibrary && !localLibrary, device: !rommLibrary);
+
 /// Les jeux qui répondent à [query] : ceux dont le titre commence par ce qui
 /// est tapé d'abord, puis par ordre alphabétique ; un seul exemplaire d'un
 /// même jeu sur une même console (le premier de [items] gagne) ; [max] au
