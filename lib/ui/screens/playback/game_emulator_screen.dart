@@ -16,6 +16,8 @@ import '../../../l10n/app_localizations.dart';
 import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../util/game_cores.dart';
+import '../../../util/games/romm.dart' show isRommLibrary, rommWebPlayerUrl;
+import '../../../util/games/romm_service.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/focus/gamepad/gamepad_suppressor.dart';
 import '../../../util/focus/gamepad/android_gamepad_channel.dart';
@@ -74,6 +76,16 @@ class GameEmulatorScreen extends StatefulWidget {
 class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     with GameAudioOwner, ImmersiveSystemUi {
   final MediaServerClient _client = GetIt.instance<MediaServerClient>();
+
+  /// VJOD 5.62 : un jeu RomM (version web) garde ses parties dans RomM ;
+  /// les réglages d'EmulatorJS restent sur le serveur.
+  bool get _romm => isRommLibrary(widget.libraryId);
+
+  GamesApi? get _stateGames => _romm ? RommStore.api : _client.gamesApi;
+
+  /// La partie RomM à charger dès que le lecteur est prêt (le lecteur ne
+  /// sait pas la lire lui-même dans RomM).
+  List<int>? _pendingRommState;
   InAppWebViewController? _controller;
 
   String? _playerUrl;
@@ -276,10 +288,18 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       );
     }
 
+    final stateGames = _stateGames;
+    if (_romm && stateGames == null) {
+      _releaseGameplayArtworkBlock();
+      setState(() => _error = 'RomM n\'est pas branché.');
+      return;
+    }
+
     var hasSave = false;
+    List<int>? existing;
     try {
-      final existing = await loadGameStateWithMigration(
-        games,
+      existing = await loadGameStateWithMigration(
+        stateGames ?? games,
         widget.gameId,
         widget.core,
         forceEmulatorJs: true,
@@ -303,7 +323,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       }
     } catch (_) {}
 
-    final url = games.playerUrl(
+    var url = games.playerUrl(
       libraryId: widget.libraryId,
       gameId: widget.gameId,
       core: widget.core,
@@ -311,9 +331,26 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       biosId: widget.biosId,
       gameName: widget.gameName,
       // Auto-load only when resuming and a save exists (avoids a 404 fetch otherwise).
-      includeSaveUrl: hasSave && !widget.startFresh,
+      includeSaveUrl: !_romm && hasSave && !widget.startFresh,
       saveId: gameStateKey(widget.gameId, widget.core, forceEmulatorJs: true),
     );
+
+    if (_romm) {
+      // Le jeu vient de RomM par Ma TV, dans le lecteur du serveur.
+      String? romUrl;
+      try {
+        romUrl = await (stateGames as RommGamesApi).webRomUrl(widget.gameId);
+      } catch (_) {}
+      if (!mounted) return;
+      if (romUrl == null) {
+        _releaseGameplayArtworkBlock();
+        setState(() => _error =
+            'Sur le web, les jeux RomM passent par Ma TV : colle le jeton RomM dans Ma TV › Ménage.');
+        return;
+      }
+      url = rommWebPlayerUrl(url, romUrl);
+      if (hasSave && !widget.startFresh) _pendingRommState = existing;
+    }
 
     if (!mounted) return;
     setState(() => _playerUrl = url);
@@ -390,6 +427,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       case 'moonfin-ready':
         if (mounted) setState(() => _emulatorReady = true);
         unawaited(_registerGamepads());
+        unawaited(_loadPendingRommState());
         break;
       case 'gamepad':
         // JS-forwarded (iOS): standard Gamepad API indices. Gameplay is read natively by
@@ -1119,8 +1157,27 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     if (mounted) _showTransientMessage('Impossible de sauvegarder la partie. Le jeu continue.');
   }
 
+  /// Reprend la partie RomM une fois le lecteur prêt.
+  Future<void> _loadPendingRommState() async {
+    final bytes = _pendingRommState;
+    _pendingRommState = null;
+    if (bytes == null || bytes.isEmpty) return;
+    final b64 = base64.encode(bytes);
+    try {
+      await _invokePlayer(
+        'moonfinLoadState',
+        [b64],
+        () async => _controller?.evaluateJavascript(
+          source: "window.moonfinLoadState && window.moonfinLoadState('$b64');",
+        ),
+      );
+    } catch (_) {
+      _showTransientMessage('Impossible de reprendre la partie.');
+    }
+  }
+
   Future<void> _loadAction() async {
-    final games = _client.gamesApi;
+    final games = _stateGames;
     if (games != null) {
       try {
         final bytes = await loadGameStateWithMigration(
@@ -1190,7 +1247,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
   /// treat a skip as success.
   Future<bool> _saveState() async {
     final controller = _controller;
-    final games = _client.gamesApi;
+    final games = _stateGames;
     // Every one of these is a silent "no save happened", and the user is told
     // the opposite by the exit confirmation. Say which one it was: a save state
     // that never lands is invisible until someone goes looking for it on the

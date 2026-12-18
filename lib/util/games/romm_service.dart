@@ -76,14 +76,19 @@ class RommStore {
 
   /// Le résultat du dernier essai par Ma TV, pour ne pas le refaire à chaque
   /// écran (Ma TV sans jeton RomM répond 503).
-  static ({String url, bool ok})? _maTvProbe;
+  static ({String url, bool ok, DateTime at})? _maTvProbe;
 
   static Future<void> _tryMaTv() async {
     final relay = maTvServiceRelay('romm');
     if (relay == null) return;
     final api = RommGamesApi(relay.url, rommMaTvToken, owner: _jellyfinUserId);
     final known = _maTvProbe;
-    var ok = known != null && known.url == relay.url ? known.ok : null;
+    // VJOD 5.62 : un échec ne reste qu'une minute (jeton collé dans Ma TV
+    // entre-temps, réseau revenu) ; avant, il durait jusqu'à la fermeture.
+    var ok = known != null && rommProbeStillValid(known.ok, known.at, DateTime.now()) &&
+            known.url == relay.url
+        ? known.ok
+        : null;
     if (ok == null) {
       try {
         await api.getSystems(rommLibraryId).timeout(const Duration(seconds: 12));
@@ -91,7 +96,7 @@ class RommStore {
       } catch (_) {
         ok = false;
       }
-      _maTvProbe = (url: relay.url, ok: ok);
+      _maTvProbe = (url: relay.url, ok: ok, at: DateTime.now());
     }
     if (ok) {
       _api = api;
@@ -440,6 +445,14 @@ class RommGamesApi extends GamesApi {
     }
   }
 
+  /// VJOD 5.62 : l'adresse du fichier du jeu pour le lecteur du navigateur
+  /// (version web), ou null si RomM ne passe pas par Ma TV.
+  Future<String?> webRomUrl(String gameId) async {
+    final rom = await _rom(gameId);
+    if (rom == null) return null;
+    return rommWebRomUrl(address, rom.id, rom.contentName);
+  }
+
   /// Les BIOS ne passent pas par RomM : ceux de l'appareil servent.
   @override
   Future<void> downloadBios(
@@ -448,7 +461,10 @@ class RommGamesApi extends GamesApi {
     String destPath,
   ) async {}
 
-  Future<LocalDeviceGamesApi> _device() async {
+  /// La copie des parties sur l'appareil. Null sur le web : pas de dossier,
+  /// les parties ne vont que dans RomM.
+  Future<LocalDeviceGamesApi?> _device() async {
+    if (kIsWeb) return null;
     final dir = await GameStorage.saveDir();
     return LocalDeviceGamesApi('${dir.path}/romm');
   }
@@ -456,32 +472,32 @@ class RommGamesApi extends GamesApi {
   @override
   Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async {
     final device = await _device();
-    if (kind != 'state') return device.getSave(gameId, kind: kind);
+    if (kind != 'state') return device?.getSave(gameId, kind: kind);
     final owner = _ownerOf();
     final local = _deviceKey(gameId, owner);
     final romId = rommRomIdFromSaveKey(gameId);
     if (romId == null) {
-      return device.getSave(local, kind: kind);
+      return device?.getSave(local, kind: kind);
     }
     try {
       final states = parseRommStates(
         await _getText('/states', {'rom_id': '$romId'}),
       );
       final state = rommStateFor(states, gameId, owner: owner);
-      if (state == null) return await device.getSave(local, kind: kind);
+      if (state == null) return await device?.getSave(local, kind: kind);
       final response = await _dio.getUri<List<int>>(
         _uri('/states/${state.id}/content'),
         options: Options(headers: _auth, responseType: ResponseType.bytes),
       );
       final bytes = response.data;
       if (bytes == null || bytes.isEmpty) {
-        return await device.getSave(local, kind: kind);
+        return await device?.getSave(local, kind: kind);
       }
       return bytes;
     } catch (e) {
       // RomM ne répond pas : la copie de l'appareil, si elle existe.
       debugPrint('[RomM] Lecture de la partie impossible : $e');
-      return device.getSave(local, kind: kind);
+      return device?.getSave(local, kind: kind);
     }
   }
 
@@ -492,9 +508,9 @@ class RommGamesApi extends GamesApi {
     String kind = 'state',
   }) async {
     final device = await _device();
-    if (kind != 'state') return device.putSave(gameId, data, kind: kind);
+    if (kind != 'state') return device?.putSave(gameId, data, kind: kind);
     final owner = _ownerOf();
-    await device.putSave(_deviceKey(gameId, owner), data, kind: kind);
+    await device?.putSave(_deviceKey(gameId, owner), data, kind: kind);
     final romId = rommRomIdFromSaveKey(gameId);
     if (romId == null) return;
     try {

@@ -615,9 +615,10 @@ final appRouter = GoRouter(
           // backend works (tvOS and Linux native), the user's choice elsewhere,
           // and per game where native can't play the system but the WebView can
           // (a PSP or N64 title on the bundled Apple targets).
-          // RomM only plays in the native player (no EmulatorJS shell).
+          // RomM plays in the native player, except on the web (no native
+          // player there): VJOD 5.62 lends it the Moonbase EmulatorJS shell.
           child:
-              isRommLibrary(libraryId) ||
+              (isRommLibrary(libraryId) && nativeGameBackendSupported) ||
                   (!forceEmulatorJs && usesNativeGameBackendFor(core))
               ? NativeGamePlayerScreen(
                   libraryId: libraryId,
