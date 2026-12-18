@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.65', [
+    'Jeux : la loupe trouve maintenant aussi les jeux RomM quand le serveur n’a pas de jeux (avant, « spyro » ne trouvait rien).',
+  ]),
   VjodRelease('5.64', [
     'Jeux à la télécommande : « Haut » depuis une jaquette mène au bouton « Tout voir » de sa rangée.',
     'Petites box : les jeux tournent plus légers (images sautées quand la box est en retard, réglages allégés pour N64, DS, PSP et Dreamcast).',
