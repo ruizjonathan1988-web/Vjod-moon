@@ -39,6 +39,9 @@ import '../../../util/game_library.dart';
 import '../../../util/games/game_weight.dart';
 import '../../../util/games/external_emulators.dart';
 import '../../../util/games/emulator_install.dart';
+import '../../../util/games/game_pc.dart';
+import '../../../util/games/game_pc_service.dart';
+import '../../../util/games/game_pc_share.dart';
 import '../../../util/games/game_ready.dart';
 import '../../../util/games/recent_games.dart';
 import 'external_game_launch_screen.dart';
@@ -1515,14 +1518,33 @@ class _ActionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final row = _buildRow(context);
     final together = onPlayTogether;
-    if (together == null) return row;
+    // Petites box : un jeu trop lourd ici se joue sur le PC du pote.
+    final fromPc = offerPlayFromPc(
+      tooHeavyHere: GameSpeeds.forCore(game.core) == GameSpeedVerdict.tooHeavy,
+      pcConfigured: GamePcStore.configured,
+      pcAllowed: gamePcAllowed,
+      android: MoonlightLauncher.supported,
+    );
+    if (together == null && !fromPc) return row;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         row,
-        const SizedBox(height: 12),
-        NetplayButton(onPressed: together),
+        if (fromPc) ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => context.push(
+              Uri(path: Destinations.gamePc, queryParameters: {'jeu': game.title}).toString(),
+            ),
+            icon: const Icon(Icons.computer),
+            label: const Text('Jouer depuis le PC'),
+          ),
+        ],
+        if (together != null) ...[
+          const SizedBox(height: 12),
+          NetplayButton(onPressed: together),
+        ],
       ],
     );
   }
