@@ -8,6 +8,7 @@
 library;
 
 import 'game_pc.dart';
+import 'game_pc_presence.dart';
 
 /// Où l'appli doit être installée.
 enum GamePcAppPlace { here, friendPc }
@@ -74,11 +75,28 @@ List<GamePcApp> gamePcApps({required bool android}) => [
 ];
 
 /// Le message à envoyer au pote, liens compris, pour qu'il installe tout
-/// sur son PC sans rien chercher.
-String gamePcFriendMessage() =>
+/// sur son PC sans rien chercher. [detectorUrl] (VJOD 5.61, Ma TV 3.129) :
+/// ajoute la ligne PowerShell du détecteur sur place.
+String gamePcFriendMessage({String? detectorUrl}) {
+  final text = StringBuffer(
     'Pour que je joue sur ton PC avec VJOD, installe ces deux applis '
     '(gratuites) :\n'
     '1. Sunshine : $sunshineUrl\n'
     '2. Tailscale : $tailscaleWindowsUrl\n'
     'Puis connecte Tailscale avec le même compte que moi et dis-moi '
-    'l’adresse 100.x.x.x qu’il affiche.';
+    'l’adresse 100.x.x.x qu’il affiche.',
+  );
+  if (detectorUrl != null && detectorUrl.isNotEmpty) {
+    text.write(
+      '\n\n3. Pour que VJOD me prévienne quand tu es sur ton PC (et que je '
+      'ne te coupe pas en pleine partie) : touche Windows, tape PowerShell, '
+      'Entrée, colle cette ligne puis Entrée :\n\n'
+      '${gamePcDetectorCommand(detectorUrl)}\n\n'
+      'Il envoie seulement, chaque minute : le jeu Steam ouvert, l’appli en '
+      'plein écran, et depuis combien de temps clavier et souris n’ont pas '
+      'bougé. Rien à installer, aucun port ouvert. Pour l’enlever :\n\n'
+      '${gamePcDetectorCommand(detectorUrl, retirer: true)}',
+    );
+  }
+  return text.toString();
+}
