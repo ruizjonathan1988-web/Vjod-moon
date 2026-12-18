@@ -6,13 +6,13 @@ import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/services/game_requests/game_request_models.dart';
 import '../../../data/services/game_requests/seerrng_games_client.dart';
-import '../../../preference/game_requests_preferences.dart';
 import '../../../util/platform_detection.dart';
 import '../../widgets/fullscreen_backdrop_switcher.dart';
 import '../../widgets/horizontal_scroll_section.dart';
 import '../../widgets/media_card.dart';
 import '../../widgets/seerr/seerr_status_dot.dart';
 import '../../widgets/seerr/seerr_text_field.dart';
+import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../settings/game_requests_config_screen.dart';
 import 'game_request_detail_screen.dart';
 
@@ -21,15 +21,16 @@ import 'game_request_detail_screen.dart';
 /// Même présentation que Seerr dans VJOD : le jeu sélectionné en grand fond,
 /// son nom et son résumé au-dessus, puis des rangées d'affiches (Demandes,
 /// Populaires) avec les mêmes pastilles d'état. Une rangée de consoles en
-/// haut choisit pour quelle console on cherche et on demande. Une recherche
+/// haut choisit pour quelle console on cherche ; « Toutes les consoles »
+/// (d'office, VJOD 5.59) cherche partout et la console se choisit en ouvrant
+/// le jeu, seulement s'il en a plusieurs. Une recherche
 /// remplace les rangées par une grille d'affiches. Chaque affiche ouvre la
 /// fiche du jeu, avec son bouton « Demander ».
 class GameRequestsScreen extends StatefulWidget {
-  const GameRequestsScreen({super.key, this.client, this.prefs});
+  const GameRequestsScreen({super.key, this.client});
 
-  /// Pour les tests ; sinon ceux de l'appli.
+  /// Pour les tests ; sinon celui de l'appli.
   final SeerrngGamesClient? client;
-  final GameRequestsPreferences? prefs;
 
   @override
   State<GameRequestsScreen> createState() => _GameRequestsScreenState();
@@ -38,11 +39,6 @@ class GameRequestsScreen extends StatefulWidget {
 class _GameRequestsScreenState extends State<GameRequestsScreen> {
   late final SeerrngGamesClient _client =
       widget.client ?? GetIt.instance<SeerrngGamesClient>();
-  late final GameRequestsPreferences? _prefs =
-      widget.prefs ??
-      (GetIt.instance.isRegistered<GameRequestsPreferences>()
-          ? GetIt.instance<GameRequestsPreferences>()
-          : null);
 
   final TextEditingController _query = TextEditingController();
   Timer? _debounce;
@@ -51,6 +47,8 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
   String _lastQuery = '';
 
   List<GameSystem> _systems = const [];
+
+  /// La console choisie ; null = toutes les consoles.
   GameSystem? _system;
   List<GameRequest> _requests = const [];
   final Map<String, List<CatalogGame>> _popular = {};
@@ -109,31 +107,34 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     ]);
     if (!mounted) return;
     final list = systems ?? _systems;
-    final remembered = _prefs?.lastSystem ?? '';
     setState(() {
       _loading = false;
       _systems = list;
       _requests = requests ?? _requests;
-      _system ??= list.where((s) => s.slug == remembered).firstOrNull ??
-          list.firstOrNull;
+      final kept = _system?.slug;
+      _system = list.where((s) => s.slug == kept).firstOrNull;
       if (systems == null) _error = error ?? 'SeerrNG est injoignable.';
     });
-    final system = _system;
-    if (system != null) unawaited(_loadPopular(system));
+    if (list.isNotEmpty) unawaited(_loadPopular(_system));
   }
 
-  Future<void> _loadPopular(GameSystem system) async {
-    if (_popular.containsKey(system.slug)) {
-      setState(() => _selected = _popular[system.slug]!.firstOrNull ?? _selected);
+  static const _everywhere = '*';
+
+  Future<void> _loadPopular(GameSystem? system) async {
+    final key = system?.slug ?? _everywhere;
+    if (_popular.containsKey(key)) {
+      setState(() => _selected = _popular[key]!.firstOrNull ?? _selected);
       return;
     }
     final seq = ++_popularSeq;
     setState(() => _loadingPopular = true);
     try {
-      final games = await _client.popular(system);
+      final games = system == null
+          ? await _client.popularEverywhere(_systems)
+          : await _client.popular(system);
       if (!mounted) return;
       setState(() {
-        _popular[system.slug] = games;
+        _popular[key] = games;
         if (seq == _popularSeq) _selected = games.firstOrNull ?? _selected;
       });
     } on GameRequestsException {
@@ -154,13 +155,12 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     }
   }
 
-  void _chooseSystem(GameSystem system) {
-    if (_system?.slug == system.slug) return;
+  void _chooseSystem(GameSystem? system) {
+    if (_system?.slug == system?.slug) return;
     setState(() {
       _system = system;
       _results = const [];
     });
-    unawaited(_prefs?.setLastSystem(system.slug).catchError((Object _) {}));
     unawaited(_loadPopular(system));
     if (_query.text.trim().length >= 2) unawaited(_search());
   }
@@ -179,7 +179,7 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     final text = _query.text.trim();
     final system = _system;
     final seq = ++_searchSeq;
-    if (text.length < 2 || system == null) {
+    if (text.length < 2 || _systems.isEmpty) {
       setState(() {
         _results = const [];
         _searchError = null;
@@ -192,7 +192,9 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
       _searchError = null;
     });
     try {
-      final found = await _client.search(text, system);
+      final found = system == null
+          ? await _client.searchEverywhere(text, _systems)
+          : await _client.search(text, system);
       if (!mounted || seq != _searchSeq) return;
       setState(() {
         _results = found;
@@ -220,9 +222,37 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
 
   // ── Actions ──────────────────────────────────────────────────────────
 
+  /// Les consoles ouvertes aux demandes où ce jeu existe (toutes si
+  /// SeerrNG ne le dit pas).
+  List<GameSystem> _systemsFor(CatalogGame game) {
+    final found = [
+      for (final s in _systems)
+        if (game.systemSlugs.contains(s.slug)) s,
+    ];
+    return found.isEmpty ? _systems : found;
+  }
+
+  /// Recherche sur toutes les consoles : demande laquelle, seulement si le
+  /// jeu existe sur plusieurs.
+  Future<GameSystem?> _pickSystem(CatalogGame game) async {
+    final choices = _systemsFor(game);
+    if (choices.length <= 1) return choices.firstOrNull;
+    final slug = await showVjodActionSheet(
+      context,
+      title: game.title,
+      subtitle: 'Sur quelle console ?',
+      actions: [
+        for (final s in choices)
+          VjodSheetAction(s.slug, Icons.sports_esports_outlined, s.name),
+      ],
+    );
+    return choices.where((s) => s.slug == slug).firstOrNull;
+  }
+
   Future<void> _open(CatalogGame game, GameSystem? system) async {
-    final target = system ?? _system;
-    if (target == null || game.igdbId <= 0) return;
+    if (game.igdbId <= 0) return;
+    final target = system ?? _system ?? await _pickSystem(game);
+    if (target == null || !mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => GameRequestDetailScreen(
@@ -335,7 +365,7 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
                 child: SeerrTextField(
                   controller: _query,
                   hint: _system == null
-                      ? 'Chercher un jeu'
+                      ? 'Chercher un jeu sur toutes les consoles'
                       : 'Chercher un jeu ${_system!.name}',
                   onSubmitted: (_) => _search(),
                 ),
@@ -362,10 +392,17 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.symmetric(horizontal: _side, vertical: 6),
-        itemCount: _systems.length,
+        itemCount: _systems.length + 1,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
-          final system = _systems[index];
+          if (index == 0) {
+            return ChoiceChip(
+              label: const Text('Toutes les consoles'),
+              selected: _system == null,
+              onSelected: (_) => _chooseSystem(null),
+            );
+          }
+          final system = _systems[index - 1];
           return ChoiceChip(
             label: Text(system.name),
             selected: system.slug == _system?.slug,
@@ -384,13 +421,19 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
   }) {
     final shown = request ?? _requestFor(game, system ?? _system);
     final seerrStatus = shown?.status.seerrMediaStatus;
+    // Sur toutes les consoles : dire sur laquelle (ou combien) on le trouve.
+    String? where;
+    if (request == null && _system == null && game.systemSlugs.isNotEmpty) {
+      final on = _systemsFor(game);
+      where = on.length == 1 ? on.single.name : '${on.length} consoles';
+    }
     return MediaCard(
       title: game.title,
       subtitle: request != null
           ? [request.platformName ?? '', request.statusText]
                 .where((s) => s.isNotEmpty)
                 .join(' · ')
-          : game.year?.toString(),
+          : _subtitle(game.year, where),
       imageUrl: game.posterUrl,
       width: _compact ? 110 : 130,
       aspectRatio: 2 / 3,
@@ -409,6 +452,11 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
           ),
       ],
     );
+  }
+
+  static String? _subtitle(int? year, String? where) {
+    final text = [?year?.toString(), ?where].join(' · ');
+    return text.isEmpty ? null : text;
   }
 
   Widget _row(String title, List<Widget> cards) {
@@ -456,7 +504,8 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
             (r.catalogId ?? 0) > 0)
           r,
     ];
-    final popular = _popular[_system?.slug] ?? const <CatalogGame>[];
+    final popular =
+        _popular[_system?.slug ?? _everywhere] ?? const <CatalogGame>[];
     final rows = <Widget>[
       if (shown.isNotEmpty)
         _row('Demandes', [
@@ -473,7 +522,7 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
             ),
         ]),
       if (popular.isNotEmpty)
-        _row('Populaires · ${_system?.name ?? ''}', [
+        _row(_system == null ? 'Populaires' : 'Populaires · ${_system!.name}', [
           for (var i = 0; i < popular.length; i++)
             _card(popular[i], autofocus: tv && shown.isEmpty && i == 0),
         ])
@@ -490,7 +539,7 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     }
     return RefreshIndicator(
       onRefresh: () async {
-        _popular.remove(_system?.slug);
+        _popular.remove(_system?.slug ?? _everywhere);
         await _loadAll();
       },
       child: ListView(
@@ -508,7 +557,11 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
       return _MessageView(text: _searchError!, onRetry: _search);
     }
     if (_results.isEmpty) {
-      return const _MessageView(text: 'Aucun jeu trouvé sur cette console.');
+      return _MessageView(
+        text: _system == null
+            ? 'Aucun jeu trouvé.'
+            : 'Aucun jeu trouvé sur cette console.',
+      );
     }
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(_side, 12, _side, 32),

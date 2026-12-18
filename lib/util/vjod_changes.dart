@@ -15,6 +15,13 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.60', [
+    'PC de jeu : des boutons « Installer Moonlight » et « Installer Tailscale » ouvrent directement le magasin de l’appareil (téléphone, Fold ou TV) et se cochent tout seuls une fois l’appli installée.',
+    'PC de jeu : « Copier le message pour le pote » prépare un message avec les liens de Sunshine et Tailscale à installer sur son PC.',
+  ]),
+  VjodRelease('5.59', [
+    'Demander un jeu : plus besoin de choisir la console avant de chercher. « Toutes les consoles » est choisi d’office, chaque affiche dit sur quelle console on trouve le jeu, et VJOD demande laquelle seulement si le jeu existe sur plusieurs.',
+  ]),
   VjodRelease('5.58', [
     'Jeux : « Jouer à deux en ligne » n’est plus proposé sur les jeux qui se jouent seul (d’après la base de jeux du serveur ou RomM). Quand on ne sait pas, le bouton reste.',
   ]),
