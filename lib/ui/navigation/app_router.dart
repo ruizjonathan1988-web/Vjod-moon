@@ -51,6 +51,7 @@ import '../screens/games/romm_settings_screen.dart';
 import '../../util/games/romm.dart';
 import '../screens/games/game_library_screen.dart';
 import '../screens/games/game_system_screen.dart';
+import '../screens/games/game_search_screen.dart';
 import '../screens/games/game_detail_screen.dart';
 import '../screens/games/local_game_detail_screen.dart';
 import '../../data/services/games/local_games.dart';
@@ -548,6 +549,13 @@ final appRouter = GoRouter(
     ),
 
     // Games
+    GoRoute(
+      path: Destinations.gameSearch,
+      builder: (context, state) => GameSearchScreen(
+        key: ValueKey('game-search-${state.pathParameters['libraryId']}'),
+        libraryId: state.pathParameters['libraryId']!,
+      ),
+    ),
     GoRoute(
       path: Destinations.gameSystem,
       builder: (context, state) {

@@ -115,6 +115,8 @@ class Destinations {
   // Games
   static const gameLibrary = '/games/:libraryId';
   static const gameSystem = '/games/:libraryId/system/:systemId';
+  /// VJOD : chercher un jeu dans toutes les consoles.
+  static const gameSearch = '/games/:libraryId/search';
   static const gameDetail = '/game/:libraryId/:gameId';
   static const gamePlayer = '/game-player/:libraryId/:gameId';
 
@@ -255,6 +257,8 @@ class Destinations {
   // Games
   static String gamesLibrary(String libraryId) =>
       '/games/${Uri.encodeComponent(libraryId)}';
+  static String gameSearchOf(String libraryId) =>
+      '/games/${Uri.encodeComponent(libraryId)}/search';
   static String gameSystemOf(
     String libraryId,
     String systemId, {

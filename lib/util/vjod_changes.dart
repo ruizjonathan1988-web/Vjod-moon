@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.63', [
+    'Jeux : une loupe en haut de l’écran, comme sur Direct, pour chercher un jeu dans toutes les consoles d’un coup (RomM, serveur et appareil). Le nom de la console s’affiche sous chaque jaquette.',
+  ]),
   VjodRelease('5.61', [
     'PC de jeu : VJOD sait si ton pote est devant son PC (jeu ouvert, clavier ou souris touchés il y a moins de 5 minutes) et te prévient avant de te connecter, sans t’empêcher de jouer. Une ligne « Sur place » le dit aussi sur l’écran du PC de jeu (il faut Ma TV 3.129).',
     'PC de jeu : nouveau bouton « Détecteur sur place » : une seule ligne à coller dans PowerShell sur le PC du pote, rien à installer, et une autre pour l’enlever.',
