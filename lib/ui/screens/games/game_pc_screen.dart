@@ -22,7 +22,11 @@ import '../../widgets/vjod/vjod_widgets.dart';
 /// Moonlight. VJOD montre s'il est libre, liste ses jeux et lance Moonlight
 /// sur celui choisi. Seuls les jeux sont proposés, jamais le bureau.
 class GamePcScreen extends StatefulWidget {
-  const GamePcScreen({super.key});
+  const GamePcScreen({super.key, this.playTitle});
+
+  /// Petites box : le jeu de la bibliothèque à lancer sur le PC dès
+  /// l'ouverture (bouton « Jouer depuis le PC » d'une fiche de jeu).
+  final String? playTitle;
 
   @override
   State<GamePcScreen> createState() => _GamePcScreenState();
@@ -85,6 +89,20 @@ class _GamePcScreenState extends State<GamePcScreen> {
       _loading = false;
     });
     await _refresh();
+    await _playRequested();
+  }
+
+  /// Petites box : lance le jeu demandé par la fiche, s'il est sur le PC ;
+  /// sinon la liste reste affichée pour le choisir.
+  Future<void> _playRequested() async {
+    final title = widget.playTitle?.trim() ?? '';
+    if (title.isEmpty || !mounted || !_config.isSet) return;
+    final match = matchGamePcGame(title, _config.games);
+    if (match != null) {
+      await _play(match);
+    } else {
+      _toast('« $title » n\'est pas dans la liste du PC : choisis un jeu ci-dessous, ou ouvre le bureau.');
+    }
   }
 
   Future<void> _refreshStatus() async {

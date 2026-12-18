@@ -405,7 +405,8 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: Destinations.gamePc,
-      builder: (context, state) => const GamePcScreen(),
+      builder: (context, state) =>
+          GamePcScreen(playTitle: state.uri.queryParameters['jeu']),
     ),
     GoRoute(
       path: Destinations.rommSettings,

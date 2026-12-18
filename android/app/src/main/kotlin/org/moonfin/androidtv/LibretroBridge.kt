@@ -163,6 +163,25 @@ class LibretroBridge(
         nativeSetFastForward((args["factor"] as? Int) ?: 1)
         result.success(null)
       }
+      "setAutoFrameskip" -> {
+        nativeSetAutoFrameskip((args["max"] as? Int) ?: 0)
+        result.success(null)
+      }
+      "speedStats" -> {
+        val v = nativeSpeedStats()
+        result.success(
+          if (v == null || v.size < 4) {
+            null
+          } else {
+            mapOf(
+              "frames" to v[0],
+              "skipped" to v[1],
+              "late" to v[2],
+              "fps" to v[3] / 100.0,
+            )
+          },
+        )
+      }
       "pulseButton" -> {
         pulseButton(
           (args["port"] as? Int) ?: 0,
@@ -841,6 +860,8 @@ class LibretroBridge(
   private external fun nativeNetplayJoin(address: String, port: Int): Int
   private external fun nativeNetplayStop()
   private external fun nativeNetplayStatus(): IntArray?
+  private external fun nativeSetAutoFrameskip(maxSkips: Int)
+  private external fun nativeSpeedStats(): IntArray?
   private external fun nativeSaveState(): ByteArray?
   private external fun nativeLoadState(data: ByteArray): Boolean
   private external fun nativeOptions(): Array<String>

@@ -579,6 +579,26 @@ JNI(void, nativeSetFastForward)(JNIEnv *env, jobject thiz, jint factor) {
   if (g_ctx.host) lh_set_fast_forward(g_ctx.host, factor);
 }
 
+// VJOD : saut d'images automatique (0 = jamais).
+JNI(void, nativeSetAutoFrameskip)(JNIEnv *env, jobject thiz, jint max_skips) {
+  (void)env;
+  (void)thiz;
+  if (g_ctx.host) lh_set_auto_frameskip(g_ctx.host, (int)max_skips);
+}
+
+// [images, sautées, en retard, images par seconde × 100], ou NULL sans jeu.
+JNI(jintArray, nativeSpeedStats)(JNIEnv *env, jobject thiz) {
+  (void)thiz;
+  if (!g_ctx.host) return NULL;
+  lh_speed_info info;
+  if (lh_speed_stats(g_ctx.host, &info) != 0) return NULL;
+  jint values[4] = {(jint)info.frames, (jint)info.skipped, (jint)info.late,
+                    (jint)(info.fps * 100.0)};
+  jintArray result = (*env)->NewIntArray(env, 4);
+  if (result) (*env)->SetIntArrayRegion(env, result, 0, 4, values);
+  return result;
+}
+
 JNI(void, nativeSetMask)(JNIEnv *env, jobject thiz, jint port, jint mask) {
   (void)env;
   (void)thiz;

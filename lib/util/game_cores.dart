@@ -463,11 +463,38 @@ const Map<String, Map<String, String>> strongCoreOptionDefaults = {
 /// Un petit appareil (box, vieille télé) garde la résolution d'origine et
 /// saute une image si besoin, même si un appareil plus puissant a enregistré
 /// mieux : les réglages des jeux suivent le compte, pas l'appareil.
+///
+/// Petites box (allègement poussé) : les noms et valeurs viennent des
+/// fichiers libretro_core_options.h de chaque cœur, vérifiés le 18/12/2026.
 const Map<String, Map<String, String>> lightCoreOptionOverrides = {
-  'ppsspp': {'ppsspp_internal_resolution': '480x272', 'ppsspp_frameskip': '1'},
-  'flycast': {'reicast_internal_resolution': '640x480'},
+  'ppsspp': {
+    'ppsspp_internal_resolution': '480x272',
+    'ppsspp_frameskip': '1',
+    // Ne saute que si le jeu prend du retard.
+    'ppsspp_auto_frameskip': 'enabled',
+  },
+  'flycast': {
+    'reicast_internal_resolution': '640x480',
+    'reicast_frame_skipping': '1',
+    'reicast_alpha_sorting': 'per-strip (fast, least accurate)',
+    'reicast_threaded_rendering': 'enabled',
+  },
   'pcsx_rearmed': {'pcsx_rearmed_neon_enhancement_enable': 'disabled'},
-  'mupen64plus_next': {'mupen64plus-43screensize': '640x480'},
+  'mupen64plus_next': {
+    // La résolution d'origine de la N64.
+    'mupen64plus-43screensize': '320x240',
+    'mupen64plus-FrameDuping': 'True',
+    'mupen64plus-MultiSampling': '0',
+  },
+  'melonds': {
+    // Le dessin logiciel sur un second cœur, plus sûr qu'une petite puce
+    // graphique ; la recompilation et la mémoire rapide.
+    'melonds_opengl_renderer': 'disabled',
+    'melonds_threaded_renderer': 'enabled',
+    'melonds_jit_enable': 'enabled',
+    'melonds_jit_fast_memory': 'enabled',
+    'melonds_audio_interpolation': 'None',
+  },
 };
 
 /// Toujours utile : la DS dessine sur un second cœur du processeur.
@@ -573,7 +600,26 @@ bool usesNativeGameBackendFor(String core) => resolveNativeGameBackend(
   nativeSupported: nativeCanPlay(core),
   emulatorAvailable: emulatorJsAvailable,
   nativeCoreAvailable: _nativeCoreIsAvailable(core),
+  downloadOnDemand: _nativeOnSmallAndroid(core),
 );
+
+/// Petites box : le lecteur web y tombe (« L'émulateur s'est arrêté ») et
+/// a ouvert RetroArch sans le jeu sur la box SFR. Tout jeu que le moteur
+/// intégré sait faire tourner passe donc par lui, son cœur se téléchargeant
+/// au premier jeu (choix de Jon, 18/12/2026).
+bool _nativeOnSmallAndroid(String core) {
+  try {
+    return PlatformDetection.isAndroid && supportsCoreDownloads && VjodLight.on;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Si [core] est une console lourde, qui demande la recompilation. Pur, testé.
+bool heavyNativeCore(String core) {
+  final id = _libretroCores[core];
+  return gameCoreCatalog.any((c) => c.coreId == id && c.needsJit);
+}
 
 /// Pure routing decision shared with focused tests.
 ///
@@ -585,7 +631,11 @@ bool resolveNativeGameBackend({
   required bool nativeSupported,
   required bool emulatorAvailable,
   required bool nativeCoreAvailable,
+  bool downloadOnDemand = false,
 }) {
+  // Petite box et console lourde : le moteur intégré, même s'il faut d'abord
+  // télécharger son cœur, et même si le lecteur web a été choisi.
+  if (downloadOnDemand && nativeSupported) return true;
   if (!nativeSelected) return false;
   if (!emulatorAvailable) return true;
   return nativeSupported && nativeCoreAvailable;

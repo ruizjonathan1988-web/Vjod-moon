@@ -19,6 +19,7 @@ import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import '../../../playback/game_archive.dart';
 import '../../../auth/repositories/user_repository.dart';
 import '../../../playback/game_netplay.dart';
+import '../../../playback/game_speed.dart';
 import '../../../playback/game_netplay_relay.dart';
 import '../../../playback/local_game_launch.dart';
 import '../../../playback/local_game_saves.dart';
@@ -291,6 +292,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   int _settingsSelected = 0;
   int? _controllerMappingReturnSelection;
   int _fastForward = 1;
+
+  /// Petites box : saut d'images automatique et mesure de la vitesse.
+  final GameSpeedChannel _speedChannel = GameSpeedChannel();
+  Timer? _speedTimer;
+  bool _speedRecorded = false;
   GamePlaybackOrientation _orientation = currentGamePlaybackOrientation();
   List<GameCoreOption> _options = const [];
 
@@ -453,6 +459,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _startHoldTimer?.cancel();
     _coreMessageTimer?.cancel();
     _netplayTimer?.cancel();
+    _speedTimer?.cancel();
     unawaited(_relayBridge?.close());
     _inputNoticeTimer?.cancel();
     _overlayScroll.dispose();
@@ -1047,14 +1054,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         }
         corePath = await installedCorePath(coreId);
         if (corePath == null) {
-          _releaseGameplayArtworkBlock();
-          if (mounted) {
-            setState(
-              () => _error =
-                  'L\'émulateur de cette console n\'est pas installé. Ajoute-le dans Réglages › Lecture › Émulateurs.',
-            );
-          }
-          return;
+          // Petites box : le cœur se télécharge au premier jeu, comme pour
+          // les jeux de l'appareil.
+          corePath = await _downloadCoreForLocalGame(coreId);
+          if (corePath == null) return;
         }
       }
 
@@ -1233,6 +1236,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
 
     await _player.start();
+    unawaited(_startSpeedMeter());
     if (!widget.startFresh && !_isNetplayGuest) {
       final save = await _readSavedState(games);
       if (save != null && save.isNotEmpty) {
@@ -1244,6 +1248,42 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (netplay != null) await _beginNetplay(netplay);
     if (mounted) setState(() => _textureId = info.textureId);
   }
+
+  /// Petites box : saute des images quand l'appareil prend du retard, et
+  /// mesure si la console tourne bien ici (verdict gardé sur l'appareil).
+  Future<void> _startSpeedMeter() async {
+    GameDeviceTier tier;
+    try {
+      tier = currentGameDeviceTier;
+    } catch (_) {
+      tier = GameDeviceTier.normal;
+    }
+    await _speedChannel.setAutoFrameskip(autoFrameskipFor(tier));
+    final meter = GameSpeedMeter(read: _speedChannel.read);
+    _speedTimer?.cancel();
+    _speedTimer = Timer.periodic(const Duration(seconds: 15), (_) async {
+      if (!mounted || _speedRecorded) return;
+      await meter.tick(active: _speedActive);
+      final verdict = meter.verdict;
+      if (verdict != null && !_speedRecorded) {
+        _speedRecorded = true;
+        _speedTimer?.cancel();
+        await GameSpeeds.record(widget.core, verdict);
+      }
+    });
+    await meter.tick(active: _speedActive);
+  }
+
+  /// Vrai jeu : ni pause, ni menu, ni avance rapide, ni partie à deux.
+  bool get _speedActive =>
+      mounted &&
+      _textureId != null &&
+      !_exiting &&
+      !_overlayOpen &&
+      !_hasNoUsableInput &&
+      _fastForward == 1 &&
+      widget.netplay == null &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   /// VJOD 5.57 : la partie à deux par Ma TV (pont local vers la seedbox).
   NetplayRelayBridge? _relayBridge;
