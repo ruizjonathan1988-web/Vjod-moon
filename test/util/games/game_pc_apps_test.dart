@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/util/games/game_pc.dart';
 import 'package:moonfin/util/games/game_pc_apps.dart';
+import 'package:moonfin/util/games/game_pc_presence.dart';
 
 void main() {
   test('Android : Moonlight et Tailscale par le magasin, ici', () {
@@ -28,5 +29,15 @@ void main() {
     final message = gamePcFriendMessage();
     expect(message, contains(sunshineUrl));
     expect(message, contains(tailscaleWindowsUrl));
+    // Sans Ma TV 3.129 : pas de détecteur dans le message.
+    expect(message, isNot(contains('PowerShell')));
+  });
+
+  test('le message au pote donne aussi la ligne du détecteur sur place', () {
+    const url = 'https://seedbox.example/iptv/tv/api/pc_ami/etat?j=Ab_-9';
+    final message = gamePcFriendMessage(detectorUrl: url);
+    expect(message, contains(sunshineUrl));
+    expect(message, contains(gamePcDetectorCommand(url)));
+    expect(message, contains(gamePcDetectorCommand(url, retirer: true)));
   });
 }

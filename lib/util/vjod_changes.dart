@@ -15,6 +15,23 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.64', [
+    'Jeux à la télécommande : « Haut » depuis une jaquette mène au bouton « Tout voir » de sa rangée.',
+    'Petites box : les jeux tournent plus légers (images sautées quand la box est en retard, réglages allégés pour N64, DS, PSP et Dreamcast).',
+    'Petites box : tous les jeux passent par le moteur de VJOD, plus par le lecteur web qui plantait.',
+    'Jeux : chaque console est notée « Jouable », « Limite » ou « Trop lourd » sur ton appareil, d’après une minute de vrai jeu.',
+    'Jeux : un jeu PS2 rangé par erreur avec la PS1 est signalé clairement au lieu de ne pas se lancer.',
+    'Jeux : sur une console trop lourde pour l’appareil, un bouton « Jouer depuis le PC » lance le même jeu sur le PC du pote (juan et ava88).',
+    'Jeux : image lissée pour les consoles 3D (PS1, N64, PSP, Dreamcast, GameCube) et PS1 sans trame granuleuse.',
+    'PC de jeu : le message à envoyer au pote contient aussi la ligne du détecteur sur place.',
+  ]),
+  VjodRelease('5.63', [
+    'Jeux : une loupe en haut de l’écran, comme sur Direct, pour chercher un jeu dans toutes les consoles d’un coup (RomM, serveur et appareil). Le nom de la console s’affiche sous chaque jaquette.',
+  ]),
+  VjodRelease('5.62', [
+    'Version web : les jeux RomM se lancent dans le navigateur (avant, ils ne marchaient que dans l’appli). Ils passent par Ma TV, et la partie est gardée dans RomM.',
+    'Jeux : quand RomM ne répond pas par Ma TV (jeton pas encore collé dans Ménage), VJOD réessaie au bout d’une minute au lieu d’attendre qu’on relance l’appli.',
+  ]),
   VjodRelease('5.61', [
     'PC de jeu : VJOD sait si ton pote est devant son PC (jeu ouvert, clavier ou souris touchés il y a moins de 5 minutes) et te prévient avant de te connecter, sans t’empêcher de jouer. Une ligne « Sur place » le dit aussi sur l’écran du PC de jeu (il faut Ma TV 3.129).',
     'PC de jeu : nouveau bouton « Détecteur sur place » : une seule ligne à coller dans PowerShell sur le PC du pote, rien à installer, et une autre pour l’enlever.',

@@ -51,6 +51,7 @@ import '../screens/games/romm_settings_screen.dart';
 import '../../util/games/romm.dart';
 import '../screens/games/game_library_screen.dart';
 import '../screens/games/game_system_screen.dart';
+import '../screens/games/game_search_screen.dart';
 import '../screens/games/game_detail_screen.dart';
 import '../screens/games/local_game_detail_screen.dart';
 import '../../data/services/games/local_games.dart';
@@ -404,7 +405,8 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: Destinations.gamePc,
-      builder: (context, state) => const GamePcScreen(),
+      builder: (context, state) =>
+          GamePcScreen(playTitle: state.uri.queryParameters['jeu']),
     ),
     GoRoute(
       path: Destinations.rommSettings,
@@ -548,6 +550,13 @@ final appRouter = GoRouter(
 
     // Games
     GoRoute(
+      path: Destinations.gameSearch,
+      builder: (context, state) => GameSearchScreen(
+        key: ValueKey('game-search-${state.pathParameters['libraryId']}'),
+        libraryId: state.pathParameters['libraryId']!,
+      ),
+    ),
+    GoRoute(
       path: Destinations.gameSystem,
       builder: (context, state) {
         final libraryId = state.pathParameters['libraryId']!;
@@ -607,9 +616,10 @@ final appRouter = GoRouter(
           // backend works (tvOS and Linux native), the user's choice elsewhere,
           // and per game where native can't play the system but the WebView can
           // (a PSP or N64 title on the bundled Apple targets).
-          // RomM only plays in the native player (no EmulatorJS shell).
+          // RomM plays in the native player, except on the web (no native
+          // player there): VJOD 5.62 lends it the Moonbase EmulatorJS shell.
           child:
-              isRommLibrary(libraryId) ||
+              (isRommLibrary(libraryId) && nativeGameBackendSupported) ||
                   (!forceEmulatorJs && usesNativeGameBackendFor(core))
               ? NativeGamePlayerScreen(
                   libraryId: libraryId,

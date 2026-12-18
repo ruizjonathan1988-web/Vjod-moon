@@ -1669,6 +1669,10 @@ class UserPreferences extends ChangeNotifier {
 
   /// VJOD 5.48 : la place maximale des jeux gardés sur l'appareil, en Go.
   static final vjodGameKeepGb = Preference<int>(key: 'vjod_game_keep_gb', defaultValue: 20);
+
+  /// Petites box : ce que l'appareil donne sur chaque console, mesuré en
+  /// jouant (« n64=lourd|psp=ok »). Propre à l'appareil.
+  static final vjodGameSpeeds = Preference<String>(key: 'vjod_game_speeds', defaultValue: '');
   /// VJOD 5.49 : consoles pour lesquelles l'installation d'un émulateur a déjà été proposée.
   /// VJOD 5.50 : choix du moteur et rendu matériel visibles sur la fiche d'un jeu.
   static final vjodGamesAdvanced = Preference<bool>(key: 'vjod_games_advanced', defaultValue: false);

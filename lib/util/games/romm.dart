@@ -144,6 +144,43 @@ String rommBasicAuth(String user, String password) =>
 /// envoie ce jeton de remplacement, que Ma TV ignore.
 const String rommMaTvToken = 'rmm_par-ma-tv';
 
+/// VJOD 5.62 : RomM passe par Ma TV quand son adresse est celle du relais
+/// (`…/tv/api/svc/<clé Ma TV>/romm`). La clé est alors dans l'adresse : un
+/// lien simple suffit, sans en-tête, ce que demande le lecteur du navigateur.
+bool rommViaMaTvAddress(String address) =>
+    (rommBaseUri(address)?.path ?? '').contains('/tv/api/svc/');
+
+/// L'adresse du fichier d'un jeu RomM ([romId], [contentName]) pour le
+/// lecteur du navigateur, ou null si RomM ne passe pas par Ma TV (il
+/// faudrait alors un en-tête que le lecteur ne sait pas envoyer).
+String? rommWebRomUrl(String address, int romId, String contentName) {
+  if (!rommViaMaTvAddress(address)) return null;
+  return rommApiUri(
+    address,
+    '/roms/$romId/content/${Uri.encodeComponent(contentName)}',
+  )?.toString();
+}
+
+/// Le lecteur du navigateur (celui de Moonbase, [moonbasePlayerUrl]) chargé
+/// avec le jeu RomM [romUrl] à la place du jeu du serveur. La partie et le
+/// BIOS du serveur sont retirés : la partie RomM est chargée à part.
+String rommWebPlayerUrl(String moonbasePlayerUrl, String romUrl) {
+  final uri = Uri.parse(moonbasePlayerUrl);
+  final params = Map<String, String>.of(uri.queryParameters)
+    ..remove('save')
+    ..remove('bios')
+    ..['rom'] = romUrl;
+  final query = params.entries
+      .map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}')
+      .join('&');
+  return uri.replace(query: query).toString();
+}
+
+/// Un essai de RomM par Ma TV fait à [at] vaut encore à [now] : une réussite
+/// pour toute la session, un échec une minute seulement.
+bool rommProbeStillValid(bool ok, DateTime at, DateTime now) =>
+    ok || now.difference(at) < const Duration(minutes: 1);
+
 /// Un jeton de client RomM commence par « rmm_ ».
 bool isRommToken(String token) =>
     token.startsWith('rmm_') && token.length > 8 && !token.contains(' ');

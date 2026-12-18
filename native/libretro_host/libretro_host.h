@@ -282,6 +282,23 @@ int lh_restart_async(lh_host *host);
 unsigned lh_restart_generation(lh_host *host);
 void lh_reset(lh_host *host);
 void lh_set_fast_forward(lh_host *host, int factor);
+
+// VJOD : saut d'images automatique (voir lh_frameskip.h). [max_skips] images
+// au plus sautées d'affilée quand l'appareil prend du retard, 0 pour jamais
+// (par défaut). Sans effet en partie à deux et en avance rapide.
+void lh_set_auto_frameskip(lh_host *host, int max_skips);
+
+// Compteurs cumulés depuis le chargement, pour savoir si l'appareil tient la
+// cadence du jeu : images calculées, images sautées, images en retard (plus
+// longues à calculer que le temps d'une image).
+typedef struct {
+  unsigned frames;
+  unsigned skipped;
+  unsigned late;
+  double fps;
+} lh_speed_info;
+
+int lh_speed_stats(lh_host *host, lh_speed_info *out);
 void lh_stop(lh_host *host);
 void lh_destroy(lh_host *host);
 

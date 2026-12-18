@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "libretro.h"
+#include "lh_frameskip.h"
 #include "lh_netplay.h"
 
 #ifdef _WIN32
@@ -440,6 +441,15 @@ struct lh_host {
   atomic_int running;
   atomic_int paused;
   atomic_int fast_forward;
+  // VJOD : saut d'images automatique (lh_frameskip.h). auto_frameskip est le
+  // nombre maximal d'images sautées d'affilée (0 = jamais) ; skip_video dit
+  // que l'image en cours ne sera pas affichée. Les compteurs servent à
+  // mesurer si l'appareil tient la cadence (lh_speed_stats).
+  atomic_int auto_frameskip;
+  atomic_int skip_video;
+  atomic_uint stat_frames;
+  atomic_uint stat_skipped;
+  atomic_uint stat_late;
   atomic_int restart_requested;
   atomic_int resume_requested;
   atomic_uint restart_generation;
@@ -1546,7 +1556,8 @@ static bool RETRO_CALLCONV environment_cb(unsigned cmd, void *data) {
       if (data) *(unsigned *)data = RETRO_LANGUAGE_ENGLISH;
       return true;
     case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
-      if (data) *(int *)data = 3;  // video + audio
+      // Le son toujours ; l'image sauf si le saut d'images l'écarte.
+      if (data) *(int *)data = atomic_load(&h->skip_video) ? 2 : 3;
       return true;
     case RETRO_ENVIRONMENT_GET_FASTFORWARDING:
       if (data) *(bool *)data = h->fast_forward > 1;
@@ -1944,6 +1955,9 @@ static void RETRO_CALLCONV video_refresh_cb(const void *data, unsigned width,
                                             unsigned height, size_t pitch) {
   struct lh_host *h = g_session;
   if (!h || width == 0 || height == 0) return;
+  // Image sautée (saut d'images automatique) : ni copie ni affichage, l'écran
+  // garde la précédente.
+  if (atomic_load(&h->skip_video)) return;
   // Reject an out-of-bounds frame here, before it ever reaches convert_frame's
   // allocation math. width/height come straight from the core on every frame
   // (unlike notify_geometry's SET_SYSTEM_AV_INFO/SET_GEOMETRY, this path has
@@ -2596,6 +2610,8 @@ static void run_loop(struct lh_host *h) {
   // Seconds of audio to keep queued.
   const double pace_seconds = 0.05;
   uint64_t next = now_ns();
+  lh_frameskip_state skip_state = {0};
+  int skip_next = 0;
 
   // The context waits for lh_start rather than coming up right after
   // retro_load_game, which only records the request. A session stopped before
@@ -2632,11 +2648,17 @@ static void run_loop(struct lh_host *h) {
       }
       sleep_ns(16000000);
       drain_jobs(h);
+      lh_frameskip_reset(&skip_state);
+      skip_next = 0;
       continue;
     }
     // Pas d'avance rapide à deux : les deux appareils vont au même pas.
     int iterations = h->netplay ? 1 : h->fast_forward;
     int np_waiting = 0;
+    // Le saut d'images ne sert qu'au jeu seul, à vitesse normale : à deux,
+    // les deux appareils doivent dessiner les mêmes images.
+    const int can_skip = !h->netplay && iterations == 1;
+    const uint64_t work_start = now_ns();
     for (int i = 0; i < iterations && h->running; i++) {
       // Latch here rather than trusting the core to call input_poll.
       //
@@ -2667,7 +2689,12 @@ static void run_loop(struct lh_host *h) {
       } else {
         latch_input(h);
       }
+      const int skip = can_skip && skip_next;
+      atomic_store(&h->skip_video, skip);
       if (h->core.run) h->core.run();
+      atomic_store(&h->skip_video, 0);
+      atomic_fetch_add(&h->stat_frames, 1u);
+      if (skip) atomic_fetch_add(&h->stat_skipped, 1u);
     }
     drain_jobs(h);
     if (!h->running) break;
@@ -2677,6 +2704,15 @@ static void run_loop(struct lh_host *h) {
       sleep_ns(1000000);
       next = now_ns();
       continue;
+    }
+    if (can_skip) {
+      const uint64_t work = now_ns() - work_start;
+      if (work > frame_ns) atomic_fetch_add(&h->stat_late, 1u);
+      skip_next = lh_frameskip_step(&skip_state, work, frame_ns,
+                                    atomic_load(&h->auto_frameskip));
+    } else {
+      lh_frameskip_reset(&skip_state);
+      skip_next = 0;
     }
     if (now_ns() - h->last_sram_flush_ns > 30000000000ull) sram_flush(h);
 
@@ -3297,6 +3333,22 @@ void lh_set_fast_forward(lh_host *h, int factor) {
   if (factor < 1) factor = 1;
   if (factor > 8) factor = 8;
   h->fast_forward = factor;
+}
+
+void lh_set_auto_frameskip(lh_host *h, int max_skips) {
+  if (!h) return;
+  if (max_skips < 0) max_skips = 0;
+  if (max_skips > 4) max_skips = 4;
+  atomic_store(&h->auto_frameskip, max_skips);
+}
+
+int lh_speed_stats(lh_host *h, lh_speed_info *out) {
+  if (!h || !out) return -1;
+  out->frames = atomic_load(&h->stat_frames);
+  out->skipped = atomic_load(&h->stat_skipped);
+  out->late = atomic_load(&h->stat_late);
+  out->fps = h->av.fps;
+  return 0;
 }
 
 void lh_reset(lh_host *h) {

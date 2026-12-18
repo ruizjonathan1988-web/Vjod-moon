@@ -251,3 +251,53 @@ String gamePcCardSubtitle(GamePcState? state, int games) {
   if (games <= 0) return head;
   return '$head · $games jeu${games > 1 ? 'x' : ''}';
 }
+
+/// Petites box : un titre réduit à ses lettres et chiffres, sans accents ni
+/// mentions entre parenthèses ou crochets (« (USA) », « [!] »).
+String gamePcTitleKey(String title) {
+  var text = title.toLowerCase().replaceAll(RegExp(r'[\(\[][^\)\]]*[\)\]]'), ' ');
+  const accents = {
+    'à': 'a', 'â': 'a', 'ä': 'a', 'á': 'a', 'ç': 'c', 'é': 'e', 'è': 'e',
+    'ê': 'e', 'ë': 'e', 'î': 'i', 'ï': 'i', 'í': 'i', 'ô': 'o', 'ö': 'o',
+    'ó': 'o', 'ù': 'u', 'û': 'u', 'ü': 'u', 'ú': 'u', 'ñ': 'n',
+  };
+  text = text.split('').map((c) => accents[c] ?? c).join();
+  return text.replaceAll(RegExp(r'[^a-z0-9]+'), '');
+}
+
+/// Petites box : le jeu du PC qui correspond à [title] (un jeu de la
+/// bibliothèque trop lourd pour l'appareil), ou null. Même titre d'abord,
+/// sinon un titre qui contient l'autre (au moins 4 lettres), le plus proche
+/// en longueur. Pur, testé.
+GamePcGame? matchGamePcGame(String title, List<GamePcGame> games) {
+  final key = gamePcTitleKey(title);
+  if (key.length < 2) return null;
+  GamePcGame? best;
+  var bestGap = 1 << 30;
+  for (final g in games) {
+    final other = gamePcTitleKey(g.name);
+    if (other.isEmpty) continue;
+    if (other == key) return g;
+    final shorter = other.length < key.length ? other : key;
+    if (shorter.length < 4) continue;
+    if (other.contains(key) || key.contains(other)) {
+      final gap = (other.length - key.length).abs();
+      if (gap < bestGap) {
+        best = g;
+        bestGap = gap;
+      }
+    }
+  }
+  return best;
+}
+
+/// Petites box : faut-il proposer « Jouer depuis le PC » sur la fiche d'un
+/// jeu ? Seulement si la console est trop lourde (ou limite) ici, que le PC
+/// est réglé et que ce profil y a droit. Pur, testé.
+bool offerPlayFromPc({
+  required bool tooHeavyHere,
+  required bool pcConfigured,
+  required bool pcAllowed,
+  required bool android,
+}) =>
+    tooHeavyHere && pcConfigured && pcAllowed && android;
