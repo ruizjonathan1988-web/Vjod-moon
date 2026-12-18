@@ -52,12 +52,6 @@ class GameRequestsPreferences {
     return siblingServiceAddress(homeOrActiveJellyfin(active), 'seerrng');
   }
 
-  /// La dernière console choisie, pour la retrouver en revenant.
-  String get lastSystem => _store.getString(_userKey('system')) ?? '';
-
-  Future<void> setLastSystem(String slug) =>
-      _store.setString(_userKey('system'), slug);
-
   Future<void> save({required String baseUrl, required String apiKey}) async {
     await _store.setString(_userKey('url'), normalizeServerUrl(baseUrl));
     await _store.setString(_userKey('api_key'), apiKey.trim());

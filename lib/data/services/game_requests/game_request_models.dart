@@ -82,6 +82,7 @@ class CatalogGame {
     this.genres = const [],
     this.screenshots = const [],
     this.rating,
+    this.systemSlugs = const [],
   });
 
   /// [baseUrl] sert aux images relatives.
@@ -103,8 +104,30 @@ class CatalogGame {
           ?absoluteServerUrl(shot is Map ? shot['url'] : shot, baseUrl),
       ],
       rating: _rating(json['rating']),
+      systemSlugs: [
+        for (final system
+            in (json['emulationSystems'] is List
+                ? json['emulationSystems'] as List
+                : const []))
+          if (system is Map && (system['slug']?.toString() ?? '').isNotEmpty)
+            system['slug'].toString(),
+      ],
     );
   }
+
+  /// Copie avec d'autres consoles (fusion d'une recherche sur toutes).
+  CatalogGame withSystems(List<String> slugs) => CatalogGame(
+    igdbId: igdbId,
+    title: title,
+    summary: summary,
+    coverUrl: coverUrl,
+    year: year,
+    platforms: platforms,
+    genres: genres,
+    screenshots: screenshots,
+    rating: rating,
+    systemSlugs: slugs,
+  );
 
   /// L'identifiant IGDB, celui que SeerrNG attend pour une demande.
   final int igdbId;
@@ -118,6 +141,10 @@ class CatalogGame {
 
   /// Note sur 10 (IGDB la donne sur 100), ou null.
   final double? rating;
+
+  /// VJOD 5.59 : les consoles ouvertes aux demandes où SeerrNG range ce jeu
+  /// (`emulationSystems`), pour demander sans avoir choisi la console avant.
+  final List<String> systemSlugs;
 
   /// Image de fond : une capture en grand, sinon la jaquette en grand.
   String? get backdropUrl {
