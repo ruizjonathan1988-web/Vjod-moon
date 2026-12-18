@@ -111,12 +111,14 @@ class MoonlightLauncher {
   static bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  static Future<bool> isInstalled() async {
+  static Future<bool> isInstalled([
+    List<String> packages = moonlightPackages,
+  ]) async {
     if (!supported) return false;
     try {
       return await _channel.invokeMethod<bool>(
             'isInstalled',
-            {'packages': moonlightPackages},
+            {'packages': packages},
           ) ??
           false;
     } catch (_) {
@@ -138,12 +140,14 @@ class MoonlightLauncher {
     }
   }
 
-  static Future<bool> openStore() async {
+  /// Ouvre la page d'une appli dans le magasin de l'appareil (Play Store,
+  /// Amazon), Moonlight par défaut.
+  static Future<bool> openStore([String package = 'com.limelight']) async {
     if (!supported) return false;
     try {
       return await _channel.invokeMethod<bool>(
             'openStore',
-            {'package': moonlightPackages.first},
+            {'package': package},
           ) ??
           false;
     } catch (_) {

@@ -228,6 +228,8 @@
         <!-- PC de jeu : Moonlight, pour jouer sur le PC d'un ami (Sunshine). -->
         <package android:name="com.limelight"/>
         <package android:name="com.limelight.root"/>
+        <!-- VJOD 5.60 : Tailscale, pour joindre le PC de l'ami. -->
+        <package android:name="com.tailscale.ipn"/>
         <!-- VJOD 5.48 : émulateurs installés (GameCube, PSP, DS, Dreamcast). -->
         <package android:name="org.dolphinemu.dolphinemu"/>
         <package android:name="org.dolphinemu.handheld"/>

@@ -2,12 +2,15 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:moonfin_design/moonfin_design.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../util/games/freebox_service.dart';
 import '../../../util/games/freebox_wol.dart';
 import '../../../util/games/game_pc_share.dart';
 import '../../../util/games/game_pc.dart';
+import '../../../util/games/game_pc_apps.dart';
 import '../../../util/games/game_pc_service.dart';
 import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
@@ -31,6 +34,8 @@ class _GamePcScreenState extends State<GamePcScreen> {
   bool _loading = true;
   bool _checking = false;
   bool _moonlight = false;
+  bool _tailscale = false;
+  final List<GamePcApp> _apps = gamePcApps(android: MoonlightLauncher.supported);
   String? _gamesError;
   final Map<int, Future<Uint8List?>> _covers = {};
   Timer? _poll;
@@ -44,7 +49,11 @@ class _GamePcScreenState extends State<GamePcScreen> {
     super.initState();
     _load();
     // Le voyant se met à jour tout seul tant que l'écran est ouvert.
-    _poll = Timer.periodic(const Duration(seconds: 15), (_) => _refreshStatus());
+    // Et les applis installées entre-temps (retour du magasin) se cochent.
+    _poll = Timer.periodic(const Duration(seconds: 15), (_) {
+      _refreshStatus();
+      _checkApps();
+    });
   }
 
   @override
@@ -59,6 +68,7 @@ class _GamePcScreenState extends State<GamePcScreen> {
     final config = await GamePcStore.load();
     final password = await GamePcStore.password();
     final moonlight = await MoonlightLauncher.isInstalled();
+    final tailscale = await MoonlightLauncher.isInstalled(tailscalePackages);
     final freebox = await FreeboxStore.load();
     if (!mounted) return;
     setState(() {
@@ -66,6 +76,7 @@ class _GamePcScreenState extends State<GamePcScreen> {
       _config = config;
       _password = password;
       _moonlight = moonlight;
+      _tailscale = tailscale;
       _loading = false;
     });
     await _refresh();
@@ -202,6 +213,48 @@ class _GamePcScreenState extends State<GamePcScreen> {
         'par le réseau et qu\'il est branché en câble.');
   }
 
+  Future<void> _checkApps() async {
+    if (!MoonlightLauncher.supported) return;
+    final moonlight = await MoonlightLauncher.isInstalled();
+    final tailscale = await MoonlightLauncher.isInstalled(tailscalePackages);
+    if (!mounted || (moonlight == _moonlight && tailscale == _tailscale)) return;
+    setState(() {
+      _moonlight = moonlight;
+      _tailscale = tailscale;
+    });
+  }
+
+  bool _isInstalled(GamePcApp app) => switch (app.name) {
+    'Moonlight' => _moonlight,
+    'Tailscale' => _tailscale,
+    _ => false,
+  };
+
+  /// Un appui : le magasin de l'appareil sur Android, sinon la page de
+  /// téléchargement.
+  Future<void> _install(GamePcApp app) async {
+    var opened = false;
+    if (app.fromStore) {
+      opened = await MoonlightLauncher.openStore(app.androidPackages.first);
+    }
+    if (!opened) {
+      try {
+        opened = await launchUrl(
+          Uri.parse(app.url),
+          mode: LaunchMode.externalApplication,
+        );
+      } catch (_) {
+        opened = false;
+      }
+    }
+    if (!opened) _toast('Impossible d\'ouvrir ${app.url}');
+  }
+
+  Future<void> _copyFriendMessage() async {
+    await Clipboard.setData(ClipboardData(text: gamePcFriendMessage()));
+    _toast('Message copié : colle-le au pote (SMS, WhatsApp…).');
+  }
+
   void _toast(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -242,9 +295,10 @@ class _GamePcScreenState extends State<GamePcScreen> {
 
     if (!_config.isSet) {
       children
+        ..addAll(_appsSection(s, hint, full: true))
         ..add(Text(
-          'Sur le PC : installe Sunshine et Tailscale. Ici : installe Moonlight, '
-          'appaire le PC une fois, puis donne son adresse Tailscale.',
+          'Puis appaire le PC une fois dans Moonlight et donne son adresse '
+          'Tailscale ici.',
           style: hint,
         ))
         ..add(SizedBox(height: 18 * s))
@@ -277,12 +331,7 @@ class _GamePcScreenState extends State<GamePcScreen> {
           ],
         ))
         ..add(SizedBox(height: 10 * s));
-      if (!_moonlight && MoonlightLauncher.supported) {
-        children.add(Text(
-          'Moonlight n\'est pas installé : un appui sur un jeu ouvre le magasin.',
-          style: hint,
-        ));
-      }
+      children.addAll(_appsSection(s, hint, full: false));
       if (_gamesError != null) {
         children.add(Padding(
           padding: EdgeInsets.only(top: 6 * s),
@@ -314,6 +363,70 @@ class _GamePcScreenState extends State<GamePcScreen> {
       padding: EdgeInsets.fromLTRB(left, top, left, 48),
       children: children,
     );
+  }
+
+  /// VJOD 5.60 : les applis nécessaires, chacune installée en un appui.
+  /// Celles de cet appareil se cochent toutes seules une fois installées ;
+  /// celles du PC du pote s'ouvrent ou s'envoient en un message. [full] :
+  /// tout montrer (PC pas encore réglé) ; sinon seulement ce qui manque ici.
+  List<Widget> _appsSection(double s, TextStyle hint, {required bool full}) {
+    final android = MoonlightLauncher.supported;
+    final here = [
+      for (final app in _apps)
+        if (app.place == GamePcAppPlace.here) app,
+    ];
+    final missing = here.where((a) => !_isInstalled(a)).toList();
+    // Réglé : rien à dire si tout est là (ou si l'appareil ne peut pas le
+    // savoir, hors Android).
+    if (!full && (missing.isEmpty || !android)) return const [];
+    final title = hint.copyWith(color: vjodInk, fontWeight: FontWeight.w700);
+    final tv = PlatformDetection.isTV;
+    return [
+      Text(missing.isEmpty ? 'Cet appareil est prêt' : 'Sur cet appareil',
+          style: title),
+      SizedBox(height: 10 * s),
+      Wrap(
+        spacing: 12 * s,
+        runSpacing: 12 * s,
+        children: [
+          for (final app in full ? here : missing)
+            _isInstalled(app)
+                ? _button(Icons.check_circle_rounded, '${app.name} installé', s)
+                : _button(Icons.download_rounded, 'Installer ${app.name}', s,
+                    onTap: () => _install(app)),
+        ],
+      ),
+      if (android && missing.isNotEmpty) ...[
+        SizedBox(height: 6 * s),
+        Text('Reviens ici après : VJOD voit tout seul quand c\'est installé.',
+            style: hint),
+      ],
+      SizedBox(height: 22 * s),
+      if (full) ...[
+        Text('Sur le PC du pote', style: title),
+        SizedBox(height: 10 * s),
+        if (tv)
+          // Sur la TV, pas de navigateur ni de copier-coller : les liens.
+          Text(
+            'Sunshine : $sunshineUrl\nTailscale : $tailscaleWindowsUrl',
+            style: hint,
+          )
+        else
+          Wrap(
+            spacing: 12 * s,
+            runSpacing: 12 * s,
+            children: [
+              _button(Icons.send_rounded, 'Copier le message pour le pote', s,
+                  onTap: _copyFriendMessage),
+              for (final app in _apps)
+                if (app.place == GamePcAppPlace.friendPc)
+                  _button(Icons.open_in_new_rounded, app.name, s,
+                      onTap: () => _install(app)),
+            ],
+          ),
+        SizedBox(height: 22 * s),
+      ],
+    ];
   }
 
   Widget _statusPill(double s) {
