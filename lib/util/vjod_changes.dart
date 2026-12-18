@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.63', [
+    'Jeux : une loupe en haut de l’écran, comme sur Direct, pour chercher un jeu dans toutes les consoles d’un coup (RomM, serveur et appareil). Le nom de la console s’affiche sous chaque jaquette.',
+  ]),
   VjodRelease('5.62', [
     'Version web : les jeux RomM se lancent dans le navigateur (avant, ils ne marchaient que dans l’appli). Ils passent par Ma TV, et la partie est gardée dans RomM.',
     'Jeux : quand RomM ne répond pas par Ma TV (jeton pas encore collé dans Ménage), VJOD réessaie au bout d’une minute au lieu d’attendre qu’on relance l’appli.',
