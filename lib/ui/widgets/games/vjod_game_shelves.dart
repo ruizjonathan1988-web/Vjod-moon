@@ -3,11 +3,13 @@
 // tuiles de consoles à ouvrir une à une. Les jeux de RomM et ceux du serveur
 // se suivent ; « Tout voir » ouvre la console entière.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../../data/services/games/local_game_thumbnails.dart';
 import '../../../util/games/game_ready.dart';
 import '../../../util/games/game_search.dart';
+import '../../../util/focus/dpad_keys.dart';
 import '../game/game_poster_card.dart';
 import '../game/retro_artwork_shape.dart';
 import '../vjod/vjod_widgets.dart';
@@ -160,7 +162,12 @@ class VjodGameShelvesLoader {
 }
 
 /// Les rangées de jaquettes, au style de Films et Séries (titre Anton).
-class VjodGameShelves extends StatelessWidget {
+///
+/// À la télécommande : Haut depuis une jaquette va sur « Tout voir » de sa
+/// rangée, Bas depuis « Tout voir » revient sur cette jaquette. Sans ça, le
+/// bouton, tout à droite, n'était sous aucune jaquette (chacune se centre à
+/// l'écran) et Haut sautait directement à la rangée du dessus.
+class VjodGameShelves extends StatefulWidget {
   final List<VjodGameShelf> shelves;
   final double scale;
   final double side;
@@ -179,8 +186,51 @@ class VjodGameShelves extends StatelessWidget {
   });
 
   @override
+  State<VjodGameShelves> createState() => _VjodGameShelvesState();
+}
+
+class _VjodGameShelvesState extends State<VjodGameShelves> {
+  /// Le bouton « Tout voir » de chaque rangée.
+  final List<FocusNode> _seeAll = [];
+
+  /// La dernière jaquette quittée vers « Tout voir », par rangée.
+  final Map<int, FocusNode> _cameFrom = {};
+
+  FocusNode _seeAllNode(int r) {
+    while (_seeAll.length <= r) {
+      _seeAll.add(FocusNode(debugLabel: 'tout-voir-${_seeAll.length}'));
+    }
+    return _seeAll[r];
+  }
+
+  @override
+  void dispose() {
+    for (final n in _seeAll) {
+      n.dispose();
+    }
+    super.dispose();
+  }
+
+  KeyEventResult _cardKey(int r, FocusNode card, KeyEvent event) {
+    if (!event.isActionable || !event.logicalKey.isUpKey) return KeyEventResult.ignored;
+    _cameFrom[r] = card;
+    _seeAllNode(r).requestFocus();
+    return KeyEventResult.handled;
+  }
+
+  KeyEventResult _seeAllKey(int r, KeyEvent event) {
+    if (!event.isActionable || !event.logicalKey.isDownKey) return KeyEventResult.ignored;
+    final back = _cameFrom[r];
+    if (back == null || back.context == null || !back.canRequestFocus) return KeyEventResult.ignored;
+    back.requestFocus();
+    return KeyEventResult.handled;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final s = scale;
+    final shelves = widget.shelves;
+    final s = widget.scale;
+    final side = widget.side;
     final cardW = 128 * s;
     final imageH = cardW * RetroArtworkShape.portraitHeightRatio;
     final textScale = MediaQuery.textScalerOf(context).scale(1);
@@ -206,14 +256,27 @@ class VjodGameShelves extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                VjodFocusable(
-                  onTap: () => onOpenSystem(shelves[r]),
-                  builder: (context, focused) => VjodButton(
-                    label: 'Tout voir',
-                    compact: true,
-                    ringed: focused,
-                    scale: s,
-                    onTap: () => onOpenSystem(shelves[r]),
+                Builder(
+                  builder: (buttonContext) => VjodFocusable(
+                    key: ValueKey('tout-voir-${shelves[r].libraryId}-${shelves[r].system.id}'),
+                    focusNode: _seeAllNode(r),
+                    onTap: () => widget.onOpenSystem(shelves[r]),
+                    onKeyEvent: (_, event) => _seeAllKey(r, event),
+                    onFocusChange: (f) {
+                      if (!f) return;
+                      Scrollable.ensureVisible(
+                        buttonContext,
+                        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+                        duration: const Duration(milliseconds: 200),
+                      );
+                    },
+                    builder: (context, focused) => VjodButton(
+                      label: 'Tout voir',
+                      compact: true,
+                      ringed: focused,
+                      scale: s,
+                      onTap: () => widget.onOpenSystem(shelves[r]),
+                    ),
                   ),
                 ),
               ],
@@ -240,8 +303,9 @@ class VjodGameShelves extends StatelessWidget {
                   seed: g.game.id,
                   width: cardW,
                   imageHeight: imageH,
-                  autofocus: autofocusFirst && r == 0 && i == 0,
-                  onTap: () => onOpenGame(shelves[r], g.game),
+                  autofocus: widget.autofocusFirst && r == 0 && i == 0,
+                  onKeyEvent: (node, event) => _cardKey(r, node, event),
+                  onTap: () => widget.onOpenGame(shelves[r], g.game),
                 );
               },
             ),
