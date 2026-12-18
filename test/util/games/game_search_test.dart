@@ -58,4 +58,18 @@ void main() {
     expect(Destinations.gameSearchOf('romm'), '/games/romm/search');
     expect(Destinations.gameSearch, '/games/:libraryId/search');
   });
+
+  test('la page Jeux de l’appareil cherche aussi dans RomM (bogue 5.64 : « spyro » ne trouvait rien)', () {
+    final local = gameSearchScope(rommLibrary: false, localLibrary: true);
+    expect(local.romm, isTrue);
+    expect(local.device, isTrue);
+    expect(local.server, isFalse);
+  });
+
+  test('portée depuis RomM et depuis le serveur', () {
+    final romm = gameSearchScope(rommLibrary: true, localLibrary: false);
+    expect((romm.romm, romm.server, romm.device), (true, false, false));
+    final server = gameSearchScope(rommLibrary: false, localLibrary: false);
+    expect((server.romm, server.server, server.device), (true, true, true));
+  });
 }
