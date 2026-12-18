@@ -600,21 +600,19 @@ bool usesNativeGameBackendFor(String core) => resolveNativeGameBackend(
   nativeSupported: nativeCanPlay(core),
   emulatorAvailable: emulatorJsAvailable,
   nativeCoreAvailable: _nativeCoreIsAvailable(core),
-  downloadOnDemand: _heavyCoreOnSmallAndroid(core),
+  downloadOnDemand: _nativeOnSmallAndroid(core),
 );
 
-/// Petites box : une console lourde (N64, PSP, DS, Dreamcast, GameCube) fait
-/// tomber le lecteur web (« L'émulateur s'est arrêté »). Elle passe donc
-/// toujours par le moteur intégré, dont le cœur se télécharge au premier jeu.
-bool _heavyCoreOnSmallAndroid(String core) {
+/// Petites box : le lecteur web y tombe (« L'émulateur s'est arrêté ») et
+/// a ouvert RetroArch sans le jeu sur la box SFR. Tout jeu que le moteur
+/// intégré sait faire tourner passe donc par lui, son cœur se téléchargeant
+/// au premier jeu (choix de Jon, 18/12/2026).
+bool _nativeOnSmallAndroid(String core) {
   try {
-    if (!PlatformDetection.isAndroid || !supportsCoreDownloads || !VjodLight.on) {
-      return false;
-    }
+    return PlatformDetection.isAndroid && supportsCoreDownloads && VjodLight.on;
   } catch (_) {
     return false;
   }
-  return heavyNativeCore(core);
 }
 
 /// Si [core] est une console lourde, qui demande la recompilation. Pur, testé.
