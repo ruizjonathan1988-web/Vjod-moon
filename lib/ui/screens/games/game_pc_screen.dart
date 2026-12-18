@@ -11,6 +11,7 @@ import '../../../util/games/freebox_wol.dart';
 import '../../../util/games/game_pc_share.dart';
 import '../../../util/games/game_pc.dart';
 import '../../../util/games/game_pc_apps.dart';
+import '../../../util/games/game_pc_presence.dart';
 import '../../../util/games/game_pc_service.dart';
 import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
@@ -43,6 +44,10 @@ class _GamePcScreenState extends State<GamePcScreen> {
   /// La Freebox de l'ami, pour allumer le PC à distance.
   FreeboxLink _freebox = const FreeboxLink();
   bool _waking = false;
+
+  /// VJOD 5.61 : ce que le détecteur du PC du pote dit (null : rien reçu).
+  GamePcPresence? _presence;
+  bool _presenceLoaded = false;
 
   @override
   void initState() {
@@ -87,6 +92,16 @@ class _GamePcScreenState extends State<GamePcScreen> {
     final status = await GamePcSunshine.status(_config);
     if (!mounted) return;
     setState(() => _status = status);
+    unawaited(_refreshPresence());
+  }
+
+  Future<void> _refreshPresence() async {
+    final presence = await GamePcPresenceClient.fetch();
+    if (!mounted) return;
+    setState(() {
+      _presence = presence;
+      _presenceLoaded = true;
+    });
   }
 
   /// État du PC puis liste des jeux. La dernière liste lue reste affichée
@@ -94,6 +109,7 @@ class _GamePcScreenState extends State<GamePcScreen> {
   Future<void> _refresh() async {
     if (!_config.isSet) return;
     setState(() => _checking = true);
+    unawaited(_refreshPresence());
     final status = await GamePcSunshine.status(_config);
     List<GamePcGame>? games;
     String? error;
@@ -165,11 +181,63 @@ class _GamePcScreenState extends State<GamePcScreen> {
       _toast('Le PC ne répond pas : donne son nom Moonlight dans les réglages.');
       return;
     }
+    // VJOD 5.61 : le pote est peut-être devant son PC. On prévient, on ne
+    // bloque pas.
+    final presence = await GamePcPresenceClient.fetch();
+    if (!mounted) return;
+    setState(() {
+      _presence = presence;
+      _presenceLoaded = true;
+    });
+    final warning = gamePcPresenceWarning(
+      presence,
+      busy: _status.state == GamePcState.busy,
+    );
+    if (warning != null) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: AppColorScheme.surface,
+          title: Text('Ton pote est sur son PC', style: TextStyle(color: vjodInk)),
+          content: Text(
+            '$warning\nSi tu te connectes, tu risques de lui couper sa partie.',
+            style: TextStyle(color: vjodInk),
+          ),
+          actions: [
+            TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Annuler'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Jouer quand même'),
+            ),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return;
+    }
     if (_status.state == GamePcState.busy && game != null) {
       _toast('Le PC est occupé : Moonlight va te demander quoi faire.');
     }
     final ok = await MoonlightLauncher.launch(pc, game?.name);
     if (!ok) _toast('Impossible d\'ouvrir Moonlight.');
+  }
+
+  /// VJOD 5.61 : le détecteur à poser chez le pote (une ligne PowerShell).
+  Future<void> _openDetector() async {
+    final url = await GamePcPresenceClient.detectorUrl();
+    if (!mounted) return;
+    if (url == null) {
+      _toast('Ma TV ne répond pas (il faut Ma TV 3.129).');
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _DetectorDialog(url: url, onToast: _toast),
+    );
+    await _refreshPresence();
   }
 
   Future<void> _openFreebox() async {
@@ -328,9 +396,27 @@ class _GamePcScreenState extends State<GamePcScreen> {
                 onTap: () => _play(null)),
             _button(Icons.settings_rounded, 'Réglages', s, onTap: _openSettings),
             _button(Icons.router_rounded, 'Freebox', s, onTap: _openFreebox),
+            _button(Icons.sensors_rounded, 'Détecteur sur place', s,
+                onTap: _openDetector),
           ],
         ))
         ..add(SizedBox(height: 10 * s));
+      if (_presenceLoaded) {
+        final warn = gamePcPresenceWarning(
+              _presence,
+              busy: _status.state == GamePcState.busy,
+            ) !=
+            null;
+        children
+          ..add(Text(
+            gamePcPresenceLine(
+              _presence,
+              busy: _status.state == GamePcState.busy,
+            ),
+            style: hint.copyWith(color: warn ? const Color(0xFFFFB020) : null),
+          ))
+          ..add(SizedBox(height: 10 * s));
+      }
       children.addAll(_appsSection(s, hint, full: false));
       if (_gamesError != null) {
         children.add(Padding(
@@ -667,6 +753,89 @@ class _GamePcSettingsDialogState extends State<_GamePcSettingsDialog> {
             _password.text,
           )),
           child: const Text('Enregistrer'),
+        ),
+      ],
+    );
+  }
+}
+
+/// VJOD 5.61 : poser le détecteur chez le pote. Il colle une ligne dans
+/// PowerShell ; Ma TV lui sert le script. Changer le jeton coupe l'ancien.
+class _DetectorDialog extends StatefulWidget {
+  final String url;
+  final void Function(String) onToast;
+
+  const _DetectorDialog({required this.url, required this.onToast});
+
+  @override
+  State<_DetectorDialog> createState() => _DetectorDialogState();
+}
+
+class _DetectorDialogState extends State<_DetectorDialog> {
+  late String _url = widget.url;
+  bool _renewing = false;
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: gamePcDetectorMessage(_url)));
+    widget.onToast('Message copié : colle-le au pote (SMS, WhatsApp…).');
+  }
+
+  Future<void> _renew() async {
+    setState(() => _renewing = true);
+    final url = await GamePcPresenceClient.detectorUrl(renew: true);
+    if (!mounted) return;
+    setState(() {
+      _renewing = false;
+      if (url != null) _url = url;
+    });
+    widget.onToast(url == null
+        ? 'Ma TV ne répond pas.'
+        : 'Nouveau jeton : l’ancien détecteur n’envoie plus rien. Renvoie la ligne au pote.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextStyle(color: vjodInk);
+    final hint = TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 13);
+    return AlertDialog(
+      backgroundColor: AppColorScheme.surface,
+      title: Text('Détecteur sur place', style: style),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Pour savoir si ton pote est devant son PC, il colle une fois '
+              'cette ligne dans PowerShell (touche Windows, « PowerShell », '
+              'Entrée). Rien à installer, aucun port ouvert : chaque minute, '
+              'son PC dit seulement le jeu ouvert et depuis quand clavier et '
+              'souris n’ont pas bougé.',
+              style: style,
+            ),
+            const SizedBox(height: 12),
+            SelectableText(gamePcDetectorCommand(_url), style: hint),
+            const SizedBox(height: 12),
+            Text('Pour l’enlever :', style: style),
+            const SizedBox(height: 4),
+            SelectableText(gamePcDetectorCommand(_url, retirer: true), style: hint),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _renewing ? null : _renew,
+          child: const Text('Changer le jeton'),
+        ),
+        if (!PlatformDetection.isTV)
+          TextButton(
+            autofocus: true,
+            onPressed: _copy,
+            child: const Text('Copier le message pour le pote'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Fermer'),
         ),
       ],
     );

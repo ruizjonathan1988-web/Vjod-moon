@@ -15,6 +15,10 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.61', [
+    'PC de jeu : VJOD sait si ton pote est devant son PC (jeu ouvert, clavier ou souris touchés il y a moins de 5 minutes) et te prévient avant de te connecter, sans t’empêcher de jouer. Une ligne « Sur place » le dit aussi sur l’écran du PC de jeu (il faut Ma TV 3.129).',
+    'PC de jeu : nouveau bouton « Détecteur sur place » : une seule ligne à coller dans PowerShell sur le PC du pote, rien à installer, et une autre pour l’enlever.',
+  ]),
   VjodRelease('5.60', [
     'PC de jeu : des boutons « Installer Moonlight » et « Installer Tailscale » ouvrent directement le magasin de l’appareil (téléphone, Fold ou TV) et se cochent tout seuls une fois l’appli installée.',
     'PC de jeu : « Copier le message pour le pote » prépare un message avec les liens de Sunshine et Tailscale à installer sur son PC.',
