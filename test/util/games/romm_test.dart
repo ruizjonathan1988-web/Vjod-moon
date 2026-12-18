@@ -400,4 +400,48 @@ void main() {
       );
     });
   });
+
+  group('VJOD 5.62 : RomM dans le lecteur du navigateur', () {
+    const relay = 'https://maison.exemple/iptv-checker/tv/api/svc/cle/romm';
+
+    test('RomM par Ma TV : le fichier du jeu a une adresse simple', () {
+      expect(rommViaMaTvAddress(relay), isTrue);
+      expect(
+        rommWebRomUrl(relay, 12, 'Super Jeu (France).zip'),
+        'https://maison.exemple/iptv-checker/tv/api/svc/cle/romm/api/roms/12/content/Super%20Jeu%20(France).zip',
+      );
+    });
+
+    test('RomM branché à la main : pas de lien sans en-tête', () {
+      expect(rommViaMaTvAddress('https://hote.exemple/romm'), isFalse);
+      expect(rommWebRomUrl('https://hote.exemple/romm', 12, 'jeu.sfc'), isNull);
+    });
+
+    test('Le lecteur du serveur reçoit le jeu RomM, sans partie ni BIOS du serveur', () {
+      final url = rommWebPlayerUrl(
+        'https://jelly.exemple/Moonfin/EmulatorJS/player.html'
+        '?core=snes&rom=https%3A%2F%2Fjelly.exemple%2From%3Fapi_key%3Dx'
+        '&bios=https%3A%2F%2Fjelly.exemple%2Fbios&name=Super+Jeu'
+        '&save=https%3A%2F%2Fjelly.exemple%2Fsave',
+        'https://maison.exemple/tv/api/svc/cle/romm/api/roms/12/content/jeu.sfc',
+      );
+      final uri = Uri.parse(url);
+      expect(uri.path, '/Moonfin/EmulatorJS/player.html');
+      expect(uri.queryParameters['core'], 'snes');
+      expect(uri.queryParameters['name'], 'Super Jeu');
+      expect(
+        uri.queryParameters['rom'],
+        'https://maison.exemple/tv/api/svc/cle/romm/api/roms/12/content/jeu.sfc',
+      );
+      expect(uri.queryParameters.containsKey('save'), isFalse);
+      expect(uri.queryParameters.containsKey('bios'), isFalse);
+    });
+
+    test('Un échec de RomM par Ma TV ne dure qu\'une minute', () {
+      final at = DateTime(2026, 12, 18, 14);
+      expect(rommProbeStillValid(false, at, at.add(const Duration(seconds: 30))), isTrue);
+      expect(rommProbeStillValid(false, at, at.add(const Duration(minutes: 2))), isFalse);
+      expect(rommProbeStillValid(true, at, at.add(const Duration(hours: 5))), isTrue);
+    });
+  });
 }

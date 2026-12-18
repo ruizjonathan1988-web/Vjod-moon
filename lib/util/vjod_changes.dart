@@ -15,6 +15,10 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.62', [
+    'Version web : les jeux RomM se lancent dans le navigateur (avant, ils ne marchaient que dans l’appli). Ils passent par Ma TV, et la partie est gardée dans RomM.',
+    'Jeux : quand RomM ne répond pas par Ma TV (jeton pas encore collé dans Ménage), VJOD réessaie au bout d’une minute au lieu d’attendre qu’on relance l’appli.',
+  ]),
   VjodRelease('5.61', [
     'PC de jeu : VJOD sait si ton pote est devant son PC (jeu ouvert, clavier ou souris touchés il y a moins de 5 minutes) et te prévient avant de te connecter, sans t’empêcher de jouer. Une ligne « Sur place » le dit aussi sur l’écran du PC de jeu (il faut Ma TV 3.129).',
     'PC de jeu : nouveau bouton « Détecteur sur place » : une seule ligne à coller dans PowerShell sur le PC du pote, rien à installer, et une autre pour l’enlever.',
