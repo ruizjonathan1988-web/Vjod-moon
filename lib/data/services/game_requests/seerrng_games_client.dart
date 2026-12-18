@@ -102,6 +102,72 @@ class SeerrngGamesClient {
     return _games(data['results']);
   }
 
+  /// VJOD 5.59 : les populaires de toutes les consoles ouvertes aux demandes
+  /// (une requête par catégorie, sans console).
+  Future<List<CatalogGame>> popularEverywhere(
+    List<GameSystem> systems, {
+    int limit = 20,
+  }) => _everywhere(
+    systems,
+    (group) => _get(
+      '/request/software/catalog/popular',
+      query: {'category': group, 'limit': limit},
+    ),
+  );
+
+  /// VJOD 5.59 : cherche un jeu sur toutes les consoles ouvertes aux
+  /// demandes. Chaque jeu garde les consoles où on peut le demander.
+  Future<List<CatalogGame>> searchEverywhere(
+    String query,
+    List<GameSystem> systems, {
+    int limit = 30,
+  }) async {
+    final text = query.trim();
+    if (text.length < 2) return const [];
+    return _everywhere(
+      systems,
+      (group) => _get(
+        '/request/software/catalog/search',
+        query: {'q': text, 'category': group, 'limit': limit},
+      ),
+    );
+  }
+
+  /// Une requête par catégorie (« retro », « modern »), jeux fusionnés par
+  /// id IGDB avec leurs consoles. Une catégorie en panne n'efface pas
+  /// l'autre ; l'erreur ne remonte que si toutes échouent.
+  Future<List<CatalogGame>> _everywhere(
+    List<GameSystem> systems,
+    Future<Map<dynamic, dynamic>> Function(String group) load,
+  ) async {
+    final groups = {for (final s in systems) s.group}.toList();
+    if (groups.isEmpty) return const [];
+    final known = {for (final s in systems) s.slug};
+    GameRequestsException? failure;
+    final pages = await Future.wait([
+      for (final group in groups)
+        load(group).then<List<CatalogGame>>((data) => _games(data['results']))
+            .catchError((Object error) {
+          failure ??= error is GameRequestsException
+              ? error
+              : const GameRequestsException('SeerrNG est injoignable.');
+          return const <CatalogGame>[];
+        }),
+    ]);
+    if (failure != null && pages.every((p) => p.isEmpty)) throw failure!;
+    final order = <int>[];
+    final byId = <int, CatalogGame>{};
+    for (final game in pages.expand((p) => p)) {
+      final seen = byId[game.igdbId];
+      if (seen == null) order.add(game.igdbId);
+      final slugs = {...?seen?.systemSlugs, ...game.systemSlugs}
+          .where(known.contains)
+          .toList();
+      byId[game.igdbId] = (seen ?? game).withSystems(slugs);
+    }
+    return [for (final id in order) byId[id]!];
+  }
+
   /// La fiche complète d'un jeu (captures, genres, résumé).
   Future<CatalogGame> game(int igdbId, GameSystem system) async {
     if (igdbId <= 0) throw const GameRequestsException('Jeu introuvable.');
