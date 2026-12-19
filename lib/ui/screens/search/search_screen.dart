@@ -57,6 +57,7 @@ import '../../widgets/focus/request_initial_focus.dart';
 import '../../widgets/sliding_pill_tabs.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
 import '../../../util/vjod_text.dart';
+import '../../../util/voice_command.dart';
 
 class SearchScreen extends StatefulWidget {
   final String? initialQuery;
@@ -67,12 +68,19 @@ class SearchScreen extends StatefulWidget {
   /// télécommande, la recherche écoute tout de suite.
   final bool startVoice;
 
+  /// « Ok Google, mets Coco » : la phrase dite, à comprendre. Avec
+  /// [voiceCommandPlay], l'Assistant a demandé une lecture.
+  final String? voiceCommand;
+  final bool voiceCommandPlay;
+
   const SearchScreen({
     super.key,
     this.initialQuery,
     this.scopedLibraryId,
     this.remoteSearch,
     this.startVoice = false,
+    this.voiceCommand,
+    this.voiceCommandPlay = false,
   });
 
   @override
@@ -158,6 +166,11 @@ class _SearchScreenState extends State<SearchScreen>
       _searchController.text = widget.initialQuery!;
       _vm.searchImmediate(widget.initialQuery!);
     }
+    final command = VoiceCommand.parse(
+      widget.voiceCommand,
+      forcePlay: widget.voiceCommandPlay,
+    );
+    if (command != null) _runVoiceCommand(command);
 
     _searchController.addListener(_onSearchTextChanged);
     _voiceFocus.addListener(_onFocusChanged);
@@ -205,7 +218,49 @@ class _SearchScreenState extends State<SearchScreen>
     } catch (_) {}
   }
 
+  /// Titre à lancer dès que sa recherche répond (« mets Coco »).
+  String? _pendingVoiceLaunch;
+
+  void _runVoiceCommand(VoiceCommand command) {
+    _searchController.text = command.query;
+    _searchController.selection =
+        TextSelection.collapsed(offset: command.query.length);
+    _pendingVoiceLaunch = command.play ? command.query : null;
+    _vm.searchImmediate(command.query);
+  }
+
+  /// Lance le titre demandé à la voix quand un seul résultat convient ; sinon
+  /// la liste reste affichée pour choisir.
+  void _maybeLaunchVoiceCommand() {
+    final wanted = _pendingVoiceLaunch;
+    if (wanted == null) return;
+    if (_vm.query.trim() != wanted.trim()) return;
+    if (_vm.state == SearchState.loading || _vm.state == SearchState.idle) {
+      return;
+    }
+    _pendingVoiceLaunch = null;
+    if (_vm.state != SearchState.ready) return;
+    final seen = <String>{};
+    final candidates = <AggregatedItem>[
+      for (final group in _vm.results)
+        for (final item in group.items)
+          if (VoiceCommand.launchableTypes.contains(item.type) &&
+              seen.add('${item.serverId}/${item.id}'))
+            item,
+    ];
+    final index = VoiceCommand.pickBest(
+      wanted,
+      [for (final item in candidates) item.name],
+    );
+    if (index == null || !mounted) return;
+    final item = candidates[index];
+    context.push(
+      Destinations.item(item.id, serverId: item.serverId, autoPlay: true),
+    );
+  }
+
   void _onViewModelChanged() {
+    _maybeLaunchVoiceCommand();
     final query = _searchController.text.trim();
     _searchReplay(_vm.query.trim());
     final tabKeys = _tabKeys;
@@ -622,6 +677,17 @@ class _SearchScreenState extends State<SearchScreen>
   }
 
   void _applyVoiceSearchResult(String result, {required bool isFinal}) {
+    // Sur la box (sans Assistant), « mets Coco » au micro lance le film ;
+    // « Coco » tout court cherche comme avant.
+    if (isFinal) {
+      final command = VoiceCommand.parse(result);
+      if (command != null && command.play) {
+        _runVoiceCommand(command);
+        unawaited(_saveRecentSearch(command.query));
+        if (mounted) setState(() {});
+        return;
+      }
+    }
     final query = result.trim();
     _searchController.text = query;
     _searchController.selection = TextSelection.collapsed(offset: query.length);

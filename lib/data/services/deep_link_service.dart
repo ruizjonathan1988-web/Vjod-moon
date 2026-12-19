@@ -67,6 +67,16 @@ class DeepLinkService {
       if (u == null || u.isEmpty) return null;
       return '/tv?catalog=${Uri.encodeQueryComponent(u)}';
     }
+    // « Ok Google, mets Coco sur VJOD » : la recherche comprend la phrase et
+    // lance le titre quand il n'y a pas d'hésitation.
+    if (uri.host == 'voix') {
+      final q = uri.queryParameters['q']?.trim() ?? '';
+      if (q.isEmpty) return null;
+      return Uri(path: '/search', queryParameters: {
+        'voixcmd': q,
+        if (uri.queryParameters['lance'] == '1') 'lance': '1',
+      }).toString();
+    }
     // Un titre TMDB (envoyé par Aura) : sa fiche, comme depuis le Catalogue.
     if (uri.host == 'tmdb') {
       final tmdbId = uri.queryParameters['id']?.trim() ?? '';

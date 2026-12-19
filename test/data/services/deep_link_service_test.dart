@@ -90,5 +90,22 @@ void main() {
         '/item/abc123?autoPlay=true',
       );
     });
+
+    test('« Ok Google, mets Coco » : la recherche qui lance', () {
+      expect(
+        DeepLinkService.routeForDeepLink(
+          Uri.parse('moonfin://voix?q=Coco&lance=1'),
+        ),
+        '/search?voixcmd=Coco&lance=1',
+      );
+      expect(
+        DeepLinkService.routeForDeepLink(Uri.parse('moonfin://voix?q=Coco')),
+        '/search?voixcmd=Coco',
+      );
+      expect(
+        DeepLinkService.routeForDeepLink(Uri.parse('moonfin://voix?q=')),
+        isNull,
+      );
+    });
   });
 }
