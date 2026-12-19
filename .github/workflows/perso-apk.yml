@@ -4,11 +4,6 @@ name: APK perso
 
 on:
   workflow_dispatch:
-    inputs:
-      essai:
-        description: APK d'essai d'une branche, sur la release perso-test (aucun appareil ne la suit) au lieu de perso-beta
-        type: boolean
-        default: false
   push:
     branches: [perso]
 
@@ -18,7 +13,7 @@ permissions:
 # A newer push replaces the run under way, so an older build can never
 # publish over a newer one.
 concurrency:
-  group: perso-apk${{ inputs.essai && '-essai' || '' }}
+  group: perso-apk
   cancel-in-progress: true
 
 jobs:
@@ -98,7 +93,6 @@ jobs:
 
       # The trial release (perso-beta): only the devices set to trial versions take it; « Valider » (perso-valider.yml) copies it to perso-latest for everyone.
       - name: Publier la release
-        if: ${{ !inputs.essai }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -114,18 +108,6 @@ jobs:
           tail -n +2 notes.txt > nouveautes.txt
           gh release upload perso-beta nouveautes.txt --repo "$GITHUB_REPOSITORY" --clobber || true
           gh release edit perso-beta --repo "$GITHUB_REPOSITORY" --title "VJOD $(head -1 notes.txt)" --notes "Nouvelle version. Les nouveautés s'affichent dans l'appli." || true
-
-      # Essai d'une branche : à part, sur perso-test, que l'appli ne regarde
-      # jamais (ni bêta, ni mise à jour pour la maison).
-
-      - name: Publier l'essai
-        if: ${{ inputs.essai }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp build/app/outputs/flutter-apk/*-release.apk moonfin-fold-essai.apk
-          gh release create perso-test --repo "$GITHUB_REPOSITORY" --title "Essai" --notes "Essai d'une branche, à installer à la main." --prerelease || true
-          gh release upload perso-test moonfin-fold-essai.apk --repo "$GITHUB_REPOSITORY" --clobber
 
   tv:
     runs-on: ubuntu-latest
@@ -202,7 +184,6 @@ jobs:
 
       # The trial release (perso-beta): only the devices set to trial versions take it; « Valider » (perso-valider.yml) copies it to perso-latest for everyone.
       - name: Publier la release
-        if: ${{ !inputs.essai }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -222,22 +203,11 @@ jobs:
           gh release upload perso-beta nouveautes.txt --repo "$GITHUB_REPOSITORY" --clobber || true
           gh release edit perso-beta --repo "$GITHUB_REPOSITORY" --title "VJOD $(head -1 notes.txt)" --notes "Nouvelle version. Les nouveautés s'affichent dans l'appli." || true
 
-      - name: Publier l'essai
-        if: ${{ inputs.essai }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp moonfin-tv.apk moonfin-tv-essai.apk
-          gh release create perso-test --repo "$GITHUB_REPOSITORY" --title "Essai" --notes "Essai d'une branche, à installer à la main." --prerelease || true
-          gh release upload perso-test moonfin-tv-essai.apk --repo "$GITHUB_REPOSITORY" --clobber
-
   # VJOD for the Mac: a DMG signed ad hoc (no paid Apple account), on its own
   # release (mac-latest), whose notes name the commit: the Mac app offers the
   # update when it was built from another one. A failure here never touches
   # the APKs.
   mac:
-    # Pas pour un essai de branche : ça publierait pour tout le monde.
-    if: ${{ !inputs.essai }}
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -287,8 +257,6 @@ jobs:
   # AltStore signs it with the user's free Apple account. A failure here never
   # touches the APKs or the Mac.
   ipad:
-    # Pas pour un essai de branche : ça publierait pour tout le monde.
-    if: ${{ !inputs.essai }}
     runs-on: macos-26
     timeout-minutes: 90
     steps:
