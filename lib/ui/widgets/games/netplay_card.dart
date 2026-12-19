@@ -43,7 +43,7 @@ class NetplayCard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Jouer à deux en ligne',
+                    'Jouer en ligne',
                     style: TextStyle(
                       color: vjodInk,
                       fontSize: 19 * s,

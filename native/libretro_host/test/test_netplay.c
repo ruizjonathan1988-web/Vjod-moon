@@ -1,6 +1,6 @@
-// Tests du jeu en réseau à deux (lh_netplay) avec un faux émulateur : deux
-// fils jouent la même partie à travers une vraie liaison TCP locale, et leurs
-// états doivent être identiques à la fin. Affiche PASS ou FAIL.
+// Tests du jeu en réseau (lh_netplay) avec un faux émulateur : deux à quatre
+// fils jouent la même partie à travers de vraies liaisons TCP locales, et
+// leurs états doivent être identiques à la fin. Affiche PASS ou FAIL.
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -13,6 +13,12 @@
 #include "../lh_netplay.h"
 
 static int g_failures;
+
+static int count_ports(int mask) {
+  int n = 0;
+  for (; mask; mask &= mask - 1) n++;
+  return n;
+}
 
 #define CHECK(cond, msg)              \
   do {                                \
@@ -55,8 +61,8 @@ static int fe_load(void *user, const void *src, size_t size) {
   memcpy(&e->s, src, sizeof(fake_state));
   return 0;
 }
-static void fe_run(fake_emu *e, const lh_np_pad pads[2]) {
-  e->s.acc = lh_np_crc32(e->s.acc, pads, sizeof(lh_np_pad) * 2);
+static void fe_run(fake_emu *e, const lh_np_pad pads[LH_NP_MAX_PLAYERS]) {
+  e->s.acc = lh_np_crc32(e->s.acc, pads, sizeof(lh_np_pad) * LH_NP_MAX_PLAYERS);
   e->s.frame++;
 }
 
@@ -74,6 +80,9 @@ typedef struct {
   int quit_at;          // 0 = jamais : quitte à cette image
   int result;           // 1 fini, -1 fin de partie
   int frame_mismatch;
+  int players;          // joueurs sur cet appareil (0 = 1)
+  uint32_t more_at;     // à cette image, un joueur de plus (0 = jamais)
+  int ran;              // images jouées
 } player;
 
 static void *play(void *arg) {
@@ -91,14 +100,22 @@ static void *play(void *arg) {
       p->result = 2;
       return NULL;
     }
-    seed = seed * 1103515245u + 12345u;
-    lh_np_pad local;
-    memset(&local, 0, sizeof(local));
-    local.buttons = (uint16_t)(seed >> 16);
-    local.lx = (int16_t)(seed >> 8);
-    local.r2 = (uint16_t)(seed & 0x7fff);
-    lh_np_pad out[2];
-    int r = lh_np_frame(p->np, &local, out);
+    if (p->more_at && st.state == LH_NP_PLAYING && st.frame >= p->more_at) {
+      p->players = (p->players ? p->players : 1) + 1;
+      p->more_at = 0;
+    }
+    int n = p->players ? p->players : 1;
+    lh_np_set_players(p->np, n);
+    lh_np_pad local[LH_NP_MAX_PLAYERS];
+    memset(local, 0, sizeof(local));
+    for (int i = 0; i < n; i++) {
+      seed = seed * 1103515245u + 12345u;
+      local[i].buttons = (uint16_t)(seed >> 16);
+      local[i].lx = (int16_t)(seed >> 8);
+      local[i].r2 = (uint16_t)(seed & 0x7fff);
+    }
+    lh_np_pad out[LH_NP_MAX_PLAYERS];
+    int r = lh_np_frame(p->np, local, out);
     if (r < 0) {
       p->result = -1;
       return NULL;
@@ -113,6 +130,7 @@ static void *play(void *arg) {
     lh_np_get_status(p->np, &after);
     if (p->emu->s.frame + 1 != after.frame) p->frame_mismatch++;
     fe_run(p->emu, out);
+    p->ran++;
     if (p->corrupt_at && p->emu->s.frame == p->corrupt_at) {
       p->emu->s.acc ^= 0xdeadbeef;
       p->corrupt_at = 0;
@@ -136,6 +154,24 @@ static void run_pair(player *host, player *guest) {
   pthread_join(b, NULL);
 }
 
+static void run_all(player **players, int n) {
+  pthread_t t[LH_NP_MAX_PLAYERS];
+  for (int i = 0; i < n; i++) pthread_create(&t[i], NULL, play, players[i]);
+  for (int i = 0; i < n; i++) pthread_join(t[i], NULL);
+}
+
+// Fait tourner l'hôte en pause (sans manette) jusqu'à ce que [g] finisse.
+static int pump_until_end(lh_np *h, lh_np *g) {
+  lh_np_pad pad[LH_NP_MAX_PLAYERS], out[LH_NP_MAX_PLAYERS];
+  memset(pad, 0, sizeof(pad));
+  for (int i = 0; i < 40000; i++) {
+    lh_np_frame(h, NULL, out);
+    if (lh_np_frame(g, pad, out) < 0) return 1;
+    msleep_frac(250);
+  }
+  return 0;
+}
+
 static void test_same_game(void) {
   printf("Partie à deux, même jeu\n");
   fake_emu he = {{0, 0}, 0}, ge = {{0, 0}, 0};
@@ -148,9 +184,16 @@ static void test_same_game(void) {
   if (!h) return;
   lh_np *g = lh_np_join("127.0.0.1", port, "123-abcd", ops_for(&ge));
   CHECK(g != NULL, "l'invité se prépare");
-  player hp = {h, &he, 2000, 0, 0, 0, 0, 0};
-  player gp = {g, &ge, 2000, 1, 0, 0, 0, 0};
+  player hp = {h, &he, 2000, 0, 0, 0, 0, 0, 0, 0, 0};
+  player gp = {g, &ge, 2000, 1, 0, 0, 0, 0, 0, 0, 0};
   run_pair(&hp, &gp);
+  if (hp.result != 1 || gp.result != 1) {
+    lh_np_status x, y;
+    lh_np_get_status(h, &x);
+    lh_np_get_status(g, &y);
+    printf("  résultats %d %d, images %u %u, raisons %d %d\n", hp.result,
+           gp.result, he.s.frame, ge.s.frame, x.end_reason, y.end_reason);
+  }
   CHECK(hp.result == 1 && gp.result == 1, "les deux arrivent à l'image 2000");
   CHECK(he.s.frame == 2000 && ge.s.frame == 2000, "les émulateurs sont à 2000");
   CHECK(he.s.acc == ge.s.acc, "les deux parties sont identiques");
@@ -177,8 +220,8 @@ static void test_resync(void) {
     return;
   }
   uint32_t until = LH_NP_CHECK_EVERY * 4;
-  player hp = {h, &he, until, 0, 0, 0, 0, 0};
-  player gp = {g, &ge, until, 1, LH_NP_CHECK_EVERY + 50, 0, 0, 0};
+  player hp = {h, &he, until, 0, 0, 0, 0, 0, 0, 0, 0};
+  player gp = {g, &ge, until, 1, LH_NP_CHECK_EVERY + 50, 0, 0, 0, 0, 0, 0};
   run_pair(&hp, &gp);
   lh_np_status hs, gs;
   lh_np_get_status(h, &hs);
@@ -200,15 +243,22 @@ static void test_other_game(void) {
   int port = next_port();
   lh_np *h = lh_np_host(port, "100-aaaa", 3, ops_for(&he));
   lh_np *g = lh_np_join("127.0.0.1", port, "100-bbbb", ops_for(&ge));
-  player hp = {h, &he, 100, 0, 0, 0, 0, 0};
-  player gp = {g, &ge, 100, 1, 0, 0, 0, 0};
-  run_pair(&hp, &gp);
+  int ended = pump_until_end(h, g);
+  // L'hôte, lui, reste ouvert : quelques tours pour voir qu'il attend.
+  int host_frames = 0;
+  for (int i = 0; i < 200; i++) {
+    lh_np_pad pad[LH_NP_MAX_PLAYERS], out[LH_NP_MAX_PLAYERS];
+    memset(pad, 0, sizeof(pad));
+    if (lh_np_frame(h, pad, out) != 0) host_frames++;
+    msleep_frac(500);
+  }
   lh_np_status hs, gs;
   lh_np_get_status(h, &hs);
   lh_np_get_status(g, &gs);
-  CHECK(hp.result == -1 && gp.result == -1, "la partie à deux ne démarre pas");
+  CHECK(ended, "la partie en réseau ne démarre pas");
   CHECK(gs.end_reason == LH_NP_END_OTHER_GAME, "l'invité sait que c'est un autre jeu");
-  CHECK(hs.end_reason == LH_NP_END_OTHER_GAME, "l'hôte aussi");
+  CHECK(host_frames == 0 && hs.state == LH_NP_WAITING,
+        "l'hôte attend toujours un invité du bon jeu");
   CHECK(he.s.frame == 0 && ge.s.frame == 0, "aucune image n'a tourné");
   lh_np_destroy(g);
   lh_np_destroy(h);
@@ -220,8 +270,8 @@ static void test_peer_left(void) {
   int port = next_port();
   lh_np *h = lh_np_host(port, "jeu", 3, ops_for(&he));
   lh_np *g = lh_np_join("127.0.0.1", port, "jeu", ops_for(&ge));
-  player hp = {h, &he, 100000, 0, 0, 0, 0, 0};
-  player gp = {g, &ge, 100000, 1, 0, 300, 0, 0};
+  player hp = {h, &he, 100000, 0, 0, 0, 0, 0, 0, 0, 0};
+  player gp = {g, &ge, 100000, 1, 0, 300, 0, 0, 0, 0, 0};
   pthread_t a;
   pthread_create(&a, NULL, play, &hp);
   play(&gp);
@@ -241,15 +291,15 @@ static void test_state_refused(void) {
   int port = next_port();
   lh_np *h = lh_np_host(port, "jeu", 3, ops_for(&he));
   lh_np *g = lh_np_join("127.0.0.1", port, "jeu", ops_for(&ge));
-  player hp = {h, &he, 100, 0, 0, 0, 0, 0};
-  player gp = {g, &ge, 100, 1, 0, 0, 0, 0};
+  player hp = {h, &he, 100, 0, 0, 0, 0, 0, 0, 0, 0};
+  player gp = {g, &ge, 100, 1, 0, 0, 0, 0, 0, 0, 0};
   run_pair(&hp, &gp);
   lh_np_status hs, gs;
   lh_np_get_status(h, &hs);
   lh_np_get_status(g, &gs);
   CHECK(gs.end_reason == LH_NP_END_STATE_FAILED, "l'invité le signale");
   CHECK(hp.result == -1 && hs.end_reason == LH_NP_END_PEER_LEFT,
-        "l'hôte apprend que la partie à deux est finie");
+        "l'hôte apprend que la partie en réseau est finie");
   lh_np_destroy(g);
   lh_np_destroy(h);
 }
@@ -261,7 +311,7 @@ static void test_unreachable(void) {
   lh_np *g = lh_np_join("127.0.0.1", port, "jeu", ops_for(&ge));
   CHECK(g != NULL, "l'invité se prépare");
   int r = 0;
-  lh_np_pad pad, out[2];
+  lh_np_pad pad, out[LH_NP_MAX_PLAYERS];
   memset(&pad, 0, sizeof(pad));
   for (int i = 0; i < 20000 && r == 0; i++) {
     r = lh_np_frame(g, &pad, out);
@@ -276,6 +326,165 @@ static void test_unreachable(void) {
   r = bad ? lh_np_frame(bad, &pad, out) : -1;
   CHECK(r == -1, "une adresse inconnue échoue tout de suite");
   lh_np_destroy(bad);
+}
+
+static void test_four_players(void) {
+  printf("Quatre joueurs sur trois appareils, puis un de trop\n");
+  fake_emu he = {{0, 0}, 0}, ae = {{0, 0}, 0}, be = {{0, 0}, 0};
+  int port = next_port();
+  lh_np *h = lh_np_host(port, "jeu4", 3, ops_for(&he));
+  lh_np *a = lh_np_join("127.0.0.1", port, "jeu4", ops_for(&ae));
+  lh_np *b = lh_np_join("127.0.0.1", port, "jeu4", ops_for(&be));
+  if (!h || !a || !b) {
+    CHECK(0, "liaisons ouvertes");
+    return;
+  }
+  uint32_t until = 3000;
+  player hp = {h, &he, until, 0, 0, 0, 0, 0, 1, 0, 0};
+  player ap = {a, &ae, until, 1, 0, 0, 0, 0, 2, 0, 0};  // deux joueurs chez lui
+  player bp = {b, &be, until, 2, 0, 0, 0, 0, 1, 0, 0};
+  player *all[] = {&hp, &ap, &bp};
+  run_all(all, 3);
+  CHECK(hp.result == 1 && ap.result == 1 && bp.result == 1,
+        "les trois appareils vont au bout");
+  CHECK(he.s.acc == ae.s.acc && he.s.acc == be.s.acc,
+        "les trois parties sont identiques");
+  CHECK(he.s.frame == until && ae.s.frame == until && be.s.frame == until,
+        "les émulateurs sont à la même image");
+  CHECK(hp.frame_mismatch == 0 && ap.frame_mismatch == 0 &&
+            bp.frame_mismatch == 0,
+        "chaque image tourne une seule fois, dans l'ordre");
+  lh_np_status hs, as, bs;
+  lh_np_get_status(h, &hs);
+  lh_np_get_status(a, &as);
+  lh_np_get_status(b, &bs);
+  CHECK(hs.my_ports == 1, "l'hôte est le joueur 1");
+  CHECK(count_ports(as.my_ports) == 2 && count_ports(bs.my_ports) == 1,
+        "chacun a autant de places que de joueurs");
+  CHECK((hs.my_ports | as.my_ports | bs.my_ports) == 0xF &&
+            (hs.my_ports & as.my_ports) == 0 && (hs.my_ports & bs.my_ports) == 0 &&
+            (as.my_ports & bs.my_ports) == 0,
+        "les quatre places sont distribuées sans doublon");
+  CHECK(hs.used_ports == 0xF && as.used_ports == 0xF && bs.used_ports == 0xF,
+        "tout le monde voit quatre joueurs");
+  CHECK(hs.devices == 3 && as.devices == 3, "trois appareils dans la partie");
+
+  fake_emu ce = {{0, 0}, 0};
+  lh_np *c = lh_np_join("127.0.0.1", port, "jeu4", ops_for(&ce));
+  CHECK(c && pump_until_end(h, c), "un appareil de trop ne rentre pas");
+  lh_np_status cs;
+  lh_np_get_status(c, &cs);
+  CHECK(cs.end_reason == LH_NP_END_FULL, "il apprend que la partie est complète");
+  lh_np_get_status(h, &hs);
+  CHECK(hs.state == LH_NP_PLAYING, "la partie des autres continue");
+  lh_np_destroy(c);
+  lh_np_destroy(b);
+  lh_np_destroy(a);
+  lh_np_destroy(h);
+}
+
+static void test_one_leaves(void) {
+  printf("Un invité quitte, les autres continuent\n");
+  fake_emu he = {{0, 0}, 0}, ae = {{0, 0}, 0}, be = {{0, 0}, 0};
+  int port = next_port();
+  lh_np *h = lh_np_host(port, "jeu", 3, ops_for(&he));
+  lh_np *a = lh_np_join("127.0.0.1", port, "jeu", ops_for(&ae));
+  lh_np *b = lh_np_join("127.0.0.1", port, "jeu", ops_for(&be));
+  if (!h || !a || !b) {
+    CHECK(0, "liaisons ouvertes");
+    return;
+  }
+  player hp = {h, &he, 2000, 0, 0, 0, 0, 0, 0, 0, 0};
+  player ap = {a, &ae, 2000, 1, 0, 0, 0, 0, 0, 0, 0};
+  player bp = {b, &be, 2000, 2, 0, 500, 0, 0, 0, 0, 0};
+  pthread_t t[2];
+  pthread_create(&t[0], NULL, play, &hp);
+  pthread_create(&t[1], NULL, play, &ap);
+  play(&bp);
+  CHECK(bp.result == 2, "le troisième joue puis s'en va");
+  lh_np_destroy(b);
+  pthread_join(t[0], NULL);
+  pthread_join(t[1], NULL);
+  CHECK(hp.result == 1 && ap.result == 1, "l'hôte et l'autre invité vont au bout");
+  CHECK(he.s.acc == ae.s.acc && he.s.frame == ae.s.frame,
+        "leurs parties restent identiques");
+  lh_np_status hs, as;
+  lh_np_get_status(h, &hs);
+  lh_np_get_status(a, &as);
+  CHECK(hs.devices == 2 && as.devices == 2, "il reste deux appareils");
+  CHECK(count_ports(hs.used_ports) == 2, "la place du parti est libre");
+  lh_np_destroy(a);
+  lh_np_destroy(h);
+}
+
+static void test_player_added(void) {
+  printf("Un joueur de plus en cours de partie\n");
+  fake_emu he = {{0, 0}, 0}, ge = {{0, 0}, 0};
+  int port = next_port();
+  lh_np *h = lh_np_host(port, "jeu", 3, ops_for(&he));
+  lh_np *g = lh_np_join("127.0.0.1", port, "jeu", ops_for(&ge));
+  if (!h || !g) {
+    CHECK(0, "liaisons ouvertes");
+    return;
+  }
+  player hp = {h, &he, 1500, 0, 0, 0, 0, 0, 0, 700, 0};
+  player gp = {g, &ge, 1500, 1, 0, 0, 0, 0, 0, 400, 0};
+  run_pair(&hp, &gp);
+  CHECK(hp.result == 1 && gp.result == 1, "les deux vont au bout");
+  CHECK(he.s.acc == ge.s.acc, "les deux parties sont identiques");
+  CHECK(hp.frame_mismatch == 0 && gp.frame_mismatch == 0,
+        "aucune image sautée ni rejouée");
+  lh_np_status hs, gs;
+  lh_np_get_status(h, &hs);
+  lh_np_get_status(g, &gs);
+  CHECK(count_ports(hs.my_ports) == 2 && count_ports(gs.my_ports) == 2,
+        "chacun a reçu une deuxième place");
+  CHECK(hs.used_ports == 0xF && gs.used_ports == 0xF, "quatre joueurs en tout");
+  lh_np_destroy(g);
+  lh_np_destroy(h);
+}
+
+static void test_late_join(void) {
+  printf("Un invité arrive en cours de partie\n");
+  fake_emu he = {{0, 0}, 0}, ae = {{0, 0}, 0}, be = {{0, 0}, 0};
+  // Le retardataire a déjà joué seul : l'état de l'hôte doit le recaler.
+  be.s.acc = 42;
+  be.s.frame = 7;
+  int port = next_port();
+  lh_np *h = lh_np_host(port, "jeu", 3, ops_for(&he));
+  lh_np *a = lh_np_join("127.0.0.1", port, "jeu", ops_for(&ae));
+  if (!h || !a) {
+    CHECK(0, "liaisons ouvertes");
+    return;
+  }
+  player hp = {h, &he, 2500, 0, 0, 0, 0, 0, 0, 0, 0};
+  player ap = {a, &ae, 2500, 1, 0, 0, 0, 0, 0, 0, 0};
+  pthread_t t[2];
+  pthread_create(&t[0], NULL, play, &hp);
+  pthread_create(&t[1], NULL, play, &ap);
+  for (int i = 0; i < 100000; i++) {
+    lh_np_status st;
+    lh_np_get_status(h, &st);
+    if (st.frame >= 400) break;
+    msleep_frac(200);
+  }
+  lh_np *b = lh_np_join("127.0.0.1", port, "jeu", ops_for(&be));
+  player bp = {b, &be, 2500, 2, 0, 0, 0, 0, 0, 0, 0};
+  play(&bp);
+  pthread_join(t[0], NULL);
+  pthread_join(t[1], NULL);
+  CHECK(hp.result == 1 && ap.result == 1 && bp.result == 1,
+        "les trois vont au bout");
+  CHECK(bp.ran < 2400, "le retardataire a pris la partie en route");
+  CHECK(he.s.acc == ae.s.acc && he.s.acc == be.s.acc,
+        "les trois parties sont identiques");
+  CHECK(bp.frame_mismatch == 0, "son émulateur suit l'image de la partie");
+  lh_np_status bs;
+  lh_np_get_status(b, &bs);
+  CHECK(bs.my_ports == 4, "il prend la place libre suivante (joueur 3)");
+  lh_np_destroy(b);
+  lh_np_destroy(a);
+  lh_np_destroy(h);
 }
 
 static void test_content_id(const char *dir) {
@@ -307,13 +516,21 @@ static void test_content_id(const char *dir) {
 
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : ".";
-  test_content_id(dir);
-  test_same_game();
-  test_resync();
-  test_other_game();
-  test_peer_left();
-  test_state_refused();
-  test_unreachable();
+  // Un seul test si on le nomme (pour chercher une panne).
+  const char *only = argc > 2 ? argv[2] : NULL;
+#define RUN(name, call) \
+  if (!only || strcmp(only, name) == 0) call
+  RUN("empreinte", test_content_id(dir));
+  RUN("deux", test_same_game());
+  RUN("recalage", test_resync());
+  RUN("autre_jeu", test_other_game());
+  RUN("depart", test_peer_left());
+  RUN("etat", test_state_refused());
+  RUN("injoignable", test_unreachable());
+  RUN("quatre", test_four_players());
+  RUN("un_part", test_one_leaves());
+  RUN("joueur_de_plus", test_player_added());
+  RUN("en_route", test_late_join());
   printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);
   return g_failures ? 1 : 0;
 }

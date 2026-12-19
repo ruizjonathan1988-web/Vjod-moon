@@ -11,7 +11,7 @@ class NetplayButton extends StatelessWidget {
 
   final VoidCallback onPressed;
 
-  static const label = 'Jouer à deux en ligne';
+  static const label = 'Jouer en ligne';
 
   @override
   Widget build(BuildContext context) => OutlinedButton.icon(
@@ -106,10 +106,12 @@ class _NetplaySheetState extends State<NetplaySheet> {
             Text(
               _viaMaTv
                   ? 'Chacun chez soi, rien à installer : la partie passe par '
-                        'le serveur. Celui qui crée la partie est le joueur 1.'
+                        'le serveur. Jusqu\'à 4 joueurs, et plusieurs par appareil '
+                        'avec des manettes. Celui qui crée la partie est le '
+                        'joueur 1.'
                   : 'Chacun chez soi, avec Tailscale allumé sur vos deux '
-                        'appareils et le même jeu des deux côtés. Celui qui '
-                        'crée la partie est le joueur 1.',
+                        'appareils et le même jeu partout. Jusqu\'à 4 joueurs. '
+                        'Celui qui crée la partie est le joueur 1.',
               style: const TextStyle(color: Colors.white70),
             ),
             const SizedBox(height: 20),
@@ -125,8 +127,8 @@ class _NetplaySheetState extends State<NetplaySheet> {
             ),
             const SizedBox(height: 6),
             const Text(
-              'Un code s\'affiche : ton ami le tape, ou trouve la partie '
-              'dans Jeux › Jouer à deux.',
+              'Un code s\'affiche : tes amis le tapent, ou trouvent la '
+              'partie dans Jeux › Jouer en ligne.',
               style: TextStyle(color: Colors.white60, fontSize: 13),
             ),
             const SizedBox(height: 20),
@@ -212,7 +214,7 @@ class _JoinRoomsSheetState extends State<JoinRoomsSheet> {
       setState(
         () => _error =
             'Ce jeu est sur l\'appareil de ${room.who.isEmpty ? 'ton ami' : room.who}. '
-            'Ouvre le même jeu chez toi, « Jouer à deux en ligne », puis '
+            'Ouvre le même jeu chez toi, « Jouer en ligne », puis '
             'tape le code ${room.code}.',
       );
       return;
@@ -254,7 +256,7 @@ class _JoinRoomsSheetState extends State<JoinRoomsSheet> {
             const SizedBox(height: 8),
             const Text(
               'Les parties ouvertes par tes amis. Pour en créer une : ouvre '
-              'un jeu, puis « Jouer à deux en ligne ».',
+              'un jeu, puis « Jouer en ligne ».',
               style: TextStyle(color: Colors.white70),
             ),
             const SizedBox(height: 16),

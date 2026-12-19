@@ -182,7 +182,51 @@ void main() {
     test('l\'autre qui tarde', () {
       final s = status({'state': 2, 'waitingMs': 1500});
       expect(s.stalled, isTrue);
-      expect(netplayLabel(s), 'En attente de l\'autre joueur…');
+      expect(netplayLabel(s), 'En attente d\'un autre joueur…');
+    });
+
+    test('à plusieurs : nombre de joueurs et places de cet appareil', () {
+      final s = status({
+        'state': 2,
+        'isHost': false,
+        'pingMs': 30,
+        'devices': 3,
+        'myPorts': 0x6,
+        'usedPorts': 0xF,
+      });
+      expect(s.players, 4);
+      expect(s.myPlayers, [2, 3]);
+      expect(s.devices, 3);
+      expect(netplayLabel(s), 'À 4 · joueurs 2 et 3 · 30 ms');
+      final host = status({
+        'state': 2,
+        'isHost': true,
+        'pingMs': 12,
+        'myPorts': 1,
+        'usedPorts': 0x3,
+      });
+      expect(netplayLabel(host), 'À deux · joueur 1 · 12 ms');
+      // Une place libre : l'hôte voit le code pour un ami de plus.
+      expect(netplayLabel(host, roomCode: '4827'), contains('code 4827'));
+      final full = status({
+        'state': 2,
+        'isHost': true,
+        'myPorts': 1,
+        'usedPorts': 0xF,
+      });
+      expect(netplayLabel(full, roomCode: '4827'), isNot(contains('4827')));
+    });
+
+    test('ports de cet appareil qui jouent', () {
+      expect(netplayLocalPortsMask(const []), 1);
+      expect(netplayLocalPortsMask(const [0, 2]), 0x5);
+      expect(netplayLocalPortsMask(const [1, 3, 7, -1]), 0xB);
+    });
+
+    test('partie complète', () {
+      final s = status({'state': 3, 'endReason': 8});
+      expect(s.end, NetplayEnd.full);
+      expect(netplayLabel(s), contains('complète'));
     });
 
     test('chaque fin a son message', () {

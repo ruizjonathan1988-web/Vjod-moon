@@ -324,12 +324,19 @@ final appRouter = GoRouter(
     GoRoute(
       path: Destinations.search,
       builder: (context, state) => SearchScreen(
-        key: state.extra is RemoteSearchSession ? ObjectKey(state.extra) : null,
+        key: state.extra is RemoteSearchSession
+            ? ObjectKey(state.extra)
+            // Une nouvelle phrase « Ok Google » recharge la recherche.
+            : state.uri.queryParameters['voixcmd'] != null
+                ? ValueKey(state.uri.toString())
+                : null,
         remoteSearch: state.extra is RemoteSearchSession
             ? state.extra as RemoteSearchSession
             : null,
         initialQuery: state.uri.queryParameters['query'],
         startVoice: state.uri.queryParameters['voix'] == '1',
+        voiceCommand: state.uri.queryParameters['voixcmd'],
+        voiceCommandPlay: state.uri.queryParameters['lance'] == '1',
         scopedLibraryId: state.uri.queryParameters['libraryId'],
       ),
     ),

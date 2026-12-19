@@ -302,19 +302,25 @@ int lh_speed_stats(lh_host *host, lh_speed_info *out);
 void lh_stop(lh_host *host);
 void lh_destroy(lh_host *host);
 
-// Jeu en réseau à deux (voir lh_netplay.h). Après lh_load, avant ou après
-// lh_start. L'hôte écoute sur [port] (0 = port par défaut) et attend son ami
-// avant de faire tourner la première image ; l'invité se connecte à
-// [address]. Les deux doivent avoir chargé le même fichier de jeu. Le joueur
-// de chaque appareil tient le port 0 de cet appareil ; dans la partie,
-// l'hôte est le joueur 1 et l'invité le joueur 2. 0 si réussi.
+// Jeu en réseau à plusieurs (voir lh_netplay.h). Après lh_load, avant ou
+// après lh_start. L'hôte écoute sur [port] (0 = port par défaut) et attend
+// son premier invité avant de faire tourner la première image ; jusqu'à
+// trois invités se connectent à [address], même en cours de partie. Tous
+// doivent avoir chargé le même fichier de jeu. Sur chaque appareil, le port 0
+// joue, plus les ports donnés à lh_netplay_set_local_ports ; l'hôte
+// distribue les places (joueurs 1 à 4, ports 0 à 3 de la partie). 0 si
+// réussi.
 int lh_netplay_host(lh_host *host, int port, int delay);
 int lh_netplay_join(lh_host *host, const char *address, int port);
+// Ports de cet appareil qui jouent en réseau (bit 0 = port 0, toujours
+// compris). Peut changer en cours de partie : un joueur de plus demande une
+// place à l'hôte.
+void lh_netplay_set_local_ports(lh_host *host, int mask);
 // Revient au jeu seul. Sans effet s'il n'y a pas de partie à deux.
 void lh_netplay_stop(lh_host *host);
 
 typedef struct {
-  int active;      // une partie à deux est en cours ou se prépare
+  int active;      // une partie en réseau est en cours ou se prépare
   int state;       // lh_np_state : 0 attente, 1 connexion, 2 en jeu, 3 finie
   int end_reason;  // lh_np_end
   int is_host;
@@ -323,6 +329,9 @@ typedef struct {
   int resyncs;
   int waiting_ms;
   unsigned frame;
+  int devices;     // appareils dans la partie, celui-ci compris
+  int my_ports;    // places de cet appareil (bit 0 = joueur 1)
+  int used_ports;  // places tenues par un vrai joueur
 } lh_netplay_info;
 
 int lh_netplay_status(lh_host *host, lh_netplay_info *out);
