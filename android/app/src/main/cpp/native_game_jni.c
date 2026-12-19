@@ -51,6 +51,40 @@ static native_ctx g_ctx;
 // window.
 static pthread_mutex_t g_window_lock = PTHREAD_MUTEX_INITIALIZER;
 
+// « Jouer à distance » : copie de la dernière image pour l'envoyer à un ami
+// (LibretroBridge.grabFrameJpeg). Remplie par le fil d'affichage seulement
+// quand g_stream_wanted, lue sous g_stream_lock.
+static pthread_mutex_t g_stream_lock = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int g_stream_wanted;
+static uint8_t *g_stream_buf;
+static size_t g_stream_cap;
+static int g_stream_w, g_stream_h;
+static unsigned g_stream_seq, g_stream_taken;
+
+static void stream_copy(const void *data, int width, int height, int stride) {
+  if (!atomic_load(&g_stream_wanted) || width <= 0 || height <= 0) return;
+  size_t need = (size_t)width * (size_t)height * 4;
+  pthread_mutex_lock(&g_stream_lock);
+  if (need > g_stream_cap) {
+    uint8_t *grown = (uint8_t *)realloc(g_stream_buf, need);
+    if (!grown) {
+      pthread_mutex_unlock(&g_stream_lock);
+      return;
+    }
+    g_stream_buf = grown;
+    g_stream_cap = need;
+  }
+  const uint8_t *src = (const uint8_t *)data;
+  for (int y = 0; y < height; y++) {
+    memcpy(g_stream_buf + (size_t)y * width * 4, src + (size_t)y * stride,
+           (size_t)width * 4);
+  }
+  g_stream_w = width;
+  g_stream_h = height;
+  g_stream_seq++;
+  pthread_mutex_unlock(&g_stream_lock);
+}
+
 // Detaches the calling native thread from the JVM when that thread exits.
 // Registered as the destructor for g_thread_env_key below, so a thread that
 // attached via get_thread_env never has to detach explicitly, since pthread
@@ -114,6 +148,7 @@ static void blit_frame(native_ctx *c) {
     pthread_mutex_unlock(&g_window_lock);
     return;
   }
+  stream_copy(data, width, height, stride);
 
   // Renegotiating the buffer queue every frame stalls rendering, so only set
   // the geometry when the frame size changes.
@@ -736,6 +771,46 @@ JNI(void, nativeNetplayStop)(JNIEnv *env, jobject thiz) {
   (void)env;
   (void)thiz;
   if (g_ctx.host) lh_netplay_stop(g_ctx.host);
+}
+
+// « Jouer à distance » : demande (ou arrête) la copie des images.
+JNI(void, nativeSetStreaming)(JNIEnv *env, jobject thiz, jboolean on) {
+  (void)env;
+  (void)thiz;
+  atomic_store(&g_stream_wanted, on ? 1 : 0);
+  if (!on) {
+    pthread_mutex_lock(&g_stream_lock);
+    free(g_stream_buf);
+    g_stream_buf = NULL;
+    g_stream_cap = 0;
+    g_stream_w = g_stream_h = 0;
+    pthread_mutex_unlock(&g_stream_lock);
+  }
+}
+
+// Copie la dernière image (RGBA serré) dans [dst], un tampon direct.
+// Renvoie (largeur << 16) | hauteur, 0 s'il n'y a pas d'image nouvelle depuis
+// la dernière prise, ou -(octets nécessaires) si [dst] est trop petit.
+JNI(jint, nativeGrabFrame)(JNIEnv *env, jobject thiz, jobject dst) {
+  (void)thiz;
+  uint8_t *out = (uint8_t *)(*env)->GetDirectBufferAddress(env, dst);
+  jlong cap = (*env)->GetDirectBufferCapacity(env, dst);
+  if (!out || cap < 0) return 0;
+  pthread_mutex_lock(&g_stream_lock);
+  int w = g_stream_w, h = g_stream_h;
+  if (!g_stream_buf || w <= 0 || h <= 0 || g_stream_seq == g_stream_taken) {
+    pthread_mutex_unlock(&g_stream_lock);
+    return 0;
+  }
+  size_t need = (size_t)w * (size_t)h * 4;
+  if ((jlong)need > cap) {
+    pthread_mutex_unlock(&g_stream_lock);
+    return need > INT_MAX ? INT_MIN : -(jint)need;
+  }
+  memcpy(out, g_stream_buf, need);
+  g_stream_taken = g_stream_seq;
+  pthread_mutex_unlock(&g_stream_lock);
+  return (jint)(((unsigned)w << 16) | ((unsigned)h & 0xFFFF));
 }
 
 // [active, state, end_reason, is_host, delay, ping_ms, resyncs, waiting_ms,

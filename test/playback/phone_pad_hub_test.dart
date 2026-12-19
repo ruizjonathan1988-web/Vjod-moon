@@ -151,7 +151,7 @@ void main() {
   });
 
   test('la page manette envoie le bon format et parle français', () {
-    expect(phonePadPageHtml, contains('/ws?k='));
+    expect(phonePadPageHtml, contains("'ws'+location.search"));
     expect(phonePadPageHtml, contains('{b:mask,x:sx,y:sy}'));
     expect(phonePadPageHtml, contains('{"m":1}'));
     expect(phonePadPageHtml, contains('Joueur '));

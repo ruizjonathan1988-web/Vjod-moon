@@ -23,7 +23,14 @@ class PhonePadCard extends StatelessWidget {
     required this.link,
     required this.ports,
     this.error,
+    this.title = 'Tout le monde joue',
+    this.hint = 'Même Wi-Fi que cet appareil. Rien à installer.',
   });
+
+  final String title;
+
+  /// Petite ligne sous le QR code.
+  final String hint;
 
   /// Lien de la page manette (null tant qu'il n'est pas prêt).
   final String? link;
@@ -45,9 +52,9 @@ class PhonePadCard extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(
-            'Tout le monde joue',
-            style: TextStyle(
+          Text(
+            title,
+            style: const TextStyle(
               color: Colors.white,
               fontSize: 20,
               fontWeight: FontWeight.w700,
@@ -76,11 +83,12 @@ class PhonePadCard extends StatelessWidget {
               child: Center(child: CircularProgressIndicator()),
             ),
           const SizedBox(height: 10),
-          Text(
-            phonePadCardTitle(ports),
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white70, fontSize: 14),
-          ),
+          if (error == null)
+            Text(
+              phonePadCardTitle(ports),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70, fontSize: 14),
+            ),
           if (ports.isNotEmpty) ...[
             const SizedBox(height: 8),
             Wrap(
@@ -112,10 +120,10 @@ class PhonePadCard extends StatelessWidget {
           ],
           if (link != null && error == null) ...[
             const SizedBox(height: 8),
-            const Text(
-              'Même Wi-Fi que cet appareil. Rien à installer.',
+            Text(
+              hint,
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white38, fontSize: 12),
+              style: const TextStyle(color: Colors.white38, fontSize: 12),
             ),
           ],
         ],
