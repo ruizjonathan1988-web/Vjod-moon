@@ -252,22 +252,6 @@ class LibretroBridge(
         result.success(null)
       }
       "analogStickPorts" -> result.success(analogStickPorts())
-      // « Jouer à distance » : l'image du jeu envoyée à un ami, en JPEG.
-      "setStreaming" -> {
-        val on = (args["on"] as? Boolean) ?: false
-        nativeSetStreaming(on)
-        synchronized(streamAudioLock) {
-          streamAudioOn = on
-          streamAudioCount = 0
-        }
-        result.success(null)
-      }
-      "grabAudio" -> result.success(grabStreamAudio())
-      "grabFrameJpeg" -> grabFrameJpeg(
-        (args["quality"] as? Int) ?: 60,
-        (args["maxWidth"] as? Int) ?: 480,
-        result,
-      )
       // Jeu en réseau à deux (voir native/libretro_host/lh_netplay.h).
       "netplayHost" -> result.success(
         nativeNetplayHost((args["port"] as? Int) ?: 0, (args["delay"] as? Int) ?: 0) == 0,
@@ -433,9 +417,6 @@ class LibretroBridge(
   // call repeatedly - isActive/audioTrack/audioThread/surfaceProducer are all
   // null-guarded, and nativeStop()'s teardown() no-ops once g_ctx.host is NULL.
   fun stop() {
-    // « Jouer à distance » : plus de copie d'image une fois la partie finie.
-    nativeSetStreaming(false)
-    streamAudioOn = false
     val hadActiveSession = isActive
     isActive = false
     userPaused = false
@@ -483,7 +464,6 @@ class LibretroBridge(
   }
 
   private fun startAudio(sampleRate: Int) {
-    audioSampleRate = sampleRate
     val track = buildAudioTrack(sampleRate)
     audioTrack = track
     track.play()
@@ -543,10 +523,7 @@ class LibretroBridge(
         val read = nativeReadAudio(buffer, AUDIO_CHUNK_FRAMES)
         // Write only what the ring had, since padding silence would pop. On a
         // short read the emulator is priming or paused, so give it a moment.
-        if (read > 0) {
-          if (streamAudioOn) streamAudioTap(buffer, read)
-          track.write(buffer, 0, read * 2)
-        }
+        if (read > 0) track.write(buffer, 0, read * 2)
         if (read < AUDIO_CHUNK_FRAMES) Thread.sleep(2)
       }
     } catch (e: InterruptedException) {
@@ -882,138 +859,6 @@ class LibretroBridge(
   private external fun nativeNetplayHost(port: Int, delay: Int): Int
   private external fun nativeNetplayJoin(address: String, port: Int): Int
   private external fun nativeNetplayStop()
-  private external fun nativeSetStreaming(on: Boolean)
-  private external fun nativeGrabFrame(dst: java.nio.ByteBuffer): Int
-
-  // « Jouer à distance » : la compression se fait hors du fil principal, une
-  // image à la fois ; une demande qui arrive pendant ce temps reçoit null.
-  // Fil à basse priorité : la compression ne doit jamais prendre le pas sur
-  // l'émulation ni sur le son, surtout sur une petite box.
-  private val streamExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
-    Thread {
-      Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-      task.run()
-    }.apply { name = "moonfin.game.stream" }
-  }
-  private val streamBusy = java.util.concurrent.atomic.AtomicBoolean(false)
-  // Réutilisés d'une image à l'autre (aucune allocation en régime établi).
-  private var streamPixels: java.nio.ByteBuffer? = null
-  private var streamFrame: android.graphics.Bitmap? = null
-  private var streamScaled: android.graphics.Bitmap? = null
-  private var streamScaledCanvas: android.graphics.Canvas? = null
-  private val streamPaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
-  private val streamOut = java.io.ByteArrayOutputStream(48 * 1024)
-
-  private fun grabFrameJpeg(quality: Int, maxWidth: Int, result: MethodChannel.Result) {
-    if (!streamBusy.compareAndSet(false, true)) {
-      result.success(null)
-      return
-    }
-    streamExecutor.execute {
-      var bytes: ByteArray? = null
-      try {
-        var buffer = streamPixels ?: java.nio.ByteBuffer.allocateDirect(640 * 480 * 4)
-        var packed = nativeGrabFrame(buffer)
-        if (packed < 0) {
-          buffer = java.nio.ByteBuffer.allocateDirect(-packed)
-          packed = nativeGrabFrame(buffer)
-        }
-        streamPixels = buffer
-        if (packed > 0) {
-          val width = packed ushr 16
-          val height = packed and 0xFFFF
-          buffer.rewind()
-          var frame = streamFrame
-          if (frame == null || frame.width != width || frame.height != height) {
-            frame?.recycle()
-            frame = android.graphics.Bitmap.createBitmap(
-              width, height, android.graphics.Bitmap.Config.ARGB_8888)
-            streamFrame = frame
-          }
-          frame!!.copyPixelsFromBuffer(buffer)
-          var toSend: android.graphics.Bitmap = frame
-          if (width > maxWidth && maxWidth > 0) {
-            val h = (height * maxWidth / width).coerceAtLeast(1)
-            var scaled = streamScaled
-            if (scaled == null || scaled.width != maxWidth || scaled.height != h) {
-              scaled?.recycle()
-              scaled = android.graphics.Bitmap.createBitmap(
-                maxWidth, h, android.graphics.Bitmap.Config.ARGB_8888)
-              streamScaled = scaled
-              streamScaledCanvas = android.graphics.Canvas(scaled)
-            }
-            streamScaledCanvas!!.drawBitmap(
-              frame, null, android.graphics.Rect(0, 0, maxWidth, h), streamPaint)
-            toSend = scaled!!
-          }
-          streamOut.reset()
-          toSend.compress(
-            android.graphics.Bitmap.CompressFormat.JPEG, quality.coerceIn(10, 95), streamOut)
-          bytes = streamOut.toByteArray()
-        }
-      } catch (e: Throwable) {
-        Log.w("LibretroBridge", "grabFrameJpeg: $e")
-      } finally {
-        streamBusy.set(false)
-      }
-      val answer = bytes
-      mainHandler.post { result.success(answer) }
-    }
-  }
-
-  // « Jouer à distance » : copie du son pour l'ami, en mono, réduite vers
-  // 22-24 kHz (un échantillon sur deux au-delà de 40 kHz). Au plus une
-  // seconde en attente : un ami qui ne lit plus ne fait pas grossir la mémoire.
-  @Volatile private var audioSampleRate = 0
-  @Volatile private var streamAudioOn = false
-  private val streamAudioLock = Any()
-  private val streamAudioBuf = ShortArray(48000)
-  private var streamAudioCount = 0
-  private var streamAudioPhase = 0
-
-  private fun streamAudioStep(): Int = if (audioSampleRate > 40000) 2 else 1
-
-  private fun streamAudioTap(stereo: ShortArray, frames: Int) {
-    val step = streamAudioStep()
-    synchronized(streamAudioLock) {
-      if (!streamAudioOn) return
-      val cap = audioSampleRate / step
-      for (i in 0 until frames) {
-        streamAudioPhase = (streamAudioPhase + 1) % step
-        if (streamAudioPhase != 0) continue
-        if (streamAudioCount >= cap || streamAudioCount >= streamAudioBuf.size) {
-          // Trop d'attente : on repart à zéro plutôt que de prendre du retard.
-          streamAudioCount = 0
-        }
-        val mono = (stereo[2 * i].toInt() + stereo[2 * i + 1].toInt()) / 2
-        streamAudioBuf[streamAudioCount++] = mono.toShort()
-      }
-    }
-  }
-
-  // Message pour l'ami : 'A', fréquence (4 octets, petit-boutiste), puis les
-  // échantillons mono 16 bits petit-boutistes. Null s'il n'y a rien.
-  private fun grabStreamAudio(): ByteArray? {
-    synchronized(streamAudioLock) {
-      val n = streamAudioCount
-      if (n == 0 || audioSampleRate <= 0) return null
-      val rate = audioSampleRate / streamAudioStep()
-      val out = ByteArray(5 + 2 * n)
-      out[0] = 'A'.code.toByte()
-      out[1] = (rate and 0xFF).toByte()
-      out[2] = ((rate shr 8) and 0xFF).toByte()
-      out[3] = ((rate shr 16) and 0xFF).toByte()
-      out[4] = ((rate shr 24) and 0xFF).toByte()
-      for (i in 0 until n) {
-        val v = streamAudioBuf[i].toInt()
-        out[5 + 2 * i] = (v and 0xFF).toByte()
-        out[6 + 2 * i] = ((v shr 8) and 0xFF).toByte()
-      }
-      streamAudioCount = 0
-      return out
-    }
-  }
-
   private external fun nativeNetplayStatus(): IntArray?
   private external fun nativeSetAutoFrameskip(maxSkips: Int)
   private external fun nativeSpeedStats(): IntArray?

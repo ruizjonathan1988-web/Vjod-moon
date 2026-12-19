@@ -132,17 +132,6 @@ abstract class NativeGamePlayer {
   /// Touchscreen pointer for a port: [x]/[y] are -32767..32767 across the
   /// whole video frame. A level: send pressed=false on finger-up.
   Future<void> setPointer(int port, bool pressed, int x, int y);
-
-  /// « Jouer à distance » : demande (ou arrête) la copie des images du jeu.
-  Future<void> setStreaming(bool on);
-
-  /// La dernière image du jeu en JPEG (largeur au plus [maxWidth]), ou null
-  /// s'il n'y a rien de nouveau. Android seulement, cœurs sans 3D matérielle.
-  Future<Uint8List?> grabFrameJpeg({int quality = 60, int maxWidth = 480});
-
-  /// Le son joué depuis la dernière prise, pour l'ami : 'A', fréquence sur 4
-  /// octets, puis du mono 16 bits (petit-boutiste). Null s'il n'y a rien.
-  Future<Uint8List?> grabAudio();
   Future<List<GameCoreOption>> getOptions();
 
   /// Reads [corePath]'s options without loading a game, so a core that will
@@ -311,34 +300,6 @@ class MethodChannelGamePlayer implements NativeGamePlayer {
         'r2': r2,
       });
     } catch (_) {}
-  }
-
-  @override
-  Future<void> setStreaming(bool on) async {
-    try {
-      await _control.invokeMethod<void>('setStreaming', {'on': on});
-    } catch (_) {}
-  }
-
-  @override
-  Future<Uint8List?> grabAudio() async {
-    try {
-      return await _control.invokeMethod<Uint8List>('grabAudio');
-    } catch (_) {
-      return null;
-    }
-  }
-
-  @override
-  Future<Uint8List?> grabFrameJpeg({int quality = 60, int maxWidth = 480}) async {
-    try {
-      return await _control.invokeMethod<Uint8List>('grabFrameJpeg', {
-        'quality': quality,
-        'maxWidth': maxWidth,
-      });
-    } catch (_) {
-      return null;
-    }
   }
 
   @override

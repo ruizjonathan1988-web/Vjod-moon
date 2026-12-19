@@ -181,16 +181,6 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
   @override
   Future<void> setPointer(int port, bool pressed, int x, int y) async {}
 
-  @override
-  Future<void> setStreaming(bool on) async {}
-
-  @override
-  Future<Uint8List?> grabAudio() async => null;
-
-  @override
-  Future<Uint8List?> grabFrameJpeg({int quality = 60, int maxWidth = 480}) async =>
-      null;
-
   void emitError(String message) {
     _eventsController.add({'event': 'error', 'message': message});
   }

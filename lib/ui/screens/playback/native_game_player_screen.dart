@@ -25,7 +25,6 @@ import '../../../playback/local_game_launch.dart';
 import '../../../playback/local_game_saves.dart';
 import '../../../playback/native_game_player.dart';
 import '../../../playback/phone_pad/phone_pad_hub.dart';
-import '../../../playback/phone_pad/phone_pad_remote.dart';
 import '../../../playback/phone_pad/phone_pad_server.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
@@ -467,12 +466,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _coreMessageTimer?.cancel();
     _netplayTimer?.cancel();
     _phonePadCardTimer?.cancel();
-    final phonePads = _phonePads;
-    final phonePadRemote = _phonePadRemote;
+    unawaited(_phonePads?.stop());
     _phonePads = null;
-    _phonePadRemote = null;
-    unawaited(phonePadRemote?.close());
-    unawaited(phonePads?.stop());
     _speedTimer?.cancel();
     unawaited(_relayBridge?.close());
     _inputNoticeTimer?.cancel();
@@ -670,18 +665,14 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     );
   }
 
-  // « Tout le monde joue » : des téléphones servent de manettes. L'appareil
-  // sert lui-même la page manette sur le Wi-Fi, et un ami au loin passe par
-  // Ma TV (voir playback/phone_pad/).
+  // « Tout le monde joue » : des téléphones servent de manettes. La box sert
+  // elle-même la page manette sur le Wi-Fi (voir playback/phone_pad/).
   PhonePadServer? _phonePads;
   String? _phonePadLink;
   String? _phonePadError;
   bool _phonePadCardVisible = false;
   Timer? _phonePadCardTimer;
   List<int> _phonePadPorts = const [];
-  PhonePadRemote? _phonePadRemote;
-  bool _phonePadRemoteOpening = false;
-  String? _phonePadRemoteError;
   // Boutons envoyés au jeu, par place ; et boutons bruts du téléphone, pour
   // piloter le menu pause.
   final Map<int, int> _phonePadMasks = {};
@@ -697,34 +688,32 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         device.port!,
   };
 
-  /// Le serveur des manettes (créé au premier besoin, Wi-Fi compris).
-  PhonePadServer _ensurePhonePads() {
-    final existing = _phonePads;
-    if (existing != null) return existing;
-    late final PhonePadServer server;
-    server = PhonePadServer(
+  Future<void> _startPhonePads() async {
+    if (_phonePads != null) {
+      setState(() => _phonePadCardVisible = true);
+      _closeOverlay();
+      return;
+    }
+    final server = PhonePadServer(
       busyPorts: _phonePadBusyPorts,
-      onState: (port, state) {
-        if (mounted && _phonePads == server) _onPhonePadState(port, state);
-      },
+      onState: _onPhonePadState,
       onMenu: (_) {
-        if (mounted && _phonePads == server) _toggleOverlay();
+        if (mounted) _toggleOverlay();
       },
-      onSeatsChanged: (ports) {
-        if (mounted && _phonePads == server) _onPhonePadSeats(ports);
-      },
+      onSeatsChanged: _onPhonePadSeats,
     );
     _phonePads = server;
-    _phonePadLink = null;
-    _phonePadError = null;
-    unawaited(_openPhonePadWifi(server));
-    return server;
-  }
-
-  Future<void> _openPhonePadWifi(PhonePadServer server) async {
+    setState(() {
+      _phonePadCardVisible = true;
+      _phonePadLink = null;
+      _phonePadError = null;
+    });
     final ok = await server.start();
     final host = ok ? await PhonePadServer.lanAddress() : null;
-    if (!mounted || _phonePads != server) return;
+    if (!mounted || _phonePads != server) {
+      await server.stop();
+      return;
+    }
     setState(() {
       if (!ok) {
         _phonePadError = 'Impossible d\'ouvrir la manette sur cet appareil.';
@@ -737,88 +726,18 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     });
   }
 
-  void _startPhonePads() {
-    _ensurePhonePads();
-    _phonePadCardTimer?.cancel();
-    setState(() => _phonePadCardVisible = true);
-  }
-
-  /// Ouvre la partie à distance sur Ma TV : un ami joue depuis un lien.
-  Future<void> _startPhonePadRemote() async {
-    if (_phonePadRemote != null || _phonePadRemoteOpening) {
-      setState(() => _phonePadCardVisible = true);
-      return;
-    }
-    final pads = _ensurePhonePads();
-    final server = NetplayRelayApi().server;
-    _phonePadCardTimer?.cancel();
-    setState(() {
-      _phonePadCardVisible = true;
-      _phonePadRemoteOpening = true;
-      _phonePadRemoteError = null;
-    });
-    if (server == null) {
-      setState(() {
-        _phonePadRemoteOpening = false;
-        _phonePadRemoteError =
-            'Ma TV n\'est pas réglée sur cet appareil : impossible d\'inviter un ami.';
-      });
-      return;
-    }
-    await _player.setStreaming(true);
-    late final PhonePadRemote? remote;
-    remote = await PhonePadRemote.open(
-      server: server,
-      pads: pads,
-      grabFrame: () => _player.grabFrameJpeg(),
-      grabAudio: () => _player.grabAudio(),
-      title: widget.gameName ?? '',
-      onClosed: () {
-        if (!mounted || _phonePadRemote != remote) return;
-        unawaited(_player.setStreaming(false));
-        setState(() {
-          _phonePadRemote = null;
-          _phonePadRemoteError = 'La partie à distance s\'est arrêtée.';
-        });
-      },
-    );
-    if (!mounted || _phonePads != pads) {
-      await remote?.close();
-      return;
-    }
-    if (remote == null) unawaited(_player.setStreaming(false));
-    setState(() {
-      _phonePadRemoteOpening = false;
-      _phonePadRemote = remote;
-      _phonePadRemoteError = remote == null
-          ? 'Ma TV ne répond pas, ou elle n\'est pas à jour.'
-          : null;
-    });
-  }
-
   Future<void> _stopPhonePads() async {
     final server = _phonePads;
-    final remote = _phonePadRemote;
     _phonePads = null;
-    _phonePadRemote = null;
     _phonePadCardTimer?.cancel();
-    // Les téléphones partent : on relâche tout ce qu'ils tenaient.
-    for (final port in _phonePadMasks.keys.toList()) {
-      _applyPhonePad(port, const PhonePadState(0));
-    }
-    _phonePadRaw.clear();
     if (mounted) {
       setState(() {
         _phonePadCardVisible = false;
         _phonePadLink = null;
         _phonePadError = null;
         _phonePadPorts = const [];
-        _phonePadRemoteOpening = false;
-        _phonePadRemoteError = null;
       });
     }
-    if (remote != null) unawaited(_player.setStreaming(false));
-    await remote?.close();
     await server?.stop();
   }
 
@@ -827,14 +746,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     setState(() => _phonePadCardVisible = !_phonePadCardVisible);
   }
 
-  void _copyPhonePadRemoteLink() {
-    final link = _phonePadRemote?.room.link.toString();
-    if (link == null) return;
-    unawaited(Clipboard.setData(ClipboardData(text: link)));
-    _showInputNotice('Lien copié : envoie-le à ton ami.');
-  }
-
   void _onPhonePadSeats(List<int> ports) {
+    if (!mounted) return;
     final joined = ports.length > _phonePadPorts.length;
     setState(() => _phonePadPorts = ports);
     if (joined) {
@@ -854,6 +767,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   void _onPhonePadState(int port, PhonePadState state) {
+    if (!mounted) return;
     final previous = _phonePadRaw[port] ?? 0;
     _phonePadRaw[port] = state.mask;
     if (_overlayOpen) {
@@ -2164,19 +2078,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _cycleTouchPadType,
       ),
     if (!kIsWeb && _phonePads == null)
-      _OverlayAction('Manettes téléphones', _startPhonePads),
-    if (!kIsWeb && _phonePadRemote == null && PlatformDetection.isAndroid)
-      _OverlayAction(
-        'Inviter un ami à distance',
-        () => unawaited(_startPhonePadRemote()),
-      ),
-    if (_phonePadRemote != null && usesOnScreenControls)
-      _OverlayAction('Copier le lien de l\'ami', _copyPhonePadRemoteLink),
+      _OverlayAction('Manettes téléphones', () => unawaited(_startPhonePads())),
     if (_phonePads != null) ...[
       _OverlayAction(
         _phonePadCardVisible
-            ? 'Manettes téléphones : cacher les QR codes'
-            : 'Manettes téléphones : afficher les QR codes',
+            ? 'Manettes téléphones : cacher le QR code'
+            : 'Manettes téléphones : afficher le QR code',
         _togglePhonePadCard,
       ),
       _OverlayAction(
@@ -3633,29 +3540,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
               top: 16,
               right: 16,
               child: SafeArea(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (_phonePadRemote != null ||
-                        _phonePadRemoteOpening ||
-                        _phonePadRemoteError != null) ...[
-                      PhonePadCard(
-                        title: 'Un ami à distance',
-                        link: _phonePadRemote?.room.link.toString(),
-                        ports: const [],
-                        error: _phonePadRemoteError,
-                        hint:
-                            'Scanne avec ton téléphone, puis envoie le lien à ton ami.',
-                      ),
-                      const SizedBox(width: 12),
-                    ],
-                    PhonePadCard(
-                      link: _phonePadLink,
-                      ports: _phonePadPorts,
-                      error: _phonePadError,
-                    ),
-                  ],
+                child: PhonePadCard(
+                  link: _phonePadLink,
+                  ports: _phonePadPorts,
+                  error: _phonePadError,
                 ),
               ),
             ),

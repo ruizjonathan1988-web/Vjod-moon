@@ -37,7 +37,6 @@ class PhonePadServer {
 
   final PhonePadSeats _seats = PhonePadSeats();
   final Map<int, WebSocket> _sockets = {};
-  final Map<int, void Function(String)> _senders = {};
   HttpServer? _http;
   int _nextClient = 1;
 
@@ -137,58 +136,39 @@ class PhonePadServer {
   }
 
   void _welcome(WebSocket socket) {
-    final client = joinClient((text) {
-      try {
-        socket.add(text);
-      } catch (_) {}
-    });
-    if (client == null) {
+    final client = _nextClient++;
+    final seat = _seats.join(client, busyPorts());
+    socket.add(encodePhonePadWelcome(seat));
+    if (seat == null) {
       unawaited(socket.close());
       return;
     }
     _sockets[client] = socket;
+    onSeatsChanged?.call(ports);
     socket.listen(
       (data) {
-        if (data is String) messageFrom(client, data);
+        if (data is! String) return;
+        final message = decodePhonePadMessage(data);
+        final port = _seats.portOf(client);
+        if (message == null || port == null) return;
+        switch (message) {
+          case final PhonePadState state:
+            onState(port, state);
+          case PhonePadMenu():
+            onMenu(port);
+        }
       },
-      onDone: () => leaveClient(client),
-      onError: (_) => leaveClient(client),
+      onDone: () => _leave(client),
+      onError: (_) => _leave(client),
       cancelOnError: true,
     );
   }
 
-  /// Un téléphone arrive, d'ici (WebSocket) ou de loin (par Ma TV) : il
-  /// reçoit sa place par [send]. Renvoie son identifiant, ou null si la
-  /// partie est complète (il a alors reçu « complet »).
-  int? joinClient(void Function(String text) send) {
-    final client = _nextClient++;
-    final seat = _seats.join(client, busyPorts());
-    send(encodePhonePadWelcome(seat));
-    if (seat == null) return null;
-    _senders[client] = send;
-    onSeatsChanged?.call(ports);
-    return client;
-  }
-
-  /// Ce que la page manette du téléphone [client] envoie.
-  void messageFrom(int client, String data) {
-    final message = decodePhonePadMessage(data);
-    final port = _seats.portOf(client);
-    if (message == null || port == null) return;
-    switch (message) {
-      case final PhonePadState state:
-        onState(port, state);
-      case PhonePadMenu():
-        onMenu(port);
-    }
-  }
-
-  /// Le téléphone [client] s'en va : ses boutons sont relâchés.
-  void leaveClient(int client) {
+  void _leave(int client) {
     _sockets.remove(client);
-    _senders.remove(client);
     final port = _seats.leave(client);
     if (port == null) return;
+    // Le téléphone est parti : on relâche tout ce qu'il tenait.
     onState(port, const PhonePadState(0));
     onSeatsChanged?.call(ports);
   }
@@ -199,24 +179,17 @@ class PhonePadServer {
     _http = null;
     final sockets = Map.of(_sockets);
     _sockets.clear();
-    final senders = Map.of(_senders);
-    _senders.clear();
     final released = _seats.ports;
     _seats.clear();
-    for (final send in senders.values) {
-      try {
-        send(jsonEncode({'bye': 1}));
-      } catch (_) {}
-    }
     for (final socket in sockets.values) {
       try {
+        socket.add(jsonEncode({'bye': 1}));
         await socket.close();
       } catch (_) {}
     }
     for (final port in released) {
       onState(port, const PhonePadState(0));
     }
-    if (released.isNotEmpty) onSeatsChanged?.call(const []);
     await http?.close(force: true);
   }
 }
