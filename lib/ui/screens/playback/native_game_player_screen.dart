@@ -1554,12 +1554,14 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   /// Les ports de cet appareil qui jouent en réseau : le port 0, plus ceux
-  /// des manettes branchées (une place chacun dans la partie).
+  /// des manettes branchées et des téléphones-manettes (une place chacun
+  /// dans la partie).
   int _netplayLocalPorts() => netplayLocalPortsMask([
     for (final d in _controllerDevices)
       if (d.deviceClass == NativeControllerDeviceClass.gamepad &&
           d.port != null)
         d.port!,
+    ..._phonePadPorts,
   ]);
 
   Future<void> _pollNetplay() async {
