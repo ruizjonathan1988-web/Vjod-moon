@@ -184,5 +184,77 @@ void main() {
       await f.load();
       expect(f.iptvAvoidsExo, isTrue, reason: 'retenu après un redémarrage');
     });
+
+    test('deuxième plantage sous la même version : mpv jusqu\'à la version suivante, plus d\'essai tous les 3 jours', () {
+      expect(Media3Fallback.iptvCrashesForVersion, 2);
+      expect(
+        Media3Fallback.iptvStillAvoided(
+          crashed: true,
+          crashedAtMs: now - 30 * day,
+          crashedVersion: '5.65',
+          nowMs: now,
+          currentVersion: '5.65',
+          crashes: 2,
+        ),
+        isTrue,
+      );
+      // Une seule fois : l'essai au bout de 3 jours reste.
+      expect(
+        Media3Fallback.iptvStillAvoided(
+          crashed: true,
+          crashedAtMs: now - 3 * day - 1,
+          crashedVersion: '5.65',
+          nowMs: now,
+          currentVersion: '5.65',
+          crashes: 1,
+        ),
+        isFalse,
+      );
+      // Nouvelle version : on réessaie, même après deux plantages.
+      expect(
+        Media3Fallback.iptvStillAvoided(
+          crashed: true,
+          crashedAtMs: now - day,
+          crashedVersion: '5.65',
+          nowMs: now,
+          currentVersion: '5.66',
+          crashes: 2,
+        ),
+        isFalse,
+      );
+    });
+
+    test('le compte des plantages IPTV repart à 1 avec une nouvelle version', () {
+      expect(
+        Media3Fallback.nextIptvCrashCount(previousCount: null, previousVersion: null, currentVersion: '5.65'),
+        1,
+      );
+      expect(
+        Media3Fallback.nextIptvCrashCount(previousCount: 1, previousVersion: '5.65', currentVersion: '5.65'),
+        2,
+      );
+      expect(
+        Media3Fallback.nextIptvCrashCount(previousCount: 3, previousVersion: '5.64', currentVersion: '5.65'),
+        1,
+      );
+    });
+
+    test('deux plantages notés de suite : retenu même au-delà de 3 jours', () async {
+      SharedPreferences.setMockInitialValues({});
+      final f = Media3Fallback.instance;
+      await f.load();
+      const exit = {'reason': 'native crash', 'state': 'hc=media3-main route=/player/iptv'};
+      expect(await f.afterExit(exit), 'IPTV');
+      expect(await f.afterExit(exit), 'IPTV');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(Media3Fallback.iptvAvoidCountKey), 2);
+      // Le premier plantage date d'il y a 10 jours : l'attente seule ne suffit plus.
+      await prefs.setInt(
+        Media3Fallback.iptvAvoidAtKey,
+        DateTime.now().subtract(const Duration(days: 10)).millisecondsSinceEpoch,
+      );
+      await f.load();
+      expect(f.iptvAvoidsExo, isTrue);
+    });
   });
 }

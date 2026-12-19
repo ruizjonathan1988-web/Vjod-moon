@@ -42,7 +42,15 @@ class Media3Fallback {
   static const iptvAvoidVersionKey = 'vjod_media3_iptv_avoid_version';
   static const iptvRetryAfter = Duration(days: 3);
 
+  /// Combien de fois ExoPlayer a planté en IPTV sous cette version de VJOD.
+  /// Dès le deuxième (télé Philips, 19/12 : un plantage natif, puis un autre
+  /// trois jours après au nouvel essai), « Auto » ne le réessaie plus avant la
+  /// version suivante : un plantage tous les 3 jours, c'est déjà trop.
+  static const iptvAvoidCountKey = 'vjod_media3_iptv_avoid_count';
+  static const iptvCrashesForVersion = 2;
+
   bool _iptvAvoided = false;
+  int _iptvAvoidedCount = 0;
   int? _iptvAvoidedAt;
   String? _iptvAvoidedVersion;
 
@@ -53,24 +61,41 @@ class Media3Fallback {
     crashedVersion: _iptvAvoidedVersion,
     nowMs: DateTime.now().millisecondsSinceEpoch,
     currentVersion: VjodBuild.version,
+    crashes: _iptvAvoidedCount,
   );
 
   /// Si l'IPTV évite encore ExoPlayer : un plantage noté, de moins de
   /// [retryAfter], sous la même version de VJOD. Un plantage noté avant que
   /// la date et la version soient gardées compte pour une autre version.
+  /// Après [iptvCrashesForVersion] plantages ([crashes]) sous la même
+  /// version, l'attente de [retryAfter] ne compte plus : mpv jusqu'à la
+  /// version suivante.
   static bool iptvStillAvoided({
     required bool crashed,
     required int? crashedAtMs,
     required String? crashedVersion,
     required int nowMs,
     required String currentVersion,
+    int crashes = 1,
     Duration retryAfter = iptvRetryAfter,
   }) {
     if (!crashed) return false;
     if (crashedVersion == null || crashedVersion != currentVersion) return false;
+    if (crashes >= iptvCrashesForVersion) return true;
     if (crashedAtMs == null) return false;
     final age = nowMs - crashedAtMs;
     return age >= 0 && age < retryAfter.inMilliseconds;
+  }
+
+  /// Le compte des plantages IPTV après un nouveau : il repart à 1 avec une
+  /// nouvelle version de VJOD (elle mérite un nouvel essai).
+  static int nextIptvCrashCount({
+    required int? previousCount,
+    required String? previousVersion,
+    required String currentVersion,
+  }) {
+    if (previousVersion != currentVersion) return 1;
+    return (previousCount ?? 1) + 1;
   }
 
   /// At most this many formats are remembered; the oldest go first.
@@ -95,6 +120,7 @@ class Media3Fallback {
       _iptvAvoided = prefs.getBool(iptvAvoidKey) ?? false;
       _iptvAvoidedAt = prefs.getInt(iptvAvoidAtKey);
       _iptvAvoidedVersion = prefs.getString(iptvAvoidVersionKey);
+      _iptvAvoidedCount = prefs.getInt(iptvAvoidCountKey) ?? (_iptvAvoided ? 1 : 0);
       _loaded = true;
     } catch (_) {}
   }
@@ -143,6 +169,12 @@ class Media3Fallback {
       if ((exit['state']?.toString() ?? '').contains('route=/player/iptv')) key = iptvMark;
       if (key == null || key.isEmpty) return null;
       if (key == iptvMark) {
+        _iptvAvoidedCount = nextIptvCrashCount(
+          previousCount: prefs.getInt(iptvAvoidCountKey),
+          previousVersion: prefs.getString(iptvAvoidVersionKey),
+          currentVersion: VjodBuild.version,
+        );
+        await prefs.setInt(iptvAvoidCountKey, _iptvAvoidedCount);
         _iptvAvoided = true;
         final at = DateTime.now().millisecondsSinceEpoch;
         _iptvAvoidedAt = at;
