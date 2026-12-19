@@ -17,7 +17,10 @@ class YearPlay {
   final double hours;
   final DateTime at;
 
-  const YearPlay(this.who, this.type, this.name, this.hours, this.at);
+  /// L'élément Jellyfin (épisode ou film), pour l'image et le générique.
+  final String itemId;
+
+  const YearPlay(this.who, this.type, this.name, this.hours, this.at, {this.itemId = ''});
 
   bool get isEpisode => type == 'Episode';
   bool get isMovie => type == 'Movie';
@@ -75,6 +78,10 @@ class VjodYear {
   /// Toute la maison : profil → heures, le plus d'abord.
   final List<(String, double)> people;
 
+  /// Série ou film → un élément Jellyfin à son nom (épisode ou film), pour
+  /// son image et son générique.
+  final Map<String, String> itemIds;
+
   const VjodYear({
     required this.year,
     this.who,
@@ -91,6 +98,7 @@ class VjodYear {
     this.binge,
     this.first,
     this.people = const [],
+    this.itemIds = const {},
   });
 
   bool get isEmpty => totalHours <= 0;
@@ -135,7 +143,7 @@ class VjodYear {
   static int yearFor(DateTime now) => now.month == 1 && now.day <= 15 ? now.year - 1 : now.year;
 
   static String query(int year) =>
-      "SELECT UserId, ItemType, ItemName, PlayDuration, DateCreated FROM PlaybackActivity "
+      "SELECT UserId, ItemType, ItemName, PlayDuration, DateCreated, ItemId FROM PlaybackActivity "
       "WHERE DateCreated >= '$year-01-01' AND DateCreated < '${year + 1}-01-01' ORDER BY DateCreated";
 
   /// « 2026-03-14 21:33:12.1234567 » (heure locale du serveur).
@@ -146,7 +154,13 @@ class VjodYear {
     return DateTime.tryParse(s.replaceFirst(' ', 'T'));
   }
 
-  /// Lignes du module : [qui, type, nom, secondes, date].
+  /// « 2026-03-14T22:00:00.0000000Z » (Jellyfin, en UTC) → heure locale.
+  static DateTime? parseUtc(Object? v) {
+    final s = '${v ?? ''}'.trim().replaceFirstMapped(RegExp(r'(\.\d{6})\d+'), (m) => m.group(1)!);
+    return DateTime.tryParse(s)?.toLocal();
+  }
+
+  /// Lignes du module : [qui, type, nom, secondes, date, id de l'élément].
   static List<YearPlay> playsOf(List<List<Object?>> rows) {
     final out = <YearPlay>[];
     for (final r in rows) {
@@ -154,7 +168,8 @@ class VjodYear {
       final h = (double.tryParse('${r[3]}') ?? 0) / 3600;
       final at = parseDate(r[4]);
       if (h <= 0 || at == null) continue;
-      out.add(YearPlay('${r[0] ?? ''}'.trim(), '${r[1] ?? ''}', '${r[2] ?? ''}'.trim(), h, at));
+      out.add(YearPlay('${r[0] ?? ''}'.trim(), '${r[1] ?? ''}', '${r[2] ?? ''}'.trim(), h, at,
+          itemId: r.length > 5 ? '${r[5] ?? ''}'.trim() : ''));
     }
     return out;
   }
@@ -189,6 +204,7 @@ class VjodYear {
     final days = <DateTime, double>{};
     // (jour, série) → épisodes différents vus ce jour-là.
     final binges = <(DateTime, String), Set<String>>{};
+    final ids = <String, String>{};
     var total = 0.0;
     for (final p in plays) {
       total += p.hours;
@@ -201,11 +217,13 @@ class VjodYear {
       if (p.isEpisode) {
         final s = WatchMonth.seriesOf(p.name);
         series[s] = (series[s] ?? 0) + p.hours;
+        if (p.itemId.isNotEmpty) ids[s] = p.itemId;
         episodeNames.add(p.name);
         // Une lecture de moins de 10 minutes ne compte pas comme un épisode vu.
         if (p.hours >= 1 / 6) (binges[(d, s)] ??= <String>{}).add(p.name);
       } else if (p.isMovie) {
         films[p.name] = (films[p.name] ?? 0) + p.hours;
+        if (p.itemId.isNotEmpty) ids[p.name] = p.itemId;
         filmNames.add(p.name);
       }
     }
@@ -238,6 +256,7 @@ class VjodYear {
       binge: binge,
       first: firstName.isEmpty ? null : firstName,
       people: _top(everyone, 20),
+      itemIds: ids,
     );
   }
 
@@ -284,5 +303,131 @@ class VjodYear {
     } catch (e) {
       return (null, 'Lecture impossible : $e');
     }
+  }
+
+  /// L'historique du profil connecté, pour tout le monde (pas besoin d'être
+  /// administrateur) : chaque film ou épisode vu dans l'année, à la date où
+  /// il a été vu en dernier, compté une fois pour sa durée.
+  static Future<(List<YearPlay>?, String)> loadMine({
+    required String baseUrl,
+    required String token,
+    required String userId,
+    required String who,
+    required int year,
+    http.Client? client,
+  }) async {
+    final plays = <YearPlay>[];
+    final headers = {'X-Emby-Token': token, 'Accept': 'application/json'};
+    try {
+      for (var start = 0; start < 5000; start += 300) {
+        final uri = Uri.parse('$baseUrl/Users/$userId/Items').replace(queryParameters: {
+          'Recursive': 'true',
+          'IncludeItemTypes': 'Movie,Episode',
+          'Filters': 'IsPlayed',
+          'SortBy': 'DatePlayed',
+          'SortOrder': 'Descending',
+          'EnableUserData': 'true',
+          'EnableImages': 'false',
+          'Fields': 'SeriesName',
+          'StartIndex': '$start',
+          'Limit': '300',
+        });
+        final r = await (client?.get(uri, headers: headers) ?? http.get(uri, headers: headers))
+            .timeout(const Duration(seconds: 30));
+        if (r.statusCode == 401 || r.statusCode == 403) return (null, 'Jellyfin refuse l’accès à ton historique.');
+        if (r.statusCode != 200) return (null, 'Jellyfin a répondu ${r.statusCode}.');
+        final j = jsonDecode(utf8.decode(r.bodyBytes));
+        final items = j is Map ? (j['Items'] as List? ?? const []) : const [];
+        var older = false;
+        for (final it in items) {
+          if (it is! Map) continue;
+          final ud = it['UserData'];
+          final at = parseUtc(ud is Map ? ud['LastPlayedDate'] : null);
+          if (at == null || at.year < year) {
+            older = true;
+            break;
+          }
+          if (at.year > year) continue;
+          final ticks = (it['RunTimeTicks'] as num?)?.toDouble() ?? 0;
+          final h = ticks / 1e7 / 3600;
+          if (h <= 0) continue;
+          final type = '${it['Type'] ?? ''}';
+          var name = '${it['Name'] ?? ''}'.trim();
+          if (type == 'Episode') {
+            final series = '${it['SeriesName'] ?? ''}'.trim();
+            final se = 's${it['ParentIndexNumber'] ?? 0}e${it['IndexNumber'] ?? 0}';
+            if (series.isNotEmpty) name = '$series - $se - $name';
+          }
+          plays.add(YearPlay(who, type, name, h, at, itemId: '${it['Id'] ?? ''}'));
+        }
+        if (older || items.length < 300) break;
+      }
+      return (plays, '');
+    } on TimeoutException {
+      return (null, 'Jellyfin n’a pas répondu à temps.');
+    } catch (e) {
+      return (null, 'Lecture impossible : $e');
+    }
+  }
+
+  /// Pour chaque élément (épisode ou film), celui qui porte les belles
+  /// images : la série d'un épisode, le film lui-même.
+  static Future<Map<String, String>> artIds({
+    required String baseUrl,
+    required String token,
+    required String userId,
+    required Iterable<String> ids,
+    http.Client? client,
+  }) async {
+    final list = ids.where((i) => i.isNotEmpty).toSet().toList();
+    final out = {for (final i in list) i: i};
+    if (list.isEmpty) return out;
+    try {
+      final uri = Uri.parse('$baseUrl/Users/$userId/Items').replace(queryParameters: {
+        'Ids': list.join(','),
+        'Fields': 'SeriesId',
+        'EnableImages': 'false',
+      });
+      final headers = {'X-Emby-Token': token, 'Accept': 'application/json'};
+      final r = await (client?.get(uri, headers: headers) ?? http.get(uri, headers: headers))
+          .timeout(const Duration(seconds: 15));
+      if (r.statusCode != 200) return out;
+      final j = jsonDecode(utf8.decode(r.bodyBytes));
+      for (final it in (j is Map ? (j['Items'] as List? ?? const []) : const [])) {
+        if (it is! Map) continue;
+        final id = '${it['Id'] ?? ''}';
+        final series = '${it['SeriesId'] ?? ''}';
+        if (id.isNotEmpty && series.isNotEmpty) out[id] = series;
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  /// Le premier générique trouvé parmi [ids] (dans l'ordre), ou null.
+  static Future<(String, String)?> themeSong({
+    required String baseUrl,
+    required String token,
+    required String userId,
+    required List<(String, String)> ids,
+    http.Client? client,
+  }) async {
+    final headers = {'X-Emby-Token': token, 'Accept': 'application/json'};
+    for (final (title, id) in ids) {
+      if (id.isEmpty) continue;
+      try {
+        final uri = Uri.parse('$baseUrl/Items/$id/ThemeSongs')
+            .replace(queryParameters: {'UserId': userId, 'InheritFromParent': 'true'});
+        final r = await (client?.get(uri, headers: headers) ?? http.get(uri, headers: headers))
+            .timeout(const Duration(seconds: 10));
+        if (r.statusCode != 200) continue;
+        final j = jsonDecode(utf8.decode(r.bodyBytes));
+        final items = j is Map ? (j['Items'] as List? ?? const []) : const [];
+        if (items.isNotEmpty && items.first is Map) {
+          final songId = '${(items.first as Map)['Id'] ?? ''}';
+          if (songId.isNotEmpty) return (title, songId);
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 }

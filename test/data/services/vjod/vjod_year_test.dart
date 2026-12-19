@@ -103,4 +103,102 @@ void main() {
     expect((await VjodYear.load(baseUrl: 'https://jf', token: 'T', year: 2026, client: refused)).$2,
         contains('administrateurs'));
   });
+
+  test('les ids des séries et films suivent les lectures', () {
+    final plays = VjodYear.playsOf([
+      ['Jon', 'Episode', 'Malcolm - s01e01 - Pilote', '1320', '2026-03-14 23:00:00', 'ep1'],
+      ['Jon', 'Movie', 'Dune', '9000', '2026-03-15 21:00:00', 'mv1'],
+    ]);
+    final y = VjodYear.of(plays, year: 2026, who: 'Jon');
+    expect(y.itemIds, {'Malcolm': 'ep1', 'Dune': 'mv1'});
+    expect(VjodYear.parseUtc('2026-03-14T22:00:00.1234567Z'), DateTime.utc(2026, 3, 14, 22, 0, 0, 123, 456).toLocal());
+    expect(VjodYear.parseUtc(null), isNull);
+  });
+
+  test('pour tout le monde : l’historique du profil connecté', () async {
+    var calls = 0;
+    final client = MockClient((req) async {
+      calls++;
+      expect(req.url.path, '/Users/U1/Items');
+      expect(req.url.queryParameters['Filters'], 'IsPlayed');
+      expect(req.url.queryParameters['SortBy'], 'DatePlayed');
+      expect(req.headers['X-Emby-Token'], 'T');
+      return http.Response(
+        jsonEncode({
+          'Items': [
+            {
+              'Id': 'e2', 'Type': 'Episode', 'Name': 'Suite', 'SeriesName': 'Malcolm', 'ParentIndexNumber': 1,
+              'IndexNumber': 2, 'RunTimeTicks': 13200000000,
+              'UserData': {'LastPlayedDate': '2026-12-01T21:30:00.0000000Z', 'Played': true},
+            },
+            {
+              'Id': 'm1', 'Type': 'Movie', 'Name': 'Dune', 'RunTimeTicks': 93600000000,
+              'UserData': {'LastPlayedDate': '2026-06-01T19:00:00Z'},
+            },
+            // Vu l'an dernier : on s'arrête là.
+            {
+              'Id': 'm0', 'Type': 'Movie', 'Name': 'Vieux', 'RunTimeTicks': 72000000000,
+              'UserData': {'LastPlayedDate': '2025-12-31T10:00:00Z'},
+            },
+          ],
+        }),
+        200,
+      );
+    });
+    final (plays, e) =
+        await VjodYear.loadMine(baseUrl: 'https://jf', token: 'T', userId: 'U1', who: 'Léa', year: 2026, client: client);
+    expect(e, isEmpty);
+    expect(calls, 1);
+    expect(plays!.length, 2);
+    expect(plays.first.who, 'Léa');
+    expect(plays.first.itemId, 'e2');
+    expect(plays.first.name, 'Malcolm - s1e2 - Suite');
+    expect(plays.first.hours, closeTo(13200 / 3600, 0.001));
+    final y = VjodYear.of(plays, year: 2026, who: 'Léa');
+    expect(y.topSeries.single.$1, 'Malcolm');
+    expect(y.topFilms.single.$1, 'Dune');
+    expect(y.itemIds['Malcolm'], 'e2');
+    final refused = MockClient((_) async => http.Response('', 401));
+    expect(
+      (await VjodYear.loadMine(baseUrl: 'https://jf', token: 'T', userId: 'U1', who: 'Léa', year: 2026, client: refused)).$1,
+      isNull,
+    );
+  });
+
+  test('images : la série de l’épisode ; musique : le premier générique trouvé', () async {
+    final client = MockClient((req) async {
+      if (req.url.path == '/Users/U1/Items') {
+        expect(req.url.queryParameters['Ids'], 'e2,m1');
+        return http.Response(
+          jsonEncode({
+            'Items': [
+              {'Id': 'e2', 'SeriesId': 's9'},
+              {'Id': 'm1'},
+            ],
+          }),
+          200,
+        );
+      }
+      if (req.url.path == '/Items/e2/ThemeSongs') {
+        expect(req.url.queryParameters['InheritFromParent'], 'true');
+        return http.Response(jsonEncode({'Items': []}), 200);
+      }
+      if (req.url.path == '/Items/m1/ThemeSongs') {
+        return http.Response(jsonEncode({'Items': [{'Id': 'song7'}]}), 200);
+      }
+      return http.Response('', 404);
+    });
+    final art = await VjodYear.artIds(baseUrl: 'https://jf', token: 'T', userId: 'U1', ids: ['e2', 'm1', ''], client: client);
+    expect(art, {'e2': 's9', 'm1': 'm1'});
+    final song = await VjodYear.themeSong(
+      baseUrl: 'https://jf',
+      token: 'T',
+      userId: 'U1',
+      ids: [('Malcolm', 'e2'), ('Dune', 'm1')],
+      client: client,
+    );
+    expect(song, ('Dune', 'song7'));
+    final none = await VjodYear.themeSong(baseUrl: 'https://jf', token: 'T', userId: 'U1', ids: [('Malcolm', 'e2')], client: client);
+    expect(none, isNull);
+  });
 }

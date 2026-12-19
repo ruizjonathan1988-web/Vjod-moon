@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:moonfin/data/services/vjod/vjod_year.dart';
 import 'package:moonfin/ui/screens/vjod/vjod_year_screen.dart';
 
@@ -49,13 +50,31 @@ void main() {
     expect(find.text('Cette année, tu as regardé'), findsOneWidget);
 
     final seen = <String>{};
-    for (var i = 0; i < 20 && find.text('Revoir').evaluate().isEmpty; i++) {
+    var quiz = false;
+    for (var i = 0; i < 24 && find.text('Revoir').evaluate().isEmpty; i++) {
+      if (find.text('Devine ta série n°1').evaluate().isNotEmpty && !quiz) {
+        quiz = true;
+        // Le quiz attend : ni la flèche ni le temps ne le passent.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump(const Duration(seconds: 9));
+        expect(find.text('Devine ta série n°1'), findsOneWidget);
+        expect(find.text('Koh-Lanta'), findsOneWidget);
+        await tester.tap(find.text('Malcolm'));
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(find.text('Bien vu !'), findsOneWidget);
+        // Puis la page repart toute seule.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Ta série de l’année'), findsOneWidget);
+        continue;
+      }
       for (final t in ['Ta série de l’année', 'Ton marathon', 'Tes films', 'Ton mois', 'Tu es…', 'À la maison, tu es']) {
         if (find.text(t).evaluate().isNotEmpty) seen.add(t);
       }
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump(const Duration(seconds: 2));
     }
+    expect(quiz, isTrue);
     expect(seen, containsAll(['Ta série de l’année', 'Ton marathon', 'Tes films', 'Ton mois', 'Tu es…', 'À la maison, tu es']));
     expect(find.text('Revoir'), findsOneWidget);
     expect(find.text('Toute la maison'), findsOneWidget);
@@ -76,4 +95,38 @@ void main() {
     expect(find.text('L’année de la maison'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('« Ton année est prête » : en saison, une fois par profil', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    late BuildContext ctx;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
+      ctx = c;
+      return const SizedBox();
+    })));
+    // Hors saison : rien.
+    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2026, 6, 1), profile: 'U1'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Ton année VJOD 2026 est prête !'), findsNothing);
+    // En décembre : la fenêtre, une seule fois.
+    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2026, 12, 19), profile: 'U1'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Ton année VJOD 2026 est prête !'), findsOneWidget);
+    await tester.tap(find.text('Plus tard'));
+    await tester.pumpAndSettle();
+    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2026, 12, 20), profile: 'U1'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Ton année VJOD 2026 est prête !'), findsNothing);
+    // Début janvier, pour un autre profil : l'année qui vient de finir.
+    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2027, 1, 3), profile: 'U2'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Ton année VJOD 2026 est prête !'), findsOneWidget);
+    await tester.tap(find.text('Plus tard'));
+    await tester.pumpAndSettle();
+  });
 }
+
+void unawaitedShow(Future<void> f) {}

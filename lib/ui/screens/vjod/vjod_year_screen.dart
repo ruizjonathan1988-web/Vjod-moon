@@ -1,16 +1,26 @@
 // « Ton année VJOD » : le récap de l'année en histoires animées, une page
 // après l'autre (doigt : toucher à droite/à gauche, appui long = pause ;
-// télécommande : droite/OK, gauche). Données : Playback Reporting.
+// télécommande : droite/OK, gauche), en musique : le générique de ta série
+// ou de ton film n°1, sinon la musique VJOD maison. Pour tout le monde :
+// l'historique de chacun ; les admins ont en plus toute la maison
+// (Playback Reporting).
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:server_core/server_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../auth/repositories/user_repository.dart';
+import '../../../data/services/theme_audio_player.dart';
+import '../../../data/services/theme_music_service.dart';
 import '../../../data/services/vjod/vjod_year.dart';
+import '../../../data/services/vjod/vjod_year_music.dart';
 import '../../../data/services/vjod/watch_month.dart';
 
 class VjodYearScreen extends StatefulWidget {
@@ -30,7 +40,16 @@ class VjodYearScreen extends StatefulWidget {
 class _Page {
   final List<Color> colors;
   final Widget Function(Animation<double> a, double s) build;
-  const _Page(this.colors, this.build);
+
+  /// Série ou film dont l'image passe en fond.
+  final String? art;
+
+  /// Page à choix (le quiz) : elle attend la réponse avant de défiler.
+  final bool quiz;
+
+  /// Pluie de confettis à l'arrivée.
+  final bool confetti;
+  const _Page(this.colors, this.build, {this.art, this.quiz = false, this.confetti = false});
 }
 
 class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStateMixin {
@@ -52,12 +71,38 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
   bool _paused = false;
   bool _busy = true;
   final _keys = FocusNode(debugLabel: 'ton-annee');
+  late final AnimationController _boom = AnimationController(vsync: this, duration: const Duration(milliseconds: 2800));
+
+  // Le serveur, pour les images et la musique (vide en test).
+  String _base = '';
+  String _token = '';
+  String _tokenParam = 'ApiKey';
+  String _userId = '';
+
+  /// Élément vu → élément aux belles images (la série d'un épisode).
+  Map<String, String> _art = const {};
+
+  // Le quiz « Devine ta série n°1 ».
+  List<String> _quizChoices = const [];
+  String _quizAnswer = '';
+  String? _quizPick;
+
+  // La musique.
+  ThemeAudioPlayer? _player;
+  Timer? _fade;
+  int _musicGen = 0;
+  bool _muted = false;
+  String _musicLabel = '';
+  String? _musicWho = '\u0000';
+  AppLifecycleListener? _life;
   String _error = '';
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
+    // L'appli passe derrière : la musique s'arrête.
+    _life = AppLifecycleListener(onHide: _stopMusic);
   }
 
   @override
@@ -65,7 +110,10 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
     _enter.dispose();
     _clock.dispose();
     _bg.dispose();
+    _boom.dispose();
     _keys.dispose();
+    _life?.dispose();
+    _stopMusic();
     super.dispose();
   }
 
@@ -90,10 +138,31 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
       return;
     }
     final c = getIt<MediaServerClient>();
-    final (plays, e) = await VjodYear.load(baseUrl: c.baseUrl, token: c.accessToken ?? '', year: _year);
+    _base = c.baseUrl;
+    _token = c.accessToken ?? '';
+    _tokenParam = c.serverType.tokenQueryParam;
+    _userId = c.userId ?? '';
+    final user = getIt.isRegistered<UserRepository>() ? getIt<UserRepository>().currentUser : null;
+    final me = user?.name ?? '';
+    // Les admins voient toute la maison (Playback Reporting) ; les autres, ou
+    // sans ce module, leur propre historique.
+    List<YearPlay>? plays;
+    var e = '';
+    if (user?.isAdministrator ?? false) {
+      (plays, e) = await VjodYear.load(baseUrl: _base, token: _token, year: _year);
+    }
+    if ((plays == null || plays.isEmpty) && _userId.isNotEmpty) {
+      final (mine, e2) =
+          await VjodYear.loadMine(baseUrl: _base, token: _token, userId: _userId, who: me, year: _year);
+      if (mine != null && (plays == null || mine.isNotEmpty)) {
+        plays = mine;
+        e = '';
+      } else if (e.isEmpty) {
+        e = e2;
+      }
+    }
     if (!mounted) return;
     final people = plays == null ? const <String>[] : VjodYear.peopleOf(plays);
-    final me = getIt.isRegistered<UserRepository>() ? getIt<UserRepository>().currentUser?.name : null;
     setState(() {
       _busy = false;
       _error = e;
@@ -106,19 +175,139 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
   /// Raconte l'année de [who] (null = toute la maison), depuis le début.
   void _tell(String? who) {
     final d = VjodYear.of(_plays!, year: _year, who: who);
+    final quiz = d.topSeries.length >= 2 ? d.topSeries : (d.topFilms.length >= 2 ? d.topFilms : const <(String, double)>[]);
     setState(() {
       _data = d;
+      _quizAnswer = quiz.isEmpty ? '' : quiz.first.$1;
+      // Le n°1 et deux autres, rangés par ordre alphabétique pour ne rien trahir.
+      _quizChoices = [for (final q in quiz.take(3)) q.$1]..sort();
+      _quizPick = null;
       _pages = _buildPages(d);
       _index = 0;
       _paused = false;
     });
     _start();
+    unawaited(_prepareMedia(d));
+  }
+
+  // ---- Images et musique ----
+
+  Future<void> _prepareMedia(VjodYear y) async {
+    if (_base.isEmpty) return;
+    final art = await VjodYear.artIds(baseUrl: _base, token: _token, userId: _userId, ids: y.itemIds.values);
+    if (!mounted || _data != y) return;
+    setState(() => _art = {..._art, ...art});
+    // « Revoir » garde la musique en cours ; une autre personne a la sienne.
+    if (_musicWho == y.who && _player != null) return;
+    _musicWho = y.who;
+    await _startMusic(y);
+  }
+
+  String? _artUrl(String? title, {bool poster = false}) {
+    if (_base.isEmpty || title == null) return null;
+    final id = _data?.itemIds[title];
+    if (id == null || id.isEmpty) return null;
+    final art = _art[id] ?? id;
+    final kind = poster ? 'Primary?maxHeight=420' : 'Backdrop?maxWidth=1280';
+    return '$_base/Items/$art/Images/$kind&quality=85&$_tokenParam=${Uri.encodeQueryComponent(_token)}';
+  }
+
+  Future<void> _startMusic(VjodYear y) async {
+    final gen = ++_musicGen;
+    _stopMusic(keepGen: true);
+    // La musique des fiches se tait pendant le récap.
+    try {
+      if (GetIt.instance.isRegistered<ThemeMusicService>()) {
+        GetIt.instance<ThemeMusicService>().forceStop(suppressionDuration: const Duration(seconds: 2));
+      }
+    } catch (_) {}
+    final order = [for (final t in [...y.topSeries, ...y.topFilms]) (t.$1, y.itemIds[t.$1] ?? '')];
+    String url;
+    String label;
+    final song = await VjodYear.themeSong(baseUrl: _base, token: _token, userId: _userId, ids: order);
+    if (song != null) {
+      url = '$_base/Audio/${song.$2}/stream?static=true&audioCodec=mp3&audioBitrate=192000&'
+          '$_tokenParam=${Uri.encodeQueryComponent(_token)}';
+      label = 'Générique : ${song.$1}';
+    } else {
+      try {
+        final dir = await getTemporaryDirectory();
+        final f = File('${dir.path}/vjod_annee.wav');
+        if (!await f.exists()) await f.writeAsBytes(await compute((_) => VjodYearMusic.wav(), null));
+        url = f.path;
+        label = 'Musique VJOD';
+      } catch (_) {
+        return;
+      }
+    }
+    if (!mounted || gen != _musicGen) return;
+    try {
+      final player = ThemeAudioPlayer.create();
+      _player = player;
+      await player.setVolume(0);
+      await player.open(url);
+      await player.setLoop();
+      if (!mounted || gen != _musicGen) {
+        await player.dispose();
+        return;
+      }
+      setState(() => _musicLabel = label);
+      _fadeTo(_muted ? 0 : 70);
+    } catch (_) {}
+  }
+
+  void _fadeTo(double target) {
+    _fade?.cancel();
+    final player = _player;
+    if (player == null) return;
+    final from = player.currentVolume;
+    var step = 0;
+    _fade = Timer.periodic(const Duration(milliseconds: 80), (t) {
+      step++;
+      unawaited(player.setVolume((from + (target - from) * step / 20).clamp(0, 100)));
+      if (step >= 20) t.cancel();
+    });
+  }
+
+  void _stopMusic({bool keepGen = false}) {
+    if (!keepGen) _musicGen++;
+    _fade?.cancel();
+    final p = _player;
+    _player = null;
+    if (p == null) return;
+    unawaited(() async {
+      try {
+        await p.setVolume(0);
+        await p.pause();
+        await p.dispose();
+      } catch (_) {}
+    }());
+  }
+
+  void _toggleMute() {
+    setState(() => _muted = !_muted);
+    _fadeTo(_muted ? 0 : 70);
+  }
+
+  bool get _waitingQuiz => _pages.isNotEmpty && _pages[_index].quiz && _quizPick == null;
+
+  void _answer(String choice) {
+    if (_quizPick != null) return;
+    setState(() => _quizPick = choice);
+    if (choice == _quizAnswer) _boom.forward(from: 0);
+    _keys.requestFocus();
+    _clock.forward(from: 0.4);
   }
 
   void _start() {
     _enter.forward(from: 0);
+    if (_pages[_index].confetti) _boom.forward(from: 0);
     if (_index >= _pages.length - 1) {
       _clock.value = 1;
+    } else if (_waitingQuiz) {
+      // Le quiz attend la réponse : ses boutons prennent la main.
+      _clock.value = 0;
+      _clock.stop();
     } else {
       _clock.forward(from: 0);
       // En quittant la carte de fin, la télécommande revient aux pages.
@@ -129,6 +318,7 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
   void _go(int step) {
     final next = _index + step;
     if (next < 0 || next >= _pages.length) return;
+    if (step > 0 && _waitingQuiz) return;
     setState(() {
       _index = next;
       _paused = false;
@@ -137,7 +327,7 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
   }
 
   void _pause(bool on) {
-    if (_index >= _pages.length - 1) return;
+    if (_index >= _pages.length - 1 || _waitingQuiz) return;
     setState(() => _paused = on);
     if (on) {
       _clock.stop();
@@ -154,7 +344,7 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
       _go(-1);
       return KeyEventResult.handled;
     }
-    if (last) return KeyEventResult.ignored;
+    if (last || _waitingQuiz) return KeyEventResult.ignored;
     if (k == LogicalKeyboardKey.arrowRight ||
         k == LogicalKeyboardKey.select ||
         k == LogicalKeyboardKey.enter ||
@@ -292,7 +482,7 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
           _rise(a, 0.7, 1, Text('Appuie pour avancer', style: _t(s, 13, alpha: 0.6))),
         ],
       );
-    }));
+    }, art: y.topSeries.firstOrNull?.$1 ?? y.topFilms.firstOrNull?.$1));
 
     if (y.isEmpty) {
       pages.add(_Page(const [Color(0xFF263238), Color(0xFF37474F), Color(0xFF546E7A)], (a, s) {
@@ -312,7 +502,7 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
             SizedBox(height: 20 * s),
             _pop(a, 0.25, 0.9, Text(y.first!, textAlign: TextAlign.center, style: _t(s, 44, w: FontWeight.w900))),
           ]);
-        }));
+        }, art: y.first));
       }
 
       pages.add(_Page(const [Color(0xFFB71C1C), Color(0xFFE65100), Color(0xFFFFB300)], (a, s) {
@@ -376,6 +566,12 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
         ]);
       }));
 
+      if (_quizChoices.length >= 2) {
+        final films = y.topSeries.length < 2;
+        pages.add(_Page(const [Color(0xFF0A0A23), Color(0xFF3949AB), Color(0xFFFFC400)], (a, s) => _quiz(a, s, home, films),
+            quiz: true));
+      }
+
       if (y.topSeries.isNotEmpty) {
         final top = y.topSeries.first;
         pages.add(_Page(const [Color(0xFF311B92), Color(0xFF512DA8), Color(0xFF00E5FF)], (a, s) {
@@ -386,7 +582,7 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
             SizedBox(height: 16 * s),
             _rise(a, 0.6, 0.9, Text('${WatchMonth.hours(top.$2)} avec elle', style: _t(s, 22, w: FontWeight.w700))),
           ]);
-        }));
+        }, art: y.topSeries.firstOrNull?.$1, confetti: true));
       }
 
       if (y.binge != null) {
@@ -400,7 +596,7 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
             SizedBox(height: 10 * s),
             _rise(a, 0.65, 0.95, Text('le ${VjodYear.day(day)}, d’une traite', style: _t(s, 18, alpha: 0.85))),
           ]);
-        }));
+        }, art: y.binge?.$1));
       }
 
       if (y.topSeries.length > 1) {
@@ -410,7 +606,7 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
             SizedBox(height: 16 * s),
             _ranking(a, s, y.topSeries),
           ]);
-        }));
+        }, art: y.topSeries.length > 1 ? y.topSeries[1].$1 : null));
       }
 
       if (y.topFilms.isNotEmpty) {
@@ -420,7 +616,7 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
             SizedBox(height: 16 * s),
             _ranking(a, s, y.topFilms),
           ]);
-        }));
+        }, art: y.topFilms.firstOrNull?.$1));
       }
 
       if (y.bestMonth >= 0) {
@@ -506,13 +702,69 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
             SizedBox(height: 16 * s),
             _ranking(a, s, y.people.take(5).toList(), highlight: y.who),
           ]);
-        }));
+        }, confetti: true));
       }
     }
 
     // La carte de fin : le résumé et la suite.
-    pages.add(_Page(const [Color(0xFF12002B), Color(0xFF4A0072), Color(0xFFFF1744)], (a, s) => _end(a, s, y)));
+    pages.add(_Page(const [Color(0xFF12002B), Color(0xFF4A0072), Color(0xFFFF1744)], (a, s) => _end(a, s, y), confetti: true));
     return pages;
+  }
+
+  /// Le quiz : trois titres, un seul est le n°1.
+  Widget _quiz(Animation<double> a, double s, bool home, bool films) {
+    final pick = _quizPick;
+    final right = pick == _quizAnswer;
+    final what = films ? 'ton film n°1' : 'ta série n°1';
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      _rise(a, 0, 0.3, Text('Petit quiz', style: _t(s, 18, w: FontWeight.w800, alpha: 0.8))),
+      SizedBox(height: 6 * s),
+      _rise(
+        a,
+        0.1,
+        0.45,
+        Text(home ? 'Devinez ${films ? 'le film n°1' : 'la série n°1'} de la maison' : 'Devine $what',
+            textAlign: TextAlign.center, style: _t(s, 34, w: FontWeight.w900)),
+      ),
+      SizedBox(height: 22 * s),
+      for (var i = 0; i < _quizChoices.length; i++)
+        _rise(
+          a,
+          0.3 + i * 0.12,
+          0.65 + i * 0.12,
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: 5 * s),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                autofocus: i == 0 && pick == null,
+                style: FilledButton.styleFrom(
+                  backgroundColor: pick == null
+                      ? Colors.white.withValues(alpha: 0.14)
+                      : _quizChoices[i] == _quizAnswer
+                      ? const Color(0xFF00C853)
+                      : _quizChoices[i] == pick
+                      ? const Color(0xFFD50000)
+                      : Colors.white.withValues(alpha: 0.06),
+                  foregroundColor: Colors.white,
+                  padding: EdgeInsets.symmetric(horizontal: 18 * s, vertical: 14 * s),
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),
+                ),
+                onPressed: () => _answer(_quizChoices[i]),
+                child: Text(_quizChoices[i], maxLines: 1, overflow: TextOverflow.ellipsis, style: _t(s, 18, w: FontWeight.w800)),
+              ),
+            ),
+          ),
+        ),
+      SizedBox(height: 16 * s),
+      AnimatedSwitcher(
+        duration: const Duration(milliseconds: 400),
+        transitionBuilder: (c, an) => ScaleTransition(scale: CurvedAnimation(parent: an, curve: Curves.elasticOut), child: c),
+        child: pick == null
+            ? const SizedBox.shrink()
+            : Text(right ? 'Bien vu !' : 'Raté !', key: ValueKey(right), style: _t(s, 40, w: FontWeight.w900)),
+      ),
+    ]);
   }
 
   static Widget _stat(double s, String n, String label) => Column(children: [
@@ -537,7 +789,40 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
             label: Text(label, style: _t(s, 15, w: FontWeight.w700)),
           ),
         );
+    final posters = [
+      for (final t in [y.topSeries.firstOrNull?.$1, y.topFilms.firstOrNull?.$1, y.topSeries.elementAtOrNull(1)?.$1])
+        if (_artUrl(t, poster: true) case final url?) url,
+    ];
     return Column(mainAxisSize: MainAxisSize.min, children: [
+      if (posters.isNotEmpty) ...[
+        SizedBox(
+          height: 150 * s,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            for (var i = 0; i < posters.length; i++)
+              _rise(
+                a,
+                0.05 * i,
+                0.5 + 0.05 * i,
+                Transform.rotate(
+                  angle: (i - (posters.length - 1) / 2) * 0.12,
+                  child: Container(
+                    margin: EdgeInsets.symmetric(horizontal: 6 * s),
+                    width: 100 * s,
+                    height: 150 * s,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10 * s),
+                      boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 16, offset: Offset(0, 6))],
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Image.network(posters[i], fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+                  ),
+                ),
+                dy: 0.6,
+              ),
+          ]),
+        ),
+        SizedBox(height: 14 * s),
+      ],
       _pop(
         a,
         0,
@@ -631,9 +916,42 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
                   ),
                 ),
               ),
+              // L'image de la série ou du film, qui avance doucement.
+              Positioned.fill(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 900),
+                  child: _artUrl(page.art) == null
+                      ? const SizedBox.expand(key: ValueKey('rien'))
+                      : AnimatedBuilder(
+                          key: ValueKey(_artUrl(page.art)),
+                          animation: _clock,
+                          child: ShaderMask(
+                            shaderCallback: (r) => LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Colors.white.withValues(alpha: 0.55), Colors.white.withValues(alpha: 0.15)],
+                            ).createShader(r),
+                            blendMode: BlendMode.dstIn,
+                            child: Image.network(
+                              _artUrl(page.art)!,
+                              fit: BoxFit.cover,
+                              width: double.infinity,
+                              height: double.infinity,
+                              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                            ),
+                          ),
+                          builder: (_, child) => Transform.scale(scale: 1.04 + 0.08 * _clock.value, child: child),
+                        ),
+                ),
+              ),
               Positioned.fill(
                 child: RepaintBoundary(
                   child: CustomPaint(painter: _Halos(_bg, page.colors.last)),
+                ),
+              ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: RepaintBoundary(child: CustomPaint(painter: _Confetti(_boom))),
                 ),
               ),
               SafeArea(
@@ -673,6 +991,12 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
                       Text('Ton année VJOD', style: _t(s, 13, w: FontWeight.w800, alpha: 0.85)),
                       const Spacer(),
                       if (_paused) Icon(Icons.pause_rounded, color: Colors.white70, size: 20 * s),
+                      if (_musicLabel.isNotEmpty)
+                        IconButton(
+                          tooltip: _muted ? 'Remettre la musique' : 'Couper la musique',
+                          onPressed: _toggleMute,
+                          icon: Icon(_muted ? Icons.volume_off_rounded : Icons.volume_up_rounded, color: Colors.white, size: 22 * s),
+                        ),
                       IconButton(
                         tooltip: 'Fermer',
                         onPressed: () => Navigator.of(context).maybePop(),
@@ -691,6 +1015,11 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
                       ),
                     ),
                   ),
+                  if (_musicLabel.isNotEmpty && !_muted)
+                    Padding(
+                      padding: EdgeInsets.only(bottom: 10 * s),
+                      child: Text('♪  $_musicLabel', style: _t(s, 12, w: FontWeight.w600, alpha: 0.7)),
+                    ),
                 ]),
               ),
             ]),
@@ -728,4 +1057,83 @@ class _Halos extends CustomPainter {
 
   @override
   bool shouldRepaint(_Halos old) => old.color != color;
+}
+
+/// Une pluie de confettis, de haut en bas, le temps de [t].
+class _Confetti extends CustomPainter {
+  final Animation<double> t;
+  _Confetti(this.t) : super(repaint: t);
+
+  static const _colors = [
+    Color(0xFFFFD600), Color(0xFFFF4081), Color(0xFF00E5FF), Color(0xFF76FF03), Color(0xFFFFFFFF), Color(0xFFFF6D00),
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final v = t.value;
+    if (v <= 0 || v >= 1) return;
+    final rnd = math.Random(7);
+    final paint = Paint();
+    final fade = v > 0.8 ? (1 - v) / 0.2 : 1.0;
+    for (var i = 0; i < 90; i++) {
+      final x0 = rnd.nextDouble() * size.width;
+      final speed = 0.7 + rnd.nextDouble() * 0.6;
+      final sway = (rnd.nextDouble() - 0.5) * 80;
+      final spin = rnd.nextDouble() * 12;
+      final delay = rnd.nextDouble() * 0.25;
+      final p = ((v - delay) / (1 - delay)).clamp(0.0, 1.0);
+      if (p <= 0) continue;
+      final y = -20 + p * speed * (size.height + 40);
+      final x = x0 + math.sin(p * 6 + i) * sway;
+      paint.color = _colors[i % _colors.length].withValues(alpha: fade);
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.rotate(p * spin);
+      canvas.drawRect(Rect.fromCenter(center: Offset.zero, width: 9, height: 5), paint);
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Confetti old) => false;
+}
+
+/// À l'ouverture, de mi-décembre à mi-janvier, une fois par profil et par
+/// année : « Ton année VJOD est prête ! ».
+Future<void> maybeShowVjodYear(BuildContext context, {DateTime? now, String? profile}) async {
+  // Pas pendant les tests des autres écrans (l'accueil s'ouvre souvent en décembre).
+  if (now == null && !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) return;
+  final today = now ?? DateTime.now();
+  final inSeason = (today.month == 12 && today.day >= 15) || (today.month == 1 && today.day <= 15);
+  if (!inSeason) return;
+  final getIt = GetIt.instance;
+  final who = profile ??
+      (getIt.isRegistered<MediaServerClient>() ? getIt<MediaServerClient>().userId : null);
+  if (who == null || who.isEmpty) return;
+  final year = VjodYear.yearFor(today);
+  final SharedPreferences prefs;
+  try {
+    prefs = await SharedPreferences.getInstance();
+  } catch (_) {
+    return;
+  }
+  final key = 'vjod_annee_vue_${year}_$who';
+  if (prefs.getBool(key) ?? false) return;
+  await prefs.setBool(key, true);
+  if (!context.mounted) return;
+  final go = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      icon: const Icon(Icons.auto_awesome_rounded, size: 40),
+      title: Text('Ton année VJOD $year est prête !'),
+      content: const Text('Tes séries, tes films, ton marathon, ton profil de spectateur… en musique.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Plus tard')),
+        FilledButton(autofocus: true, onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Voir')),
+      ],
+    ),
+  );
+  if (go == true && context.mounted) {
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const VjodYearScreen()));
+  }
 }
