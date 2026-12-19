@@ -22,10 +22,12 @@ import '../../../data/services/vjod/web_iptv.dart';
 import '../../../playback/aether_backend.dart';
 import '../../../playback/html_video_backend.dart';
 import '../../../playback/iptv_exo_policy.dart';
+import '../../../playback/iptv_mpv_cache.dart';
 import '../../../playback/media3_player_backend.dart';
 import '../../../playback/subtitle_style.dart';
 import '../../../playback/web_playback_capabilities.dart';
 import '../../../preference/user_preferences.dart';
+import '../../../util/platform_detection.dart';
 import '../../../util/vjod_log.dart';
 import '../../widgets/aether_video_view.dart';
 
@@ -143,11 +145,16 @@ class MpvVodEngine implements VodEngine {
   Future<void> open(String url, Map<String, String> headers, {Duration start = Duration.zero}) async {
     try {
       final dynamic native = _player.platform;
-      for (final kv in const [
+      for (final kv in [
         ('network-timeout', '60'),
         ('cache', 'yes'),
         ('demuxer-max-bytes', '150MiB'),
         ('stream-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5'),
+        // Sur une télé, une réserve plus petite (voir iptv_mpv_cache.dart).
+        ...iptvMpvCacheFor(
+          isTv: PlatformDetection.isTV,
+          totalMem: PlatformDetection.deviceMemory['totalMem'],
+        ),
       ]) {
         try {
           await Future<void>.value(native.setProperty(kv.$1, kv.$2));
