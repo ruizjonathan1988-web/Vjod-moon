@@ -9,6 +9,8 @@ import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.provider.MediaStore
+import android.app.SearchManager
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
@@ -347,6 +349,9 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         // A playlist link shared from another app lands in the TV tab, ready
         // to save. VJOD never fetches or ranks anything; the viewer confirms.
         tvAddLinkFrom(intent)?.let { return it }
+        // « Ok Google, mets Coco sur VJOD » : la phrase part vers la recherche
+        // de VJOD, qui lance le titre quand il le trouve sans hésitation.
+        voiceLinkFrom(intent)?.let { return it }
         val itemId = intent.getStringExtra(WatchNextPublisher.EXTRA_ITEM_ID) ?: return null
         val serverId = intent.getStringExtra(WatchNextPublisher.EXTRA_SERVER_ID)
         val query = if (serverId.isNullOrEmpty()) {
@@ -355,6 +360,20 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
             "id=${Uri.encode(itemId)}&serverId=${Uri.encode(serverId)}"
         }
         return "moonfin://item?$query"
+    }
+
+    /// Une demande vocale de l'Assistant Google : lecture (« mets… ») ou
+    /// recherche. Une lecture sans titre (« Ok Google, mets VJOD ») ouvre
+    /// simplement l'appli.
+    private fun voiceLinkFrom(intent: Intent): String? {
+        val play = when (intent.action) {
+            MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> true
+            "com.google.android.gms.actions.SEARCH_ACTION" -> false
+            else -> return null
+        }
+        val query = intent.getStringExtra(SearchManager.QUERY)?.trim()
+        if (query.isNullOrEmpty()) return null
+        return "moonfin://voix?q=${Uri.encode(query)}" + if (play) "&lance=1" else ""
     }
 
     /// A shared text that carries a playlist link becomes a TV-add deep link.

@@ -66,6 +66,16 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
             </intent-filter>
+            <!-- « Ok Google, mets Coco sur VJOD » : l'Assistant passe la phrase
+                 à VJOD, qui cherche le titre et le lance. -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.actions.SEARCH_ACTION"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
             <!-- Keep the engine's built-in deep linking off so raw moonfin://
                  URIs only reach DeepLinkService. -->
             <meta-data
