@@ -6,6 +6,7 @@ import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../../data/services/vjod/watch_month.dart';
+import 'vjod_year_screen.dart';
 
 class WatchMonthScreen extends StatefulWidget {
   const WatchMonthScreen({super.key});
@@ -90,7 +91,16 @@ class _WatchMonthScreenState extends State<WatchMonthScreen> {
   Widget build(BuildContext context) {
     final m = _month;
     return Scaffold(
-      appBar: AppBar(title: const Text('Le mois à la maison')),
+      appBar: AppBar(
+        title: const Text('Le mois à la maison'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const VjodYearScreen())),
+            icon: const Icon(Icons.auto_awesome_rounded),
+            label: const Text('Ton année'),
+          ),
+        ],
+      ),
       body: _busy
           ? const Center(child: CircularProgressIndicator())
           : m == null || m.isEmpty
