@@ -1363,6 +1363,35 @@ class Media3VideoView(
     }
 
     private val analyticsListener = object : AnalyticsListener {
+        // Où en est la lecture, gardé avec l'état qu'Android retient : un
+        // plantage natif dit alors s'il est venu avant ou après l'image.
+        override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
+            PlatformViewCensus.notePlayback(
+                when (state) {
+                    Player.STATE_BUFFERING -> "buffering"
+                    Player.STATE_READY -> "ready"
+                    Player.STATE_ENDED -> "ended"
+                    else -> "idle"
+                },
+            )
+        }
+
+        override fun onMediaItemTransition(
+            eventTime: AnalyticsListener.EventTime,
+            mediaItem: MediaItem?,
+            reason: Int,
+        ) {
+            PlatformViewCensus.noteNewSource()
+        }
+
+        override fun onRenderedFirstFrame(
+            eventTime: AnalyticsListener.EventTime,
+            output: Any,
+            renderTimeMs: Long,
+        ) {
+            PlatformViewCensus.notePicture()
+        }
+
         override fun onVideoInputFormatChanged(
             eventTime: AnalyticsListener.EventTime,
             format: Format,
@@ -1459,6 +1488,7 @@ class Media3VideoView(
             initializedTimestampMs: Long,
             initializationDurationMs: Long,
         ) {
+            PlatformViewCensus.noteVideoDecoder(decoderName)
             Media3Bridge.emitEvent(
                 mapOf(
                     "event" to "videoDecoderInit",

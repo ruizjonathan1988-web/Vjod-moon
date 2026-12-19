@@ -26,4 +26,32 @@ class PlatformViewCensusTest {
         assertEquals(" a=ac3", describeMedia("", "ac3", "c2.android.ac3.decoder"))
         assertEquals("", describeMedia("", "", ""))
     }
+
+    @Test
+    fun `the video decoder reads short`() {
+        assertEquals("mtk.avc", shortDecoder("OMX.MTK.VIDEO.DECODER.AVC"))
+        assertEquals("mtk.hevc", shortDecoder("c2.mtk.hevc.decoder"))
+        assertEquals("", shortDecoder(null))
+        assertEquals(" v=h264/mtk.avc a=aac", describeMedia("h264", "aac", "c2.android.aac.decoder", "mtk.avc"))
+        assertEquals(" v=?/mtk.avc", describeMedia("", "", "", "mtk.avc"))
+    }
+
+    @Test
+    fun `the stage says whether the picture had come`() {
+        assertEquals(" s=att", describeStage("buffering", picture = false))
+        assertEquals(" s=buf", describeStage("buffering", picture = true))
+        assertEquals(" s=ok", describeStage("ready", picture = true))
+        assertEquals(" s=pret", describeStage("ready", picture = false))
+        assertEquals(" s=fin", describeStage("ended", picture = true))
+        assertEquals("", describeStage("", picture = false))
+    }
+
+    @Test
+    fun `a full summary still fits what Android keeps`() {
+        val summary = "hc=media3-main" +
+            describeMedia("h264", "aac", "", shortDecoder("OMX.MTK.VIDEO.DECODER.AVC")) +
+            describeStage("buffering", picture = false) + " route=/player/iptv"
+        assertEquals("hc=media3-main v=h264/mtk.avc a=aac s=att route=/player/iptv", summary)
+        assert(summary.toByteArray().size <= 128)
+    }
 }
