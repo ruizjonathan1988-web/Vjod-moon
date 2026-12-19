@@ -5,12 +5,28 @@ import 'package:flutter/services.dart';
 
 import '../util/game_cores.dart';
 
-/// Jeu en réseau à deux : une partie, deux appareils, chacun chez soi.
+/// Jeu en réseau : une partie, jusqu'à quatre joueurs sur un à quatre
+/// appareils, chacun chez soi.
 ///
 /// Le moteur est dans l'hôte libretro (native/libretro_host/lh_netplay.c) :
-/// les deux appareils font tourner la même partie et s'échangent leurs
-/// manettes image par image. Ici : le choix « créer » ou « rejoindre », l'état
-/// de la partie à deux et les adresses à donner à son ami (Tailscale d'abord).
+/// tous les appareils font tourner la même partie et s'échangent leurs
+/// manettes image par image, en passant par l'hôte. Ici : le choix « créer »
+/// ou « rejoindre », l'état de la partie et les adresses à donner à ses amis
+/// (Tailscale d'abord).
+
+/// Joueurs dans une partie en réseau (LH_NP_MAX_PLAYERS).
+const int netplayMaxPlayers = 4;
+
+/// Les ports de cet appareil qui jouent en réseau : le port 0 toujours, plus
+/// ceux des manettes branchées et des téléphones-manettes. Chacun reçoit une
+/// place dans la partie, dans l'ordre (bit 0 = port 0).
+int netplayLocalPortsMask(Iterable<int> ports) {
+  var mask = 1;
+  for (final p in ports) {
+    if (p >= 0 && p < netplayMaxPlayers) mask |= 1 << p;
+  }
+  return mask;
+}
 
 /// Le port d'écoute de l'hôte (LH_NP_DEFAULT_PORT).
 const int netplayDefaultPort = 55436;
@@ -262,6 +278,7 @@ enum NetplayEnd {
   stateFailed,
   protocol,
   listenFailed,
+  full,
 }
 
 /// L'état de la partie à deux, lu sur l'hôte libretro.
@@ -277,6 +294,9 @@ class NetplayStatus {
     required this.resyncs,
     required this.waitingMs,
     required this.frame,
+    this.devices = 0,
+    this.myPorts = 0,
+    this.usedPorts = 0,
   });
 
   static NetplayStatus? fromMap(Map<dynamic, dynamic>? map) {
@@ -296,6 +316,9 @@ class NetplayStatus {
       resyncs: i('resyncs'),
       waitingMs: i('waitingMs'),
       frame: i('frame'),
+      devices: i('devices'),
+      myPorts: i('myPorts'),
+      usedPorts: i('usedPorts'),
     );
   }
 
@@ -308,6 +331,30 @@ class NetplayStatus {
   final int resyncs;
   final int waitingMs;
   final int frame;
+
+  /// Appareils dans la partie, celui-ci compris (0 si inconnu).
+  final int devices;
+
+  /// Places de cet appareil (bit 0 = joueur 1).
+  final int myPorts;
+
+  /// Places tenues par un vrai joueur, tous appareils.
+  final int usedPorts;
+
+  /// Joueurs dans la partie (2 au moins une fois qu'elle a démarré).
+  int get players {
+    var n = 0;
+    for (var m = usedPorts; m != 0; m &= m - 1) {
+      n++;
+    }
+    return n < 2 ? 2 : n;
+  }
+
+  /// Les numéros de joueur de cet appareil (1 à 4), dans l'ordre.
+  List<int> get myPlayers => [
+    for (var p = 0; p < netplayMaxPlayers; p++)
+      if (myPorts & (1 << p) != 0) p + 1,
+  ];
 
   /// L'autre tarde : son appareil rame ou il a mis en pause.
   bool get stalled => phase == NetplayPhase.playing && waitingMs >= 700;
@@ -323,8 +370,8 @@ String netplayLabel(
   switch (status.phase) {
     case NetplayPhase.waiting:
       if (roomCode != null) {
-        return 'En attente de ton ami… Code de la partie : $roomCode '
-            '(il la trouve aussi dans Jeux › Jouer à deux).';
+        return 'En attente de tes amis… Code de la partie : $roomCode '
+            '(ils la trouvent aussi dans Jeux › Jouer en ligne).';
       }
       if (invite.isEmpty) {
         return 'En attente de ton ami… Installe Tailscale pour qu\'il te '
@@ -334,9 +381,21 @@ String netplayLabel(
     case NetplayPhase.connecting:
       return status.isHost ? 'Ton ami arrive…' : 'Connexion à la partie…';
     case NetplayPhase.playing:
-      if (status.stalled) return 'En attente de l\'autre joueur…';
+      if (status.stalled) return 'En attente d\'un autre joueur…';
       final ping = status.pingMs >= 0 ? ' · ${status.pingMs} ms' : '';
-      return 'À deux$ping';
+      final players = status.players;
+      final group = players <= 2 ? 'À deux' : 'À $players';
+      final mine = status.myPlayers;
+      final who = mine.isEmpty
+          ? ''
+          : mine.length == 1
+          ? ' · joueur ${mine.first}'
+          : ' · joueurs ${mine.join(' et ')}';
+      // Une place encore libre : rappeler le code pour un ami de plus.
+      final open = roomCode != null && status.isHost && players < 4
+          ? ' · code $roomCode'
+          : '';
+      return '$group$who$ping$open';
     case NetplayPhase.ended:
       return netplayEndMessage(status.end, isHost: status.isHost);
   }
@@ -349,7 +408,7 @@ String netplayEndMessage(NetplayEnd end, {required bool isHost}) {
       return 'Partie à deux terminée : tu continues seul.';
     case NetplayEnd.peerLeft:
       return isHost
-          ? 'Ton ami est parti : tu continues seul.'
+          ? 'Tes amis sont partis : tu continues seul.'
           : 'La partie de ton ami s\'est arrêtée : tu continues seul.';
     case NetplayEnd.unreachable:
       return 'Impossible de joindre ton ami. Vérifie le code de la partie.';
@@ -365,6 +424,8 @@ String netplayEndMessage(NetplayEnd end, {required bool isHost}) {
       return 'La liaison avec ton ami a été coupée.';
     case NetplayEnd.listenFailed:
       return 'Impossible d\'ouvrir la partie sur cet appareil.';
+    case NetplayEnd.full:
+      return 'La partie est complète (4 joueurs) : tu joues seul.';
   }
 }
 
@@ -393,6 +454,17 @@ class GameNetplay {
       return false;
     } on MissingPluginException {
       return false;
+    }
+  }
+
+  /// Les ports de cet appareil qui jouent (voir [netplayLocalPortsMask]).
+  Future<void> setLocalPorts(int mask) async {
+    try {
+      await _control.invokeMethod<void>('netplaySetLocalPorts', {'mask': mask});
+    } on PlatformException {
+      // Pas de partie.
+    } on MissingPluginException {
+      // Plateforme sans jeu en réseau.
     }
   }
 

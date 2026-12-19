@@ -24,6 +24,8 @@ import '../../../playback/game_netplay_relay.dart';
 import '../../../playback/local_game_launch.dart';
 import '../../../playback/local_game_saves.dart';
 import '../../../playback/native_game_player.dart';
+import '../../../playback/phone_pad/phone_pad_hub.dart';
+import '../../../playback/phone_pad/phone_pad_server.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/game_cores.dart';
@@ -47,6 +49,7 @@ import 'game_playback_ui.dart';
 import 'playback_takeover.dart';
 import 'native_controller_mapping_screen.dart';
 import 'game_audio_owner.dart';
+import 'phone_pad_card.dart';
 
 /// Why leaving the controller mapping screen deserves a warning.
 enum PlayerOneWarning {
@@ -261,7 +264,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
   // Same gate controllersChanged pauses on, so resume can't undo that pause.
   bool get _hasNoUsableInput =>
-      _controllers == 0 && !usesKeyboardInput && !usesOnScreenControls;
+      _controllers == 0 &&
+      !usesKeyboardInput &&
+      !usesOnScreenControls &&
+      _phonePadPorts.isEmpty;
 
   // Guards the "playing with the remote" notice so it shows once per
   // session rather than every time the remote's Bluetooth link naps and
@@ -459,8 +465,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _startHoldTimer?.cancel();
     _coreMessageTimer?.cancel();
     _netplayTimer?.cancel();
+    _phonePadCardTimer?.cancel();
+    unawaited(_phonePads?.stop());
+    _phonePads = null;
     _speedTimer?.cancel();
     unawaited(_relayBridge?.close());
+    unawaited(_relayHost?.close());
     _inputNoticeTimer?.cancel();
     _overlayScroll.dispose();
     _settingsScroll.dispose();
@@ -646,7 +656,145 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   void _sendMask() {
-    _player.setInput(0, _keyboardMask | _touchMask | _gamepadMask | _stickMask);
+    _player.setInput(
+      0,
+      _keyboardMask |
+          _touchMask |
+          _gamepadMask |
+          _stickMask |
+          (_phonePadMasks[0] ?? 0),
+    );
+  }
+
+  // « Tout le monde joue » : des téléphones servent de manettes. La box sert
+  // elle-même la page manette sur le Wi-Fi (voir playback/phone_pad/).
+  PhonePadServer? _phonePads;
+  String? _phonePadLink;
+  String? _phonePadError;
+  bool _phonePadCardVisible = false;
+  Timer? _phonePadCardTimer;
+  List<int> _phonePadPorts = const [];
+  // Boutons envoyés au jeu, par place ; et boutons bruts du téléphone, pour
+  // piloter le menu pause.
+  final Map<int, int> _phonePadMasks = {};
+  final Map<int, int> _phonePadRaw = {};
+
+  // Places déjà tenues : la manette tactile de l'écran et les vraies
+  // manettes. La télécommande n'a pas de place à elle.
+  Set<int> _phonePadBusyPorts() => {
+    if (usesOnScreenControls) 0,
+    for (final device in _controllerDevices)
+      if (device.deviceClass == NativeControllerDeviceClass.gamepad &&
+          device.port != null)
+        device.port!,
+  };
+
+  Future<void> _startPhonePads() async {
+    if (_phonePads != null) {
+      setState(() => _phonePadCardVisible = true);
+      _closeOverlay();
+      return;
+    }
+    final server = PhonePadServer(
+      busyPorts: _phonePadBusyPorts,
+      onState: _onPhonePadState,
+      onMenu: (_) {
+        if (mounted) _toggleOverlay();
+      },
+      onSeatsChanged: _onPhonePadSeats,
+    );
+    _phonePads = server;
+    setState(() {
+      _phonePadCardVisible = true;
+      _phonePadLink = null;
+      _phonePadError = null;
+    });
+    final ok = await server.start();
+    final host = ok ? await PhonePadServer.lanAddress() : null;
+    if (!mounted || _phonePads != server) {
+      await server.stop();
+      return;
+    }
+    setState(() {
+      if (!ok) {
+        _phonePadError = 'Impossible d\'ouvrir la manette sur cet appareil.';
+      } else if (host == null) {
+        _phonePadError =
+            'Pas de Wi-Fi trouvé : connecte cet appareil au réseau de la maison.';
+      } else {
+        _phonePadLink = server.link(host).toString();
+      }
+    });
+  }
+
+  Future<void> _stopPhonePads() async {
+    final server = _phonePads;
+    _phonePads = null;
+    _phonePadCardTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _phonePadCardVisible = false;
+        _phonePadLink = null;
+        _phonePadError = null;
+        _phonePadPorts = const [];
+      });
+    }
+    await server?.stop();
+  }
+
+  void _togglePhonePadCard() {
+    _phonePadCardTimer?.cancel();
+    setState(() => _phonePadCardVisible = !_phonePadCardVisible);
+  }
+
+  void _onPhonePadSeats(List<int> ports) {
+    if (!mounted) return;
+    final joined = ports.length > _phonePadPorts.length;
+    setState(() => _phonePadPorts = ports);
+    if (joined) {
+      // La carte reste le temps que les autres scannent, puis s'efface.
+      _phonePadCardTimer?.cancel();
+      _phonePadCardTimer = Timer(const Duration(seconds: 20), () {
+        if (mounted) setState(() => _phonePadCardVisible = false);
+      });
+      // Le jeu attendait une manette : un téléphone suffit.
+      if (_controllers == 0 &&
+          !_overlayOpen &&
+          !usesKeyboardInput &&
+          !usesOnScreenControls) {
+        _player.resume();
+      }
+    }
+  }
+
+  void _onPhonePadState(int port, PhonePadState state) {
+    if (!mounted) return;
+    final previous = _phonePadRaw[port] ?? 0;
+    _phonePadRaw[port] = state.mask;
+    if (_overlayOpen) {
+      // Jeu en pause : le téléphone pilote le menu, rien ne part au jeu.
+      for (final action in phonePadMenuActions(previous, state.mask)) {
+        _nav(action);
+      }
+      _applyPhonePad(port, const PhonePadState(0));
+      return;
+    }
+    _applyPhonePad(port, state);
+  }
+
+  void _applyPhonePad(int port, PhonePadState state) {
+    final analog = _analogPorts & (1 << port) != 0;
+    final input = phonePadEngineInput(state, analog: analog);
+    final before = _phonePadMasks[port] ?? 0;
+    _phonePadMasks[port] = input.mask;
+    if (port == 0) {
+      if (before != input.mask) _sendMask();
+    } else if (before != input.mask) {
+      unawaited(_player.setInput(port, input.mask));
+    }
+    if (analog) {
+      unawaited(_player.setPadState(port, input.lx, input.ly, 0, 0));
+    }
   }
 
   void _onGamepadEvent(NormalizedGamepadEvent event) {
@@ -1286,8 +1434,13 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   /// VJOD 5.57 : la partie à deux par Ma TV (pont local vers la seedbox).
+  /// L'invité a un pont ; l'hôte, un salon par invité (jusqu'à trois).
   NetplayRelayBridge? _relayBridge;
+  NetplayRelayHost? _relayHost;
   String? _relayCode;
+
+  /// Les ports de cet appareil déjà annoncés au moteur réseau.
+  int _netplayLocalMask = 1;
 
   String _jellyfinName() {
     try {
@@ -1322,14 +1475,41 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         who: _jellyfinName(),
       );
       if (room == null) return null;
-      final bridge = await NetplayRelayBridge.host(
-        server,
-        room.code,
-        enginePort: setup.port,
+      // Le premier salon est déjà créé ; les suivants, à l'arrivée de
+      // chaque ami.
+      NetplayRoom? first = room;
+      final relayHost = NetplayRelayHost(
+        openRoom: () async {
+          final ready = first;
+          if (ready != null) {
+            first = null;
+            return ready;
+          }
+          return api.create(
+            title: room.title.isNotEmpty ? room.title : widget.gameName ?? '',
+            system: widget.core,
+            route: room.route,
+            who: room.who,
+          );
+        },
+        openBridge: (code, {required onFriend, required onClosed}) =>
+            NetplayRelayBridge.host(
+              server,
+              code,
+              enginePort: setup.port,
+              onFriend: onFriend,
+              onClosed: onClosed,
+            ),
+        onCode: (code) {
+          if (mounted) setState(() => _relayCode = code);
+        },
       );
-      if (bridge == null) return null;
-      _relayBridge = bridge;
-      _relayCode = room.code;
+      if (!await relayHost.start()) {
+        await relayHost.close();
+        return null;
+      }
+      _relayHost = relayHost;
+      _relayCode = relayHost.code;
       return setup;
     }
     final bridge = await NetplayRelayBridge.join(server, setup.code!);
@@ -1373,7 +1553,23 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     );
   }
 
+  /// Les ports de cet appareil qui jouent en réseau : le port 0, plus ceux
+  /// des manettes branchées et des téléphones-manettes (une place chacun
+  /// dans la partie).
+  int _netplayLocalPorts() => netplayLocalPortsMask([
+    for (final d in _controllerDevices)
+      if (d.deviceClass == NativeControllerDeviceClass.gamepad &&
+          d.port != null)
+        d.port!,
+    ..._phonePadPorts,
+  ]);
+
   Future<void> _pollNetplay() async {
+    final mask = _netplayLocalPorts();
+    if (mask != _netplayLocalMask) {
+      _netplayLocalMask = mask;
+      await _netplay.setLocalPorts(mask);
+    }
     final status = await _netplay.status();
     if (!mounted || status == null) return;
     if (status.phase == NetplayPhase.ended && !_netplayEndShown) {
@@ -1930,6 +2126,20 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         '${_touchPadType == pcsxDualShockDeviceType ? 'DualShock' : 'Standard'}',
         _cycleTouchPadType,
       ),
+    if (!kIsWeb && _phonePads == null)
+      _OverlayAction('Manettes téléphones', () => unawaited(_startPhonePads())),
+    if (_phonePads != null) ...[
+      _OverlayAction(
+        _phonePadCardVisible
+            ? 'Manettes téléphones : cacher le QR code'
+            : 'Manettes téléphones : afficher le QR code',
+        _togglePhonePadCard,
+      ),
+      _OverlayAction(
+        'Arrêter les manettes téléphones',
+        () => unawaited(_stopPhonePads()),
+      ),
+    ],
     _OverlayAction('Quitter', _requestExit),
   ];
 
@@ -3261,6 +3471,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             ),
           if (_textureId != null &&
               _controllers == 0 &&
+              _phonePadPorts.isEmpty &&
               !_overlayOpen &&
               !usesKeyboardInput &&
               !usesOnScreenControls)
@@ -3373,6 +3584,18 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           if (_startHeld && !_overlayOpen)
             _buildHoldIndicator(top: padBelow ? pictureRect.bottom + 8 : null),
           if (_overlayOpen) _buildOverlay(),
+          if (_phonePads != null && _phonePadCardVisible && _error == null)
+            Positioned(
+              top: 16,
+              right: 16,
+              child: SafeArea(
+                child: PhonePadCard(
+                  link: _phonePadLink,
+                  ports: _phonePadPorts,
+                  error: _phonePadError,
+                ),
+              ),
+            ),
           if (_savingForExit) _buildSavingIndicator(),
         ],
       ),

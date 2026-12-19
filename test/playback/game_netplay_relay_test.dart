@@ -246,4 +246,71 @@ void main() {
       }
     });
   });
+
+  group('à plusieurs par Ma TV : un salon par invité', () {
+    test('un salon de plus à chaque ami, jusqu\'à trois', () async {
+      var next = 1000;
+      final bridges = <String, _FakeBridge>{};
+      final codes = <String?>[];
+      final host = NetplayRelayHost(
+        openRoom: () async => NetplayRoom(code: '${next++}'),
+        openBridge: (code, {required onFriend, required onClosed}) async {
+          final b = _FakeBridge(onFriend, onClosed);
+          bridges[code] = b;
+          return b;
+        },
+        onCode: codes.add,
+        retryDelay: Duration.zero,
+      );
+      expect(await host.start(), isTrue);
+      expect(host.code, '1000');
+      bridges['1000']!.friendArrives();
+      await pumpEventQueue();
+      expect(host.guests, 1);
+      expect(host.code, '1001');
+      bridges['1001']!.friendArrives();
+      await pumpEventQueue();
+      bridges['1002']!.friendArrives();
+      await pumpEventQueue();
+      expect(host.guests, 3);
+      expect(host.code, isNull, reason: 'quatre joueurs : plus de salon');
+      expect(bridges.length, 3);
+      // Un ami s'en va : sa place se rouvre avec un nouveau code.
+      await bridges['1001']!.close();
+      await pumpEventQueue();
+      expect(host.guests, 2);
+      expect(host.code, '1003');
+      await host.close();
+      expect(host.code, isNull);
+      expect(bridges.values.every((b) => b.closed), isTrue);
+      expect(codes, ['1000', null, '1001', null, '1002', null, '1003', null]);
+    });
+
+    test('Ma TV muette : pas de partie', () async {
+      final host = NetplayRelayHost(
+        openRoom: () async => null,
+        openBridge: (code, {required onFriend, required onClosed}) async =>
+            null,
+      );
+      expect(await host.start(), isFalse);
+      expect(host.code, isNull);
+    });
+  });
+}
+
+class _FakeBridge implements NetplayClosable {
+  _FakeBridge(this._onFriend, this._onClosed);
+
+  final void Function() _onFriend;
+  final void Function() _onClosed;
+  bool closed = false;
+
+  void friendArrives() => _onFriend();
+
+  @override
+  Future<void> close() async {
+    if (closed) return;
+    closed = true;
+    _onClosed();
+  }
 }

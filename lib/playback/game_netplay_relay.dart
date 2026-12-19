@@ -316,8 +316,13 @@ Future<_RelayLink?> _openLink(
   return null;
 }
 
+/// Ce qui se ferme (un pont, ou un faux pont dans les tests).
+abstract interface class NetplayClosable {
+  Future<void> close();
+}
+
 /// Le pont entre le moteur de jeu à deux (sur cet appareil) et Ma TV.
-class NetplayRelayBridge {
+class NetplayRelayBridge implements NetplayClosable {
   NetplayRelayBridge._(this.code, this.isHost);
 
   final String code;
@@ -327,23 +332,31 @@ class NetplayRelayBridge {
   ServerSocket? _listener;
   final List<Uint8List> _pending = [];
   bool _closed = false;
+  void Function()? _onClosed;
 
   /// Invité : le port où le moteur doit se connecter (127.0.0.1).
   int get localPort => _listener?.port ?? 0;
 
   /// Hôte : branche la partie [code] ; le pont se connectera au moteur, sur
   /// [enginePort], dès que l'ami arrive. Null si Ma TV ne répond pas.
+  ///
+  /// [onFriend] : l'ami est arrivé. [onClosed] : le pont est fermé (l'ami est
+  /// parti, ou Ma TV a coupé).
   static Future<NetplayRelayBridge?> host(
     TvSourcesServer server,
     String code, {
     required int enginePort,
+    void Function()? onFriend,
+    void Function()? onClosed,
   }) async {
     final bridge = NetplayRelayBridge._(code, true);
+    bridge._onClosed = onClosed;
     final link = await _openLink(server, code, 'h');
     if (link == null) return null;
     bridge._attach(link);
     link.onEvent = (event) {
       if (event == 'ami' && bridge._local == null) {
+        onFriend?.call();
         unawaited(bridge._connectEngine(enginePort));
       } else if (event == 'parti') {
         unawaited(bridge.close());
@@ -428,6 +441,7 @@ class NetplayRelayBridge {
     );
   }
 
+  @override
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
@@ -437,5 +451,127 @@ class NetplayRelayBridge {
     _listener = null;
     await _link?.close();
     _link = null;
+    _onClosed?.call();
+  }
+}
+
+/// À plusieurs par Ma TV, sans rien changer au serveur : un salon Ma TV ne
+/// relie que deux appareils, alors l'hôte en ouvre un par invité, l'un après
+/// l'autre. Dès qu'un ami arrive, le salon suivant s'ouvre (il apparaît dans
+/// Jeux › Jouer en ligne, avec un nouveau code), tant qu'il reste de la place.
+/// Chaque pont se branche sur le même port du moteur, qui accepte jusqu'à
+/// trois invités.
+class NetplayRelayHost {
+  NetplayRelayHost({
+    required this.openRoom,
+    required this.openBridge,
+    this.maxGuests = 3,
+    this.onCode,
+    this.retryDelay = const Duration(seconds: 5),
+  });
+
+  /// Crée un salon chez Ma TV ; null si Ma TV ne répond pas.
+  final Future<NetplayRoom?> Function() openRoom;
+
+  /// Branche le pont du salon [code].
+  final Future<NetplayClosable?> Function(
+    String code, {
+    required void Function() onFriend,
+    required void Function() onClosed,
+  })
+  openBridge;
+
+  final int maxGuests;
+  final Duration retryDelay;
+
+  /// Le code à donner change (null : plus de place, ou Ma TV muette).
+  final void Function(String? code)? onCode;
+
+  final List<NetplayClosable> _bridges = [];
+  String? _openCode;
+  bool _opening = false;
+  bool _again = false;
+  bool _closed = false;
+  int _guests = 0;
+
+  /// Le code du salon qui attend un ami, s'il y en a un.
+  String? get code => _openCode;
+
+  /// Les amis branchés en ce moment.
+  int get guests => _guests;
+
+  /// Ouvre le premier salon. Faux si Ma TV ne répond pas.
+  Future<bool> start() => _openNext();
+
+  Future<bool> _openNext() async {
+    if (_opening) {
+      // Un ami est arrivé pendant qu'on ouvrait : on recommence après.
+      _again = true;
+      return false;
+    }
+    if (_closed || _openCode != null || _guests >= maxGuests) {
+      return _openCode != null;
+    }
+    _opening = true;
+    try {
+      final room = await openRoom();
+      if (room == null || _closed) return false;
+      var arrived = false;
+      NetplayClosable? bridge;
+      bridge = await openBridge(
+        room.code,
+        onFriend: () {
+          arrived = true;
+          _guests++;
+          if (_openCode == room.code) _setCode(null);
+          unawaited(_openNext());
+        },
+        onClosed: () {
+          _bridges.remove(bridge);
+          if (arrived) {
+            _guests--;
+            // Une place s'est libérée : un nouveau salon.
+            unawaited(_openNext());
+            return;
+          }
+          if (_openCode == room.code) _setCode(null);
+          // Le salon a fermé sans ami (Ma TV l'a coupé) : un autre, sans
+          // s'acharner.
+          unawaited(
+            Future<void>.delayed(retryDelay, () => _openNext()),
+          );
+        },
+      );
+      if (bridge == null || _closed) {
+        await bridge?.close();
+        return false;
+      }
+      _bridges.add(bridge);
+      if (!arrived) _setCode(room.code);
+      return true;
+    } finally {
+      _opening = false;
+      if (_again) {
+        _again = false;
+        unawaited(_openNext());
+      }
+    }
+  }
+
+  void _setCode(String? code) {
+    if (_openCode == code) return;
+    _openCode = code;
+    onCode?.call(code);
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _setCode(null);
+    final bridges = List.of(_bridges);
+    _bridges.clear();
+    for (final b in bridges) {
+      await b.close();
+    }
   }
 }

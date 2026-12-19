@@ -1,15 +1,21 @@
-// Jeu en réseau à deux : voir lh_netplay.h pour le principe.
+// Jeu en réseau à plusieurs : voir lh_netplay.h pour le principe.
 //
-// Messages sur le flux : [type u8][longueur u32 LE][contenu]. Entiers en
-// petit-boutiste.
-//   HELLO   (invité → hôte) : "VJNP", version u16, identifiant du jeu (texte)
+// Messages sur chaque liaison hôte ↔ invité : [type u8][longueur u32 LE]
+// [contenu]. Entiers en petit-boutiste.
+//   HELLO   (invité → hôte) : "VJNP", version u16, joueurs u8, identifiant
+//           du jeu (texte)
 //   REFUSE  (hôte → invité) : raison u8 (lh_np_end)
 //   WELCOME (hôte → invité) : image de départ u32, délai u8
 //   STATE   (hôte → invité) : image u32, état sauvegardé
-//   INPUT   : image u32, manette (14 octets)
+//   INPUT   : image u32, place u8, manette (14 octets). L'hôte fait suivre
+//           celles d'un invité aux autres.
 //   CHECK   (invité → hôte) : image u32, empreinte u32
 //   PING / PONG : horodatage u64 renvoyé tel quel
 //   BYE     : départ volontaire
+//   SEAT    (hôte → invité) : place u8, première image u32 dont l'invité
+//           envoie la manette pour cette place
+//   SEATS   (invité → hôte) : joueurs u8 (il en veut davantage)
+//   PLAYERS (hôte → invités) : places tenues u8, appareils u8
 
 #include "lh_netplay.h"
 
@@ -92,7 +98,13 @@ lh_np *lh_np_from_socket(int fd, int is_host, const char *content_id,
   (void)fd; (void)is_host; (void)content_id; (void)delay; (void)ops;
   return NULL;
 }
-int lh_np_frame(lh_np *np, const lh_np_pad *local, lh_np_pad out[2]) {
+int lh_np_add_socket(lh_np *np, int fd) {
+  (void)np; (void)fd;
+  return -1;
+}
+void lh_np_set_players(lh_np *np, int players) { (void)np; (void)players; }
+int lh_np_frame(lh_np *np, const lh_np_pad *local,
+                lh_np_pad out[LH_NP_MAX_PLAYERS]) {
   (void)np; (void)local; (void)out;
   return -1;
 }
@@ -129,6 +141,9 @@ enum {
   MSG_PING = 7,
   MSG_PONG = 8,
   MSG_BYE = 9,
+  MSG_SEAT = 10,
+  MSG_SEATS = 11,
+  MSG_PLAYERS = 12,
 };
 
 #define RING 256
@@ -139,6 +154,13 @@ enum {
 #define SILENCE_TIMEOUT_MS 20000
 #define PING_EVERY_MS 1000
 #define CHECK_SLOTS 8
+#define CLOSING_MS 3000
+// Emplacements de liaison de l'hôte : trois invités, plus de quoi répondre
+// « complet » à ceux qui arrivent en trop, et laisser partir proprement.
+#define LINKS (LH_NP_MAX_GUESTS + 2)
+
+// Place libre : l'hôte y met une manette au repos.
+#define OWNER_IDLE (-1)
 
 typedef struct {
   uint32_t frame;
@@ -146,12 +168,44 @@ typedef struct {
   int used;
 } check_slot;
 
+// Étapes d'une liaison.
+enum {
+  LINK_FREE = 0,      // hôte : emplacement vide
+  LINK_DIALING,       // invité : connexion TCP en cours
+  LINK_HELLO,         // liaison ouverte, poignée de main en cours
+  LINK_PENDING,       // hôte : invité accepté, à accueillir entre deux images
+  LINK_PLAYING,
+  LINK_CLOSING,       // hôte : fini, on laisse partir le dernier message
+};
+
+typedef struct {
+  int stage;
+  int id;  // hôte : 1 à LINKS ; invité : 0 (liaison vers l'hôte)
+  int fd;
+  int dead;  // à fermer après l'envoi de ce qui reste
+  uint8_t *in;
+  size_t in_len, in_cap;
+  uint8_t *out;
+  size_t out_len, out_off, out_cap;
+  uint64_t phase_start_ms;
+  uint64_t last_rx_ms;
+  uint64_t last_ping_ms;
+  int ping_ms;
+  int wanted;  // hôte : joueurs demandés par cet invité
+
+  // Hôte : empreintes de cet invité, et recalages.
+  check_slot theirs[CHECK_SLOTS];
+  int resync_pending;
+  int has_resynced;
+  int mismatch_after_resync;
+  int checks_off;
+  uint32_t last_resync_frame;
+} np_link;
+
 struct lh_np {
   lh_np_ops ops;
   int is_host;
   int listen_fd;
-  int fd;
-  int connected;  // liaison TCP établie
   char content_id[128];
 
   // Invité : adresses à essayer.
@@ -159,37 +213,31 @@ struct lh_np {
   struct addrinfo *addr_next;
   uint64_t attempt_start_ms;
 
+  // Hôte : un emplacement par invité. Invité : links[0] mène à l'hôte.
+  np_link links[LINKS];
+  int had_guest;
+
   lh_np_status st;
-  uint64_t phase_start_ms;
-  uint64_t last_rx_ms;
-  uint64_t last_ping_ms;
   uint64_t wait_start_ms;
   int waiting;
+  int players;     // joueurs sur cet appareil
+  int seats_asked; // invité : joueurs déjà demandés à l'hôte
 
-  uint8_t *in;
-  size_t in_len, in_cap;
-  uint8_t *out;
-  size_t out_len, out_off, out_cap;
-
-  // Hôte : il faut envoyer l'état (départ ou recalage) dès que possible.
-  int send_start;
-  int resync_pending;
   // Invité : départ reçu.
   uint32_t welcome_frame;
   int has_welcome;
 
   uint32_t frame;
-  uint32_t local_sent_upto;  // dernière image dont la manette locale est partie
-  lh_np_pad local[RING];
-  uint32_t local_frame[RING];
-  lh_np_pad remote[RING];
-  uint32_t remote_frame[RING];
+  // Hôte : qui tient chaque place (OWNER_IDLE, 0 = l'hôte, 1 à 3 = invité).
+  int owner[LH_NP_MAX_PLAYERS];
+  // Dernière image dont la manette de chaque place est connue. Pour
+  // l'invité, n'a de sens que pour ses places.
+  uint32_t known_upto[LH_NP_MAX_PLAYERS];
+  uint8_t my_ports;  // invité : places reçues de l'hôte
+  lh_np_pad pads[LH_NP_MAX_PLAYERS][RING];
+  uint32_t pad_frame[LH_NP_MAX_PLAYERS][RING];
 
   check_slot mine[CHECK_SLOTS];
-  check_slot theirs[CHECK_SLOTS];
-  uint32_t last_resync_frame;
-  int has_resynced;
-  int mismatch_after_resync;
 };
 
 static uint64_t now_ms(void) {
@@ -232,6 +280,8 @@ static void pad_get(const uint8_t *p, lh_np_pad *pad) {
   pad->r2 = get_u16(p + 12);
 }
 
+static int after(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
+
 static void end_session(lh_np *np, int reason) {
   if (np->st.state == LH_NP_ENDED) return;
   np->st.state = LH_NP_ENDED;
@@ -252,109 +302,154 @@ static void tune_socket(int fd) {
 #endif
 }
 
-// --- Envoi -----------------------------------------------------------------
+static int count_bits(unsigned v) {
+  int n = 0;
+  for (; v; v &= v - 1) n++;
+  return n;
+}
 
-static int out_reserve(lh_np *np, size_t extra) {
-  if (np->out_off > 0 && np->out_off == np->out_len) {
-    np->out_off = np->out_len = 0;
+// --- Liaisons ----------------------------------------------------------------
+
+static void link_open(np_link *l, int fd, int stage) {
+  uint64_t now = now_ms();
+  l->fd = fd;
+  l->stage = stage;
+  l->dead = 0;
+  l->in_len = l->out_len = l->out_off = 0;
+  l->phase_start_ms = l->last_rx_ms = l->last_ping_ms = now;
+  l->ping_ms = -1;
+  l->wanted = 1;
+  memset(l->theirs, 0, sizeof(l->theirs));
+  l->resync_pending = l->has_resynced = l->mismatch_after_resync = 0;
+  l->checks_off = 0;
+  l->last_resync_frame = 0;
+}
+
+static void link_close(np_link *l) {
+  if (l->fd >= 0) close(l->fd);
+  l->fd = -1;
+  l->stage = LINK_FREE;
+  l->dead = 0;
+  l->in_len = l->out_len = l->out_off = 0;
+}
+
+static int out_reserve(np_link *l, size_t extra) {
+  if (l->out_off > 0 && l->out_off == l->out_len) l->out_off = l->out_len = 0;
+  if (l->out_len + extra <= l->out_cap) return 0;
+  if (l->out_off > 0) {
+    memmove(l->out, l->out + l->out_off, l->out_len - l->out_off);
+    l->out_len -= l->out_off;
+    l->out_off = 0;
+    if (l->out_len + extra <= l->out_cap) return 0;
   }
-  if (np->out_len + extra <= np->out_cap) return 0;
-  // Récupère d'abord la place déjà envoyée.
-  if (np->out_off > 0) {
-    memmove(np->out, np->out + np->out_off, np->out_len - np->out_off);
-    np->out_len -= np->out_off;
-    np->out_off = 0;
-    if (np->out_len + extra <= np->out_cap) return 0;
-  }
-  size_t cap = np->out_cap ? np->out_cap : 4096;
-  while (cap < np->out_len + extra) cap *= 2;
-  uint8_t *p = (uint8_t *)realloc(np->out, cap);
+  size_t cap = l->out_cap ? l->out_cap : 4096;
+  while (cap < l->out_len + extra) cap *= 2;
+  uint8_t *p = (uint8_t *)realloc(l->out, cap);
   if (!p) return -1;
-  np->out = p;
-  np->out_cap = cap;
+  l->out = p;
+  l->out_cap = cap;
   return 0;
 }
 
-static void send_msg2(lh_np *np, uint8_t type, const void *a, size_t alen,
+static void send_msg2(np_link *l, uint8_t type, const void *a, size_t alen,
                       const void *b, size_t blen) {
-  if (np->st.state == LH_NP_ENDED && type != MSG_BYE && type != MSG_REFUSE) {
+  if (l->fd < 0 || l->stage == LINK_FREE || l->stage == LINK_DIALING ||
+      l->stage == LINK_CLOSING) {
     return;
   }
-  if (out_reserve(np, 5 + alen + blen) != 0) {
-    end_session(np, LH_NP_END_PROTOCOL);
+  if (l->dead && type != MSG_BYE && type != MSG_REFUSE) return;
+  if (out_reserve(l, 5 + alen + blen) != 0) {
+    l->dead = 1;
     return;
   }
-  uint8_t *p = np->out + np->out_len;
+  uint8_t *p = l->out + l->out_len;
   p[0] = type;
   put_u32(p + 1, (uint32_t)(alen + blen));
   if (alen) memcpy(p + 5, a, alen);
   if (blen) memcpy(p + 5 + alen, b, blen);
-  np->out_len += 5 + alen + blen;
+  l->out_len += 5 + alen + blen;
 }
 
-static void send_msg(lh_np *np, uint8_t type, const void *data, size_t len) {
-  send_msg2(np, type, data, len, NULL, 0);
+static void send_msg(np_link *l, uint8_t type, const void *data, size_t len) {
+  send_msg2(l, type, data, len, NULL, 0);
 }
 
-static void flush_out(lh_np *np) {
-  if (np->fd < 0 || !np->connected) return;
-  while (np->out_off < np->out_len) {
-    ssize_t n = send(np->fd, np->out + np->out_off, np->out_len - np->out_off,
+// 0 si la liaison tient toujours.
+static int flush_out(np_link *l) {
+  if (l->fd < 0 || l->stage == LINK_FREE || l->stage == LINK_DIALING ||
+      l->stage == LINK_CLOSING) {
+    return 0;
+  }
+  while (l->out_off < l->out_len) {
+    ssize_t n = send(l->fd, l->out + l->out_off, l->out_len - l->out_off,
                      MSG_NOSIGNAL);
     if (n > 0) {
-      np->out_off += (size_t)n;
+      l->out_off += (size_t)n;
       continue;
     }
     if (n < 0 && errno == EINTR) continue;
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
-    end_session(np, LH_NP_END_PEER_LEFT);
-    return;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
+    return -1;
   }
-  np->out_off = np->out_len = 0;
+  l->out_off = l->out_len = 0;
+  return 0;
 }
 
-// --- Images ----------------------------------------------------------------
+// --- Manettes ------------------------------------------------------------------
 
-static void store_local(lh_np *np, uint32_t frame, const lh_np_pad *pad) {
-  np->local[frame % RING] = *pad;
-  np->local_frame[frame % RING] = frame;
+static void store_pad(lh_np *np, int port, uint32_t frame, const lh_np_pad *pad) {
+  np->pads[port][frame % RING] = *pad;
+  np->pad_frame[port][frame % RING] = frame;
+  np->known_upto[port] = frame;
 }
 
-static void store_remote(lh_np *np, uint32_t frame, const lh_np_pad *pad) {
-  np->remote[frame % RING] = *pad;
-  np->remote_frame[frame % RING] = frame;
+static int has_pad(const lh_np *np, int port, uint32_t frame) {
+  return np->pad_frame[port][frame % RING] == frame;
 }
 
-static int has_remote(const lh_np *np, uint32_t frame) {
-  return np->remote_frame[frame % RING] == frame;
-}
-
-static void send_input(lh_np *np, uint32_t frame) {
-  uint8_t buf[4 + PAD_BYTES];
+static void send_input(np_link *l, const lh_np *np, int port, uint32_t frame) {
+  uint8_t buf[5 + PAD_BYTES];
   put_u32(buf, frame);
-  pad_put(buf + 4, &np->local[frame % RING]);
-  send_msg(np, MSG_INPUT, buf, sizeof(buf));
+  buf[4] = (uint8_t)port;
+  pad_put(buf + 5, &np->pads[port][frame % RING]);
+  send_msg(l, MSG_INPUT, buf, sizeof(buf));
 }
 
-// Les deux côtés partent de [frame] avec des manettes au repos pendant le
-// délai.
-static void start_playing(lh_np *np, uint32_t frame) {
-  for (int i = 0; i < RING; i++) {
-    np->local_frame[i] = UINT32_MAX;
-    np->remote_frame[i] = UINT32_MAX;
+// Hôte : fait suivre une manette à tous les invités en jeu, sauf [except].
+static void broadcast_input(lh_np *np, int port, uint32_t frame, int except) {
+  for (int i = 0; i < LINKS; i++) {
+    np_link *l = &np->links[i];
+    if (l->stage == LINK_PLAYING && !l->dead && l->id != except) {
+      send_input(l, np, port, frame);
+    }
   }
+}
+
+static void clear_pads(lh_np *np) {
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    for (int i = 0; i < RING; i++) np->pad_frame[p][i] = UINT32_MAX;
+  }
+}
+
+// Places de cet appareil (bit p = place p).
+static unsigned my_ports(const lh_np *np) {
+  if (!np->is_host) return np->my_ports;
+  unsigned mask = 0;
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    if (np->owner[p] == 0) mask |= 1u << p;
+  }
+  return mask;
+}
+
+// Manette locale de la place [port] : le joueur local i tient la i-ème place
+// de l'appareil. Au repos s'il n'y a pas (ou plus) de joueur pour elle.
+static lh_np_pad local_pad(const lh_np *np, unsigned mine, int port,
+                           const lh_np_pad *local) {
   lh_np_pad idle;
   memset(&idle, 0, sizeof(idle));
-  for (int i = 0; i < np->st.delay; i++) {
-    store_local(np, frame + (uint32_t)i, &idle);
-    store_remote(np, frame + (uint32_t)i, &idle);
-  }
-  np->frame = frame;
-  np->local_sent_upto = frame + (uint32_t)np->st.delay - 1;
-  memset(np->mine, 0, sizeof(np->mine));
-  memset(np->theirs, 0, sizeof(np->theirs));
-  np->st.state = LH_NP_PLAYING;
-  np->st.frame = frame;
+  int rank = count_bits(mine & ((1u << port) - 1u));
+  if (!local || rank >= np->players) return idle;
+  return local[rank];
 }
 
 // Sauvegarde l'état actuel (début de l'image np->frame). NULL si impossible.
@@ -370,16 +465,18 @@ static uint8_t *save_now(lh_np *np, size_t *size) {
   return buf;
 }
 
-static void host_send_state(lh_np *np) {
+static void host_send_state(lh_np *np, np_link *l) {
   size_t size = 0;
   uint8_t *state = save_now(np, &size);
   uint8_t head[4];
   put_u32(head, np->frame);
   // Un cœur sans sauvegarde d'état : on envoie un état vide, l'invité part
   // de zéro lui aussi (ça ne marche que pour un tout début de partie).
-  send_msg2(np, MSG_STATE, head, 4, state, state ? size : 0);
+  send_msg2(l, MSG_STATE, head, 4, state, state ? size : 0);
   free(state);
 }
+
+// --- Empreintes --------------------------------------------------------------
 
 static void remember_check(check_slot *slots, uint32_t frame, uint32_t crc) {
   check_slot *slot = &slots[(frame / LH_NP_CHECK_EVERY) % CHECK_SLOTS];
@@ -393,33 +490,32 @@ static const check_slot *find_check(const check_slot *slots, uint32_t frame) {
   return slot->used && slot->frame == frame ? slot : NULL;
 }
 
-// Hôte : compare les deux empreintes de [frame] si elles sont là.
-static void host_compare(lh_np *np, uint32_t frame) {
-  if (np->st.checks_off) return;
+// Hôte : compare son empreinte de [frame] à celle de l'invité [l].
+static void host_compare(lh_np *np, np_link *l, uint32_t frame) {
+  if (l->checks_off || l->stage != LINK_PLAYING) return;
   const check_slot *a = find_check(np->mine, frame);
-  const check_slot *b = find_check(np->theirs, frame);
+  const check_slot *b = find_check(l->theirs, frame);
   if (!a || !b) return;
   if (a->crc == b->crc) {
-    np->mismatch_after_resync = 0;
+    l->mismatch_after_resync = 0;
     return;
   }
   // Une divergence juste après un recalage : l'état de ce cœur contient
   // des choses propres à chaque appareil, les empreintes ne veulent rien
   // dire. On arrête de comparer plutôt que de recaler sans fin.
-  if (np->has_resynced && np->last_resync_frame + LH_NP_CHECK_EVERY >= frame) {
-    if (++np->mismatch_after_resync >= 2) {
+  if (l->has_resynced && l->last_resync_frame + LH_NP_CHECK_EVERY >= frame) {
+    if (++l->mismatch_after_resync >= 2) {
+      l->checks_off = 1;
       np->st.checks_off = 1;
       return;
     }
   }
-  np->resync_pending = 1;
+  l->resync_pending = 1;
 }
 
 static void take_check(lh_np *np) {
-  if (np->st.checks_off || np->frame == 0 ||
-      np->frame % LH_NP_CHECK_EVERY != 0) {
-    return;
-  }
+  if (np->st.checks_off && !np->is_host) return;
+  if (np->frame == 0 || np->frame % LH_NP_CHECK_EVERY != 0) return;
   size_t size = 0;
   uint8_t *state = save_now(np, &size);
   if (!state) return;
@@ -427,59 +523,301 @@ static void take_check(lh_np *np) {
   free(state);
   if (np->is_host) {
     remember_check(np->mine, np->frame, crc);
-    host_compare(np, np->frame);
+    for (int i = 0; i < LINKS; i++) {
+      host_compare(np, &np->links[i], np->frame);
+    }
   } else {
     uint8_t buf[8];
     put_u32(buf, np->frame);
     put_u32(buf + 4, crc);
-    send_msg(np, MSG_CHECK, buf, sizeof(buf));
+    send_msg(&np->links[0], MSG_CHECK, buf, sizeof(buf));
+  }
+}
+
+// --- Places (hôte) -------------------------------------------------------------
+
+static int playing_guests(const lh_np *np) {
+  int n = 0;
+  for (int i = 0; i < LINKS; i++) {
+    if (np->links[i].stage == LINK_PLAYING && !np->links[i].dead) n++;
+  }
+  return n;
+}
+
+static int free_ports(const lh_np *np) {
+  int n = 0;
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    if (np->owner[p] == OWNER_IDLE) n++;
+  }
+  return n;
+}
+
+static int owned_by(const lh_np *np, int id) {
+  int n = 0;
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    if (np->owner[p] == id) n++;
+  }
+  return n;
+}
+
+static void host_publish_players(lh_np *np) {
+  unsigned used = 0;
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    if (np->owner[p] != OWNER_IDLE) used |= 1u << p;
+  }
+  int devices = 1 + playing_guests(np);
+  np->st.used_ports = (int)used;
+  np->st.devices = devices;
+  np->st.my_ports = (int)my_ports(np);
+  uint8_t buf[2] = {(uint8_t)used, (uint8_t)devices};
+  for (int i = 0; i < LINKS; i++) {
+    np_link *l = &np->links[i];
+    if (l->stage == LINK_PLAYING && !l->dead) send_msg(l, MSG_PLAYERS, buf, 2);
+  }
+}
+
+// Donne à l'invité [l] des places libres, jusqu'à ce qu'il en ait autant que
+// demandé. Il envoie ses manettes pour une place à partir de l'image qui suit
+// la dernière manette au repos déjà partie : rien ne se chevauche.
+static int host_give_seats(lh_np *np, np_link *l) {
+  int given = 0;
+  while (owned_by(np, l->id) < l->wanted) {
+    int port = -1;
+    for (int p = 0; p < LH_NP_MAX_PLAYERS && port < 0; p++) {
+      if (np->owner[p] == OWNER_IDLE) port = p;
+    }
+    if (port < 0) break;
+    np->owner[port] = l->id;
+    uint8_t buf[5];
+    buf[0] = (uint8_t)port;
+    put_u32(buf + 1, np->known_upto[port] + 1u);
+    send_msg(l, MSG_SEAT, buf, sizeof(buf));
+    given++;
+  }
+  return given;
+}
+
+// L'hôte prend des places libres pour ses propres joueurs.
+static int host_take_seats(lh_np *np) {
+  int taken = 0;
+  while (owned_by(np, 0) < np->players) {
+    int port = -1;
+    for (int p = 0; p < LH_NP_MAX_PLAYERS && port < 0; p++) {
+      if (np->owner[p] == OWNER_IDLE) port = p;
+    }
+    if (port < 0) break;
+    np->owner[port] = 0;
+    taken++;
+  }
+  return taken;
+}
+
+// Un invité s'en va : ses places reviennent au repos à partir de sa dernière
+// manette reçue, et la partie continue.
+static void host_drop(lh_np *np, np_link *l) {
+  int was_playing = l->stage == LINK_PLAYING;
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    if (np->owner[p] == l->id) np->owner[p] = OWNER_IDLE;
+  }
+  // Fermer tout de suite, avec des données pas encore lues, ferait perdre
+  // au loin le dernier message (un refus…) : on ferme d'abord l'envoi.
+  if (l->fd >= 0) {
+    shutdown(l->fd, SHUT_WR);
+    l->stage = LINK_CLOSING;
+    l->dead = 0;
+    l->phase_start_ms = now_ms();
+  } else {
+    link_close(l);
+  }
+  if (was_playing) {
+    if (np->had_guest && playing_guests(np) == 0) {
+      end_session(np, LH_NP_END_PEER_LEFT);
+    } else {
+      host_publish_players(np);
+    }
+  }
+}
+
+// Le premier invité arrive : la partie démarre à l'image actuelle, avec des
+// manettes au repos pendant le délai.
+static void host_start(lh_np *np) {
+  clear_pads(np);
+  lh_np_pad idle;
+  memset(&idle, 0, sizeof(idle));
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    for (int i = 0; i < np->st.delay; i++) {
+      store_pad(np, p, np->frame + (uint32_t)i, &idle);
+    }
+  }
+  memset(np->mine, 0, sizeof(np->mine));
+  np->st.state = LH_NP_PLAYING;
+  np->st.frame = np->frame;
+}
+
+// Accueille un invité entre deux images : départ, état, manettes déjà
+// connues à partir de maintenant, puis ses places.
+static void host_welcome(lh_np *np, np_link *l) {
+  if (free_ports(np) == 0) {
+    uint8_t reason = LH_NP_END_FULL;
+    send_msg(l, MSG_REFUSE, &reason, 1);
+    l->dead = 1;
+    return;
+  }
+  if (np->st.state == LH_NP_WAITING) host_start(np);
+  uint8_t buf[5];
+  put_u32(buf, np->frame);
+  buf[4] = (uint8_t)np->st.delay;
+  send_msg(l, MSG_WELCOME, buf, sizeof(buf));
+  host_send_state(np, l);
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    for (uint32_t f = np->frame; !after(f, np->known_upto[p]); f++) {
+      if (has_pad(np, p, f)) send_input(l, np, p, f);
+    }
+  }
+  l->stage = LINK_PLAYING;
+  np->had_guest = 1;
+  host_give_seats(np, l);
+  host_publish_players(np);
+}
+
+// Hôte : envoie ses manettes (et celles des places libres) jusqu'à l'image
+// « maintenant + délai ».
+static void host_fill(lh_np *np, const lh_np_pad *local) {
+  uint32_t target = np->frame + (uint32_t)np->st.delay;
+  unsigned mine = my_ports(np);
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    if (np->owner[p] != 0 && np->owner[p] != OWNER_IDLE) continue;
+    lh_np_pad pad;
+    if (np->owner[p] == 0) {
+      pad = local_pad(np, mine, p, local);
+    } else {
+      memset(&pad, 0, sizeof(pad));
+    }
+    while (after(target, np->known_upto[p])) {
+      uint32_t f = np->known_upto[p] + 1u;
+      store_pad(np, p, f, &pad);
+      broadcast_input(np, p, f, -1);
+    }
+  }
+}
+
+// Invité : envoie les manettes de ses places jusqu'à « maintenant + délai ».
+// Après un recalage vers l'avant, les images sautées reçoivent la même
+// manette.
+static void guest_fill(lh_np *np, const lh_np_pad *local) {
+  uint32_t target = np->frame + (uint32_t)np->st.delay;
+  unsigned mine = np->my_ports;
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    if (!(mine & (1u << p))) continue;
+    lh_np_pad pad = local_pad(np, mine, p, local);
+    while (after(target, np->known_upto[p])) {
+      uint32_t f = np->known_upto[p] + 1u;
+      store_pad(np, p, f, &pad);
+      send_input(&np->links[0], np, p, f);
+    }
   }
 }
 
 // --- Réception -------------------------------------------------------------
 
-static void handle_msg(lh_np *np, uint8_t type, const uint8_t *p, uint32_t len) {
+static void host_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
+                        uint32_t len) {
   switch (type) {
     case MSG_HELLO: {
-      if (!np->is_host || np->st.state != LH_NP_CONNECTING) break;
-      if (len < 6 || memcmp(p, "VJNP", 4) != 0) {
-        end_session(np, LH_NP_END_PROTOCOL);
+      if (l->stage != LINK_HELLO) break;
+      if (len < 7 || memcmp(p, "VJNP", 4) != 0) {
+        l->dead = 1;
         break;
       }
       uint8_t reason = 0;
       if (get_u16(p + 4) != LH_NP_VERSION) {
         reason = LH_NP_END_VERSION;
       } else {
-        size_t id_len = len - 6;
+        size_t id_len = len - 7;
         if (id_len != strlen(np->content_id) ||
-            memcmp(p + 6, np->content_id, id_len) != 0) {
+            memcmp(p + 7, np->content_id, id_len) != 0) {
           reason = LH_NP_END_OTHER_GAME;
+        } else if (free_ports(np) == 0) {
+          reason = LH_NP_END_FULL;
         }
       }
       if (reason) {
-        send_msg(np, MSG_REFUSE, &reason, 1);
-        flush_out(np);
-        end_session(np, reason);
+        send_msg(l, MSG_REFUSE, &reason, 1);
+        l->dead = 1;
         break;
       }
-      np->send_start = 1;
+      int wanted = p[6];
+      l->wanted = wanted < 1 ? 1 : wanted > LH_NP_MAX_PLAYERS ? LH_NP_MAX_PLAYERS
+                                                             : wanted;
+      l->stage = LINK_PENDING;
       break;
     }
+    case MSG_INPUT: {
+      if (l->stage != LINK_PLAYING || len < 5 + PAD_BYTES) break;
+      uint32_t frame = get_u32(p);
+      int port = p[4];
+      if (port >= LH_NP_MAX_PLAYERS || np->owner[port] != l->id) break;
+      // Les manettes d'une place arrivent dans l'ordre, sans trou.
+      if (!after(frame, np->known_upto[port])) break;
+      if (frame != np->known_upto[port] + 1u ||
+          !after(np->frame + RING / 2, frame)) {
+        l->dead = 1;
+        break;
+      }
+      lh_np_pad pad;
+      pad_get(p + 5, &pad);
+      store_pad(np, port, frame, &pad);
+      broadcast_input(np, port, frame, l->id);
+      break;
+    }
+    case MSG_SEATS:
+      if (l->stage != LINK_PLAYING || len < 1) break;
+      if (p[0] > l->wanted) {
+        l->wanted = p[0] > LH_NP_MAX_PLAYERS ? LH_NP_MAX_PLAYERS : p[0];
+        if (host_give_seats(np, l)) host_publish_players(np);
+      }
+      break;
+    case MSG_CHECK:
+      if (l->stage != LINK_PLAYING || len < 8) break;
+      remember_check(l->theirs, get_u32(p), get_u32(p + 4));
+      host_compare(np, l, get_u32(p));
+      break;
+    case MSG_PING:
+      send_msg(l, MSG_PONG, p, len);
+      break;
+    case MSG_PONG:
+      if (len >= 8) {
+        uint64_t sent = (uint64_t)get_u32(p) | ((uint64_t)get_u32(p + 4) << 32);
+        uint64_t now = now_ms();
+        l->ping_ms = now >= sent ? (int)(now - sent) : 0;
+      }
+      break;
+    case MSG_BYE:
+      l->dead = 1;
+      break;
+    default:
+      break;
+  }
+}
+
+static void guest_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
+                         uint32_t len) {
+  switch (type) {
     case MSG_REFUSE:
       end_session(np, len >= 1 ? p[0] : LH_NP_END_PROTOCOL);
       break;
     case MSG_WELCOME:
-      if (np->is_host || len < 5) break;
+      if (len < 5) break;
       np->welcome_frame = get_u32(p);
       np->st.delay = p[4] < 1 ? 1 : p[4] > LH_NP_MAX_DELAY ? LH_NP_MAX_DELAY : p[4];
       np->has_welcome = 1;
       break;
     case MSG_STATE: {
-      if (np->is_host || len < 4) break;
+      if (len < 4) break;
       uint32_t frame = get_u32(p);
       if (len > 4 && np->ops.load_state(np->ops.user, p + 4, len - 4) != 0) {
         uint8_t bye = 0;
-        send_msg(np, MSG_BYE, &bye, 1);
+        send_msg(l, MSG_BYE, &bye, 1);
         end_session(np, LH_NP_END_STATE_FAILED);
         break;
       }
@@ -489,38 +827,55 @@ static void handle_msg(lh_np *np, uint8_t type, const uint8_t *p, uint32_t len) 
         np->frame = frame;
         np->st.resyncs++;
       } else if (np->has_welcome) {
-        start_playing(np, frame);
+        clear_pads(np);
+        np->frame = frame;
+        np->my_ports = 0;
+        np->st.state = LH_NP_PLAYING;
+        np->st.frame = frame;
+        l->stage = LINK_PLAYING;
       }
       break;
     }
     case MSG_INPUT: {
-      if (np->st.state != LH_NP_PLAYING || len < 4 + PAD_BYTES) break;
+      if (np->st.state != LH_NP_PLAYING || len < 5 + PAD_BYTES) break;
       uint32_t frame = get_u32(p);
-      // Trop vieux (déjà joué et recyclé) ou dupliqué : ignoré.
-      if (frame + RING / 2 < np->frame) break;
-      if (frame >= np->frame + RING / 2) {
+      int port = p[4];
+      if (port >= LH_NP_MAX_PLAYERS || (np->my_ports & (1u << port))) break;
+      // Trop vieux (déjà joué et recyclé) : ignoré.
+      if (after(np->frame, frame + RING / 2)) break;
+      if (!after(np->frame + RING / 2, frame)) {
         end_session(np, LH_NP_END_PROTOCOL);
         break;
       }
-      if (has_remote(np, frame)) break;
       lh_np_pad pad;
-      pad_get(p + 4, &pad);
-      store_remote(np, frame, &pad);
+      pad_get(p + 5, &pad);
+      store_pad(np, port, frame, &pad);
       break;
     }
-    case MSG_CHECK:
-      if (!np->is_host || len < 8) break;
-      remember_check(np->theirs, get_u32(p), get_u32(p + 4));
-      host_compare(np, get_u32(p));
+    case MSG_SEAT: {
+      if (np->st.state != LH_NP_PLAYING || len < 5 || p[0] >= LH_NP_MAX_PLAYERS) {
+        break;
+      }
+      int port = p[0];
+      np->my_ports |= (uint8_t)(1u << port);
+      np->known_upto[port] = get_u32(p + 1) - 1u;
+      np->st.my_ports = np->my_ports;
+      break;
+    }
+    case MSG_PLAYERS:
+      if (len < 2) break;
+      np->st.used_ports = p[0];
+      np->st.devices = p[1];
       break;
     case MSG_PING:
-      send_msg(np, MSG_PONG, p, len);
+      send_msg(l, MSG_PONG, p, len);
       break;
     case MSG_PONG:
       if (len >= 8) {
         uint64_t sent = (uint64_t)get_u32(p) | ((uint64_t)get_u32(p + 4) << 32);
         uint64_t now = now_ms();
-        np->st.ping_ms = now >= sent ? (int)(now - sent) : 0;
+        l->ping_ms = now >= sent ? (int)(now - sent) : 0;
+        np->st.ping_ms = l->ping_ms;
       }
       break;
     case MSG_BYE:
@@ -531,67 +886,77 @@ static void handle_msg(lh_np *np, uint8_t type, const uint8_t *p, uint32_t len) 
   }
 }
 
-static void read_in(lh_np *np) {
-  for (int round = 0; round < 64 && np->st.state != LH_NP_ENDED; round++) {
-    if (np->in_cap - np->in_len < 65536) {
-      size_t cap = np->in_cap ? np->in_cap * 2 : 131072;
-      uint8_t *p = (uint8_t *)realloc(np->in, cap);
-      if (!p) {
-        end_session(np, LH_NP_END_PROTOCOL);
-        return;
-      }
-      np->in = p;
-      np->in_cap = cap;
+// Lit ce qui est arrivé sur [l]. -1 si la liaison est coupée ou illisible.
+static int read_in(lh_np *np, np_link *l) {
+  int broken = 0;
+  for (int round = 0; round < 64; round++) {
+    if (l->in_cap - l->in_len < 65536) {
+      size_t cap = l->in_cap ? l->in_cap * 2 : 131072;
+      uint8_t *p = (uint8_t *)realloc(l->in, cap);
+      if (!p) return -1;
+      l->in = p;
+      l->in_cap = cap;
     }
-    ssize_t n = recv(np->fd, np->in + np->in_len, np->in_cap - np->in_len, 0);
+    ssize_t n = recv(l->fd, l->in + l->in_len, l->in_cap - l->in_len, 0);
     if (n > 0) {
-      np->in_len += (size_t)n;
-      np->last_rx_ms = now_ms();
+      l->in_len += (size_t)n;
+      l->last_rx_ms = now_ms();
       continue;
     }
     if (n < 0 && errno == EINTR) continue;
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
-    end_session(np, LH_NP_END_PEER_LEFT);
+    // Coupée : on traite quand même ce qui est déjà arrivé (un refus…).
+    broken = 1;
     break;
   }
   size_t off = 0;
-  while (np->in_len - off >= 5) {
-    uint8_t type = np->in[off];
-    uint32_t len = get_u32(np->in + off + 1);
+  while (l->in_len - off >= 5) {
+    uint8_t type = l->in[off];
+    uint32_t len = get_u32(l->in + off + 1);
     if (len > MAX_MESSAGE) {
-      end_session(np, LH_NP_END_PROTOCOL);
+      broken = 1;
+      if (!np->is_host) end_session(np, LH_NP_END_PROTOCOL);
       break;
     }
-    if (np->in_len - off < 5 + (size_t)len) break;
-    handle_msg(np, type, np->in + off + 5, len);
+    if (l->in_len - off < 5 + (size_t)len) break;
+    if (np->is_host) {
+      host_handle(np, l, type, l->in + off + 5, len);
+    } else {
+      guest_handle(np, l, type, l->in + off + 5, len);
+    }
     off += 5 + (size_t)len;
     // Un état reçu se traite seul : il change l'image courante.
-    if (type == MSG_STATE) break;
-    if (np->st.state == LH_NP_ENDED) break;
+    if (type == MSG_STATE && !broken) break;
+    if (np->st.state == LH_NP_ENDED || l->dead) break;
   }
   if (off > 0) {
-    memmove(np->in, np->in + off, np->in_len - off);
-    np->in_len -= off;
+    memmove(l->in, l->in + off, l->in_len - off);
+    l->in_len -= off;
   }
+  return broken ? -1 : 0;
 }
 
 // --- Connexion -------------------------------------------------------------
 
 static void send_hello(lh_np *np) {
-  uint8_t head[6];
+  uint8_t head[7];
   memcpy(head, "VJNP", 4);
   put_u16(head + 4, LH_NP_VERSION);
-  send_msg2(np, MSG_HELLO, head, 6, np->content_id, strlen(np->content_id));
+  head[6] = (uint8_t)np->players;
+  np->seats_asked = np->players;
+  send_msg2(&np->links[0], MSG_HELLO, head, 7, np->content_id,
+            strlen(np->content_id));
 }
 
-static void on_connected(lh_np *np) {
-  np->connected = 1;
-  np->phase_start_ms = np->last_rx_ms = np->last_ping_ms = now_ms();
+static void guest_connected(lh_np *np) {
+  np_link *l = &np->links[0];
+  link_open(l, l->fd, LINK_HELLO);
   np->st.state = LH_NP_CONNECTING;
-  if (!np->is_host) send_hello(np);
+  send_hello(np);
 }
 
 static void try_next_address(lh_np *np) {
+  np_link *l = &np->links[0];
   while (np->addr_next) {
     struct addrinfo *ai = np->addr_next;
     np->addr_next = ai->ai_next;
@@ -600,9 +965,10 @@ static void try_next_address(lh_np *np) {
     tune_socket(fd);
     int rc = connect(fd, ai->ai_addr, ai->ai_addrlen);
     if (rc == 0 || errno == EINPROGRESS) {
-      np->fd = fd;
+      l->fd = fd;
+      l->stage = LINK_DIALING;
       np->attempt_start_ms = now_ms();
-      if (rc == 0) on_connected(np);
+      if (rc == 0) guest_connected(np);
       return;
     }
     close(fd);
@@ -610,91 +976,180 @@ static void try_next_address(lh_np *np) {
   end_session(np, LH_NP_END_UNREACHABLE);
 }
 
-static void advance_connection(lh_np *np) {
-  if (np->is_host) {
-    if (np->connected || np->listen_fd < 0) return;
-    int fd = accept(np->listen_fd, NULL, NULL);
-    if (fd < 0) return;
-    tune_socket(fd);
-    np->fd = fd;
-    // Un seul ami : on n'écoute plus.
-    close(np->listen_fd);
-    np->listen_fd = -1;
-    on_connected(np);
-    return;
-  }
-  if (np->connected) return;
-  if (np->fd < 0) {
+static void guest_dial(lh_np *np) {
+  np_link *l = &np->links[0];
+  if (l->stage != LINK_DIALING && l->stage != LINK_FREE) return;
+  if (l->fd < 0) {
     try_next_address(np);
     return;
   }
-  struct pollfd pfd = {np->fd, POLLOUT, 0};
+  struct pollfd pfd = {l->fd, POLLOUT, 0};
   if (poll(&pfd, 1, 0) > 0) {
     int err = 0;
     socklen_t len = sizeof(err);
-    getsockopt(np->fd, SOL_SOCKET, SO_ERROR, &err, &len);
+    getsockopt(l->fd, SOL_SOCKET, SO_ERROR, &err, &len);
     if (err == 0) {
-      on_connected(np);
+      guest_connected(np);
       return;
     }
-    close(np->fd);
-    np->fd = -1;
+    close(l->fd);
+    l->fd = -1;
     try_next_address(np);
     return;
   }
   uint64_t now = now_ms();
   if (now - np->attempt_start_ms > CONNECT_TIMEOUT_MS / 2 && np->addr_next) {
-    close(np->fd);
-    np->fd = -1;
+    close(l->fd);
+    l->fd = -1;
     try_next_address(np);
-  } else if (now - np->phase_start_ms > CONNECT_TIMEOUT_MS) {
+  } else if (now - l->phase_start_ms > CONNECT_TIMEOUT_MS) {
     end_session(np, LH_NP_END_UNREACHABLE);
   }
 }
 
-static void pump(lh_np *np) {
+// Hôte : range une nouvelle liaison. -1 s'il n'y a plus d'emplacement.
+static int host_adopt(lh_np *np, int fd) {
+  for (int i = 0; i < LINKS; i++) {
+    np_link *l = &np->links[i];
+    if (l->stage != LINK_FREE) continue;
+    tune_socket(fd);
+    link_open(l, fd, LINK_HELLO);
+    return 0;
+  }
+  return -1;
+}
+
+static void host_accept(lh_np *np) {
+  if (np->listen_fd < 0) return;
+  for (int round = 0; round < 4; round++) {
+    int fd = accept(np->listen_fd, NULL, NULL);
+    if (fd < 0) return;
+    if (host_adopt(np, fd) != 0) {
+      // Plus d'emplacement : on le dit, sans attendre.
+      uint8_t msg[6] = {MSG_REFUSE, 1, 0, 0, 0, LH_NP_END_FULL};
+      set_nonblocking(fd);
+      (void)!send(fd, msg, sizeof(msg), MSG_NOSIGNAL);
+      close(fd);
+    }
+  }
+}
+
+static void ping_link(np_link *l, uint64_t now) {
+  if (now - l->last_ping_ms < PING_EVERY_MS) return;
+  l->last_ping_ms = now;
+  uint8_t buf[8];
+  put_u32(buf, (uint32_t)now);
+  put_u32(buf + 4, (uint32_t)(now >> 32));
+  send_msg(l, MSG_PING, buf, sizeof(buf));
+}
+
+static void host_pump(lh_np *np) {
+  host_accept(np);
+  for (int i = 0; i < LINKS; i++) {
+    np_link *l = &np->links[i];
+    if (l->stage == LINK_FREE) continue;
+    if (l->stage == LINK_CLOSING) {
+      uint8_t junk[4096];
+      ssize_t n;
+      while ((n = recv(l->fd, junk, sizeof(junk), 0)) > 0) {
+      }
+      if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
+                     errno != EINTR) ||
+          now_ms() - l->phase_start_ms > CLOSING_MS) {
+        link_close(l);
+      }
+      continue;
+    }
+    int broken = flush_out(l) != 0;
+    if (!broken && !l->dead) broken = read_in(np, l) != 0;
+    if (!broken && !l->dead) {
+      uint64_t now = now_ms();
+      ping_link(l, now);
+      if (l->stage != LINK_PLAYING &&
+          now - l->phase_start_ms > HANDSHAKE_TIMEOUT_MS) {
+        l->dead = 1;
+      } else if (now - l->last_rx_ms > SILENCE_TIMEOUT_MS) {
+        l->dead = 1;
+      }
+    }
+    if (l->dead && !broken) flush_out(l);  // un refus ou un adieu part
+    if (broken || l->dead) host_drop(np, l);
+  }
+}
+
+static void guest_pump(lh_np *np) {
   if (np->st.state == LH_NP_ENDED) return;
-  advance_connection(np);
-  if (!np->connected || np->st.state == LH_NP_ENDED) return;
-  flush_out(np);
-  read_in(np);
-  if (np->st.state == LH_NP_ENDED) {
-    // Un adieu préparé en lisant (état illisible…) part quand même.
-    flush_out(np);
+  np_link *l = &np->links[0];
+  guest_dial(np);
+  if (np->st.state == LH_NP_ENDED || l->stage == LINK_DIALING ||
+      l->stage == LINK_FREE) {
     return;
   }
-
+  if (flush_out(l) != 0) {
+    end_session(np, LH_NP_END_PEER_LEFT);
+    return;
+  }
+  if (read_in(np, l) != 0) end_session(np, LH_NP_END_PEER_LEFT);
+  if (np->st.state == LH_NP_ENDED) {
+    // Un adieu préparé en lisant (état illisible…) part quand même.
+    flush_out(l);
+    return;
+  }
   uint64_t now = now_ms();
-  if (np->is_host && np->send_start) {
-    np->send_start = 0;
-    uint8_t buf[5];
-    put_u32(buf, np->frame);
-    buf[4] = (uint8_t)np->st.delay;
-    send_msg(np, MSG_WELCOME, buf, sizeof(buf));
-    host_send_state(np);
-    start_playing(np, np->frame);
-  }
-  if (np->is_host && np->resync_pending && np->st.state == LH_NP_PLAYING) {
-    np->resync_pending = 0;
-    np->st.resyncs++;
-    np->has_resynced = 1;
-    np->last_resync_frame = np->frame;
-    host_send_state(np);
-  }
-  if (now - np->last_ping_ms >= PING_EVERY_MS) {
-    np->last_ping_ms = now;
-    uint8_t buf[8];
-    put_u32(buf, (uint32_t)now);
-    put_u32(buf + 4, (uint32_t)(now >> 32));
-    send_msg(np, MSG_PING, buf, sizeof(buf));
-  }
+  ping_link(l, now);
   if (np->st.state == LH_NP_CONNECTING &&
-      now - np->phase_start_ms > HANDSHAKE_TIMEOUT_MS) {
+      now - l->phase_start_ms > HANDSHAKE_TIMEOUT_MS) {
     end_session(np, LH_NP_END_UNREACHABLE);
-  } else if (now - np->last_rx_ms > SILENCE_TIMEOUT_MS) {
+  } else if (now - l->last_rx_ms > SILENCE_TIMEOUT_MS) {
     end_session(np, LH_NP_END_PEER_LEFT);
   }
-  flush_out(np);
+}
+
+static void flush_all(lh_np *np) {
+  for (int i = 0; i < LINKS; i++) {
+    np_link *l = &np->links[i];
+    if (l->stage == LINK_FREE || l->stage == LINK_DIALING ||
+        l->stage == LINK_CLOSING) {
+      continue;
+    }
+    if (flush_out(l) != 0) {
+      if (np->is_host) {
+        host_drop(np, l);
+      } else {
+        end_session(np, LH_NP_END_PEER_LEFT);
+      }
+    }
+    if (!np->is_host) break;
+  }
+}
+
+// Entre deux images : arrivées, places, recalages.
+static void host_between_frames(lh_np *np, const lh_np_pad *local) {
+  if (np->st.state == LH_NP_PLAYING && local) host_fill(np, local);
+  if (host_take_seats(np) && np->st.state == LH_NP_PLAYING) {
+    host_publish_players(np);
+  }
+  for (int i = 0; i < LINKS; i++) {
+    np_link *l = &np->links[i];
+    if (l->stage == LINK_PENDING && !l->dead) host_welcome(np, l);
+  }
+  for (int i = 0; i < LINKS; i++) {
+    np_link *l = &np->links[i];
+    if (l->stage == LINK_PLAYING && !l->dead && l->resync_pending) {
+      l->resync_pending = 0;
+      l->has_resynced = 1;
+      l->last_resync_frame = np->frame;
+      np->st.resyncs++;
+      host_send_state(np, l);
+    }
+  }
+  int worst = -1;
+  for (int i = 0; i < LINKS; i++) {
+    np_link *l = &np->links[i];
+    if (l->stage == LINK_PLAYING && l->ping_ms > worst) worst = l->ping_ms;
+  }
+  np->st.ping_ms = worst;
+  np->st.my_ports = (int)my_ports(np);
 }
 
 // --- API -------------------------------------------------------------------
@@ -707,7 +1162,10 @@ static lh_np *alloc_np(int is_host, const char *content_id, int delay,
   np->ops = ops;
   np->is_host = is_host;
   np->listen_fd = -1;
-  np->fd = -1;
+  for (int i = 0; i < LINKS; i++) {
+    np->links[i].fd = -1;
+    np->links[i].id = is_host ? i + 1 : 0;
+  }
   snprintf(np->content_id, sizeof(np->content_id), "%s",
            content_id ? content_id : "");
   if (delay < 1) delay = LH_NP_DEFAULT_DELAY;
@@ -715,12 +1173,20 @@ static lh_np *alloc_np(int is_host, const char *content_id, int delay,
   np->st.delay = delay;
   np->st.is_host = is_host;
   np->st.ping_ms = -1;
+  np->st.devices = 1;
   np->st.state = is_host ? LH_NP_WAITING : LH_NP_CONNECTING;
-  np->phase_start_ms = np->last_rx_ms = np->last_ping_ms = now_ms();
-  for (int i = 0; i < RING; i++) {
-    np->local_frame[i] = UINT32_MAX;
-    np->remote_frame[i] = UINT32_MAX;
+  np->players = 1;
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    np->owner[p] = OWNER_IDLE;
+    np->known_upto[p] = UINT32_MAX;  // = image -1
   }
+  if (is_host) {
+    np->owner[0] = 0;
+    np->st.my_ports = 1;
+    np->st.used_ports = 1;
+  }
+  clear_pads(np);
+  np->links[0].phase_start_ms = now_ms();
   return np;
 }
 
@@ -735,7 +1201,7 @@ static int listen_on(int port) {
     a.sin6_family = AF_INET6;
     a.sin6_addr = in6addr_any;
     a.sin6_port = htons((uint16_t)port);
-    if (bind(fd, (struct sockaddr *)&a, sizeof(a)) == 0 && listen(fd, 2) == 0) {
+    if (bind(fd, (struct sockaddr *)&a, sizeof(a)) == 0 && listen(fd, 4) == 0) {
       set_nonblocking(fd);
       return fd;
     }
@@ -749,7 +1215,7 @@ static int listen_on(int port) {
   a4.sin_family = AF_INET;
   a4.sin_addr.s_addr = htonl(INADDR_ANY);
   a4.sin_port = htons((uint16_t)port);
-  if (bind(fd, (struct sockaddr *)&a4, sizeof(a4)) != 0 || listen(fd, 2) != 0) {
+  if (bind(fd, (struct sockaddr *)&a4, sizeof(a4)) != 0 || listen(fd, 4) != 0) {
     close(fd);
     return -1;
   }
@@ -793,31 +1259,52 @@ lh_np *lh_np_from_socket(int fd, int is_host, const char *content_id,
   if (fd < 0) return NULL;
   lh_np *np = alloc_np(is_host, content_id, delay, ops);
   if (!np) return NULL;
-  tune_socket(fd);
-  np->fd = fd;
-  on_connected(np);
+  if (is_host) {
+    host_adopt(np, fd);
+  } else {
+    tune_socket(fd);
+    np->links[0].fd = fd;
+    guest_connected(np);
+  }
   return np;
 }
 
-int lh_np_frame(lh_np *np, const lh_np_pad *local, lh_np_pad out[2]) {
+int lh_np_add_socket(lh_np *np, int fd) {
+  if (!np || !np->is_host || fd < 0 || np->st.state == LH_NP_ENDED) return -1;
+  return host_adopt(np, fd);
+}
+
+void lh_np_set_players(lh_np *np, int players) {
+  if (!np) return;
+  if (players < 1) players = 1;
+  if (players > LH_NP_MAX_PLAYERS) players = LH_NP_MAX_PLAYERS;
+  np->players = players;
+}
+
+int lh_np_frame(lh_np *np, const lh_np_pad *local,
+                lh_np_pad out[LH_NP_MAX_PLAYERS]) {
   if (!np) return -1;
-  pump(np);
+  if (np->st.state == LH_NP_ENDED) return -1;
+  if (np->is_host) {
+    host_pump(np);
+    if (np->st.state != LH_NP_ENDED) host_between_frames(np, local);
+  } else {
+    guest_pump(np);
+    if (np->st.state == LH_NP_PLAYING) {
+      if (local) guest_fill(np, local);
+      if (np->players > np->seats_asked) {
+        np->seats_asked = np->players;
+        uint8_t n = (uint8_t)np->players;
+        send_msg(&np->links[0], MSG_SEATS, &n, 1);
+      }
+    }
+  }
+  flush_all(np);
   if (np->st.state == LH_NP_ENDED) return -1;
   if (np->st.state != LH_NP_PLAYING || !local) return 0;
 
-  // La manette locale part pour l'image « maintenant + délai ». Après un
-  // recalage vers l'avant, les images sautées reçoivent la même manette.
-  uint32_t target = np->frame + (uint32_t)np->st.delay;
-  while ((int32_t)(target - np->local_sent_upto) > 0) {
-    np->local_sent_upto++;
-    store_local(np, np->local_sent_upto, local);
-    send_input(np, np->local_sent_upto);
-  }
-  flush_out(np);
-  if (np->st.state == LH_NP_ENDED) return -1;
-
-  if (!has_remote(np, np->frame) ||
-      np->local_frame[np->frame % RING] != np->frame) {
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    if (has_pad(np, p, np->frame)) continue;
     uint64_t now = now_ms();
     if (!np->waiting) {
       np->waiting = 1;
@@ -830,10 +1317,9 @@ int lh_np_frame(lh_np *np, const lh_np_pad *local, lh_np_pad out[2]) {
   np->st.waiting_ms = 0;
 
   take_check(np);
-  const lh_np_pad *mine = &np->local[np->frame % RING];
-  const lh_np_pad *theirs = &np->remote[np->frame % RING];
-  out[0] = np->is_host ? *mine : *theirs;
-  out[1] = np->is_host ? *theirs : *mine;
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    out[p] = np->pads[p][np->frame % RING];
+  }
   np->frame++;
   np->st.frame = np->frame;
   // Une divergence vue ici fait partir le recalage au prochain appel, au
@@ -853,18 +1339,27 @@ void lh_np_get_status(const lh_np *np, lh_np_status *out) {
 
 void lh_np_destroy(lh_np *np) {
   if (!np) return;
-  if (np->fd >= 0) {
-    if (np->connected && np->st.state != LH_NP_ENDED) {
+  for (int i = 0; i < LINKS; i++) {
+    np_link *l = &np->links[i];
+    if (l->fd < 0) continue;
+    if (l->stage != LINK_DIALING && l->stage != LINK_FREE &&
+        l->stage != LINK_CLOSING && np->st.state != LH_NP_ENDED) {
       uint8_t bye = 0;
-      send_msg(np, MSG_BYE, &bye, 1);
-      flush_out(np);
+      send_msg(l, MSG_BYE, &bye, 1);
+      flush_out(l);
     }
-    close(np->fd);
+    close(l->fd);
+    free(l->in);
+    free(l->out);
+  }
+  for (int i = 0; i < LINKS; i++) {
+    if (np->links[i].fd < 0) {
+      free(np->links[i].in);
+      free(np->links[i].out);
+    }
   }
   if (np->listen_fd >= 0) close(np->listen_fd);
   if (np->addrs) freeaddrinfo(np->addrs);
-  free(np->in);
-  free(np->out);
   free(np);
 }
 

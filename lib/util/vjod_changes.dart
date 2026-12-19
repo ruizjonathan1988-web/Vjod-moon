@@ -15,6 +15,12 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.66', [
+    'Jeux : jouer en ligne jusqu’à 4 joueurs, chacun chez soi ou à plusieurs sur le même appareil avec des manettes. Un ami peut arriver ou partir en pleine partie.',
+    'Jeux : les téléphones deviennent des manettes. Menu pause › « Manettes téléphones », on scanne le QR code et on joue (jusqu’à 4 joueurs, aussi en ligne).',
+    'Jeux : le bouton « Jouer à deux en ligne » devient « Jouer en ligne ».',
+    '« Ok Google, mets Coco » : lancer un film ou une série à la voix.',
+  ]),
   VjodRelease('5.65', [
     'Jeux : la loupe trouve maintenant aussi les jeux RomM quand le serveur n’a pas de jeux (avant, « spyro » ne trouvait rien).',
   ]),
