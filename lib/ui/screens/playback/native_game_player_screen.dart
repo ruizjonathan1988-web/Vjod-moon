@@ -771,6 +771,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       server: server,
       pads: pads,
       grabFrame: () => _player.grabFrameJpeg(),
+      grabAudio: () => _player.grabAudio(),
       title: widget.gameName ?? '',
       onClosed: () {
         if (!mounted || _phonePadRemote != remote) return;

@@ -79,9 +79,13 @@ body.video #face{transform:scale(.85)}
     // (servie par le serveur, /jouer/ws) : l'adresse suit celle de la page.
     var dir=location.pathname.replace(/[^\/]*$/,'');
     ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+dir+'ws'+location.search);
-    ws.binaryType='blob';
+    ws.binaryType='arraybuffer';
     ws.onmessage=function(e){
-      if(typeof e.data!=='string'){showFrame(e.data);return;}
+      if(typeof e.data!=='string'){
+        if(new Uint8Array(e.data,0,1)[0]===65)playAudio(e.data);
+        else showFrame(new Blob([e.data],{type:'image/jpeg'}));
+        return;
+      }
       var m={};try{m=JSON.parse(e.data)}catch(_){}
       if(m.p){say('<b>Joueur '+m.p+'</b>Regarde l\'écran !',m.p);if(navigator.vibrate)navigator.vibrate([60,40,60]);}
       else if(m.full){done=true;say('La partie est complète (4 joueurs).');}
@@ -96,6 +100,25 @@ body.video #face{transform:scale(.85)}
     ecran.onload=function(){if(lastUrl&&lastUrl!==url)URL.revokeObjectURL(lastUrl);lastUrl=url;};
     ecran.src=url;
     if(!document.body.classList.contains('video'))document.body.classList.add('video');
+  }
+  // Le son du jeu (à distance) : 'A', fréquence, mono 16 bits. Le navigateur
+  // n'accepte le son qu'après un premier toucher.
+  var actx=null,nextT=0;
+  function unlockAudio(){
+    if(!actx){var C=window.AudioContext||window.webkitAudioContext;if(C)actx=new C();}
+    if(actx&&actx.state==='suspended')actx.resume();
+  }
+  function playAudio(buf){
+    if(!actx||actx.state!=='running'||buf.byteLength<7)return;
+    var dv=new DataView(buf),rate=dv.getUint32(1,true),n=(buf.byteLength-5)>>1;
+    if(rate<8000||rate>96000)return;
+    var ab=actx.createBuffer(1,n,rate),ch=ab.getChannelData(0);
+    for(var i=0;i<n;i++)ch[i]=dv.getInt16(5+2*i,true)/32768;
+    var src=actx.createBufferSource();src.buffer=ab;src.connect(actx.destination);
+    var now=actx.currentTime;
+    // Trop de retard ou trou : on se recale juste devant.
+    if(nextT<now+0.02||nextT>now+0.4)nextT=now+0.08;
+    src.start(nextT);nextT+=n/rate;
   }
   function send(force){
     var msg=JSON.stringify({b:mask,x:sx,y:sy});
@@ -134,6 +157,7 @@ body.video #face{transform:scale(.85)}
   var first=true;
   document.addEventListener('touchstart',function(e){
     e.preventDefault();
+    unlockAudio();
     if(first){first=false;var d=document.documentElement;
       if(d.requestFullscreen)d.requestFullscreen().then(function(){if(screen.orientation&&screen.orientation.lock)screen.orientation.lock('landscape').catch(function(){});}).catch(function(){});}
     for(var i=0;i<e.changedTouches.length;i++){

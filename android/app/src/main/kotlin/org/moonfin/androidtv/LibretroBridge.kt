@@ -254,9 +254,15 @@ class LibretroBridge(
       "analogStickPorts" -> result.success(analogStickPorts())
       // « Jouer à distance » : l'image du jeu envoyée à un ami, en JPEG.
       "setStreaming" -> {
-        nativeSetStreaming((args["on"] as? Boolean) ?: false)
+        val on = (args["on"] as? Boolean) ?: false
+        nativeSetStreaming(on)
+        synchronized(streamAudioLock) {
+          streamAudioOn = on
+          streamAudioCount = 0
+        }
         result.success(null)
       }
+      "grabAudio" -> result.success(grabStreamAudio())
       "grabFrameJpeg" -> grabFrameJpeg(
         (args["quality"] as? Int) ?: 60,
         (args["maxWidth"] as? Int) ?: 480,
@@ -429,6 +435,7 @@ class LibretroBridge(
   fun stop() {
     // « Jouer à distance » : plus de copie d'image une fois la partie finie.
     nativeSetStreaming(false)
+    streamAudioOn = false
     val hadActiveSession = isActive
     isActive = false
     userPaused = false
@@ -476,6 +483,7 @@ class LibretroBridge(
   }
 
   private fun startAudio(sampleRate: Int) {
+    audioSampleRate = sampleRate
     val track = buildAudioTrack(sampleRate)
     audioTrack = track
     track.play()
@@ -535,7 +543,10 @@ class LibretroBridge(
         val read = nativeReadAudio(buffer, AUDIO_CHUNK_FRAMES)
         // Write only what the ring had, since padding silence would pop. On a
         // short read the emulator is priming or paused, so give it a moment.
-        if (read > 0) track.write(buffer, 0, read * 2)
+        if (read > 0) {
+          if (streamAudioOn) streamAudioTap(buffer, read)
+          track.write(buffer, 0, read * 2)
+        }
         if (read < AUDIO_CHUNK_FRAMES) Thread.sleep(2)
       }
     } catch (e: InterruptedException) {
@@ -879,6 +890,59 @@ class LibretroBridge(
   private val streamExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
   private val streamBusy = java.util.concurrent.atomic.AtomicBoolean(false)
   private var streamPixels: java.nio.ByteBuffer? = null
+
+  // « Jouer à distance » : copie du son pour l'ami, en mono, réduite vers
+  // 22-24 kHz (un échantillon sur deux au-delà de 40 kHz). Au plus une
+  // seconde en attente : un ami qui ne lit plus ne fait pas grossir la mémoire.
+  @Volatile private var audioSampleRate = 0
+  @Volatile private var streamAudioOn = false
+  private val streamAudioLock = Any()
+  private val streamAudioBuf = ShortArray(48000)
+  private var streamAudioCount = 0
+  private var streamAudioPhase = 0
+
+  private fun streamAudioStep(): Int = if (audioSampleRate > 40000) 2 else 1
+
+  private fun streamAudioTap(stereo: ShortArray, frames: Int) {
+    val step = streamAudioStep()
+    synchronized(streamAudioLock) {
+      if (!streamAudioOn) return
+      val cap = audioSampleRate / step
+      for (i in 0 until frames) {
+        streamAudioPhase = (streamAudioPhase + 1) % step
+        if (streamAudioPhase != 0) continue
+        if (streamAudioCount >= cap || streamAudioCount >= streamAudioBuf.size) {
+          // Trop d'attente : on repart à zéro plutôt que de prendre du retard.
+          streamAudioCount = 0
+        }
+        val mono = (stereo[2 * i].toInt() + stereo[2 * i + 1].toInt()) / 2
+        streamAudioBuf[streamAudioCount++] = mono.toShort()
+      }
+    }
+  }
+
+  // Message pour l'ami : 'A', fréquence (4 octets, petit-boutiste), puis les
+  // échantillons mono 16 bits petit-boutistes. Null s'il n'y a rien.
+  private fun grabStreamAudio(): ByteArray? {
+    synchronized(streamAudioLock) {
+      val n = streamAudioCount
+      if (n == 0 || audioSampleRate <= 0) return null
+      val rate = audioSampleRate / streamAudioStep()
+      val out = ByteArray(5 + 2 * n)
+      out[0] = 'A'.code.toByte()
+      out[1] = (rate and 0xFF).toByte()
+      out[2] = ((rate shr 8) and 0xFF).toByte()
+      out[3] = ((rate shr 16) and 0xFF).toByte()
+      out[4] = ((rate shr 24) and 0xFF).toByte()
+      for (i in 0 until n) {
+        val v = streamAudioBuf[i].toInt()
+        out[5 + 2 * i] = (v and 0xFF).toByte()
+        out[6 + 2 * i] = ((v shr 8) and 0xFF).toByte()
+      }
+      streamAudioCount = 0
+      return out
+    }
+  }
 
   private fun grabFrameJpeg(quality: Int, maxWidth: Int, result: MethodChannel.Result) {
     if (!streamBusy.compareAndSet(false, true)) {

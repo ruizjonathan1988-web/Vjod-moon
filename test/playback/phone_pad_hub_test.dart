@@ -156,6 +156,8 @@ void main() {
     expect(phonePadPageHtml, contains('{"m":1}'));
     expect(phonePadPageHtml, contains('Joueur '));
     expect(phonePadPageHtml, contains('lang="fr"'));
+    // À distance : le son (« A » en tête) n'est pas pris pour une image.
+    expect(phonePadPageHtml, contains('[0]===65)playAudio(e.data)'));
     // Aucun fichier externe : la page marche sans Internet.
     expect(phonePadPageHtml, isNot(contains('https://')));
   });

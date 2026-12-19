@@ -185,6 +185,9 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
   Future<void> setStreaming(bool on) async {}
 
   @override
+  Future<Uint8List?> grabAudio() async => null;
+
+  @override
   Future<Uint8List?> grabFrameJpeg({int quality = 60, int maxWidth = 480}) async =>
       null;
 

@@ -10,7 +10,8 @@ import 'phone_pad_server.dart';
 /// son téléphone, par Ma TV (iptvchk/jouer.py dans checker).
 ///
 /// VJOD ouvre un salon, s'y branche en WebSocket, puis :
-/// - envoie l'image du jeu (JPEG, messages binaires) tant qu'un ami est là ;
+/// - envoie l'image du jeu (JPEG) et le son (« A », fréquence, mono 16 bits),
+///   en messages binaires, tant qu'un ami est là ;
 /// - reçoit {"in": id}, {"from": id, "d": "…"}, {"out": id} et les passe au
 ///   serveur des manettes comme n'importe quel téléphone de la maison ;
 /// - répond à un ami par {"to": id, "d": "…"}.
@@ -110,7 +111,14 @@ String encodePhonePadRelayTo(int friend, String data) =>
 
 /// Le lien vivant avec Ma TV pour une partie à distance.
 class PhonePadRemote {
-  PhonePadRemote._(this.room, this._ws, this._pads, this._grab, this.onClosed) {
+  PhonePadRemote._(
+    this.room,
+    this._ws,
+    this._pads,
+    this._grab,
+    this._grabAudio,
+    this.onClosed,
+  ) {
     _ws.listen(
       (message) {
         if (message is String) _onText(message);
@@ -125,6 +133,7 @@ class PhonePadRemote {
   final WebSocket _ws;
   final PhonePadServer _pads;
   final Future<Uint8List?> Function() _grab;
+  final Future<Uint8List?> Function()? _grabAudio;
   final void Function()? onClosed;
 
   /// Ami de Ma TV → téléphone pour le serveur des manettes.
@@ -145,6 +154,7 @@ class PhonePadRemote {
     required TvSourcesServer server,
     required PhonePadServer pads,
     required Future<Uint8List?> Function() grabFrame,
+    Future<Uint8List?> Function()? grabAudio,
     String title = '',
     void Function()? onClosed,
   }) async {
@@ -171,7 +181,7 @@ class PhonePadRemote {
         phonePadRemoteSocketUri(server, room).toString(),
       ).timeout(const Duration(seconds: 10));
       ws.pingInterval = const Duration(seconds: 20);
-      return PhonePadRemote._(room, ws, pads, grabFrame, onClosed);
+      return PhonePadRemote._(room, ws, pads, grabFrame, grabAudio, onClosed);
     } catch (_) {
       return null;
     }
@@ -218,6 +228,11 @@ class PhonePadRemote {
     if (_sending || _done) return;
     _sending = true;
     try {
+      // Le son d'abord (il commence par 'A'), puis l'image (JPEG).
+      final audio = await _grabAudio?.call();
+      if (audio != null && !_done && _ws.readyState == WebSocket.open) {
+        _ws.add(audio);
+      }
       final jpeg = await _grab();
       if (jpeg != null && !_done && _ws.readyState == WebSocket.open) {
         _ws.add(jpeg);
