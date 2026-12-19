@@ -461,6 +461,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _netplayTimer?.cancel();
     _speedTimer?.cancel();
     unawaited(_relayBridge?.close());
+    unawaited(_relayHost?.close());
     _inputNoticeTimer?.cancel();
     _overlayScroll.dispose();
     _settingsScroll.dispose();
@@ -1286,8 +1287,13 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   /// VJOD 5.57 : la partie à deux par Ma TV (pont local vers la seedbox).
+  /// L'invité a un pont ; l'hôte, un salon par invité (jusqu'à trois).
   NetplayRelayBridge? _relayBridge;
+  NetplayRelayHost? _relayHost;
   String? _relayCode;
+
+  /// Les ports de cet appareil déjà annoncés au moteur réseau.
+  int _netplayLocalMask = 1;
 
   String _jellyfinName() {
     try {
@@ -1322,14 +1328,41 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         who: _jellyfinName(),
       );
       if (room == null) return null;
-      final bridge = await NetplayRelayBridge.host(
-        server,
-        room.code,
-        enginePort: setup.port,
+      // Le premier salon est déjà créé ; les suivants, à l'arrivée de
+      // chaque ami.
+      NetplayRoom? first = room;
+      final relayHost = NetplayRelayHost(
+        openRoom: () async {
+          final ready = first;
+          if (ready != null) {
+            first = null;
+            return ready;
+          }
+          return api.create(
+            title: room.title.isNotEmpty ? room.title : widget.gameName ?? '',
+            system: widget.core,
+            route: room.route,
+            who: room.who,
+          );
+        },
+        openBridge: (code, {required onFriend, required onClosed}) =>
+            NetplayRelayBridge.host(
+              server,
+              code,
+              enginePort: setup.port,
+              onFriend: onFriend,
+              onClosed: onClosed,
+            ),
+        onCode: (code) {
+          if (mounted) setState(() => _relayCode = code);
+        },
       );
-      if (bridge == null) return null;
-      _relayBridge = bridge;
-      _relayCode = room.code;
+      if (!await relayHost.start()) {
+        await relayHost.close();
+        return null;
+      }
+      _relayHost = relayHost;
+      _relayCode = relayHost.code;
       return setup;
     }
     final bridge = await NetplayRelayBridge.join(server, setup.code!);
@@ -1373,7 +1406,21 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     );
   }
 
+  /// Les ports de cet appareil qui jouent en réseau : le port 0, plus ceux
+  /// des manettes branchées (une place chacun dans la partie).
+  int _netplayLocalPorts() => netplayLocalPortsMask([
+    for (final d in _controllerDevices)
+      if (d.deviceClass == NativeControllerDeviceClass.gamepad &&
+          d.port != null)
+        d.port!,
+  ]);
+
   Future<void> _pollNetplay() async {
+    final mask = _netplayLocalPorts();
+    if (mask != _netplayLocalMask) {
+      _netplayLocalMask = mask;
+      await _netplay.setLocalPorts(mask);
+    }
     final status = await _netplay.status();
     if (!mounted || status == null) return;
     if (status.phase == NetplayPhase.ended && !_netplayEndShown) {

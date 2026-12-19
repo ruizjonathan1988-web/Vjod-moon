@@ -1,12 +1,21 @@
-// Jeu en réseau à deux (une partie, deux appareils, chacun chez soi).
+// Jeu en réseau à plusieurs (une partie, jusqu'à quatre appareils, chacun
+// chez soi, et plusieurs joueurs possibles sur un même appareil).
 //
-// Principe : les deux appareils font tourner la même partie, image par image.
-// Chacun envoie à l'autre l'état de sa manette pour l'image « maintenant +
-// délai » ; une image ne tourne que lorsque les deux manettes sont connues.
-// Le délai (quelques images) absorbe le temps de trajet. Au départ, l'hôte
-// envoie sa sauvegarde d'état : les deux partent exactement du même point.
-// Ensuite, une empreinte de l'état est comparée régulièrement ; si les deux
-// parties divergent, l'hôte renvoie son état et l'invité s'y recale.
+// Principe : tous les appareils font tourner la même partie, image par image.
+// L'hôte est au centre : chaque invité lui envoie ses manettes, il les fait
+// suivre aux autres invités, avec les siennes. Chaque manette part pour
+// l'image « maintenant + délai » ; une image ne tourne que lorsque les quatre
+// manettes de la partie sont connues (une place libre reçoit une manette au
+// repos, envoyée par l'hôte). Le délai (quelques images) absorbe le temps de
+// trajet. À l'arrivée d'un invité, même en cours de partie, l'hôte lui envoie
+// sa sauvegarde d'état : il part exactement du même point. Ensuite, une
+// empreinte de l'état est comparée régulièrement ; si un invité diverge,
+// l'hôte lui renvoie son état et il s'y recale.
+//
+// Les places (joueurs 1 à 4) sont distribuées par l'hôte : il garde la
+// première, chaque invité en demande autant qu'il a de joueurs chez lui.
+// Quand un invité s'en va, ses places reviennent au repos et la partie
+// continue pour les autres.
 //
 // Le transport est un flux TCP (fiable et ordonné, comme le jeu en réseau de
 // RetroArch). Tout tourne sur le fil d'émulation : lh_np_frame ne bloque
@@ -25,10 +34,13 @@
 extern "C" {
 #endif
 
-#define LH_NP_VERSION 1
+#define LH_NP_VERSION 2
 #define LH_NP_DEFAULT_PORT 55436
 #define LH_NP_DEFAULT_DELAY 3
 #define LH_NP_MAX_DELAY 15
+// Joueurs dans une partie (ports 0 à 3), et invités autour de l'hôte.
+#define LH_NP_MAX_PLAYERS 4
+#define LH_NP_MAX_GUESTS 3
 // Une empreinte de l'état est comparée toutes les LH_NP_CHECK_EVERY images.
 #define LH_NP_CHECK_EVERY 600
 
@@ -50,7 +62,7 @@ typedef struct {
 } lh_np_ops;
 
 typedef enum {
-  LH_NP_WAITING = 0,     // hôte : attend son ami
+  LH_NP_WAITING = 0,     // hôte : attend son premier invité
   LH_NP_CONNECTING = 1,  // invité : se connecte, ou poignée de main en cours
   LH_NP_PLAYING = 2,
   LH_NP_ENDED = 3,
@@ -58,13 +70,14 @@ typedef enum {
 
 typedef enum {
   LH_NP_END_NONE = 0,
-  LH_NP_END_PEER_LEFT = 1,       // l'autre a quitté ou la liaison est coupée
+  LH_NP_END_PEER_LEFT = 1,       // l'hôte (ou le dernier invité) est parti
   LH_NP_END_UNREACHABLE = 2,     // impossible de joindre l'hôte
   LH_NP_END_OTHER_GAME = 3,      // pas le même jeu (fichier différent)
   LH_NP_END_VERSION = 4,         // versions de VJOD incompatibles
   LH_NP_END_STATE_FAILED = 5,    // l'état de l'hôte n'a pas pu être chargé
   LH_NP_END_PROTOCOL = 6,        // message illisible
   LH_NP_END_LISTEN_FAILED = 7,   // l'hôte n'a pas pu ouvrir son port
+  LH_NP_END_FULL = 8,            // plus de place libre dans la partie
 } lh_np_end;
 
 typedef struct {
@@ -72,15 +85,20 @@ typedef struct {
   int end_reason;  // lh_np_end
   int is_host;
   int delay;       // images
-  int ping_ms;     // aller-retour mesuré, -1 tant qu'inconnu
+  int ping_ms;     // aller-retour mesuré (le pire des invités pour
+                   // l'hôte), -1 tant qu'inconnu
   int resyncs;     // recalages faits depuis le début
   int checks_off;  // 1 si les empreintes ont été abandonnées (état instable)
   uint32_t frame;  // prochaine image à faire tourner
-  int waiting_ms;  // depuis quand l'image attend la manette de l'autre
+  int waiting_ms;  // depuis quand l'image attend une manette d'un autre
+  int devices;     // appareils dans la partie, celui-ci compris
+  int my_ports;    // places tenues par cet appareil (bit 0 = joueur 1)
+  int used_ports;  // places tenues par un vrai joueur, tous appareils
 } lh_np_status;
 
-// Hôte : écoute sur [port] (0 = LH_NP_DEFAULT_PORT). [content_id] identifie le
-// jeu (le même fichier doit donner le même identifiant des deux côtés).
+// Hôte : écoute sur [port] (0 = LH_NP_DEFAULT_PORT) et accepte jusqu'à trois
+// invités, même en cours de partie. [content_id] identifie le jeu (le même
+// fichier doit donner le même identifiant partout).
 // [delay] en images, borné à 1..LH_NP_MAX_DELAY. NULL si le port n'a pas pu
 // être ouvert ou si la plateforme ne sait pas faire.
 lh_np *lh_np_host(int port, const char *content_id, int delay, lh_np_ops ops);
@@ -91,17 +109,28 @@ lh_np *lh_np_host(int port, const char *content_id, int delay, lh_np_ops ops);
 lh_np *lh_np_join(const char *address, int port, const char *content_id,
                   lh_np_ops ops);
 
-// Pour les tests : une liaison déjà ouverte (par exemple socketpair).
+// Une liaison déjà ouverte (par exemple socketpair, ou un relais). Pour un
+// hôte, d'autres invités s'ajoutent avec lh_np_add_socket.
 lh_np *lh_np_from_socket(int fd, int is_host, const char *content_id,
                          int delay, lh_np_ops ops);
 
-// À appeler avant chaque image, sur le fil d'émulation. [local] est la manette
-// de ce joueur, lue une seule fois par image (les appels suivants pour la même
-// image l'ignorent). Remplit out[0] (joueur 1, l'hôte) et out[1] (joueur 2,
-// l'invité).
+// Hôte : un invité de plus sur une liaison déjà ouverte. 0 si accepté.
+int lh_np_add_socket(lh_np *np, int fd);
+
+// Joueurs sur cet appareil (1 à 4, 1 par défaut). Une hausse demande des
+// places de plus à l'hôte ; une baisse garde les places, avec une manette
+// au repos.
+void lh_np_set_players(lh_np *np, int players);
+
+// À appeler avant chaque image, sur le fil d'émulation. [local] contient les
+// manettes des joueurs de cet appareil (autant que lh_np_set_players), ou
+// NULL en pause. Le joueur local i tient la i-ème place de cet appareil (par
+// ordre croissant, voir status.my_ports). Chaque manette est lue une seule
+// fois par image. Remplit out[0..3] (joueurs 1 à 4).
 // Retourne 1 : l'image peut tourner. 0 : attendre un peu et rappeler.
-// -1 : la partie à deux est finie (voir lh_np_get_status), jouer seul.
-int lh_np_frame(lh_np *np, const lh_np_pad *local, lh_np_pad out[2]);
+// -1 : la partie en réseau est finie (voir lh_np_get_status), jouer seul.
+int lh_np_frame(lh_np *np, const lh_np_pad *local,
+                lh_np_pad out[LH_NP_MAX_PLAYERS]);
 
 void lh_np_get_status(const lh_np *np, lh_np_status *out);
 

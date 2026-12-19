@@ -553,6 +553,12 @@ struct lh_host {
   atomic_int np_resyncs;
   atomic_int np_waiting_ms;
   atomic_uint np_frame;
+  atomic_int np_devices;
+  atomic_int np_my_ports;
+  atomic_int np_used_ports;
+  // Ports de cet appareil qui jouent en réseau (bit 0 = port 0) : chacun
+  // reçoit une place dans la partie, dans l'ordre.
+  atomic_int np_local_ports;
   // L'invité joue avec la mémoire de sauvegarde de l'hôte : elle ne doit pas
   // remplacer la sienne. Reste posé jusqu'à la fin de la session.
   atomic_int sram_locked;
@@ -2529,6 +2535,9 @@ static void np_publish(struct lh_host *h) {
   atomic_store(&h->np_resyncs, st.resyncs);
   atomic_store(&h->np_waiting_ms, st.waiting_ms);
   atomic_store(&h->np_frame, st.frame);
+  atomic_store(&h->np_devices, st.devices);
+  atomic_store(&h->np_my_ports, st.my_ports);
+  atomic_store(&h->np_used_ports, st.used_ports);
 }
 
 // Ferme la partie à deux ; le dernier état reste lisible par lh_netplay_status.
@@ -2556,37 +2565,49 @@ static void np_adopt(struct lh_host *h) {
   np_publish(h);
 }
 
-// Manettes de l'image suivante. 1 : l'image peut tourner, avec les deux
-// manettes publiées sur les ports 0 (hôte) et 1 (invité). 0 : attendre
-// l'autre. Sur une fin de partie à deux, on continue seul (retour 1).
-static int np_step(struct lh_host *h) {
-  // Ce joueur tient toujours la manette du port 0 de son appareil. Un appui
-  // plus court qu'une image compte quand même.
-  unsigned queued = atomic_exchange(&h->input_transitions[0], 0u);
-  lh_np_pad local;
-  local.buttons = (uint16_t)((atomic_load(&h->input_level[0]) | queued) &
-                             LH_INPUT_MASK);
-  uint32_t left = atomic_load(&h->analog_level[0][0]);
-  uint32_t right = atomic_load(&h->analog_level[0][1]);
-  uint32_t trig = atomic_load(&h->trigger_level[0]);
-  local.lx = unpack_x(left);
-  local.ly = unpack_y(left);
-  local.rx = unpack_x(right);
-  local.ry = unpack_y(right);
-  local.l2 = (uint16_t)unpack_x(trig);
-  local.r2 = (uint16_t)unpack_y(trig);
+// Manette d'un port de cet appareil, telle qu'elle part en réseau. Un appui
+// plus court qu'une image compte quand même.
+static void np_read_port(struct lh_host *h, int port, lh_np_pad *pad) {
+  unsigned queued = atomic_exchange(&h->input_transitions[port], 0u);
+  pad->buttons = (uint16_t)((atomic_load(&h->input_level[port]) | queued) &
+                            LH_INPUT_MASK);
+  uint32_t left = atomic_load(&h->analog_level[port][0]);
+  uint32_t right = atomic_load(&h->analog_level[port][1]);
+  uint32_t trig = atomic_load(&h->trigger_level[port]);
+  pad->lx = unpack_x(left);
+  pad->ly = unpack_y(left);
+  pad->rx = unpack_x(right);
+  pad->ry = unpack_y(right);
+  pad->l2 = (uint16_t)unpack_x(trig);
+  pad->r2 = (uint16_t)unpack_y(trig);
+}
 
-  lh_np_pad pads[2];
-  int r = lh_np_frame(h->netplay, &local, pads);
+// Manettes de l'image suivante. 1 : l'image peut tourner, avec les quatre
+// places de la partie publiées sur les ports 0 à 3 (joueurs 1 à 4). 0 :
+// attendre les autres. Sur une fin de partie en réseau, on continue seul
+// (retour 1).
+static int np_step(struct lh_host *h) {
+  // Les joueurs de cet appareil : le port 0, plus les ports ajoutés
+  // (manettes, téléphones). Le i-ème tient la i-ème place de l'appareil.
+  unsigned mask = (unsigned)atomic_load(&h->np_local_ports) | 1u;
+  lh_np_pad local[LH_NP_MAX_PLAYERS];
+  int players = 0;
+  for (int p = 0; p < LH_NP_MAX_PLAYERS && p < LH_MAX_PORTS; p++) {
+    if (mask & (1u << p)) np_read_port(h, p, &local[players++]);
+  }
+  lh_np_set_players(h->netplay, players);
+
+  lh_np_pad pads[LH_NP_MAX_PLAYERS];
+  int r = lh_np_frame(h->netplay, local, pads);
   np_publish(h);
   if (r < 0) {
-    if (h->cb.message) h->cb.message(h->cb.user, "Partie à deux terminée");
+    if (h->cb.message) h->cb.message(h->cb.user, "Partie en réseau terminée");
     np_close(h);
     latch_input(h);
     return 1;
   }
   if (r == 0) return 0;
-  for (int p = 0; p < 2; p++) {
+  for (int p = 0; p < LH_NP_MAX_PLAYERS && p < LH_MAX_PORTS; p++) {
     atomic_store_explicit(&h->input_frame[p],
                           pack_input_frame(pads[p].buttons, 0),
                           memory_order_release);
@@ -2642,7 +2663,7 @@ static void run_loop(struct lh_host *h) {
       // En pause, la liaison reste vivante : l'autre attend sans croire
       // qu'on est parti.
       if (h->netplay) {
-        lh_np_pad unused[2];
+        lh_np_pad unused[LH_NP_MAX_PLAYERS];
         if (lh_np_frame(h->netplay, NULL, unused) < 0) np_close(h);
         else np_publish(h);
       }
@@ -3799,6 +3820,11 @@ int lh_netplay_join(lh_host *h, const char *address, int port) {
   return 0;
 }
 
+void lh_netplay_set_local_ports(lh_host *h, int mask) {
+  if (!h) return;
+  atomic_store(&h->np_local_ports, (mask & 0xf) | 1);
+}
+
 void lh_netplay_stop(lh_host *h) {
   if (!h) return;
   lh_np_destroy(atomic_exchange(&h->netplay_pending, NULL));
@@ -3815,6 +3841,9 @@ int lh_netplay_status(lh_host *h, lh_netplay_info *out) {
   out->resyncs = atomic_load(&h->np_resyncs);
   out->waiting_ms = atomic_load(&h->np_waiting_ms);
   out->frame = atomic_load(&h->np_frame);
+  out->devices = atomic_load(&h->np_devices);
+  out->my_ports = atomic_load(&h->np_my_ports);
+  out->used_ports = atomic_load(&h->np_used_ports);
   out->active = atomic_load(&h->np_active) ||
                 atomic_load(&h->netplay_pending) != NULL;
   return 0;

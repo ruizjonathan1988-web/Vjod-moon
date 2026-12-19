@@ -252,7 +252,7 @@ class LibretroBridge(
         result.success(null)
       }
       "analogStickPorts" -> result.success(analogStickPorts())
-      // Jeu en réseau à deux (voir native/libretro_host/lh_netplay.h).
+      // Jeu en réseau, jusqu'à quatre (voir native/libretro_host/lh_netplay.h).
       "netplayHost" -> result.success(
         nativeNetplayHost((args["port"] as? Int) ?: 0, (args["delay"] as? Int) ?: 0) == 0,
       )
@@ -262,6 +262,10 @@ class LibretroBridge(
           address != null && address.isNotBlank() &&
             nativeNetplayJoin(address.trim(), (args["port"] as? Int) ?: 0) == 0,
         )
+      }
+      "netplaySetLocalPorts" -> {
+        nativeNetplaySetLocalPorts((args["mask"] as? Int) ?: 1)
+        result.success(null)
       }
       "netplayStop" -> { nativeNetplayStop(); result.success(null) }
       "netplayStatus" -> {
@@ -280,6 +284,9 @@ class LibretroBridge(
               "resyncs" to v[6],
               "waitingMs" to v[7],
               "frame" to v[8],
+              "devices" to (if (v.size > 9) v[9] else 0),
+              "myPorts" to (if (v.size > 10) v[10] else 0),
+              "usedPorts" to (if (v.size > 11) v[11] else 0),
             )
           },
         )
@@ -858,6 +865,7 @@ class LibretroBridge(
   private external fun nativeReadAudio(buffer: ShortArray, frames: Int): Int
   private external fun nativeNetplayHost(port: Int, delay: Int): Int
   private external fun nativeNetplayJoin(address: String, port: Int): Int
+  private external fun nativeNetplaySetLocalPorts(mask: Int)
   private external fun nativeNetplayStop()
   private external fun nativeNetplayStatus(): IntArray?
   private external fun nativeSetAutoFrameskip(maxSkips: Int)

@@ -709,8 +709,8 @@ JNI(jboolean, nativeLoadState)(JNIEnv *env, jobject thiz, jbyteArray data) {
   return ok ? JNI_TRUE : JNI_FALSE;
 }
 
-// Jeu en réseau à deux. Après nativeLoad ; l'hôte attend son ami avant la
-// première image.
+// Jeu en réseau (jusqu'à quatre joueurs). Après nativeLoad ; l'hôte attend
+// son premier invité avant la première image.
 JNI(jint, nativeNetplayHost)(JNIEnv *env, jobject thiz, jint port, jint delay) {
   (void)env;
   (void)thiz;
@@ -732,6 +732,13 @@ JNI(jint, nativeNetplayJoin)(JNIEnv *env, jobject thiz, jstring address,
   return rc;
 }
 
+// Ports de cet appareil qui jouent en réseau (bit 0 = port 0, toujours).
+JNI(void, nativeNetplaySetLocalPorts)(JNIEnv *env, jobject thiz, jint mask) {
+  (void)env;
+  (void)thiz;
+  if (g_ctx.host) lh_netplay_set_local_ports(g_ctx.host, (int)mask);
+}
+
 JNI(void, nativeNetplayStop)(JNIEnv *env, jobject thiz) {
   (void)env;
   (void)thiz;
@@ -739,17 +746,18 @@ JNI(void, nativeNetplayStop)(JNIEnv *env, jobject thiz) {
 }
 
 // [active, state, end_reason, is_host, delay, ping_ms, resyncs, waiting_ms,
-// frame], ou NULL sans partie chargée.
+// frame, devices, my_ports, used_ports], ou NULL sans partie chargée.
 JNI(jintArray, nativeNetplayStatus)(JNIEnv *env, jobject thiz) {
   (void)thiz;
   if (!g_ctx.host) return NULL;
   lh_netplay_info info;
   if (lh_netplay_status(g_ctx.host, &info) != 0) return NULL;
-  jint values[9] = {info.active,  info.state,      info.end_reason,
-                    info.is_host, info.delay,      info.ping_ms,
-                    info.resyncs, info.waiting_ms, (jint)info.frame};
-  jintArray result = (*env)->NewIntArray(env, 9);
-  if (result) (*env)->SetIntArrayRegion(env, result, 0, 9, values);
+  jint values[12] = {info.active,  info.state,      info.end_reason,
+                     info.is_host, info.delay,      info.ping_ms,
+                     info.resyncs, info.waiting_ms, (jint)info.frame,
+                     info.devices, info.my_ports,   info.used_ports};
+  jintArray result = (*env)->NewIntArray(env, 12);
+  if (result) (*env)->SetIntArrayRegion(env, result, 0, 12, values);
   return result;
 }
 
