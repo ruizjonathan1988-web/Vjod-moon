@@ -153,7 +153,7 @@ void main() {
     expect(plays.first.who, 'Léa');
     expect(plays.first.itemId, 'e2');
     expect(plays.first.name, 'Malcolm - s1e2 - Suite');
-    expect(plays.first.hours, closeTo(13200 / 3600, 0.001));
+    expect(plays.first.hours, closeTo(1320 / 3600, 0.001)); // 13,2 milliards de tics = 22 min
     final y = VjodYear.of(plays, year: 2026, who: 'Léa');
     expect(y.topSeries.single.$1, 'Malcolm');
     expect(y.topFilms.single.$1, 'Dune');
