@@ -23,6 +23,7 @@ import '../../../data/services/vjod/web_iptv.dart';
 import '../../../playback/aether_backend.dart';
 import '../../../playback/html_video_backend.dart';
 import '../../../playback/iptv_exo_policy.dart';
+import '../../../playback/iptv_mpv_cache.dart';
 import '../../../playback/media3_player_backend.dart';
 import '../../../preference/seerr_preferences.dart';
 import '../../../preference/user_preferences.dart';
@@ -137,7 +138,7 @@ class MpvTvEngine implements TvEngine {
     if (p is! NativePlayer) return;
     // A live stream from the relay: open fast (less probing), reconnect if
     // the link to the seedbox drops, keep the buffer modest on TV boxes.
-    for (final kv in const [
+    for (final kv in [
       ('network-timeout', '15'),
       ('demuxer-lavf-analyzeduration', '0.6'),
       ('demuxer-lavf-probesize', '700000'),
@@ -149,6 +150,11 @@ class MpvTvEngine implements TvEngine {
       ('cache-pause-wait', '3'),
       ('stream-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=4'),
       ('sub-create-cc-track', 'yes'),
+      // Sur une télé, une réserve plus petite (voir iptv_mpv_cache.dart).
+      ...iptvMpvCacheFor(
+        isTv: PlatformDetection.isTV,
+        totalMem: PlatformDetection.deviceMemory['totalMem'],
+      ),
     ]) {
       try {
         final dynamic native = p;
