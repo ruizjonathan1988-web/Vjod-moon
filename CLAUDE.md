@@ -1,5 +1,7 @@
 # VJOD — règles du dépôt
 
+Lis `REPRISE.md` avant toute chose et mets-le à jour avant de finir.
+
 - Réponses, commits, descriptions de PR et textes de l'appli en français.
 - Jamais de force-push ni de suppression de branche.
 - Chaque changement sur sa branche (depuis `matv`), PR vers `matv`, tests ajoutés à la liste de `.github/workflows/perso-check.yml`, « Verif perso » verte avant toute fusion.
