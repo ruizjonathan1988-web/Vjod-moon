@@ -15,6 +15,11 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.67', [
+    'Sur une télé : quand le lecteur Android plante deux fois, la télé reste sur l’autre lecteur jusqu’à la prochaine version (avant, il replantait tous les 3 jours).',
+    'Sur une télé : l’autre lecteur garde moins de film en réserve, pour que VJOD ne soit plus fermé faute de mémoire.',
+    'Un rapport de plantage du lecteur dit maintenant quel décodeur tournait et si l’image était déjà là.',
+  ]),
   VjodRelease('5.66', [
     'Jeux : jouer en ligne jusqu’à 4 joueurs, chacun chez soi ou à plusieurs sur le même appareil avec des manettes. Un ami peut arriver ou partir en pleine partie.',
     'Jeux : les téléphones deviennent des manettes. Menu pause › « Manettes téléphones », on scanne le QR code et on joue (jusqu’à 4 joueurs, aussi en ligne).',
