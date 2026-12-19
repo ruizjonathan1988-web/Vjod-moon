@@ -887,9 +887,79 @@ class LibretroBridge(
 
   // « Jouer à distance » : la compression se fait hors du fil principal, une
   // image à la fois ; une demande qui arrive pendant ce temps reçoit null.
-  private val streamExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+  // Fil à basse priorité : la compression ne doit jamais prendre le pas sur
+  // l'émulation ni sur le son, surtout sur une petite box.
+  private val streamExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+    Thread {
+      Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+      task.run()
+    }.apply { name = "moonfin.game.stream" }
+  }
   private val streamBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+  // Réutilisés d'une image à l'autre (aucune allocation en régime établi).
   private var streamPixels: java.nio.ByteBuffer? = null
+  private var streamFrame: android.graphics.Bitmap? = null
+  private var streamScaled: android.graphics.Bitmap? = null
+  private var streamScaledCanvas: android.graphics.Canvas? = null
+  private val streamPaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+  private val streamOut = java.io.ByteArrayOutputStream(48 * 1024)
+
+  private fun grabFrameJpeg(quality: Int, maxWidth: Int, result: MethodChannel.Result) {
+    if (!streamBusy.compareAndSet(false, true)) {
+      result.success(null)
+      return
+    }
+    streamExecutor.execute {
+      var bytes: ByteArray? = null
+      try {
+        var buffer = streamPixels ?: java.nio.ByteBuffer.allocateDirect(640 * 480 * 4)
+        var packed = nativeGrabFrame(buffer)
+        if (packed < 0) {
+          buffer = java.nio.ByteBuffer.allocateDirect(-packed)
+          packed = nativeGrabFrame(buffer)
+        }
+        streamPixels = buffer
+        if (packed > 0) {
+          val width = packed ushr 16
+          val height = packed and 0xFFFF
+          buffer.rewind()
+          var frame = streamFrame
+          if (frame == null || frame.width != width || frame.height != height) {
+            frame?.recycle()
+            frame = android.graphics.Bitmap.createBitmap(
+              width, height, android.graphics.Bitmap.Config.ARGB_8888)
+            streamFrame = frame
+          }
+          frame!!.copyPixelsFromBuffer(buffer)
+          var toSend: android.graphics.Bitmap = frame
+          if (width > maxWidth && maxWidth > 0) {
+            val h = (height * maxWidth / width).coerceAtLeast(1)
+            var scaled = streamScaled
+            if (scaled == null || scaled.width != maxWidth || scaled.height != h) {
+              scaled?.recycle()
+              scaled = android.graphics.Bitmap.createBitmap(
+                maxWidth, h, android.graphics.Bitmap.Config.ARGB_8888)
+              streamScaled = scaled
+              streamScaledCanvas = android.graphics.Canvas(scaled)
+            }
+            streamScaledCanvas!!.drawBitmap(
+              frame, null, android.graphics.Rect(0, 0, maxWidth, h), streamPaint)
+            toSend = scaled!!
+          }
+          streamOut.reset()
+          toSend.compress(
+            android.graphics.Bitmap.CompressFormat.JPEG, quality.coerceIn(10, 95), streamOut)
+          bytes = streamOut.toByteArray()
+        }
+      } catch (e: Throwable) {
+        Log.w("LibretroBridge", "grabFrameJpeg: $e")
+      } finally {
+        streamBusy.set(false)
+      }
+      val answer = bytes
+      mainHandler.post { result.success(answer) }
+    }
+  }
 
   // « Jouer à distance » : copie du son pour l'ami, en mono, réduite vers
   // 22-24 kHz (un échantillon sur deux au-delà de 40 kHz). Au plus une
@@ -944,50 +1014,6 @@ class LibretroBridge(
     }
   }
 
-  private fun grabFrameJpeg(quality: Int, maxWidth: Int, result: MethodChannel.Result) {
-    if (!streamBusy.compareAndSet(false, true)) {
-      result.success(null)
-      return
-    }
-    streamExecutor.execute {
-      var bytes: ByteArray? = null
-      try {
-        var buffer = streamPixels ?: java.nio.ByteBuffer.allocateDirect(640 * 480 * 4)
-        var packed = nativeGrabFrame(buffer)
-        if (packed < 0) {
-          buffer = java.nio.ByteBuffer.allocateDirect(-packed)
-          packed = nativeGrabFrame(buffer)
-        }
-        streamPixels = buffer
-        if (packed > 0) {
-          val width = packed ushr 16
-          val height = packed and 0xFFFF
-          buffer.rewind()
-          val frame = android.graphics.Bitmap.createBitmap(
-            width, height, android.graphics.Bitmap.Config.ARGB_8888)
-          frame.copyPixelsFromBuffer(buffer)
-          val scaled = if (width > maxWidth && maxWidth > 0) {
-            android.graphics.Bitmap.createScaledBitmap(
-              frame, maxWidth, (height * maxWidth / width).coerceAtLeast(1), true)
-          } else {
-            frame
-          }
-          val out = java.io.ByteArrayOutputStream(32 * 1024)
-          scaled.compress(
-            android.graphics.Bitmap.CompressFormat.JPEG, quality.coerceIn(10, 95), out)
-          if (scaled !== frame) scaled.recycle()
-          frame.recycle()
-          bytes = out.toByteArray()
-        }
-      } catch (e: Throwable) {
-        Log.w("LibretroBridge", "grabFrameJpeg: $e")
-      } finally {
-        streamBusy.set(false)
-      }
-      val answer = bytes
-      mainHandler.post { result.success(answer) }
-    }
-  }
   private external fun nativeNetplayStatus(): IntArray?
   private external fun nativeSetAutoFrameskip(maxSkips: Int)
   private external fun nativeSpeedStats(): IntArray?

@@ -37,6 +37,14 @@ void main() {
     expect(PhonePadRemoteRoom.fromJson({'code': 'x'}, server), isNull);
   });
 
+  test('cadence : moins d\'images quand l\'appareil peine', () {
+    expect(phonePadRemoteSkip(10), 0);
+    expect(phonePadRemoteSkip(30), 0);
+    expect(phonePadRemoteSkip(45), 1);
+    expect(phonePadRemoteSkip(70), 2);
+    expect(phonePadRemoteSkip(500), 4);
+  });
+
   test('messages de Ma TV', () {
     expect(
       decodePhonePadRelay('{"in":2}'),

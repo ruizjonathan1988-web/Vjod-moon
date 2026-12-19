@@ -109,6 +109,14 @@ PhonePadRelayEvent? decodePhonePadRelay(String raw) {
 String encodePhonePadRelayTo(int friend, String data) =>
     jsonEncode({'to': friend, 'd': data});
 
+/// Cadence qui s'adapte : si l'appareil a mis [costMs] à préparer une image,
+/// combien de tours (de 40 ms) sauter avant la suivante, pour ne jamais
+/// ralentir le jeu. 0 tant que ça va vite ; au plus 4 (5 images/s).
+int phonePadRemoteSkip(int costMs) {
+  if (costMs <= 30) return 0;
+  return (costMs ~/ 30).clamp(1, 4);
+}
+
 /// Le lien vivant avec Ma TV pour une partie à distance.
 class PhonePadRemote {
   PhonePadRemote._(
@@ -140,6 +148,7 @@ class PhonePadRemote {
   final Map<int, int> _clients = {};
   Timer? _frames;
   bool _sending = false;
+  int _skip = 0;
   bool _done = false;
 
   /// Nombre d'amis branchés.
@@ -226,7 +235,12 @@ class PhonePadRemote {
 
   Future<void> _sendFrame() async {
     if (_sending || _done) return;
+    if (_skip > 0) {
+      _skip--;
+      return;
+    }
     _sending = true;
+    final watch = Stopwatch()..start();
     try {
       // Le son d'abord (il commence par 'A'), puis l'image (JPEG).
       final audio = await _grabAudio?.call();
@@ -240,6 +254,7 @@ class PhonePadRemote {
     } catch (_) {
     } finally {
       _sending = false;
+      _skip = phonePadRemoteSkip(watch.elapsedMilliseconds);
     }
   }
 
