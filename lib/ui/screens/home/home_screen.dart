@@ -33,6 +33,7 @@ import '../../../data/repositories/mdblist_repository.dart';
 import '../../../data/repositories/seerr_repository.dart';
 import '../../widgets/seerr/seerr_shortcuts.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
+import '../../widgets/vjod/provider_play.dart' show openProviderFiche;
 import '../../widgets/seerr/seerr_for_you_sheet.dart';
 import '../../widgets/card_highlights.dart';
 import '../../widgets/floating_notification.dart';
@@ -908,6 +909,10 @@ class _ContentRowsState extends State<_ContentRows>
     final catalog = currentProviderCatalog();
     if (r is! Map || catalog == null) return;
     String v(String k) => '${r[k] ?? ''}';
+    // Comme les titres du serveur : la fiche, où « Reprendre » attend.
+    if (openProviderFiche(context, series: v('kind') == 'series', tmdbId: v('tmdb'), title: v('name'))) {
+      return;
+    }
     if (v('kind') == 'series') {
       context.push(
         Destinations.providerSeries(

@@ -32,6 +32,8 @@ import '../services/vjod/media_delete.dart';
 import '../services/vjod/item_prefetch.dart';
 import '../services/vjod/provider_catalog_access.dart';
 import '../services/vjod/xtream_catalog.dart';
+import '../services/vjod/iptv_episodes.dart';
+import '../services/vjod/iptv_progress.dart';
 
 enum CollectionSortOption {
   alphabetical,
@@ -317,6 +319,11 @@ class ItemDetailViewModel extends ChangeNotifier {
   /// All episodes of a Series across every season, in the server's
   /// season/episode order. Empty until [loadAllSeriesEpisodes] completes.
   List<AggregatedItem> get seriesEpisodes => _seriesEpisodes;
+
+  /// La série Ma TV dont [seriesEpisodes] montre les épisodes, pour un titre
+  /// absent du serveur. Null sinon.
+  XtreamTitle? _iptvSeries;
+  XtreamTitle? get iptvSeries => _iptvSeries;
 
   AggregatedItem? _nextUp;
   AggregatedItem? get nextUp => _nextUp;
@@ -616,12 +623,52 @@ class ItemDetailViewModel extends ChangeNotifier {
       _providerCatalog = catalog;
       _providerCopies = orderByLanguages(copies, currentProviderLanguages());
       notifyListeners();
+      if (state.isTv) unawaited(_loadIptvEpisodes(catalog, _providerCopies.first, state));
       // In the background, as above: the copies are shown, the page need not
       // wait on Ma TV measuring each file.
       if (!state.isTv) unawaited(_measureProviderCopies(catalog));
     } catch (_) {
       // A provider that doesn't answer leaves the page as Seerr built it.
     }
+  }
+
+  /// Les saisons et épisodes de la série Ma TV, dans la fiche comme ceux
+  /// du serveur. Rien ne change si le fournisseur ne répond pas.
+  Future<void> _loadIptvEpisodes(
+    XtreamCatalog catalog,
+    XtreamTitle series,
+    SeerrMediaDetailState state,
+  ) async {
+    try {
+      final (info, progress) = await (
+        catalog.seriesInfo(series.id),
+        IptvProgressStore.get('series', series.id, tmdb: series.tmdbId),
+      ).wait;
+      if (_isDisposed) return;
+      final backdrop = state.backdropPath;
+      final items = iptvEpisodeItems(
+        info,
+        series: series,
+        progress: progress,
+        backdrop: backdrop == null || backdrop.isEmpty ? '' : 'https://image.tmdb.org/t/p/w780$backdrop',
+      );
+      if (items.isEmpty) return;
+      _iptvSeries = series;
+      _seriesEpisodes = items;
+      _seriesEpisodesLoaded = true;
+      notifyListeners();
+    } catch (_) {
+      // Le fournisseur ne répond pas : « Regarder » ouvre la page des saisons.
+    }
+  }
+
+  /// Au retour d'un épisode Ma TV : « vu » et « où j'en suis » bougent.
+  Future<void> refreshIptvEpisodes() async {
+    final series = _iptvSeries;
+    final catalog = _providerCatalog;
+    final state = _seerr?.state;
+    if (series == null || catalog == null || state == null) return;
+    await _loadIptvEpisodes(catalog, series, state);
   }
 
   /// The library id of a title asked for by TMDB id that turned out to be in
@@ -1370,6 +1417,8 @@ class ItemDetailViewModel extends ChangeNotifier {
     if (item == null) return;
     final seriesId = item.type == 'Series' ? itemId : item.seriesId;
     if (seriesId == null || seriesId.isEmpty) return;
+    // Absent du serveur : les épisodes viennent de Ma TV (_loadIptvEpisodes).
+    if (_isSeerrOnly) return;
     if (_seriesEpisodesRequested) return;
     _seriesEpisodesRequested = true;
     try {
