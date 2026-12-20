@@ -25,6 +25,7 @@ import '../../../data/services/vjod/ma_tv_reports.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/vjod_votes.dart';
 import '../../../preference/seerr_preferences.dart';
+import '../../../data/services/vjod/iptv_versions.dart';
 import '../../../data/services/vjod/xtream_catalog.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/fullscreen_helper.dart';
@@ -215,6 +216,14 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   Timer? _stall;
   String? _urlOverride; // a lighter source chosen after a stall
   String? _quality; // the movie quality in play, to step down from
+
+  // Changer de version (langue, qualité, fichier) : celle qui joue, celles
+  // déjà essayées, et combien d'essais VJOD a faits tout seul.
+  String? _copyId;
+  int? _sourceNow;
+  final Set<String> _triedCopies = {};
+  int _autoVersions = 0;
+  String? _versionNote;
   double _subScale = 1.0;
   bool _subRaised = false;
   double _subDelay = 0;
@@ -294,6 +303,9 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     if (_engine is ExoVodEngine) unawaited(Media3Fallback.instance.playing(Media3Fallback.iptvMark));
     _listen();
     unawaited(_open());
+    // Demande tout de suite à Ma TV les autres versions du titre (bouton
+    // « Version », et la bascule si celle-ci ne répond pas).
+    if (_versionKind != null) _versionCopies;
     if (widget.watch != null) {
       _saveTimer = Timer.periodic(const Duration(seconds: 30), (_) => _savePlace());
     }
@@ -490,7 +502,12 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       e.firstFrame.listen((_) {
         _picture = true;
         _noPicture?.cancel();
-        if (mounted) setState(() => _loading = false);
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            _versionNote = null;
+          });
+        }
         // Un autre moteur ou une autre source garde la vitesse et le cadrage.
         if (_speed != 1) unawaited(e.setSpeed(_speed));
         if (_zoom != VodZoom.fit) unawaited(e.setZoom(_zoom));
@@ -509,11 +526,11 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
           final step = IptvExoPolicy.onExoError(exo.lastTrouble, retried: _exoRetried);
           vjodLogError('Lecteur IPTV : erreur ExoPlayer', '${exo.lastTrouble.name} → ${step.name}');
           if (_apply(step)) return;
-          _failWith(_noSourceMessage);
+          _giveUp(_noSourceMessage);
           return;
         }
         // The web engine's messages are already a full French sentence.
-        _failWith(_engine is WebVodEngine ? msg : 'Lecture impossible : $msg');
+        _giveUp(_engine is WebVodEngine ? msg : 'Lecture impossible : $msg');
       }),
     ]);
   }
@@ -553,7 +570,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       t.cancel();
       vjodLogError('Lecteur IPTV : pas d\'image', '${_engine.name} → ${step.name}');
       if (_apply(step)) return;
-      _failWith(_noSourceMessage);
+      _giveUp(_noSourceMessage);
     });
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted || seq != _openSeq) return;
@@ -594,7 +611,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         final trouble = e is TimeoutException ? ExoTrouble.source : ExoTrouble.unknown;
         if (_apply(IptvExoPolicy.onExoError(trouble, retried: _exoRetried))) return;
       }
-      _failWith(e is TimeoutException ? _noSourceMessage : 'Lecture impossible : $e');
+      _giveUp(e is TimeoutException ? _noSourceMessage : 'Lecture impossible : $e');
     }
   }
 
@@ -660,7 +677,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     unawaited(MaTvCeiling.stalled(filmHeight(_engine.videoHeight, _urlOverride ?? widget.url)));
     if (_stepDownQuality()) return;
     if (_apply(step)) return;
-    _failWith(vjodText(
+    _giveUp(vjodText(
       context,
       fr: 'Cette source est trop lourde pour cet appareil. Essaie une autre source, ou lis-la sur un appareil plus puissant.',
       en: 'This source is too heavy for this device. Try another source, or play it on a more powerful device.',
@@ -696,6 +713,161 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     });
     unawaited(_open());
     return true;
+  }
+
+  /// Le film ou la série qui joue a d'autres versions chez Ma TV (langues,
+  /// qualités, fichiers) : pas un enregistrement du direct ni un replay.
+  XtreamKind? get _versionKind {
+    final w = widget.watch;
+    if (w == null || _cu != null || w.tmdb.isEmpty) return null;
+    if (w.isSeries) return XtreamKind.series;
+    return w.kind == 'movie' ? XtreamKind.movie : null;
+  }
+
+  /// Le numéro de la copie qui joue chez le fournisseur.
+  String get _playingCopyId {
+    final w = widget.watch;
+    final known = _copyId;
+    if (known != null) return known;
+    if (w == null) return '';
+    if (w.isSeries) return w.id;
+    return movieIdOfUrl(_playUrl) ?? w.id;
+  }
+
+  /// Les copies du titre, déjà connues de Ma TV (vide le temps qu'elle réponde).
+  List<XtreamTitle> get _versionCopies {
+    final kind = _versionKind;
+    final catalog = currentProviderCatalog();
+    if (kind == null || catalog == null) return const [];
+    return catalog.copiesNow(kind, widget.watch!.tmdb);
+  }
+
+  /// Rouvre le titre dans une autre version, à l'endroit où il en était.
+  /// Pour une série, le même épisode (saison et numéro) dans l'autre copie.
+  /// False quand cette version n'a pas pu être trouvée.
+  Future<bool> _playVersion(XtreamTitle copy, {String quality = '', int? source, String? note}) async {
+    final w = widget.watch;
+    final catalog = currentProviderCatalog();
+    if (w == null || catalog == null) return false;
+    String url;
+    if (w.isSeries) {
+      try {
+        final info = await catalog
+            .seriesInfo(copy.id, quality: quality, source: source)
+            .timeout(const Duration(seconds: 30));
+        final ep = sameEpisode(info, season: w.season, number: w.episode);
+        if (ep == null) return false;
+        url = catalog.episodeUrl(ep);
+      } catch (_) {
+        return false;
+      }
+    } else {
+      url = catalog.movieUrl(copy, quality: quality, source: source);
+    }
+    if (!mounted) return false;
+    if (_pos > const Duration(minutes: 1)) _resumeAt[widget.url] = _pos;
+    _triedCopies.add(_playingCopyId);
+    _copyId = copy.id;
+    _sourceNow = source;
+    _quality = quality.isEmpty ? null : quality;
+    _urlOverride = url;
+    _stall?.cancel();
+    _stall = null;
+    setState(() {
+      _error = null;
+      _loading = true;
+      _picked = false;
+      _versionNote = note;
+    });
+    unawaited(_open());
+    return true;
+  }
+
+  /// Rien n'a marché avec cette version : VJOD en essaie une autre toute
+  /// seule (même langue d'abord, puis les langues du profil), sinon affiche
+  /// [message].
+  void _giveUp(String message) {
+    if (_tryOtherVersion(message)) return;
+    _failWith(message);
+  }
+
+  bool _tryOtherVersion(String message) {
+    if (_autoVersions >= iptvMaxAutoVersions) return false;
+    final copies = _versionCopies;
+    if (copies.length < 2) return false;
+    final current = _playingCopyId;
+    final next = nextVersionToTry(
+      copies,
+      currentId: current,
+      tried: _triedCopies,
+      preferred: currentProviderLanguages(),
+    );
+    if (next == null) return false;
+    _autoVersions++;
+    _triedCopies
+      ..add(current)
+      ..add(next.id);
+    final language = next.tag.isEmpty ? '' : ' (${languageName(next.tag)})';
+    vjodLogError('Lecteur IPTV : autre version', '$current → ${next.id}');
+    unawaited(_playVersion(
+      next,
+      quality: defaultQuality(next.qualities, MaTvDevice.maxHeight),
+      note: 'Cette version ne répond pas : essai d\'une autre version$language…',
+    ).then((ok) {
+      if (!ok && mounted) _giveUp(message);
+    }));
+    return true;
+  }
+
+  /// « Version » : toutes les langues, qualités et fichiers du titre, comme
+  /// « Choisir le fichier » sur la fiche.
+  Future<void> _versionMenu() async {
+    final catalog = currentProviderCatalog();
+    final copies = _versionCopies;
+    if (catalog == null || copies.isEmpty) return;
+    final lists = await Future.wait([
+      for (final c in copies)
+        catalog.sourcesOf(c).timeout(const Duration(seconds: 8), onTimeout: () => const <MaTvVodSource>[]),
+    ]);
+    if (!mounted) return;
+    final versions = iptvVersions(
+      copies,
+      {for (final (i, c) in copies.indexed) c.id: lists[i]},
+      preferred: currentProviderLanguages(),
+    );
+    final copyId = _playingCopyId;
+    final quality = _quality ?? Uri.tryParse(_playUrl)?.queryParameters['q'];
+    final source = _sourceNow ?? int.tryParse(Uri.tryParse(_playUrl)?.queryParameters['src'] ?? '');
+    final playing = versions.where((v) => v.isPlaying(copyId: copyId, quality: quality, source: source)).firstOrNull;
+    final picked = await _sheet<IptvVersion>('Version', (ctx) => [
+      const ListTile(
+        dense: true,
+        subtitle: Text('Langue, qualité et fichier. Si une version ne marche pas, VJOD passe tout seul à une autre.'),
+      ),
+      for (final (i, v) in versions.indexed)
+        ListTile(
+          autofocus: identical(v, playing) || (playing == null && i == 0),
+          leading: Icon(identical(v, playing) ? Icons.check_rounded : Icons.play_arrow_rounded),
+          title: Text(v.label),
+          subtitle: v.details.isEmpty ? null : Text(v.details),
+          onTap: () => Navigator.of(ctx).pop(v),
+        ),
+    ]);
+    if (picked == null || identical(picked, playing) || !mounted) return;
+    // Un choix à la main : VJOD peut de nouveau essayer d'autres versions.
+    _autoVersions = 0;
+    _triedCopies.clear();
+    final ok = await _playVersion(
+      picked.copy,
+      quality: picked.quality,
+      source: picked.source,
+      note: 'Ouverture de la version choisie…',
+    );
+    if (!ok && mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Cette version n\'a pas cet épisode.')),
+      );
+    }
   }
 
   Future<void> _switchEngine(VodEngine next) async {
@@ -1349,7 +1521,8 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
                       const CircularProgressIndicator(),
                       if (_loading) ...[
                         const SizedBox(height: 16),
-                        Text('Recherche de la meilleure source… (${_engine.name})',
+                        Text(_versionNote ?? 'Recherche de la meilleure source… (${_engine.name})',
+                            textAlign: TextAlign.center,
                             style: const TextStyle(color: Colors.white70, fontSize: 18)),
                       ],
                     ],
@@ -1524,6 +1697,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
           text: '${_speed.toString().replaceAll('.0', '')}x', size: size, extent: extent),
       b(Icons.subtitles_outlined, 'Sous-titres : $subName', () => unawaited(_subsMenu())),
       b(Icons.audiotrack_outlined, audioName.isEmpty ? 'Audio' : 'Audio : $audioName', () => unawaited(_audioMenu())),
+      if (_versionCopies.isNotEmpty) b(Icons.video_library_outlined, 'Version', () => unawaited(_versionMenu())),
       if (iptvCastAvailable) b(Icons.cast, 'Caster', () => unawaited(_cast())),
       b(_sleepStep == 0 ? Icons.bedtime_outlined : Icons.bedtime_rounded, videoSleepTip(_sleepStep), _nextSleep),
       if (_engine.canZoom) b(Icons.aspect_ratio_rounded, 'Image : ${_zoom.label}', _nextZoom),
