@@ -6127,11 +6127,11 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         else
           for (final q in c.qualities) (copy: c, quality: q),
     ];
-    // The profile's own language plays in one press; the other versions sit
-    // behind a long press. Without a preference, a single copy plays at once
-    // and several ask which.
-    final direct =
-        copies.length == 1 || isPreferredLanguage(first.tag, preferred);
+    // La langue du profil (ou, sans réglage Ma TV, celle du serveur) se lance
+    // en une touche ; sans elle, la première version (la VO), son nom sur le
+    // bouton. Les autres : appui long, « Choisir le fichier », et « Version »
+    // dans le lecteur. Sans aucune langue connue, plusieurs copies demandent.
+    final direct = copies.length == 1 || preferred.isNotEmpty;
     final langs = [
       for (final t in {for (final c in copies) c.tag})
         if (t.isNotEmpty) t,

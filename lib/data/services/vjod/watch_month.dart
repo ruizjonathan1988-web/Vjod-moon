@@ -68,11 +68,20 @@ class WatchMonth {
     return '${m ~/ 60} h ${(m % 60).toString().padLeft(2, '0')}';
   }
 
+  /// Les en-têtes pour parler à Jellyfin. Les Jellyfin récents refusent un
+  /// X-Emby-Token seul (401, même pour un admin) : on envoie aussi l'en-tête
+  /// Authorization, comme le reste de l'appli.
+  static Map<String, String> auth(String token) => {
+        'Authorization': 'MediaBrowser Token="$token"',
+        'X-Emby-Token': token,
+        'Accept': 'application/json',
+      };
+
   /// Asks Jellyfin; null with [error] set when it can't.
   static Future<(WatchMonth?, String)> load({required String baseUrl, required String token, http.Client? client}) async {
     final uri = Uri.parse('$baseUrl/user_usage_stats/submit_custom_query');
     final body = jsonEncode({'CustomQueryString': query, 'ReplaceUserId': true});
-    final headers = {'Content-Type': 'application/json', 'X-Emby-Token': token, 'Accept': 'application/json'};
+    final headers = {...auth(token), 'Content-Type': 'application/json'};
     try {
       final r = await (client?.post(uri, headers: headers, body: body) ?? http.post(uri, headers: headers, body: body))
           .timeout(const Duration(seconds: 20));

@@ -15,6 +15,10 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.71', [
+    'Ma TV : « Regarder » lance directement ta langue (celle de ton compte quand rien n’est réglé dans Ma TV). Les autres langues restent dans « Choisir le fichier » et le bouton « Version » du lecteur.',
+    '« Ton année VJOD » : s’ouvre de nouveau pour un administrateur avec un Jellyfin récent.',
+  ]),
   VjodRelease('5.70', [
     'Films du serveur : si un film ne démarre pas au bout de 20 secondes (ou reste bloqué 20 secondes), VJOD le relance tout seul par Ma TV, en français, à la qualité de l’écran et à la même minute.',
     'Petites box : en marche allégée, plus de bande-annonce dans le bandeau et des effets plus calmes.',
