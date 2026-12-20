@@ -95,6 +95,7 @@ void main() {
     final client = MockClient((req) async {
       expect(req.url.path, '/user_usage_stats/submit_custom_query');
       expect(req.headers['X-Emby-Token'], 'T');
+      expect(req.headers['Authorization'], 'MediaBrowser Token="T"');
       final b = jsonDecode(req.body) as Map;
       expect(b['ReplaceUserId'], isTrue);
       expect(b['CustomQueryString'], contains('2026-01-01'));
@@ -130,6 +131,7 @@ void main() {
       expect(req.url.queryParameters['Filters'], 'IsPlayed');
       expect(req.url.queryParameters['SortBy'], 'DatePlayed');
       expect(req.headers['X-Emby-Token'], 'T');
+      expect(req.headers['Authorization'], 'MediaBrowser Token="T"');
       return http.Response(
         jsonEncode({
           'Items': [
@@ -207,5 +209,21 @@ void main() {
     expect(song, ('Dune', 'song7'));
     final none = await VjodYear.themeSong(baseUrl: 'https://jf', token: 'T', userId: 'U1', ids: [('Malcolm', 'e2')], client: client);
     expect(none, isNull);
+  });
+
+  test('un Jellyfin récent qui refuse le X-Emby-Token seul répond quand même', () async {
+    // Comme le serveur de Jon : 401 sans l'en-tête Authorization, même en admin.
+    final strict = MockClient((req) async {
+      if (req.headers['Authorization'] != 'MediaBrowser Token="T"') return http.Response('', 401);
+      if (req.url.path.endsWith('submit_custom_query')) return http.Response(jsonEncode({'results': []}), 200);
+      return http.Response(jsonEncode({'Items': []}), 200);
+    });
+    final (plays, e) = await VjodYear.load(baseUrl: 'http://j', token: 'T', year: 2026, client: strict);
+    expect(e, '');
+    expect(plays, isNotNull);
+    final (mine, e2) =
+        await VjodYear.loadMine(baseUrl: 'http://j', token: 'T', userId: 'u', who: 'ava88', year: 2026, client: strict);
+    expect(e2, '');
+    expect(mine, isEmpty);
   });
 }

@@ -292,7 +292,7 @@ class VjodYear {
   }) async {
     final uri = Uri.parse('$baseUrl/user_usage_stats/submit_custom_query');
     final body = jsonEncode({'CustomQueryString': query(year), 'ReplaceUserId': true});
-    final headers = {'Content-Type': 'application/json', 'X-Emby-Token': token, 'Accept': 'application/json'};
+    final headers = {...WatchMonth.auth(token), 'Content-Type': 'application/json'};
     try {
       final r = await (client?.post(uri, headers: headers, body: body) ?? http.post(uri, headers: headers, body: body))
           .timeout(const Duration(seconds: 30));
@@ -321,7 +321,7 @@ class VjodYear {
     http.Client? client,
   }) async {
     final plays = <YearPlay>[];
-    final headers = {'X-Emby-Token': token, 'Accept': 'application/json'};
+    final headers = WatchMonth.auth(token);
     try {
       for (var start = 0; start < 5000; start += 300) {
         final uri = Uri.parse('$baseUrl/Users/$userId/Items').replace(queryParameters: {
@@ -392,7 +392,7 @@ class VjodYear {
         'Fields': 'SeriesId',
         'EnableImages': 'false',
       });
-      final headers = {'X-Emby-Token': token, 'Accept': 'application/json'};
+      final headers = WatchMonth.auth(token);
       final r = await (client?.get(uri, headers: headers) ?? http.get(uri, headers: headers))
           .timeout(const Duration(seconds: 15));
       if (r.statusCode != 200) return out;
@@ -415,7 +415,7 @@ class VjodYear {
     required List<(String, String)> ids,
     http.Client? client,
   }) async {
-    final headers = {'X-Emby-Token': token, 'Accept': 'application/json'};
+    final headers = WatchMonth.auth(token);
     for (final (title, id) in ids) {
       if (id.isEmpty) continue;
       try {
