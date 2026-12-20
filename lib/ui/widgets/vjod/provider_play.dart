@@ -1,12 +1,18 @@
 // "IPTV" on a poster: a title the library doesn't have but the provider
 // does (through Ma TV, several providers at once). The tag shows on the
-// poster and a press plays it, a film at once, a series on its episodes,
-// without going through its page.
+// poster. A press opens the same page as a server title (VJOD : fiche Ma TV),
+// or plays it at once when that page cannot open.
 import 'package:flutter/material.dart';
+import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../../data/repositories/seerr_repository.dart';
+import '../../../data/services/connectivity_service.dart';
+import '../../../data/services/vjod/simple_mode.dart';
 
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
+import '../../../data/models/aggregated_item.dart';
 import '../../../data/services/vjod/xtream_catalog.dart';
 import '../../../data/services/vjod/ma_tv.dart' show MaTvDevice;
 import '../../navigation/destinations.dart';
@@ -22,6 +28,57 @@ XtreamTitle? providerCopyNow({required bool series, required String? tmdbId}) {
   final copies = catalog.copiesNow(series ? XtreamKind.series : XtreamKind.movie, id);
   if (copies.isEmpty) return null;
   return orderByLanguages(copies, currentProviderLanguages()).first;
+}
+
+/// La fiche d'un titre Ma TV : la même que celle des films et séries du
+/// serveur (résumé, acteurs, bande-annonce, titres proches), avec
+/// « Regarder » en tête. Null quand elle ne peut pas s'ouvrir : titre sans
+/// identifiant TMDB, fiches indisponibles (pas de Seerr), ou mode simple,
+/// qui lance le titre d'un appui.
+String? providerFicheRoute({
+  required bool series,
+  required String? tmdbId,
+  String title = '',
+  required bool fichesReady,
+  bool simple = false,
+}) {
+  final id = tmdbId?.trim() ?? '';
+  if (simple || !fichesReady) return null;
+  if (int.tryParse(id) case final n? when n > 0) {
+    return Destinations.seerrMedia('$n', mediaType: series ? 'tv' : 'movie', title: title);
+  }
+  return null;
+}
+
+/// Ouvre la fiche d'un titre Ma TV ([providerFicheRoute]). False quand elle
+/// ne peut pas s'ouvrir, pour que l'appelant lance le titre comme avant.
+bool openProviderFiche(
+  BuildContext context, {
+  required bool series,
+  required String? tmdbId,
+  String title = '',
+}) {
+  final route = providerFicheRoute(
+    series: series,
+    tmdbId: tmdbId,
+    title: title,
+    fichesReady: providerFichesReachable(),
+    simple: vjodSimpleMode(),
+  );
+  if (route == null) return false;
+  context.push(route);
+  return true;
+}
+
+/// Les fiches peuvent s'ouvrir : Seerr est là et le serveur répond (serveur
+/// injoignable, l'appli renvoie les fiches vers l'accueil ; un film Ma TV se
+/// lance alors directement, Ma TV ne dépendant pas du serveur).
+bool providerFichesReachable() {
+  final getIt = GetIt.instance;
+  if (getIt.isRegistered<ConnectivityService>() && !getIt<ConnectivityService>().canReachServer) {
+    return false;
+  }
+  return getIt.isRegistered<SeerrRepository>() && getIt<SeerrRepository>().isAvailable;
 }
 
 /// Plays the provider's copy of a TMDB title. False when it has none, so the
@@ -87,4 +144,40 @@ class ProviderCatalogListener extends StatelessWidget {
     valueListenable: XtreamCatalog.loaded,
     builder: (context, _, _) => builder(context),
   );
+}
+
+/// Lance un épisode Ma TV montré dans la fiche (voir iptv_episodes.dart).
+/// False quand ce n'en est pas un.
+Future<bool> playIptvEpisode(BuildContext context, AggregatedItem episode) async {
+  final m = episode.rawData['VjodIptv'];
+  final catalog = currentProviderCatalog();
+  if (m is! Map || catalog == null) return false;
+  String v(String k) => '${m[k] ?? ''}';
+  int n(String k) => (m[k] as num?)?.toInt() ?? 0;
+  final ep = XtreamEpisode(
+    id: v('ep'),
+    season: n('season'),
+    number: n('number'),
+    title: v('title'),
+    extension: v('ext').isEmpty ? 'mkv' : v('ext'),
+  );
+  await context.push(
+    Destinations.providerPlayer(
+      url: catalog.episodeUrl(ep),
+      title: '${v('name')} · S${ep.season} É${ep.number}',
+      watch: IptvWatch(
+        kind: 'series',
+        id: v('series'),
+        name: v('name'),
+        tmdb: v('tmdb'),
+        poster: v('poster'),
+        ep: ep.id,
+        ext: ep.extension,
+        season: ep.season,
+        episode: ep.number,
+        epName: ep.title,
+      ),
+    ),
+  );
+  return true;
 }

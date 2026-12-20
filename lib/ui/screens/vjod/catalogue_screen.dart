@@ -307,7 +307,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   /// Simple mode: « Regarder » on an IPTV film plays it at once; anything
   /// else opens the title's page, where the one big button waits.
   void _tap(SeerrDiscoverItem item, CatalogueAvailability a) {
-    if (vjodSimpleMode() &&
+    // Serveur injoignable : la fiche ne s'ouvrirait pas, le film Ma TV se
+    // lance directement.
+    if ((vjodSimpleMode() || !providerFichesReachable()) &&
         a == CatalogueAvailability.iptv &&
         playProviderCopy(context, series: widget.isTv, tmdbId: '${item.id}')) {
       return;

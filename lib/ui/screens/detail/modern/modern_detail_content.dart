@@ -1,4 +1,6 @@
 import '../../../widgets/vjod/provider_play.dart';
+import '../../../../data/services/vjod/simple_mode.dart' show vjodSimpleMode;
+import '../../../../data/services/vjod/iptv_episodes.dart' show iptvEpisodeServer, iptvNextEpisode;
 import 'dart:async';
 import 'dart:math' show Random;
 import 'dart:ui' show ImageFilter;
@@ -5386,6 +5388,9 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
   }
 
   String? _imageUrl(AggregatedItem item) {
+    // Un épisode Ma TV porte son image (ou celle de la série).
+    final own = item.rawData['VjodImage'] as String?;
+    if (own != null && own.isNotEmpty) return own;
     final tag = item.primaryImageTag;
     if (tag != null && !item.id.startsWith('tmdb:')) {
       return _vm.imageApi.getPrimaryImageUrl(item.id, maxHeight: 360, tag: tag);
@@ -5652,6 +5657,12 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     AggregatedItem ep,
     List<AggregatedItem> shown,
   ) async {
+    // Un épisode Ma TV se lance dans le lecteur Ma TV ; au retour, « vu » et
+    // « où j'en suis » se mettent à jour.
+    if (ep.serverId == iptvEpisodeServer) {
+      if (await playIptvEpisode(context, ep)) unawaited(_vm.refreshIptvEpisodes());
+      return;
+    }
     if (ep.serverId == 'seerr' || ep.id.startsWith('tmdb:')) {
       _vjodOpen(ep);
       return;
@@ -5683,6 +5694,11 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
   }
 
   void _vjodOpen(AggregatedItem entry) {
+    // Un épisode Ma TV n'a pas de fiche à lui : on le lance.
+    if (entry.serverId == iptvEpisodeServer) {
+      unawaited(_vjodPlayEpisode(entry, const []));
+      return;
+    }
     if (entry.serverId == 'seerr' || entry.id.startsWith('tmdb:')) {
       final mediaType =
           entry.seerrMediaType ?? (entry.type == 'Series' ? 'tv' : 'movie');
@@ -5764,8 +5780,10 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
                 url: poster == null ? null : 'https://image.tmdb.org/t/p/w342$poster',
                 kind: iptv ? 3 : kind,
                 focusNode: focus,
+                // Comme les autres affiches : la fiche, « Regarder » en tête
+                // (le mode simple garde le lancement d'un appui).
                 onTap: () {
-                  if (iptv && playProviderCopy(context, series: type == 'tv', tmdbId: '${d.id}')) return;
+                  if (iptv && vjodSimpleMode() && playProviderCopy(context, series: type == 'tv', tmdbId: '${d.id}')) return;
                   openPage();
                 },
               );
@@ -6228,7 +6246,9 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     }
     if (groups.isEmpty) return null;
     final keys = groups.keys.toList();
-    final fallback = _vm.nextUp?.parentIndexNumber;
+    // Série Ma TV : l'épisode où on en est tient lieu de « À suivre ».
+    final iptvNext = _vm.iptvSeries == null ? null : iptvNextEpisode(eps);
+    final fallback = _vm.nextUp?.parentIndexNumber ?? iptvNext?.parentIndexNumber;
     final current = keys.contains(_vjodSeasonPick)
         ? _vjodSeasonPick!
         : (fallback != null && keys.contains(fallback) ? fallback : keys.first);
@@ -6239,7 +6259,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
         if (!keys.contains(n)) n,
     ];
     final shown = groups[current]!;
-    final nextUpId = _vm.nextUp?.id;
+    final nextUpId = _vm.nextUp?.id ?? iptvNext?.id;
     final focusIndex = shown.indexWhere((e) => e.id == nextUpId);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -6295,7 +6315,10 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     // On top: the series' seasons and episodes, or, for a title not here
     // yet, what can be watched meanwhile.
     Widget? top;
-    if (_vm.isSeerrOnly) {
+    if (_vm.isSeerrOnly && item.type == 'Series' && _vm.iptvSeries != null) {
+      // Une série Ma TV : ses saisons et épisodes, comme celles du serveur.
+      top = _vjodSeriesSection(context, item, first: _vjodBelowFirst);
+    } else if (_vm.isSeerrOnly) {
       final ready = _vm.readyNow;
       if (ready.isNotEmpty) {
         top = Column(
