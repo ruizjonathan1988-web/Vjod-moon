@@ -67,4 +67,11 @@ void main() {
     expect(compareVjodVersions('5.70', '5.70.0'), 0);
     expect(compareVjodVersions('essai', '5.70'), isNull);
   });
+
+  test('essai illisible : pas de « à jour » trompeur sur la version validée', () {
+    expect(trialFallsBackToValidated(404), isTrue);
+    expect(trialFallsBackToValidated(403), isFalse);
+    expect(trialFallsBackToValidated(null), isFalse);
+    expect(trialFallsBackToValidated(500), isFalse);
+  });
 }

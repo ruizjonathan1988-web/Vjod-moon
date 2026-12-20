@@ -202,8 +202,12 @@ class AppUpdateService {
           ? _persoReleasePath
           : _latestReleasePath,
     );
-    // No trial release yet: the validated one.
-    if (release == null && trial) release = await _fetchLatestRelease(_persoReleasePath);
+    // No trial release yet (GitHub answers 404): the validated one. Any other
+    // failure (no network, GitHub's hourly limit) says it couldn't check,
+    // rather than « à jour » against the validated version.
+    if (release == null && trial && trialFallsBackToValidated(_lastFetchStatus)) {
+      release = await _fetchLatestRelease(_persoReleasePath);
+    }
     if (release == null) {
       return const DesktopUpdateCheckResult(
         status: DesktopUpdateCheckStatus.checkFailed,
@@ -356,7 +360,11 @@ class AppUpdateService {
     return '0.0.0';
   }
 
+  /// The HTTP status of the last release fetch (null: no answer at all).
+  int? _lastFetchStatus;
+
   Future<_LatestRelease?> _fetchLatestRelease(String path) async {
+    _lastFetchStatus = null;
     final client = HttpClient()
       ..userAgent = 'MoonfinUpdateChecker/1.0'
       ..connectionTimeout = const Duration(seconds: 10);
@@ -366,6 +374,7 @@ class AppUpdateService {
       request.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
 
       final response = await request.close().timeout(const Duration(seconds: 10));
+      _lastFetchStatus = response.statusCode;
       if (response.statusCode < 200 || response.statusCode >= 300) {
         await response.drain<void>();
         return null;
@@ -644,3 +653,8 @@ int? compareVjodVersions(String? a, String? b) {
   }
   return 0;
 }
+
+/// Whether a device set to trial versions may look at the validated release
+/// when the trial one can't be read: only when it doesn't exist (404).
+@visibleForTesting
+bool trialFallsBackToValidated(int? status) => status == 404;
