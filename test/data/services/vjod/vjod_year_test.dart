@@ -93,6 +93,7 @@ void main() {
 
   test('demande à Jellyfin, et les refus', () async {
     final client = MockClient((req) async {
+      if (req.url.path == '/Items') return http.Response(jsonEncode({'Items': []}), 200);
       expect(req.url.path, '/user_usage_stats/submit_custom_query');
       expect(req.headers['X-Emby-Token'], 'T');
       expect(req.headers['Authorization'], 'MediaBrowser Token="T"');
@@ -225,5 +226,23 @@ void main() {
         await VjodYear.loadMine(baseUrl: 'http://j', token: 'T', userId: 'u', who: 'ava88', year: 2026, client: strict);
     expect(e2, '');
     expect(mine, isEmpty);
+  });
+
+  test('un film relancé ou laissé ouvert ne compte pas plus que sa durée', () {
+    // Le cas de Jon : « Il faut sauver le soldat Ryan » à 13 h 57 dans le mois.
+    final d = DateTime(2026, 12, 18, 20);
+    final ryan = [
+      for (var i = 0; i < 6; i++) YearPlay('ava88', 'Movie', 'Ryan', 2.3, d.add(Duration(minutes: i * 10)), itemId: 'r'),
+      YearPlay('ava88', 'Movie', 'Ryan', 1 / 120, d.add(const Duration(days: 1)), itemId: 'r'),
+      YearPlay('ava88', 'Movie', 'Ryan', 1.0, d.add(const Duration(days: 2)), itemId: 'r'),
+      YearPlay('juan', 'Movie', 'Ryan', 2.0, d, itemId: 'r'),
+      YearPlay('ava88', 'Movie', 'Sans durée', 5.0, d, itemId: 'x'),
+    ];
+    final t = VjodYear.tidy(ryan, {'r': 2.83});
+    double sum(String who, String name) =>
+        t.where((p) => p.who == who && p.name == name).fold(0.0, (a, p) => a + p.hours);
+    expect(sum('ava88', 'Ryan'), closeTo(2.83 + 1.0, 0.001));
+    expect(sum('juan', 'Ryan'), closeTo(2.0, 0.001));
+    expect(sum('ava88', 'Sans durée'), 5.0);
   });
 }

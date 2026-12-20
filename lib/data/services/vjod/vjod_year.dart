@@ -178,6 +178,75 @@ class VjodYear {
     return out;
   }
 
+  /// Remet les lectures à l'échelle d'un vrai visionnage. Playback Reporting
+  /// note chaque ouverture du lecteur : un film relancé dix fois, laissé en
+  /// pause ou repris par Ma TV s'additionne bien au-delà de sa durée. Ici :
+  /// les essais de moins de 2 minutes ne comptent pas, et un même profil ne
+  /// compte pas plus que la durée de l'élément ([runtimes], en heures, par id)
+  /// pour un même élément le même jour.
+  static List<YearPlay> tidy(List<YearPlay> plays, Map<String, double> runtimes) {
+    final sorted = [...plays]..sort((a, b) => a.at.compareTo(b.at));
+    final used = <String, double>{};
+    final out = <YearPlay>[];
+    for (final p in sorted) {
+      if (p.hours < 2 / 60) continue;
+      var h = p.hours;
+      final cap = p.itemId.isEmpty ? null : runtimes[p.itemId];
+      if (cap != null && cap > 0) {
+        final key = '${p.who}|${p.itemId}|${p.at.year}-${p.at.month}-${p.at.day}';
+        final left = cap - (used[key] ?? 0);
+        if (left <= 1 / 60) continue;
+        if (h > left) h = left;
+        used[key] = (used[key] ?? 0) + h;
+      }
+      out.add(h == p.hours ? p : YearPlay(p.who, p.type, p.name, h, p.at, itemId: p.itemId));
+    }
+    return out;
+  }
+
+  /// La durée (en heures) de chaque élément, demandée à Jellyfin par paquets.
+  static Future<Map<String, double>> runtimes({
+    required String baseUrl,
+    required String token,
+    required Iterable<String> ids,
+    http.Client? client,
+  }) async {
+    final list = ids.where((i) => i.isNotEmpty).toSet().toList();
+    final out = <String, double>{};
+    for (var i = 0; i < list.length; i += 100) {
+      try {
+        final uri = Uri.parse('$baseUrl/Items').replace(queryParameters: {
+          'Ids': list.skip(i).take(100).join(','),
+          'EnableImages': 'false',
+          'EnableUserData': 'false',
+        });
+        final headers = WatchMonth.auth(token);
+        final r = await (client?.get(uri, headers: headers) ?? http.get(uri, headers: headers))
+            .timeout(const Duration(seconds: 15));
+        if (r.statusCode != 200) continue;
+        final j = jsonDecode(utf8.decode(r.bodyBytes));
+        for (final it in (j is Map ? (j['Items'] as List? ?? const []) : const [])) {
+          if (it is! Map) continue;
+          final ticks = (it['RunTimeTicks'] as num?)?.toDouble() ?? 0;
+          if (ticks > 0) out['${it['Id'] ?? ''}'] = ticks / 1e7 / 3600;
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  /// Les lectures brutes du module, remises à l'échelle avec [tidy].
+  static Future<List<YearPlay>> tidyFromServer(
+    List<List<Object?>> rows, {
+    required String baseUrl,
+    required String token,
+    http.Client? client,
+  }) async {
+    final plays = playsOf(rows);
+    final rt = await runtimes(baseUrl: baseUrl, token: token, ids: plays.map((p) => p.itemId), client: client);
+    return tidy(plays, rt);
+  }
+
   /// Les profils présents, celui qui a le plus regardé d'abord.
   static List<String> peopleOf(List<YearPlay> plays) => [for (final e in _top(_byPerson(plays), 1000)) e.$1];
 
@@ -301,7 +370,8 @@ class VjodYear {
       if (r.statusCode != 200) return (null, 'Jellyfin a répondu ${r.statusCode}.');
       final j = jsonDecode(utf8.decode(r.bodyBytes));
       final rows = j is Map ? (j['results'] as List? ?? const []) : const [];
-      return (playsOf([for (final x in rows) if (x is List) List<Object?>.from(x)]), '');
+      final raw = [for (final x in rows) if (x is List) List<Object?>.from(x)];
+      return (await tidyFromServer(raw, baseUrl: baseUrl, token: token, client: client), '');
     } on TimeoutException {
       return (null, 'Jellyfin n’a pas répondu à temps.');
     } catch (e) {

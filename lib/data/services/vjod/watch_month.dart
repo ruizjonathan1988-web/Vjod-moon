@@ -6,6 +6,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'vjod_year.dart';
+
 class WatchMonth {
   /// Profile → hours, the most first.
   final List<(String, double)> people;
@@ -21,9 +23,11 @@ class WatchMonth {
 
   bool get isEmpty => totalHours <= 0;
 
+  /// Lecture par lecture (comme « Ton année »), pour pouvoir plafonner
+  /// chaque film ou épisode à sa durée.
   static const query =
-      "SELECT UserId, ItemType, ItemName, SUM(PlayDuration) FROM PlaybackActivity "
-      "WHERE DateCreated >= datetime('now', '-30 days') GROUP BY UserId, ItemType, ItemName";
+      "SELECT UserId, ItemType, ItemName, PlayDuration, DateCreated, ItemId FROM PlaybackActivity "
+      "WHERE DateCreated >= datetime('now', '-30 days') ORDER BY DateCreated";
 
   /// « Malcolm - s07e20 - Le grand jour » → « Malcolm ».
   static String seriesOf(String name) {
@@ -61,6 +65,10 @@ class WatchMonth {
     return WatchMonth(people: top(people, 20), series: top(series, 8), films: top(films, 8), totalHours: total);
   }
 
+  /// Depuis des lectures déjà remises à l'échelle (VjodYear.tidy).
+  factory WatchMonth.fromPlays(List<YearPlay> plays) =>
+      WatchMonth.fromRows([for (final p in plays) [p.who, p.type, p.name, p.hours * 3600]]);
+
   /// « 12 h 30 », « 45 min ».
   static String hours(double h) {
     final m = (h * 60).round();
@@ -90,7 +98,9 @@ class WatchMonth {
       if (r.statusCode != 200) return (null, 'Jellyfin a répondu ${r.statusCode}.');
       final j = jsonDecode(utf8.decode(r.bodyBytes));
       final rows = j is Map ? (j['results'] as List? ?? const []) : const [];
-      return (WatchMonth.fromRows([for (final x in rows) if (x is List) List<Object?>.from(x)]), '');
+      final raw = [for (final x in rows) if (x is List) List<Object?>.from(x)];
+      final plays = await VjodYear.tidyFromServer(raw, baseUrl: baseUrl, token: token, client: client);
+      return (WatchMonth.fromPlays(plays), '');
     } on TimeoutException {
       return (null, 'Jellyfin n’a pas répondu à temps.');
     } catch (e) {

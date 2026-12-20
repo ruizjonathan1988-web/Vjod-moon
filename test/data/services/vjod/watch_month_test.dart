@@ -16,18 +16,27 @@ void main() {
 
   test('heures par personne, séries et films', () async {
     final client = MockClient((req) async {
+      if (req.url.path == '/Items') {
+        // Interstellar dure 2 h 49 ; les épisodes, pas de durée connue.
+        expect(req.headers['Authorization'], 'MediaBrowser Token="T"');
+        return http.Response(jsonEncode({'Items': [{'Id': 'i1', 'RunTimeTicks': 10140 * 10000000}]}), 200);
+      }
       expect(req.url.path, '/user_usage_stats/submit_custom_query');
       expect(req.headers['X-Emby-Token'], 'T');
       expect(req.headers['Authorization'], 'MediaBrowser Token="T"');
       expect((jsonDecode(req.body) as Map)['ReplaceUserId'], isTrue);
       return http.Response(
         jsonEncode({
-          'colums': ['UserId', 'ItemType', 'ItemName', 'SUM(PlayDuration)'],
+          'colums': ['UserId', 'ItemType', 'ItemName', 'PlayDuration', 'DateCreated', 'ItemId'],
           'results': [
-            ['Jon', 'Episode', 'Malcolm - s07e20 - Le grand jour', '1320'],
-            ['Jon', 'Episode', 'Malcolm - s07e21 - Suite', '1320'],
-            ['Pauline', 'Movie', 'Interstellar', '10140'],
-            ['Pauline', 'Episode', 'Malcolm - s01e01 - Pilote', '1260'],
+            ['Jon', 'Episode', 'Malcolm - s07e20 - Le grand jour', '1320', '2026-12-01 20:00:00', 'e1'],
+            ['Jon', 'Episode', 'Malcolm - s07e21 - Suite', '1320', '2026-12-01 20:30:00', 'e2'],
+            ['Pauline', 'Movie', 'Interstellar', '10140', '2026-12-02 20:00:00', 'i1'],
+            // Relancé le même soir : ne compte plus.
+            ['Pauline', 'Movie', 'Interstellar', '9000', '2026-12-02 23:00:00', 'i1'],
+            // Un essai de 30 secondes : ne compte pas.
+            ['Pauline', 'Movie', 'Interstellar', '30', '2026-12-03 20:00:00', 'i1'],
+            ['Pauline', 'Episode', 'Malcolm - s01e01 - Pilote', '1260', '2026-12-04 20:00:00', 'e3'],
           ],
         }),
         200,
@@ -39,6 +48,7 @@ void main() {
     expect(m.series.single.$1, 'Malcolm');
     expect(m.series.single.$2, closeTo(1.083, 0.01));
     expect(m.films.single.$1, 'Interstellar');
+    expect(m.films.single.$2, closeTo(10140 / 3600, 0.01));
     expect(WatchMonth.hours(m.totalHours), '3 h 54');
   });
 
