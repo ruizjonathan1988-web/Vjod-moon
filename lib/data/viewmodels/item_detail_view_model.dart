@@ -633,42 +633,69 @@ class ItemDetailViewModel extends ChangeNotifier {
   }
 
   /// Les saisons et épisodes de la série Ma TV, dans la fiche comme ceux
-  /// du serveur. Rien ne change si le fournisseur ne répond pas.
-  Future<void> _loadIptvEpisodes(
+  /// du serveur. Rien ne change si le fournisseur ne répond pas (false).
+  Future<bool> _loadIptvEpisodes(
     XtreamCatalog catalog,
     XtreamTitle series,
-    SeerrMediaDetailState state,
-  ) async {
+    SeerrMediaDetailState? state, {
+    String quality = '',
+    int? source,
+  }) async {
     try {
       final (info, progress) = await (
-        catalog.seriesInfo(series.id),
+        catalog.seriesInfo(series.id, quality: quality, source: source),
         IptvProgressStore.get('series', series.id, tmdb: series.tmdbId),
       ).wait;
-      if (_isDisposed) return;
-      final backdrop = state.backdropPath;
+      if (_isDisposed) return false;
+      final backdrop = state?.backdropPath;
       final items = iptvEpisodeItems(
         info,
         series: series,
         progress: progress,
         backdrop: backdrop == null || backdrop.isEmpty ? '' : 'https://image.tmdb.org/t/p/w780$backdrop',
       );
-      if (items.isEmpty) return;
+      if (items.isEmpty) return false;
       _iptvSeries = series;
+      _iptvQuality = quality;
+      _iptvSource = source;
+      _providerCatalog ??= catalog;
       _seriesEpisodes = items;
       _seriesEpisodesLoaded = true;
       notifyListeners();
+      return true;
     } catch (_) {
-      // Le fournisseur ne répond pas : « Regarder » ouvre la page des saisons.
+      // Le fournisseur ne répond pas : la fiche reste comme elle était.
+      return false;
     }
   }
+
+  String _iptvQuality = '';
+  int? _iptvSource;
 
   /// Au retour d'un épisode Ma TV : « vu » et « où j'en suis » bougent.
   Future<void> refreshIptvEpisodes() async {
     final series = _iptvSeries;
     final catalog = _providerCatalog;
-    final state = _seerr?.state;
-    if (series == null || catalog == null || state == null) return;
-    await _loadIptvEpisodes(catalog, series, state);
+    if (series == null || catalog == null) return;
+    await _loadIptvEpisodes(catalog, series, _seerr?.state, quality: _iptvQuality, source: _iptvSource);
+  }
+
+  /// Une autre langue (ou qualité) de la série chez Ma TV : ses épisodes
+  /// prennent place dans la fiche, au lieu d'ouvrir une page à part. Vaut
+  /// aussi pour une série du serveur dont on choisit la version Ma TV.
+  Future<bool> showIptvSeries(XtreamTitle copy, {String quality = '', int? source}) async {
+    final catalog = _providerCatalog ?? currentProviderCatalog();
+    if (catalog == null) return false;
+    return _loadIptvEpisodes(catalog, copy, _seerr?.state, quality: quality, source: source);
+  }
+
+  /// Revient aux épisodes du serveur après avoir regardé ceux de Ma TV.
+  Future<void> showServerEpisodes() async {
+    if (_iptvSeries == null || _isSeerrOnly) return;
+    _iptvSeries = null;
+    _seriesEpisodes = const [];
+    notifyListeners();
+    await refreshSeriesEpisodes();
   }
 
   /// The library id of a title asked for by TMDB id that turned out to be in

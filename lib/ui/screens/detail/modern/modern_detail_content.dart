@@ -6248,7 +6248,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     final keys = groups.keys.toList();
     // Série Ma TV : l'épisode où on en est tient lieu de « À suivre ».
     final iptvNext = _vm.iptvSeries == null ? null : iptvNextEpisode(eps);
-    final fallback = _vm.nextUp?.parentIndexNumber ?? iptvNext?.parentIndexNumber;
+    final fallback = iptvNext?.parentIndexNumber ?? _vm.nextUp?.parentIndexNumber;
     final current = keys.contains(_vjodSeasonPick)
         ? _vjodSeasonPick!
         : (fallback != null && keys.contains(fallback) ? fallback : keys.first);
@@ -6259,18 +6259,27 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
         if (!keys.contains(n)) n,
     ];
     final shown = groups[current]!;
-    final nextUpId = _vm.nextUp?.id ?? iptvNext?.id;
+    final nextUpId = iptvNext?.id ?? _vm.nextUp?.id;
     final focusIndex = shown.indexWhere((e) => e.id == nextUpId);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         _vjodRow(top: true, [
+          // Série du serveur montrée dans sa version Ma TV : retour à celle
+          // du serveur.
+          if (!_vm.isSeerrOnly && _vm.iptvSeries != null)
+            _vjodChip(
+              label: 'Sur le serveur',
+              selected: false,
+              focusNode: first,
+              onTap: () => unawaited(_vm.showServerEpisodes()),
+            ),
           for (final (i, k) in keys.indexed)
             _vjodChip(
               label: l10n.vjodSeason(k),
               selected: k == current,
-              focusNode: i == 0 ? first : null,
+              focusNode: i == 0 && (_vm.isSeerrOnly || _vm.iptvSeries == null) ? first : null,
               onTap: () => setState(() => _vjodSeasonPick = k),
             ),
           for (final n in missing)

@@ -5895,16 +5895,32 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       }
     }
     if (copy.kind == XtreamKind.series) {
-      context.push(
-        Destinations.providerSeries(
-          id: copy.id,
-          name: copy.name,
-          poster: copy.poster,
-          tmdb: copy.tmdbId,
-          quality: q,
-          source: source,
-        ),
-      );
+      // Une autre langue ou qualité, ou la version Ma TV d'une série du
+      // serveur : ses épisodes prennent place dans la fiche, pas de page à
+      // part. Celle-ci ne s'ouvre plus qu'en secours, fournisseur muet.
+      unawaited(viewModel.showIptvSeries(copy, quality: q, source: source).then((shown) {
+        if (!context.mounted) return;
+        if (shown) {
+          // « Regarder » lance l'épisode où on en est dans cette version.
+          final next = iptvNextEpisode(viewModel.seriesEpisodes);
+          if (next != null) {
+            unawaited(playIptvEpisode(context, next).then((played) {
+              if (played) unawaited(viewModel.refreshIptvEpisodes());
+            }));
+          }
+          return;
+        }
+        context.push(
+          Destinations.providerSeries(
+            id: copy.id,
+            name: copy.name,
+            poster: copy.poster,
+            tmdb: copy.tmdbId,
+            quality: q,
+            source: source,
+          ),
+        );
+      }));
     } else {
       context.push(
         Destinations.providerPlayer(

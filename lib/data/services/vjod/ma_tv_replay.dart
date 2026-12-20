@@ -824,6 +824,9 @@ class ReplaySources {
       final found = await catalog.search(e.show, limit: 8).timeout(const Duration(seconds: 6));
       for (final t in found) {
         if (t.kind == XtreamKind.series && _fold(t.name) == want) {
+          // Sa fiche, saisons et épisodes compris, comme une série du serveur.
+          final tmdb = int.tryParse(t.tmdbId.trim()) ?? 0;
+          if (tmdb > 0) return Destinations.seerrMedia('$tmdb', mediaType: 'tv', title: t.name);
           return Destinations.providerSeries(id: t.id, name: t.name, poster: t.poster, tmdb: t.tmdbId);
         }
       }
