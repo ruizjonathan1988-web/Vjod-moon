@@ -157,7 +157,9 @@ class _VjodYearScreenState extends State<VjodYearScreen> with TickerProviderStat
       if (mine != null && (plays == null || mine.isNotEmpty)) {
         plays = mine;
         e = '';
-      } else if (e.isEmpty) {
+      } else if (e2.isNotEmpty) {
+        // L'historique du profil a échoué aussi : c'est sa raison qui compte
+        // (sinon un admin lit « réservé aux administrateurs »).
         e = e2;
       }
     }

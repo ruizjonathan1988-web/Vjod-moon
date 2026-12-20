@@ -18,6 +18,7 @@ void main() {
     final client = MockClient((req) async {
       expect(req.url.path, '/user_usage_stats/submit_custom_query');
       expect(req.headers['X-Emby-Token'], 'T');
+      expect(req.headers['Authorization'], 'MediaBrowser Token="T"');
       expect((jsonDecode(req.body) as Map)['ReplaceUserId'], isTrue);
       return http.Response(
         jsonEncode({
