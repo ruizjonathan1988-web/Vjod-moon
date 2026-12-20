@@ -63,6 +63,12 @@ void main() {
     test('rien après le nettoyage : « Épisode n »', () {
       expect(cleanEpisodeTitle('Les Simpson - S01E04', series: 'Les Simpson', number: 4), 'Épisode 4');
       expect(cleanEpisodeTitle('Episode 5', number: 5), 'Épisode 5');
+      // Étiquette de langue et nom de série dans une autre langue.
+      expect(
+        cleanEpisodeTitle('EN| Law & Order - S25E01 - Day of Reckoning', series: 'New York Police Judiciaire', number: 1),
+        'Day of Reckoning',
+      );
+      expect(cleanEpisodeTitle('FR - Law & Order - S25E02', series: 'New York Police Judiciaire', number: 2), 'Épisode 2');
     });
   });
 
