@@ -98,14 +98,15 @@ class _AboutCategoryScreen extends StatelessWidget {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WatchMonthScreen())),
                 ),
-              // « Ton année VJOD » : le récap animé de l'année, pour tout le monde.
-              _TvSettingsListTile(
-                leading: const Icon(Icons.auto_awesome_rounded),
-                title: const Text('Ton année VJOD'),
-                subtitle: const Text('Le récap animé de ton année, en musique'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const VjodYearScreen())),
-              ),
+              // « Ton année VJOD » : le récap animé de l'année (pour l'instant, Jon seul).
+              if (VjodYear.allowedFor(GetIt.instance<UserRepository>().currentUser?.name))
+                _TvSettingsListTile(
+                  leading: const Icon(Icons.auto_awesome_rounded),
+                  title: const Text('Ton année VJOD'),
+                  subtitle: const Text('Le récap animé de ton année, en musique'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const VjodYearScreen())),
+                ),
               if (AppDistribution.supportsInAppUpdates)
                 const _CheckForUpdatesTile(),
               // The admin's own devices take each new version first.

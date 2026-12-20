@@ -103,24 +103,29 @@ void main() {
       ctx = c;
       return const SizedBox();
     })));
+    // Un autre profil que Jon : rien, pour l'instant.
+    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2026, 12, 19), profile: 'U3', name: 'Pauline'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Ton année VJOD 2026 est prête !'), findsNothing);
     // Hors saison : rien.
-    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2026, 6, 1), profile: 'U1'));
+    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2026, 6, 1), profile: 'U1', name: 'ava88'));
     await tester.pump();
     await tester.pump();
     expect(find.text('Ton année VJOD 2026 est prête !'), findsNothing);
     // En décembre : la fenêtre, une seule fois.
-    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2026, 12, 19), profile: 'U1'));
+    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2026, 12, 19), profile: 'U1', name: 'ava88'));
     await tester.pump();
     await tester.pump();
     expect(find.text('Ton année VJOD 2026 est prête !'), findsOneWidget);
     await tester.tap(find.text('Plus tard'));
     await tester.pumpAndSettle();
-    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2026, 12, 20), profile: 'U1'));
+    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2026, 12, 20), profile: 'U1', name: 'ava88'));
     await tester.pump();
     await tester.pump();
     expect(find.text('Ton année VJOD 2026 est prête !'), findsNothing);
     // Début janvier, pour un autre profil : l'année qui vient de finir.
-    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2027, 1, 3), profile: 'U2'));
+    unawaitedShow(maybeShowVjodYear(ctx, now: DateTime(2027, 1, 3), profile: 'U2', name: 'Ava88'));
     await tester.pump();
     await tester.pump();
     expect(find.text('Ton année VJOD 2026 est prête !'), findsOneWidget);

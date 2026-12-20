@@ -103,6 +103,10 @@ class VjodYear {
 
   bool get isEmpty => totalHours <= 0;
 
+  /// Pour l'instant, Jon seul (profil ava88) voit « Ton année VJOD ».
+  static const testers = {'ava88'};
+  static bool allowedFor(String? name) => testers.contains(name?.trim().toLowerCase());
+
   /// Rang du profil raconté dans la maison (1 = celui qui a le plus
   /// regardé), 0 si on raconte toute la maison ou s'il n'y figure pas.
   int get rank {

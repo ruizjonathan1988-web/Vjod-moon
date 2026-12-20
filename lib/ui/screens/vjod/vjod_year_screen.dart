@@ -1100,7 +1100,7 @@ class _Confetti extends CustomPainter {
 
 /// À l'ouverture, de mi-décembre à mi-janvier, une fois par profil et par
 /// année : « Ton année VJOD est prête ! ».
-Future<void> maybeShowVjodYear(BuildContext context, {DateTime? now, String? profile}) async {
+Future<void> maybeShowVjodYear(BuildContext context, {DateTime? now, String? profile, String? name}) async {
   // Pas pendant les tests des autres écrans (l'accueil s'ouvre souvent en décembre).
   if (now == null && !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) return;
   final today = now ?? DateTime.now();
@@ -1110,6 +1110,9 @@ Future<void> maybeShowVjodYear(BuildContext context, {DateTime? now, String? pro
   final who = profile ??
       (getIt.isRegistered<MediaServerClient>() ? getIt<MediaServerClient>().userId : null);
   if (who == null || who.isEmpty) return;
+  final userName = name ??
+      (getIt.isRegistered<UserRepository>() ? getIt<UserRepository>().currentUser?.name : null);
+  if (!VjodYear.allowedFor(userName)) return;
   final year = VjodYear.yearFor(today);
   final SharedPreferences prefs;
   try {

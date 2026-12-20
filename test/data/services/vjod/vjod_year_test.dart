@@ -68,6 +68,13 @@ void main() {
     expect(nobody.people, isNotEmpty);
   });
 
+  test('pour l’instant, seul ava88 la voit', () {
+    expect(VjodYear.allowedFor('ava88'), isTrue);
+    expect(VjodYear.allowedFor(' Ava88 '), isTrue);
+    expect(VjodYear.allowedFor('Pauline'), isFalse);
+    expect(VjodYear.allowedFor(null), isFalse);
+  });
+
   test('profils, dates et comparaisons', () {
     expect(YearPersona.ofHour(7), YearPersona.earlyBird);
     expect(YearPersona.ofHour(14), YearPersona.afternoon);
