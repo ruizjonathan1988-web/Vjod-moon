@@ -50,4 +50,14 @@ void main() {
     VjodSmoothness.check(t0.add(const Duration(seconds: 16)));
     expect(VjodSmoothness.openMs('/live-tv'), isNull);
   });
+
+  test('counts : images et saccades d’un écran, (0, 0) pour un écran jamais vu', () {
+    VjodSmoothness.reset();
+    VjodSmoothness.add('/', 10);
+    VjodSmoothness.add('/', 50);
+    VjodSmoothness.add('/', 40);
+    expect(VjodSmoothness.counts('Accueil'), (3, 2));
+    expect(VjodSmoothness.counts('/jamais'), (0, 0));
+    VjodSmoothness.reset();
+  });
 }

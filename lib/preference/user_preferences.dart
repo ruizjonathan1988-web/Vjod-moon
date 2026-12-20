@@ -13,6 +13,7 @@ import '../util/device_performance.dart';
 import '../util/idiom/app_ui_idiom.dart';
 import '../util/language_matching.dart';
 import '../util/platform_detection.dart';
+import '../util/vjod_light.dart';
 import 'home_section_config.dart';
 import 'preference_constants.dart';
 import 'seerr_row_config.dart';
@@ -872,7 +873,24 @@ class UserPreferences extends ChangeNotifier {
   /// keeps the still image, because the decoder is what takes it down.
   bool resolveMediaBarTrailerPreview() => inlinePreviewAllowed(
     userEnabled: get(mediaBarTrailerPreview),
-    tier: resolveDevicePerformanceTier(),
+    tier: resolveInterfaceTier(),
+  );
+
+  /// VJOD : ce que l'interface s'autorise (bandes-annonces du bandeau,
+  /// préchargement des rangées, effets de saison, pages du catalogue). Une
+  /// box en marche allégée (VjodLight) y est traitée comme un très petit
+  /// appareil, même avec 2 à 4 Go : ce sont ces travaux qui la font ramer.
+  /// Le reste (réserve d'images, jeux) suit toujours la mémoire seule.
+  DevicePerformanceTier resolveInterfaceTier() => interfaceTierFor(
+    resolveDevicePerformanceTier(),
+    light: VjodLight.debugOverride ??
+        vjodLightFor(
+          mode: get(performanceMode),
+          memory: PlatformDetection.deviceMemory,
+          isWeb: PlatformDetection.isWeb,
+          isTv: PlatformDetection.isTV,
+          learnedSlow: get(vjodLightLearned),
+        ),
   );
 
   AudioFallbackCodec resolveAudioFallbackCodec() => get(audioFallbackCodec);
@@ -1599,6 +1617,14 @@ class UserPreferences extends ChangeNotifier {
     key: 'pref_performance_mode',
     defaultValue: DevicePerformanceMode.auto,
     values: DevicePerformanceMode.values,
+  );
+
+  /// VJOD : vrai quand VJOD a mesuré que l'Accueil saccade sur cette box
+  /// (voir VjodLight). Propre à l'appareil, comme le réglage Performance ;
+  /// oublié dès que ce réglage change.
+  static final vjodLightLearned = Preference(
+    key: 'vjod_light_learned',
+    defaultValue: false,
   );
 
   /// Read natively by MoonfinApplication before Flutter starts, so the key and

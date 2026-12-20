@@ -88,7 +88,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   // A weak device (old Fire TV) loads one page at a time: fewer posters to
   // fetch and decode at once.
   static bool get _light =>
-      GetIt.instance<UserPreferences>().resolveDevicePerformanceTier() == DevicePerformanceTier.reduced;
+      GetIt.instance<UserPreferences>().resolveInterfaceTier() == DevicePerformanceTier.reduced;
   static int get _firstPages => _light ? 1 : 3;
   static int get _morePages => _light ? 1 : 2;
 
