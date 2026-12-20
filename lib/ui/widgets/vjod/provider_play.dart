@@ -63,7 +63,9 @@ bool openProviderFiche(
     tmdbId: tmdbId,
     title: title,
     fichesReady: providerFichesReachable(),
-    simple: vjodSimpleMode(),
+    // Mode simple : un film se lance d'un appui, une série a besoin de sa
+    // fiche pour choisir l'épisode.
+    simple: !series && vjodSimpleMode(),
   );
   if (route == null) return false;
   context.push(route);
@@ -88,7 +90,16 @@ bool playProviderCopy(BuildContext context, {required bool series, required Stri
   final catalog = currentProviderCatalog();
   if (copy == null || catalog == null) return false;
   if (copy.kind == XtreamKind.series) {
-    context.push(Destinations.providerSeries(id: copy.id, name: copy.name, poster: copy.poster, tmdb: copy.tmdbId));
+    // Une série s'ouvre sur sa fiche, saisons et épisodes compris (même en
+    // mode simple : il faut bien choisir l'épisode). La page à part ne sert
+    // plus qu'en secours, sans fiche possible.
+    final fiche = providerFicheRoute(
+      series: true,
+      tmdbId: copy.tmdbId,
+      title: copy.name,
+      fichesReady: providerFichesReachable(),
+    );
+    context.push(fiche ?? Destinations.providerSeries(id: copy.id, name: copy.name, poster: copy.poster, tmdb: copy.tmdbId));
   } else {
     final quality = defaultQuality(copy.qualities, MaTvDevice.maxHeight);
     context.push(
