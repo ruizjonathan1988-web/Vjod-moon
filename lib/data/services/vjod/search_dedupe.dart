@@ -44,3 +44,50 @@ bool _isPerson(SeerrDiscoverItem item) => item.mediaType == 'person';
   ];
   return (provider: keptProvider, seerr: keptSeerr);
 }
+
+/// « Beast Games (2024) » et « Beast Games » : le même titre, pour regrouper
+/// les copies d'une recherche qui n'ont pas toutes un numéro TMDB.
+String _nameKey(XtreamTitle t) =>
+    t.searchKey.replaceFirst(RegExp(r'\s*[\(\[]?\b(19|20)\d{2}\b[\)\]]?\s*$'), '').trim();
+
+/// Une seule affiche par titre dans la recherche (VJOD 5.73) : la copie dans
+/// la langue du profil ([preferred]), sinon la première. Les autres langues
+/// restent sur la fiche (« Choisir le fichier ») et dans le lecteur
+/// (« Version »). La copie gardée prend le numéro TMDB d'une autre copie du
+/// même titre quand elle n'en a pas, pour ouvrir la fiche.
+List<XtreamTitle> onePerTitle(List<XtreamTitle> provider, List<String> preferred) {
+  // Le numéro TMDB connu pour chaque nom, par sorte (film ou série).
+  final tmdbOfName = <String, String>{};
+  for (final t in provider) {
+    if (t.tmdbId.isNotEmpty) tmdbOfName.putIfAbsent('${t.kind.name}:${_nameKey(t)}', () => t.tmdbId);
+  }
+  final groups = <String, List<XtreamTitle>>{};
+  for (final t in provider) {
+    final name = '${t.kind.name}:${_nameKey(t)}';
+    final tmdb = t.tmdbId.isNotEmpty ? t.tmdbId : (tmdbOfName[name] ?? '');
+    final key = tmdb.isNotEmpty ? '${t.kind.name}#$tmdb' : name;
+    (groups[key] ??= []).add(t);
+  }
+  return [
+    for (final group in groups.values) _withTmdb(orderByLanguages(group, preferred).first, group, tmdbOfName),
+  ];
+}
+
+XtreamTitle _withTmdb(XtreamTitle t, List<XtreamTitle> group, Map<String, String> tmdbOfName) {
+  if (t.tmdbId.isNotEmpty) return t;
+  final tmdb = group.map((c) => c.tmdbId).firstWhere((id) => id.isNotEmpty,
+      orElse: () => tmdbOfName['${t.kind.name}:${_nameKey(t)}'] ?? '');
+  if (tmdb.isEmpty) return t;
+  return XtreamTitle(
+    kind: t.kind,
+    id: t.id,
+    name: t.name,
+    tag: t.tag,
+    poster: t.poster,
+    extension: t.extension,
+    searchKey: t.searchKey,
+    tmdbId: tmdb,
+    year: t.year,
+    qualities: t.qualities,
+  );
+}
