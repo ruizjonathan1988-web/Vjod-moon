@@ -294,15 +294,18 @@ class AppUpdateService {
       }
     } catch (_) {}
     if (asset == null ||
-        published == null ||
-        installed == null ||
-        !published.isAfter(installed.add(const Duration(minutes: 2)))) {
+        !persoUpdateIsNewer(
+          published: published,
+          installed: installed,
+          releaseVersion: vjodVersionFromTitle(release.title),
+          currentVersion: VjodBuild.version,
+        )) {
       return const DesktopUpdateCheckResult(
         status: DesktopUpdateCheckStatus.upToDate,
       );
     }
 
-    final local = published.toLocal();
+    final local = (published ?? DateTime.now().toUtc()).toLocal();
     String two(int n) => n.toString().padLeft(2, '0');
     // Shown as "v2026.10.25-2241": the day and time the build was published.
     final version =
@@ -603,4 +606,41 @@ String? selectTvApkName(List<String> names, {required bool arm32}) {
   final full = names.where((n) => tv(n) && !n.toLowerCase().contains('arm32'));
   if (arm32 && light.isNotEmpty) return light.first;
   return full.firstOrNull;
+}
+
+/// Whether the perso APK of a release should replace this copy. The VJOD
+/// number decides when the release title carries one that differs from this
+/// copy's (5.70 replaces 5.65 even when 5.65 was reinstalled by hand after
+/// 5.70 came out). Same number, or none: the upload time decides, as before.
+@visibleForTesting
+bool persoUpdateIsNewer({
+  required DateTime? published,
+  required DateTime? installed,
+  required String? releaseVersion,
+  required String currentVersion,
+}) {
+  final cmp = compareVjodVersions(releaseVersion, currentVersion);
+  if (cmp != null && cmp != 0) return cmp > 0;
+  if (published == null || installed == null) return false;
+  return published.isAfter(installed.add(const Duration(minutes: 2)));
+}
+
+/// Compares two VJOD numbers (« 5.70 » and « 5.65 »), part by part. Null when
+/// either can't be read.
+@visibleForTesting
+int? compareVjodVersions(String? a, String? b) {
+  List<int>? parts(String? v) {
+    if (v == null || !RegExp(r'^\d+(\.\d+)*$').hasMatch(v.trim())) return null;
+    return v.trim().split('.').map(int.parse).toList();
+  }
+
+  final x = parts(a);
+  final y = parts(b);
+  if (x == null || y == null) return null;
+  for (var i = 0; i < x.length || i < y.length; i++) {
+    final l = i < x.length ? x[i] : 0;
+    final r = i < y.length ? y[i] : 0;
+    if (l != r) return l > r ? 1 : -1;
+  }
+  return 0;
 }
