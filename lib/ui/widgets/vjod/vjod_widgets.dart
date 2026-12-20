@@ -533,10 +533,15 @@ class VjodClock extends StatefulWidget {
   final bool use24Hour;
   final DateTime Function() now;
 
+  /// Posée sur une image (la bande-annonce de l'Accueil) : une ombre la
+  /// garde lisible sur une scène claire.
+  final bool onPicture;
+
   const VjodClock({
     super.key,
     this.scale = 1,
     this.use24Hour = true,
+    this.onPicture = false,
     this.now = DateTime.now,
   });
 
@@ -600,6 +605,12 @@ class _VjodClockState extends State<VjodClock> {
         fontWeight: FontWeight.w700,
         fontFeatures: const [FontFeature.tabularFigures()],
         letterSpacing: 0.5,
+        shadows: widget.onPicture
+            ? const [
+                Shadow(color: Color(0xCC000000), blurRadius: 12),
+                Shadow(color: Color(0x99000000), offset: Offset(0, 2), blurRadius: 4),
+              ]
+            : null,
       ),
     ),
   );

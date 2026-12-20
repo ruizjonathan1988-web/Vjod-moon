@@ -103,4 +103,22 @@ void main() {
     );
     expect(find.byType(VjodClock), findsNothing);
   });
+
+  testWidgets('heure 7 : sur la bande-annonce, grande et ombrée', (tester) async {
+    await _pump(
+      tester,
+      1280,
+      Stack(children: [
+        Positioned(
+          right: 64,
+          top: 112,
+          child: VjodClock(scale: 2, onPicture: true, now: () => DateTime(2026, 12, 20, 21, 45)),
+        ),
+      ]),
+    );
+    final text = tester.widget<Text>(find.text('21:45'));
+    expect(text.style!.fontSize, 48);
+    expect(text.style!.shadows, isNotEmpty);
+    expect(tester.getRect(find.text('21:45')).right <= 1280 - 64, isTrue);
+  });
 }
