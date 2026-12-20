@@ -15,6 +15,13 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.68', [
+    'L’heure s’affiche en grand dans la barre du haut (télé, Fold et téléphone).',
+    '« Ton année VJOD » : le récap animé de ton année (heures, séries, films, mois), dans À propos (réservé aux administrateurs).',
+    'Ma TV : un film ou une série s’ouvre sur la même fiche que les titres du serveur, avec les saisons et les épisodes.',
+    'Jeux en ligne plus fluides : le délai s’adapte à la vitesse de la liaison. L’adresse de l’appareil s’affiche sous le QR code des manettes téléphones.',
+    'Version web : un vieil ordinateur qui décode mal la 4K ou le HEVC reçoit une vidéo adaptée au lieu de ramer.',
+  ]),
   VjodRelease('5.67', [
     'Sur une télé : quand le lecteur Android plante deux fois, la télé reste sur l’autre lecteur jusqu’à la prochaine version (avant, il replantait tous les 3 jours).',
     'Sur une télé : l’autre lecteur garde moins de film en réserve, pour que VJOD ne soit plus fermé faute de mémoire.',
