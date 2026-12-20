@@ -9,6 +9,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/socket.h>
 
 #include "../lh_netplay.h"
 
@@ -487,6 +488,146 @@ static void test_late_join(void) {
   lh_np_destroy(h);
 }
 
+// Un lien lent : recopie les octets d'une liaison vers l'autre avec un
+// retard fixe dans chaque sens, comme un trajet par un serveur lointain.
+typedef struct {
+  int a, b;        // les deux bouts du relais
+  int delay_ms;
+  atomic_int stop;
+} slow_link;
+
+typedef struct {
+  uint8_t data[4096];
+  size_t len;
+  uint64_t due;
+} chunk;
+
+static uint64_t mono_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+static void *slow_pump(void *arg) {
+  slow_link *s = (slow_link *)arg;
+  enum { MAXQ = 8192 };
+  chunk *q[2];
+  size_t head[2] = {0, 0}, tail[2] = {0, 0};
+  q[0] = calloc(MAXQ, sizeof(chunk));
+  q[1] = calloc(MAXQ, sizeof(chunk));
+  int from[2] = {s->a, s->b}, to[2] = {s->b, s->a};
+  while (!atomic_load(&s->stop)) {
+    uint64_t now = mono_ms();
+    for (int d = 0; d < 2; d++) {
+      chunk *c = &q[d][tail[d] % MAXQ];
+      ssize_t n = recv(from[d], c->data, sizeof(c->data), MSG_DONTWAIT);
+      if (n > 0 && tail[d] - head[d] < MAXQ) {
+        c->len = (size_t)n;
+        c->due = now + (uint64_t)s->delay_ms;
+        tail[d]++;
+      }
+      while (head[d] < tail[d] && q[d][head[d] % MAXQ].due <= now) {
+        chunk *out = &q[d][head[d] % MAXQ];
+        size_t off = 0;
+        while (off < out->len) {
+          ssize_t w = send(to[d], out->data + off, out->len - off, MSG_NOSIGNAL);
+          if (w > 0) off += (size_t)w;
+          else msleep_frac(50);
+        }
+        head[d]++;
+      }
+    }
+    msleep_frac(200);
+  }
+  free(q[0]);
+  free(q[1]);
+  return NULL;
+}
+
+// Un joueur qui va à la vitesse d'un vrai jeu (60 images par seconde) et
+// compte les images où il a dû attendre les autres.
+typedef struct {
+  lh_np *np;
+  fake_emu *emu;
+  uint32_t until;
+  int waits;          // attentes après la première seconde
+  int result;
+} paced_player;
+
+static void *play_paced(void *arg) {
+  paced_player *p = (paced_player *)arg;
+  uint64_t next = mono_ms();
+  int was_waiting = 0;
+  for (long iter = 0; iter < 2000000L; iter++) {
+    lh_np_status st;
+    lh_np_get_status(p->np, &st);
+    if (st.state == LH_NP_PLAYING && st.frame >= p->until) {
+      p->result = 1;
+      return NULL;
+    }
+    lh_np_pad local[LH_NP_MAX_PLAYERS], out[LH_NP_MAX_PLAYERS];
+    memset(local, 0, sizeof(local));
+    local[0].buttons = (uint16_t)iter;
+    int r = lh_np_frame(p->np, local, out);
+    if (r < 0) {
+      p->result = -1;
+      return NULL;
+    }
+    if (r == 0) {
+      if (!was_waiting && st.state == LH_NP_PLAYING && st.frame > 60) p->waits++;
+      was_waiting = 1;
+      msleep_frac(1000);
+      next = mono_ms();
+      continue;
+    }
+    was_waiting = 0;
+    fe_run(p->emu, out);
+    next += 16;
+    uint64_t now = mono_ms();
+    if (next > now) msleep_frac((int)(next - now) * 1000);
+    else next = now;
+  }
+  return NULL;
+}
+
+static void test_slow_link(void) {
+  printf("Liaison lente (60 ms dans chaque sens) : le délai s'adapte\n");
+  int hs[2], gs[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, hs) != 0 ||
+      socketpair(AF_UNIX, SOCK_STREAM, 0, gs) != 0) {
+    CHECK(0, "liaisons ouvertes");
+    return;
+  }
+  slow_link link = {hs[1], gs[1], 60, 0};
+  pthread_t pump;
+  pthread_create(&pump, NULL, slow_pump, &link);
+  fake_emu he = {{0, 0}, 0}, ge = {{0, 0}, 0};
+  lh_np *h = lh_np_from_socket(hs[0], 1, "jeu", 3, ops_for(&he));
+  lh_np *g = lh_np_from_socket(gs[0], 0, "jeu", 3, ops_for(&ge));
+  paced_player hp = {h, &he, 600, 0, 0}, gp = {g, &ge, 600, 0, 0};
+  pthread_t a, b;
+  pthread_create(&a, NULL, play_paced, &hp);
+  pthread_create(&b, NULL, play_paced, &gp);
+  pthread_join(a, NULL);
+  pthread_join(b, NULL);
+  atomic_store(&link.stop, 1);
+  pthread_join(pump, NULL);
+  lh_np_status hst, gst;
+  lh_np_get_status(h, &hst);
+  lh_np_get_status(g, &gst);
+  printf("  délais %d %d, attentes %d %d, ping %d %d\n", hst.delay, gst.delay,
+         hp.waits, gp.waits, hst.ping_ms, gst.ping_ms);
+  CHECK(hp.result == 1 && gp.result == 1, "les deux vont au bout");
+  CHECK(he.s.acc == ge.s.acc, "les deux parties sont identiques");
+  CHECK(hst.delay >= 6 && gst.delay >= 9,
+        "le délai couvre le trajet (120 ms aller-retour)");
+  CHECK(hp.waits + gp.waits <= 12, "presque plus d'attente une fois réglé");
+  lh_np_destroy(g);
+  lh_np_destroy(h);
+  close(hs[1]);
+  close(gs[1]);
+}
+
 static void test_content_id(const char *dir) {
   printf("Empreinte du fichier de jeu\n");
   char path[1024];
@@ -531,6 +672,7 @@ int main(int argc, char **argv) {
   RUN("un_part", test_one_leaves());
   RUN("joueur_de_plus", test_player_added());
   RUN("en_route", test_late_join());
+  RUN("lente", test_slow_link());
   printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);
   return g_failures ? 1 : 0;
 }
