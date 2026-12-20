@@ -6,6 +6,7 @@ import 'package:get_it/get_it.dart';
 
 import '../../../preference/seerr_preferences.dart';
 import '../../../preference/user_preferences.dart';
+import '../../../util/language_codes.dart' show kIso6391To6392;
 import 'tv_playlists.dart';
 import 'tv_sources.dart';
 import 'web_iptv.dart';
@@ -14,10 +15,43 @@ import 'xtream_catalog.dart';
 
 /// The language tags the signed-in profile asked for first, most wanted
 /// first. Empty means no preference.
+///
+/// Sans langues choisies dans Ma TV, la langue audio du compte (celle du
+/// serveur, « fra » → `FR`) : « Regarder » lance alors directement cette
+/// langue, les autres restent dans « Choisir le fichier » et « Version ».
 List<String> currentProviderLanguages() {
   final getIt = GetIt.instance;
   if (!getIt.isRegistered<SeerrPreferences>()) return const [];
-  return getIt<SeerrPreferences>().vjodProviderLanguages;
+  final chosen = getIt<SeerrPreferences>().vjodProviderLanguages;
+  if (chosen.isNotEmpty || !getIt.isRegistered<UserPreferences>()) return chosen;
+  final audio = getIt<UserPreferences>().get(UserPreferences.defaultAudioLanguage) as String?;
+  final tag = providerTagOfLanguage(audio ?? '');
+  return tag.isEmpty ? const [] : [tag];
+}
+
+/// Les étiquettes des fournisseurs qui ne sont pas le code ISO à deux lettres.
+const _providerTagAliases = {
+  'ja': 'JP', 'ko': 'KR', 'zh': 'CN', 'el': 'GR', 'sv': 'SE', 'da': 'DK',
+  'cs': 'CZ', 'uk': 'UA', 'he': 'IL', 'vi': 'VN', 'fa': 'IR', 'sq': 'AL',
+  'nb': 'NO', 'nn': 'NO',
+};
+
+/// L'étiquette de fournisseur (`FR`, `EN`…) d'une langue du serveur, en code
+/// à trois lettres (`fra`, `fre`) ou à deux (`fr`). Vide pour « auto » ou
+/// une langue inconnue.
+String providerTagOfLanguage(String code) {
+  var c = code.trim().toLowerCase();
+  if (c.isEmpty || c == 'auto' || c == 'none') return '';
+  // Codes bibliographiques que le serveur peut garder.
+  const biblio = {'fre': 'fra', 'ger': 'deu', 'chi': 'zho', 'dut': 'nld', 'gre': 'ell', 'cze': 'ces', 'per': 'fas', 'alb': 'sqi', 'rum': 'ron'};
+  c = biblio[c] ?? c;
+  if (c.length == 3) {
+    final two = kIso6391To6392.entries.where((e) => e.value == c).firstOrNull?.key;
+    if (two == null) return '';
+    c = two;
+  }
+  if (c.length != 2) return '';
+  return _providerTagAliases[c] ?? c.toUpperCase();
 }
 
 XtreamAccount? _accountFrom(String json) {
