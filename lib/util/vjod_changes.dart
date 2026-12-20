@@ -15,6 +15,12 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.72', [
+    'Ma TV : « Regarder » lance vraiment ta langue, même quand ton compte est réglé sur « auto » (c’est alors la langue de l’appareil).',
+    'Ma TV : les titres d’épisodes sont propres (« EN| Law & Order - S25E01 - Titre » devient « Titre »).',
+    'Mises à jour : c’est le numéro de version qui décide, une version plus récente est toujours proposée même après une réinstallation à la main.',
+    'Mises à jour : si la version d’essai ne peut pas être lue, VJOD dit « Impossible de vérifier » au lieu de « à jour ».',
+  ]),
   VjodRelease('5.71', [
     'Ma TV : « Regarder » lance directement ta langue (celle de ton compte quand rien n’est réglé dans Ma TV). Les autres langues restent dans « Choisir le fichier » et le bouton « Version » du lecteur.',
     '« Ton année VJOD » : s’ouvre de nouveau pour un administrateur avec un Jellyfin récent.',

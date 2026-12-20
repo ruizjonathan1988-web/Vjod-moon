@@ -13,7 +13,12 @@ const iptvEpisodeServer = 'iptv';
 /// série et « S01E01 » (`Série - S01E01 - Will Smith, U2` → `Will Smith, U2`).
 /// « Épisode n » quand il ne reste rien.
 String cleanEpisodeTitle(String raw, {String series = '', int number = 0}) {
-  var t = raw.trim();
+  // « EN| Law & Order - S25E01 - Titre » : l'étiquette de langue du
+  // fournisseur, puis tout ce qui précède « S25E01 » (le nom de la série,
+  // souvent dans une autre langue que celui de la fiche).
+  var t = splitProviderName(raw).name.trim();
+  final code = RegExp(r'(^|[\s\-–:|·])S\d{1,3}\s*E\d{1,4}(?=$|[\s\-–:|·])', caseSensitive: false).firstMatch(t);
+  if (code != null) t = t.substring(code.end);
   final s = series.trim();
   // Le nom de la série seulement s'il est suivi d'un séparateur : « Dune
   // Messiah » reste entier dans la série « Dune ».

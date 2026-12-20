@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
@@ -26,7 +27,11 @@ List<String> currentProviderLanguages() {
   if (chosen.isNotEmpty || !getIt.isRegistered<UserPreferences>()) return chosen;
   final audio = getIt<UserPreferences>().get(UserPreferences.defaultAudioLanguage) as String?;
   final tag = providerTagOfLanguage(audio ?? '');
-  return tag.isEmpty ? const [] : [tag];
+  if (tag.isNotEmpty) return [tag];
+  // « Auto » (le réglage par défaut, gardé tel quel sur la plupart des
+  // appareils) : la langue de l'appareil, comme le lecteur du serveur.
+  final device = providerTagOfLanguage(PlatformDispatcher.instance.locale.languageCode);
+  return device.isEmpty ? const [] : [device];
 }
 
 /// Les étiquettes des fournisseurs qui ne sont pas le code ISO à deux lettres.
