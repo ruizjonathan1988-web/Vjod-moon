@@ -129,6 +129,10 @@ class VjodSmoothness {
     return ((_slow[screen] ?? 0) * 100 / n).round();
   }
 
+  /// VJOD : images dessinées et images saccadées sur [screen] depuis le
+  /// lancement (pour VjodLight, qui juge l'Accueil).
+  static (int, int) counts(String screen) => (_frames[screen] ?? 0, _slow[screen] ?? 0);
+
   /// The usual time [screen] takes to settle (the median), in ms, or null.
   static int? openMs(String screen) {
     final l = [...?_opens[screen]]..sort();

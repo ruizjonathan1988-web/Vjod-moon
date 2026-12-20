@@ -220,7 +220,7 @@ class _MediaBarSettingsScreenState extends State<MediaBarSettingsScreen> {
   Widget _buildContent(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final trailersHeldBack =
-        GetIt.instance<UserPreferences>().resolveDevicePerformanceTier() ==
+        GetIt.instance<UserPreferences>().resolveInterfaceTier() ==
         DevicePerformanceTier.reduced;
     return withCleanSettingsTypography(
       context,

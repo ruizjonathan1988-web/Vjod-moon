@@ -67,6 +67,7 @@ import 'util/idiom/app_ui_idiom.dart';
 import 'util/idiom/glass_capability.dart';
 import 'util/platform_detection.dart';
 import 'util/tv_ui_scale.dart';
+import 'util/vjod_light.dart';
 import 'ui/widgets/overlay_sheet.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 import 'util/focus/key_event_utils.dart';
@@ -1070,6 +1071,7 @@ class _ConnectivityListenerState extends ConsumerState<_ConnectivityListener>
   bool? _wasServerReachable;
   StreamSubscription<SyncPlayUiEvent>? _syncPlayEventsSub;
   StreamSubscription<String>? _downloadErrorSub;
+  StreamSubscription<String>? _vjodLightNoteSub;
   StreamSubscription<ChatThread>? _chatMessageSub;
   StreamSubscription<AchievementUnlocks>? _unlockSub;
   StreamSubscription<SeerrNotificationEvent>? _seerrNotificationSub;
@@ -1106,6 +1108,8 @@ class _ConnectivityListenerState extends ConsumerState<_ConnectivityListener>
         _handleDownloadError,
       );
     }
+    // VJOD : « VJOD s'allège sur cet appareil » (voir VjodLight).
+    _vjodLightNoteSub = VjodLight.notes.stream.listen(_handleDownloadError);
     if (GetIt.instance.isRegistered<AchievementsService>()) {
       final achievements = GetIt.instance<AchievementsService>();
       _chatMessageSub = achievements.incomingMessages.listen(
@@ -1120,6 +1124,7 @@ class _ConnectivityListenerState extends ConsumerState<_ConnectivityListener>
     WidgetsBinding.instance.removeObserver(this);
     _syncPlayEventsSub?.cancel();
     _downloadErrorSub?.cancel();
+    _vjodLightNoteSub?.cancel();
     _chatMessageSub?.cancel();
     _unlockSub?.cancel();
     _seerrNotificationSub?.cancel();
