@@ -11,6 +11,7 @@ import '../../../data/services/vjod/simple_mode.dart';
 
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
+import '../../../data/models/aggregated_item.dart';
 import '../../../data/services/vjod/xtream_catalog.dart';
 import '../../../data/services/vjod/ma_tv.dart' show MaTvDevice;
 import '../../navigation/destinations.dart';
@@ -133,4 +134,40 @@ class ProviderCatalogListener extends StatelessWidget {
     valueListenable: XtreamCatalog.loaded,
     builder: (context, _, _) => builder(context),
   );
+}
+
+/// Lance un épisode Ma TV montré dans la fiche (voir iptv_episodes.dart).
+/// False quand ce n'en est pas un.
+Future<bool> playIptvEpisode(BuildContext context, AggregatedItem episode) async {
+  final m = episode.rawData['VjodIptv'];
+  final catalog = currentProviderCatalog();
+  if (m is! Map || catalog == null) return false;
+  String v(String k) => '${m[k] ?? ''}';
+  int n(String k) => (m[k] as num?)?.toInt() ?? 0;
+  final ep = XtreamEpisode(
+    id: v('ep'),
+    season: n('season'),
+    number: n('number'),
+    title: v('title'),
+    extension: v('ext').isEmpty ? 'mkv' : v('ext'),
+  );
+  await context.push(
+    Destinations.providerPlayer(
+      url: catalog.episodeUrl(ep),
+      title: '${v('name')} · S${ep.season} É${ep.number}',
+      watch: IptvWatch(
+        kind: 'series',
+        id: v('series'),
+        name: v('name'),
+        tmdb: v('tmdb'),
+        poster: v('poster'),
+        ep: ep.id,
+        ext: ep.extension,
+        season: ep.season,
+        episode: ep.number,
+        epName: ep.title,
+      ),
+    ),
+  );
+  return true;
 }
