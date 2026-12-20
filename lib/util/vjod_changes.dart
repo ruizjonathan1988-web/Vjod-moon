@@ -15,6 +15,12 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.73', [
+    'Fiche : un point de couleur dit d’où vient le titre : vert « Sur le serveur », violet « Merci l’IPTV », rouge « À demander ».',
+    'Le badge « IPTV » des affiches passe en violet.',
+    'Recherche : une seule affiche par titre de l’IPTV, dans ta langue, et elle ouvre toujours la fiche (plus l’ancienne page des saisons).',
+    '« Le mois à la maison » et « Ton année » : un film ne compte plus au-delà de sa durée.',
+  ]),
   VjodRelease('5.72', [
     'Ma TV : « Regarder » lance vraiment ta langue, même quand ton compte est réglé sur « auto » (c’est alors la langue de l’appareil).',
     'Ma TV : les titres d’épisodes sont propres (« EN| Law & Order - S25E01 - Titre » devient « Titre »).',

@@ -69,4 +69,34 @@ void main() {
     );
     expect(r.seerr.map((s) => s.id), [5]);
   });
+
+  group('une seule affiche par titre', () {
+    XtreamTitle copy(String id, String tag, String name, {String tmdb = ''}) => XtreamTitle(
+          kind: XtreamKind.series,
+          id: id,
+          name: name,
+          tag: tag,
+          poster: '',
+          extension: '',
+          searchKey: name.toLowerCase(),
+          tmdbId: tmdb,
+        );
+
+    test('la langue du profil gagne, et garde le numéro TMDB d\'une autre copie', () {
+      final kept = onePerTitle([
+        copy('1', 'EN', 'Beast Games', tmdb: '241609'),
+        copy('2', 'FR', 'Beast Games (2024)'),
+        copy('3', 'ES', 'Beast Games', tmdb: '241609'),
+        copy('4', 'IN', 'Beast Games'),
+        copy('5', 'FR', 'Les Simpson', tmdb: '456'),
+      ], ['FR']);
+      expect(kept.map((t) => t.id).toList(), ['2', '5']);
+      expect(kept.first.tmdbId, '241609');
+    });
+
+    test('sans langue choisie, la première copie', () {
+      final kept = onePerTitle([copy('1', 'EN', 'Dune', tmdb: '9'), copy('2', 'FR', 'Dune', tmdb: '9')], const []);
+      expect(kept.single.id, '1');
+    });
+  });
 }
