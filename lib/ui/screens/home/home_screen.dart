@@ -33,6 +33,7 @@ import '../../../data/repositories/mdblist_repository.dart';
 import '../../../data/repositories/seerr_repository.dart';
 import '../../widgets/seerr/seerr_shortcuts.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
+import '../../widgets/vjod/provider_play.dart' show openProviderFiche;
 import '../../widgets/seerr/seerr_for_you_sheet.dart';
 import '../../widgets/card_highlights.dart';
 import '../../widgets/floating_notification.dart';
@@ -115,6 +116,7 @@ import '../../../data/services/vjod/iptv_progress.dart';
 import '../../../util/startup_timeline.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart' show currentProviderCatalog;
 import '../../widgets/vjod/vjod_whats_new.dart';
+import '../vjod/vjod_year_screen.dart' show maybeShowVjodYear;
 import '../vjod_tv/ma_tv_replay_screen.dart' show openReplayCard, resumeReplay;
 import '../vjod_tv/ma_tv_player_screen.dart' show MaTvPlayerScreen;
 import '../vjod_tv/ma_tv_widgets.dart' show MaTvColors, maTvRoute;
@@ -251,7 +253,13 @@ class _HomeShellState extends State<_HomeShell>
     ReplayAlerts.start();
     // Once after an update: what the new VJOD version brings.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(maybeShowVjodWhatsNew(context));
+      if (mounted) {
+        unawaited(() async {
+          await maybeShowVjodWhatsNew(context);
+          // De mi-décembre à mi-janvier : « Ton année VJOD est prête ! ».
+          if (mounted) await maybeShowVjodYear(context);
+        }());
+      }
     });
     WidgetsBinding.instance.addObserver(this);
     appRouter.routerDelegate.addListener(_onRouteChanged);
@@ -901,6 +909,10 @@ class _ContentRowsState extends State<_ContentRows>
     final catalog = currentProviderCatalog();
     if (r is! Map || catalog == null) return;
     String v(String k) => '${r[k] ?? ''}';
+    // Comme les titres du serveur : la fiche, où « Reprendre » attend.
+    if (openProviderFiche(context, series: v('kind') == 'series', tmdbId: v('tmdb'), title: v('name'))) {
+      return;
+    }
     if (v('kind') == 'series') {
       context.push(
         Destinations.providerSeries(

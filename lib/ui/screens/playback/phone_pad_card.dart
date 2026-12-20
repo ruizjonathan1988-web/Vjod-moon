@@ -16,6 +16,15 @@ String phonePadCardTitle(List<int> ports) => ports.isEmpty
     ? '1 téléphone connecté'
     : '${ports.length} téléphones connectés';
 
+/// L'adresse de la box, sans le code secret : à taper dans le navigateur
+/// pour vérifier que le téléphone la joint (il affiche alors « Scanne le QR
+/// code »).
+String phonePadCardAddress(String link) {
+  final uri = Uri.tryParse(link);
+  if (uri == null || uri.host.isEmpty) return '';
+  return 'Adresse : ${uri.host}:${uri.port}';
+}
+
 /// La carte « Tout le monde joue » : QR code à scanner et joueurs présents.
 class PhonePadCard extends StatelessWidget {
   const PhonePadCard({
@@ -23,10 +32,14 @@ class PhonePadCard extends StatelessWidget {
     required this.link,
     required this.ports,
     this.error,
+    this.visited = false,
   });
 
   /// Lien de la page manette (null tant qu'il n'est pas prêt).
   final String? link;
+
+  /// Un téléphone a déjà reçu la page.
+  final bool visited;
   final List<int> ports;
 
   /// Message à la place du QR code (pas de Wi-Fi…).
@@ -76,8 +89,20 @@ class PhonePadCard extends StatelessWidget {
               child: Center(child: CircularProgressIndicator()),
             ),
           const SizedBox(height: 10),
+          if (link != null && error == null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                phonePadCardAddress(link!),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+            ),
+          const SizedBox(height: 4),
           Text(
-            phonePadCardTitle(ports),
+            ports.isEmpty && visited
+                ? 'Page ouverte sur un téléphone, il se branche…'
+                : phonePadCardTitle(ports),
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.white70, fontSize: 14),
           ),

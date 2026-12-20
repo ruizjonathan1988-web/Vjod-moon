@@ -6,6 +6,8 @@ import '../../widgets/bounded_network_image.dart';
 import '../../widgets/floating_notification.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
+import '../../../data/services/vjod/iptv_episodes.dart' show iptvNextEpisode;
+import '../../widgets/vjod/provider_play.dart' show playIptvEpisode;
 import '../../../data/services/vjod/simple_mode.dart';
 import '../../../data/services/vjod/xtream_catalog.dart';
 import '../../../data/services/vjod/ma_tv.dart' show MaTvDevice;
@@ -5878,6 +5880,20 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     if (catalog == null) return;
     // Only a title Ma TV keeps in several qualities is asked for one.
     final q = copy.qualities.length > 1 ? quality : '';
+    // Comme « Lire » sur une série du serveur : l'épisode où on en est, déjà
+    // listé dans la fiche.
+    if (copy.kind == XtreamKind.series &&
+        q.isEmpty &&
+        source == null &&
+        viewModel.iptvSeries?.id == copy.id) {
+      final next = iptvNextEpisode(viewModel.seriesEpisodes);
+      if (next != null) {
+        unawaited(playIptvEpisode(context, next).then((played) {
+          if (played) unawaited(viewModel.refreshIptvEpisodes());
+        }));
+        return;
+      }
+    }
     if (copy.kind == XtreamKind.series) {
       context.push(
         Destinations.providerSeries(
