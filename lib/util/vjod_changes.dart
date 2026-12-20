@@ -15,6 +15,13 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.70', [
+    'Films du serveur : si un film ne démarre pas au bout de 20 secondes (ou reste bloqué 20 secondes), VJOD le relance tout seul par Ma TV, en français, à la qualité de l’écran et à la même minute.',
+    'Petites box : en marche allégée, plus de bande-annonce dans le bandeau et des effets plus calmes.',
+    'Petites box : une box qui saccade sur l’Accueil s’allège toute seule et le retient (Réglages › Général › Performance pour revenir en arrière).',
+    'Multivue de Ma TV : s’essaie aussi sur une box allégée, et se retire d’elle-même si la box n’arrive pas à suivre.',
+    'À propos › Fluidité : montre aussi les alertes de mémoire basse de l’appareil.',
+  ]),
   VjodRelease('5.69', [
     'Ma TV : le lecteur des films et séries a l’allure et les boutons du lecteur du serveur : vitesse, minuterie de sommeil, cadrage de l’image et infos.',
     'Ma TV : le bouton « Version » du lecteur change de langue, de qualité ou de fichier, et reprend au même endroit.',
