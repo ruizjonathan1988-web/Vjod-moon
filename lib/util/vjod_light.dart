@@ -12,6 +12,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:get_it/get_it.dart';
 
 import '../preference/preference_constants.dart';
@@ -83,6 +84,27 @@ bool? vjodLightVerdict({
   return null;
 }
 
+/// Le verdict du manque de mémoire (testable) : à partir de deux alertes
+/// d'Android dans la même utilisation, une box en « Auto » s'allège. Une
+/// seule peut venir d'une autre appli qui démarre.
+bool vjodLightMemoryVerdict({
+  required DevicePerformanceMode mode,
+  required bool isTv,
+  required bool alreadyLight,
+  required int warnings,
+}) =>
+    mode == DevicePerformanceMode.auto && isTv && !alreadyLight && warnings >= 2;
+
+/// La ligne « À propos » sur la mémoire.
+String memoryWarningsLine(int warnings) => warnings == 0
+    ? 'Android n’a pas manqué de mémoire depuis le lancement.'
+    : 'Android a manqué de mémoire $warnings fois depuis le lancement.';
+
+/// Le message quand c'est la mémoire qui allège.
+const vjodLightMemoryNote =
+    'VJOD s’allège sur cet appareil : la mémoire manquait. '
+    'Pour revenir en arrière : Réglages › Général › Performance.';
+
 /// Les images de l'Accueil (« / » ou « /home » selon l'entrée), additionnées.
 (int, int) homeSmoothnessCounts((int, int) Function(String screen) counts) {
   final a = counts('Accueil'), b = counts('/home');
@@ -147,7 +169,43 @@ abstract final class VjodLight {
   static Future<void> forgetLearned() async {
     try {
       await _prefs?.set(UserPreferences.vjodLightLearned, false);
+      await _prefs?.set(UserPreferences.multiviewTooHeavy, false);
     } catch (_) {}
+  }
+
+  /// Alertes « mémoire basse » d'Android depuis le lancement.
+  static int memoryWarnings = 0;
+
+  /// Les alertes, pour qui en a besoin à l'instant (la multivue).
+  static final memoryPressure = StreamController<void>.broadcast();
+
+  static _MemoryWatch? _memoryWatch;
+
+  static void _onMemoryPressure() {
+    memoryWarnings++;
+    memoryPressure.add(null);
+    var mode = DevicePerformanceMode.auto;
+    try {
+      mode = _prefs?.get(UserPreferences.performanceMode) ?? mode;
+    } catch (_) {}
+    if (vjodLightMemoryVerdict(
+      mode: mode,
+      isTv: PlatformDetection.isTV,
+      alreadyLight: on,
+      warnings: memoryWarnings,
+    )) {
+      _watch?.cancel();
+      _learn(vjodLightMemoryNote);
+    }
+  }
+
+  static void _learn(String note) {
+    unawaited(() async {
+      try {
+        await _prefs?.set(UserPreferences.vjodLightLearned, true);
+      } catch (_) {}
+      notes.add(note);
+    }());
   }
 
   /// Les messages à montrer à l'écran (VJOD s'allège).
@@ -160,6 +218,10 @@ abstract final class VjodLight {
   /// Les 30 premières secondes (démarrage, premières affiches) ne comptent
   /// pas. Ensuite, toutes les 30 s, le verdict tombe.
   static void watchSmoothness() {
+    if (_memoryWatch == null) {
+      _memoryWatch = _MemoryWatch();
+      WidgetsBinding.instance.addObserver(_memoryWatch!);
+    }
     if (_watch != null || !PlatformDetection.isTV || on) return;
     _watch = Timer.periodic(const Duration(seconds: 30), (_) => _check());
   }
@@ -185,12 +247,7 @@ abstract final class VjodLight {
     if (verdict == null) return;
     _watch?.cancel();
     if (!verdict) return;
-    unawaited(() async {
-      try {
-        await _prefs?.set(UserPreferences.vjodLightLearned, true);
-      } catch (_) {}
-      notes.add(vjodLightLearnedNote);
-    }());
+    _learn(vjodLightLearnedNote);
   }
 
   /// La pastille En route : toutes les 45 s, toutes les 5 min en marche allégée.
@@ -200,4 +257,11 @@ abstract final class VjodLight {
   /// L'Accueil se redessine au plus une fois par ce délai pendant que les
   /// rangées arrivent (au lieu d'une fois par rangée).
   static const homeRowsBatch = Duration(milliseconds: 1500);
+}
+
+/// Reçoit l'alerte d'Android (« il manque de la mémoire ») que Flutter fait
+/// suivre. Flutter vide déjà sa réserve d'images à ce moment-là.
+class _MemoryWatch with WidgetsBindingObserver {
+  @override
+  void didHaveMemoryPressure() => VjodLight._onMemoryPressure();
 }

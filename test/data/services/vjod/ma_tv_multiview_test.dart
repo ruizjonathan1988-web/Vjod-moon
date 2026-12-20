@@ -19,4 +19,19 @@ void main() {
     expect(_tiles(desktop: true, reduced: true), 0);
     expect(_tiles(apple: true), 0);
   });
+
+  test('box allégée : la multivue s’essaie ; jugée trop lourde, elle disparaît', () {
+    expect(_tiles(android: true, maker: 'X98'), 2);
+    expect(
+      multiviewTilesFor(web: false, android: true, desktop: false, apple: false, reduced: false, manufacturer: 'X98', tooHeavy: true),
+      0,
+    );
+  });
+
+  test('la multivue rame : une image sur quatre saccadée sur 600 images au moins', () {
+    expect(multiviewStruggles(frames: 599, slowFrames: 599), isFalse, reason: 'trop tôt pour juger');
+    expect(multiviewStruggles(frames: 600, slowFrames: 149), isFalse);
+    expect(multiviewStruggles(frames: 600, slowFrames: 150), isTrue);
+    expect(multiviewTooHeavyNote, contains('Réglages › Général › Performance'));
+  });
 }

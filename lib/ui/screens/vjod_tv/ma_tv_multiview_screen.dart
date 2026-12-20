@@ -5,8 +5,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../../data/services/vjod/ma_tv.dart';
+import '../../../data/services/vjod/ma_tv_multiview.dart';
+import '../../../util/vjod_light.dart';
 import '../../../util/vjod_log.dart';
 import 'ma_tv_search_screen.dart';
 import 'ma_tv_widgets.dart';
@@ -33,23 +36,77 @@ class MaTvMultiviewScreen extends StatefulWidget {
   State<MaTvMultiviewScreen> createState() => _MaTvMultiviewScreenState();
 }
 
-class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> {
+class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> with WidgetsBindingObserver {
   final _client = MaTvClient();
   late final List<_Tile> _tiles = [for (var i = 0; i < widget.tiles.clamp(2, 4); i++) _Tile()];
   int _heard = 0;
+
+  // VJOD 20/12 : si la multivue ne tient pas sur cet appareil.
+  StreamSubscription<void>? _memorySub;
+  int _frames = 0, _slowFrames = 0;
+  bool _several = false, _gaveUp = false;
 
   @override
   void initState() {
     super.initState();
     unawaited(_put(0, widget.first));
+    _memorySub = VjodLight.memoryPressure.stream.listen((_) {
+      if (_several) _giveUp();
+    });
+    SchedulerBinding.instance.addTimingsCallback(_onTimings);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  // VJOD quitté pour une autre appli : Android peut alors le fermer sans que
+  // la multivue y soit pour rien. Ça ne compte pas comme un échec.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_several) return;
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      unawaited(MaTvMultiview.setOpen(false));
+    } else if (state == AppLifecycleState.resumed) {
+      unawaited(MaTvMultiview.setOpen(true));
+    }
   }
 
   @override
   void dispose() {
+    SchedulerBinding.instance.removeTimingsCallback(_onTimings);
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_memorySub?.cancel());
+    if (_several) unawaited(MaTvMultiview.setOpen(false));
     for (final t in _tiles) {
       unawaited(_free(t));
     }
     super.dispose();
+  }
+
+  /// Plus d'une chaîne à l'écran : c'est là que la multivue coûte.
+  void _countTiles() {
+    final several = _tiles.where((t) => t.engine != null).length > 1;
+    if (several == _several) return;
+    _several = several;
+    _frames = _slowFrames = 0;
+    unawaited(MaTvMultiview.setOpen(several));
+  }
+
+  void _onTimings(List<FrameTiming> timings) {
+    if (!_several || _gaveUp) return;
+    for (final t in timings) {
+      _frames++;
+      if (t.totalSpan.inMilliseconds > 32) _slowFrames++;
+    }
+    if (multiviewStruggles(frames: _frames, slowFrames: _slowFrames)) _giveUp();
+  }
+
+  /// La multivue ne tient pas : retirée, retour en plein écran sur la chaîne
+  /// écoutée.
+  void _giveUp() {
+    if (_gaveUp || !mounted) return;
+    _gaveUp = true;
+    unawaited(MaTvMultiview.tooHeavy());
+    _several = false;
+    Navigator.of(context).maybePop<MaTvChannel>(_tiles[_heard].channel ?? widget.first);
   }
 
   TvEngine _newEngine() => WebTvEngine.wanted ? WebTvEngine() : MpvTvEngine();
@@ -83,6 +140,7 @@ class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> {
       t.picture = false;
       t.problem = null;
     });
+    _countTiles();
     t.subs.add(e.firstFrame.listen((_) {
       if (mounted) setState(() => t.picture = true);
     }));
@@ -153,6 +211,7 @@ class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> {
         await _pick(i);
       case 'remove':
         await _free(t);
+        _countTiles();
         if (mounted) {
           setState(() {
             t.channel = null;

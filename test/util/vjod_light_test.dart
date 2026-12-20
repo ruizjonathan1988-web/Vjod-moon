@@ -115,4 +115,26 @@ void main() {
       reason: 'une box allégée garde l’image fixe dans le bandeau',
     );
   });
+
+  group('mémoire qui manque', () {
+    bool memo(int warnings, {DevicePerformanceMode mode = DevicePerformanceMode.auto, bool tv = true, bool light = false}) =>
+        vjodLightMemoryVerdict(mode: mode, isTv: tv, alreadyLight: light, warnings: warnings);
+
+    test('deux alertes d’Android : la box s’allège ; une seule ne suffit pas', () {
+      expect(memo(1), isFalse);
+      expect(memo(2), isTrue);
+    });
+
+    test('jamais sur un téléphone, hors « Auto », ou déjà allégé', () {
+      expect(memo(5, tv: false), isFalse);
+      expect(memo(5, mode: DevicePerformanceMode.standard), isFalse);
+      expect(memo(5, light: true), isFalse);
+    });
+
+    test('« À propos » dit combien de fois la mémoire a manqué', () {
+      expect(memoryWarningsLine(0), contains('n’a pas manqué'));
+      expect(memoryWarningsLine(3), contains('3 fois'));
+      expect(vjodLightMemoryNote, contains('Réglages › Général › Performance'));
+    });
+  });
 }

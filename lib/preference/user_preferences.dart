@@ -1627,6 +1627,22 @@ class UserPreferences extends ChangeNotifier {
     defaultValue: false,
   );
 
+  /// VJOD : la multivue Ma TV a été jugée trop lourde pour cet appareil
+  /// (VJOD fermé par Android pendant la multivue, manque de mémoire, images
+  /// saccadées). Oublié, comme la mesure, dès que le réglage Performance
+  /// change.
+  static final multiviewTooHeavy = Preference(
+    key: 'vjod_multiview_too_heavy',
+    defaultValue: false,
+  );
+
+  /// VJOD : vrai pendant qu'une multivue à plusieurs chaînes est ouverte.
+  /// Encore vrai au lancement suivant : VJOD a été fermé en pleine multivue.
+  static final multiviewOpen = Preference(
+    key: 'vjod_multiview_open',
+    defaultValue: false,
+  );
+
   /// Read natively by MoonfinApplication before Flutter starts, so the key and
   /// the stored names must stay as they are, and it can't be scoped or synced.
   static final rendererMode = EnumPreference(

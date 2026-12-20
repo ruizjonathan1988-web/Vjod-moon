@@ -364,9 +364,13 @@ class _SmoothnessTile extends StatelessWidget {
     return _TvSettingsListTile(
       leading: const Icon(Icons.animation_rounded),
       title: const Text('Fluidité des écrans'),
-      subtitle: Text(lines.isEmpty
-          ? 'Pas encore mesurée : utilise VJOD un moment, puis reviens ici.'
-          : lines.join('\n')),
+      subtitle: Text([
+        lines.isEmpty
+            ? 'Pas encore mesurée : utilise VJOD un moment, puis reviens ici.'
+            : lines.join('\n'),
+        // VJOD : et la mémoire (voir VjodLight).
+        memoryWarningsLine(VjodLight.memoryWarnings),
+      ].join('\n')),
       trailing: const SizedBox.shrink(),
       onTap: () {},
     );

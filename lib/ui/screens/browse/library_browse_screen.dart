@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
+import '../../widgets/baked_blur_image.dart';
 import '../../widgets/focus/web_tv_wheel_scroll.dart';
 import '../../widgets/offline_aware_image.dart';
 import 'package:flutter/gestures.dart';
@@ -48,6 +49,7 @@ import '../../widgets/local_search_field.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../util/error_message.dart';
+import '../../../util/vjod_light.dart';
 
 Color get _navyBackground => AppColorScheme.background;
 Color get _jellyfinBlue => AppColorScheme.accent;
@@ -1278,6 +1280,19 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     );
     if (!blurred) return image;
     final sigma = GlassSettings.decorativeSigma(blur);
+    if (VjodLight.on) {
+      // VJOD : sur un petit appareil, le flou est dessiné une seule fois
+      // quand l'image arrive, au lieu d'être recalculé à chaque image.
+      return OfflineAwareImage(
+        imageUrl: imageUrl,
+        fit: BoxFit.cover,
+        fadeInDuration: Duration.zero,
+        memCacheWidth: BackgroundService.backdropBlurredDecodeWidth,
+        priority: ImageFetchPriority.high,
+        errorWidget: (_, _, _) => const SizedBox.shrink(),
+        imageBuilder: (_, provider) => BakedBlurImage(image: provider, sigma: sigma),
+      );
+    }
     return RepaintBoundary(
       child: ImageFiltered(
         imageFilter: ImageFilter.blur(
