@@ -674,6 +674,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   bool _phonePadCardVisible = false;
   Timer? _phonePadCardTimer;
   List<int> _phonePadPorts = const [];
+  bool _phonePadVisited = false;
   // Boutons envoyés au jeu, par place ; et boutons bruts du téléphone, pour
   // piloter le menu pause.
   final Map<int, int> _phonePadMasks = {};
@@ -702,6 +703,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         if (mounted) _toggleOverlay();
       },
       onSeatsChanged: _onPhonePadSeats,
+      onVisit: () {
+        if (mounted && !_phonePadVisited) {
+          setState(() => _phonePadVisited = true);
+        }
+      },
     );
     _phonePads = server;
     setState(() {
@@ -1588,6 +1594,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       status,
       invite: _netplayInvite,
       roomCode: _relayCode,
+      slowLink: (_relayBridge?.slow ?? false) || (_relayHost?.slow ?? false),
     );
     final alert = status.phase != NetplayPhase.playing || status.stalled;
     return Positioned(
@@ -3593,6 +3600,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                   link: _phonePadLink,
                   ports: _phonePadPorts,
                   error: _phonePadError,
+                  visited: _phonePadVisited,
                 ),
               ),
             ),

@@ -215,6 +215,11 @@ void main() {
         'usedPorts': 0xF,
       });
       expect(netplayLabel(full, roomCode: '4827'), isNot(contains('4827')));
+      expect(
+        netplayLabel(host, slowLink: true),
+        contains('liaison lente'),
+        reason: 'Ma TV sans WebSocket : on le dit',
+      );
     });
 
     test('ports de cet appareil qui jouent', () {

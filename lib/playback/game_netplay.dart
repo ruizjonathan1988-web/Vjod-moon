@@ -366,6 +366,7 @@ String netplayLabel(
   NetplayStatus status, {
   List<String> invite = const [],
   String? roomCode,
+  bool slowLink = false,
 }) {
   switch (status.phase) {
     case NetplayPhase.waiting:
@@ -395,7 +396,9 @@ String netplayLabel(
       final open = roomCode != null && status.isHost && players < 4
           ? ' · code $roomCode'
           : '';
-      return '$group$who$ping$open';
+      // Ma TV sans WebSocket : chaque manette fait un aller-retour web.
+      final slow = slowLink ? ' · liaison lente (réglage du serveur web)' : '';
+      return '$group$who$ping$open$slow';
     case NetplayPhase.ended:
       return netplayEndMessage(status.end, isHost: status.isHost);
   }
