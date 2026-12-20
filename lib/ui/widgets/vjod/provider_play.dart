@@ -1,9 +1,13 @@
 // "IPTV" on a poster: a title the library doesn't have but the provider
 // does (through Ma TV, several providers at once). The tag shows on the
-// poster and a press plays it, a film at once, a series on its episodes,
-// without going through its page.
+// poster. A press opens the same page as a server title (VJOD : fiche Ma TV),
+// or plays it at once when that page cannot open.
 import 'package:flutter/material.dart';
+import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../../data/repositories/seerr_repository.dart';
+import '../../../data/services/vjod/simple_mode.dart';
 
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
@@ -22,6 +26,48 @@ XtreamTitle? providerCopyNow({required bool series, required String? tmdbId}) {
   final copies = catalog.copiesNow(series ? XtreamKind.series : XtreamKind.movie, id);
   if (copies.isEmpty) return null;
   return orderByLanguages(copies, currentProviderLanguages()).first;
+}
+
+/// La fiche d'un titre Ma TV : la même que celle des films et séries du
+/// serveur (résumé, acteurs, bande-annonce, titres proches), avec
+/// « Regarder » en tête. Null quand elle ne peut pas s'ouvrir : titre sans
+/// identifiant TMDB, fiches indisponibles (pas de Seerr), ou mode simple,
+/// qui lance le titre d'un appui.
+String? providerFicheRoute({
+  required bool series,
+  required String? tmdbId,
+  String title = '',
+  required bool fichesReady,
+  bool simple = false,
+}) {
+  final id = tmdbId?.trim() ?? '';
+  if (simple || !fichesReady) return null;
+  if (int.tryParse(id) case final n? when n > 0) {
+    return Destinations.seerrMedia('$n', mediaType: series ? 'tv' : 'movie', title: title);
+  }
+  return null;
+}
+
+/// Ouvre la fiche d'un titre Ma TV ([providerFicheRoute]). False quand elle
+/// ne peut pas s'ouvrir, pour que l'appelant lance le titre comme avant.
+bool openProviderFiche(
+  BuildContext context, {
+  required bool series,
+  required String? tmdbId,
+  String title = '',
+}) {
+  final getIt = GetIt.instance;
+  final ready = getIt.isRegistered<SeerrRepository>() && getIt<SeerrRepository>().isAvailable;
+  final route = providerFicheRoute(
+    series: series,
+    tmdbId: tmdbId,
+    title: title,
+    fichesReady: ready,
+    simple: vjodSimpleMode(),
+  );
+  if (route == null) return false;
+  context.push(route);
+  return true;
 }
 
 /// Plays the provider's copy of a TMDB title. False when it has none, so the

@@ -36,6 +36,7 @@ import '../../../preference/user_preferences.dart';
 import '../../../preference/seerr_preferences.dart';
 import '../../navigation/destinations.dart';
 import '../vjod/provider_player_screen.dart' show providerPlayerTitle;
+import '../../widgets/vjod/provider_play.dart' show openProviderFiche;
 import '../../navigation/route_lifecycle_observer.dart';
 import '../../../util/artwork_request_size.dart';
 import '../../../util/platform_detection.dart';
@@ -2069,6 +2070,15 @@ class _SearchScreenState extends State<SearchScreen>
   }
 
   void _openProviderTitle(XtreamTitle title) {
+    // La même fiche que les titres du serveur, « Regarder » en tête.
+    if (openProviderFiche(
+      context,
+      series: title.kind == XtreamKind.series,
+      tmdbId: title.tmdbId,
+      title: title.name,
+    )) {
+      return;
+    }
     final catalog = _vm.providerCatalog;
     if (catalog == null) return;
     if (title.kind == XtreamKind.series) {

@@ -1,4 +1,5 @@
 import '../../../widgets/vjod/provider_play.dart';
+import '../../../../data/services/vjod/simple_mode.dart' show vjodSimpleMode;
 import 'dart:async';
 import 'dart:math' show Random;
 import 'dart:ui' show ImageFilter;
@@ -5764,8 +5765,10 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
                 url: poster == null ? null : 'https://image.tmdb.org/t/p/w342$poster',
                 kind: iptv ? 3 : kind,
                 focusNode: focus,
+                // Comme les autres affiches : la fiche, « Regarder » en tête
+                // (le mode simple garde le lancement d'un appui).
                 onTap: () {
-                  if (iptv && playProviderCopy(context, series: type == 'tv', tmdbId: '${d.id}')) return;
+                  if (iptv && vjodSimpleMode() && playProviderCopy(context, series: type == 'tv', tmdbId: '${d.id}')) return;
                   openPage();
                 },
               );
