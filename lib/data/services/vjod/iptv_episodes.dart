@@ -19,7 +19,7 @@ String cleanEpisodeTitle(String raw, {String series = '', int number = 0}) {
   // Messiah » reste entier dans la série « Dune ».
   if (s.isNotEmpty &&
       t.toLowerCase().startsWith(s.toLowerCase()) &&
-      RegExp(r'^[\s\-–:|·]').hasMatch(t.substring(s.length))) {
+      RegExp(r'^\s*[\-–:|·]').hasMatch(t.substring(s.length))) {
     t = t.substring(s.length);
   }
   t = t.replaceFirst(RegExp(r'^[\s\-–:|·]*S\d{1,3}\s*E\d{1,4}[\s\-–:|·]*', caseSensitive: false), '');
