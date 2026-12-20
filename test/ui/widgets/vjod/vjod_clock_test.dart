@@ -76,7 +76,8 @@ void main() {
       1280,
       _bar(
         tabs: [
-          for (final l in ['Accueil', 'Films', 'Séries', 'Direct', 'Jeux'])
+          // Police des tests : chaque lettre est un carré, d'où des noms courts.
+          for (final l in ['Un', 'Deux', 'Jeux'])
             VjodNavItem(label: l, onTap: () {}),
         ],
         scale: 1,
