@@ -36,6 +36,8 @@ import '../../widgets/vjod/report_problem.dart';
 import '../vjod_tv/tv_engine.dart' show TvEngineChoice;
 import 'vod_engine.dart';
 import '../../../util/vjod_player_extras.dart';
+import '../../../l10n/app_localizations.dart';
+import '../../widgets/vjod/vjod_osd_button.dart';
 import '../../../util/vjod_sleep_timer.dart';
 import '../../../util/vjod_log.dart';
 import '../../../util/vjod_text.dart';
@@ -1355,8 +1357,8 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
                 ),
               if (_voteVisible && _error == null) _votePrompt(),
               if (_nextVisible && _error == null) _nextPrompt(),
-              // Touch and remote: a visible way out, shown with the controls (and on an error).
-              if (_controls || _error != null)
+              // Sur une erreur, sans commandes : une sortie visible.
+              if (_error != null && !_controls)
                 Positioned(
                   left: 16,
                   top: 12,
@@ -1368,136 +1370,307 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
                     ),
                   ),
                 ),
-              if (_controls && _error == null)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0x00000000), Color(0xDD000000)],
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (widget.title.isNotEmpty)
-                          Text(widget.title,
-                              style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Text(_fmt(_scrubTo ?? _pos),
-                                style: TextStyle(
-                                  color: _scrubTo != null ? Theme.of(context).colorScheme.primary : Colors.white,
-                                  fontWeight: _scrubTo != null ? FontWeight.w700 : FontWeight.normal,
-                                )),
-                            Expanded(
-                              // Reachable with the remote (up from the buttons): left and
-                              // right move in the film, OK or a pause jumps there.
-                              child: Focus(
-                                focusNode: _barFocus,
-                                onKeyEvent: _onBarKey,
-                                onFocusChange: (_) => setState(() {}),
-                                child: Container(
-                                  margin: const EdgeInsets.symmetric(horizontal: 6),
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(
-                                      color: _barFocus.hasFocus ? Colors.white : Colors.transparent,
-                                      width: 2,
-                                    ),
-                                  ),
-                                  child: ExcludeFocus(
-                                    child: Slider(
-                                      value: _dur.inMilliseconds == 0
-                                          ? 0
-                                          : ((_scrubTo ?? _pos).inMilliseconds / _dur.inMilliseconds)
-                                              .clamp(0.0, 1.0),
-                                      onChanged: _dur == Duration.zero
-                                          ? null
-                                          : (v) => _cu == null
-                                              ? unawaited(_engine.seek(_dur * v))
-                                              : setState(() => _scrubTo = _dur * v),
-                                      onChangeEnd: _cu == null || _dur == Duration.zero ? null : (v) => _commitScrub(),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            Text(_fmt(_dur), style: const TextStyle(color: Colors.white)),
-                          ],
-                        ),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              if (_canSkipIntro)
-                                _button(Icons.fast_forward_rounded, 'Passer le générique', _skipIntro),
-                              if (_canSkipAds)
-                                _button(Icons.fast_forward_rounded, 'Passer la pub', () => _seekBy(180)),
-                              _button(Icons.replay_10_rounded, '−10 s', () => _seekBy(-10)),
-                              _button(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                                  _playing ? 'Pause' : 'Lecture', () => unawaited(_engine.playOrPause()),
-                                  focusNode: _playFocus),
-                              _button(Icons.forward_30_rounded, '+30 s', () => _seekBy(30)),
-                              if (_resumedFrom != null)
-                                _button(Icons.restart_alt_rounded, 'Depuis le début', _restart),
-                              _button(Icons.record_voice_over_rounded,
-                                  audioName.isEmpty ? 'Audio' : 'Audio : $audioName', () => unawaited(_audioMenu())),
-                              _button(Icons.subtitles_rounded, 'Sous-titres : $subName',
-                                  () => unawaited(_subsMenu())),
-                              _button(Icons.speed_rounded, 'Vitesse : ${speedLabel(_speed)}',
-                                  () => unawaited(_speedMenu())),
-                              _button(Icons.bedtime_rounded, videoSleepTip(_sleepStep), _nextSleep),
-                              if (_engine.canZoom)
-                                _button(Icons.aspect_ratio_rounded, 'Image : ${_zoom.label}', _nextZoom),
-                              _button(Icons.info_outline_rounded, 'Infos',
-                                  () => unawaited(_infoSheet(audioName, subName))),
-                              // Phones only: the TV and the web never show it.
-                              if (iptvCastAvailable)
-                                _button(Icons.cast_rounded, 'Caster', () => unawaited(_cast())),
-                              if (_bigScreen)
-                                _button(
-                                  _volume <= 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                                  'Volume',
-                                  () => setState(() => _volumeOpen = !_volumeOpen),
-                                ),
-                              if (_bigScreen && _volumeOpen)
-                                SizedBox(
-                                  width: 160,
-                                  child: Slider(
-                                    value: _volume,
-                                    max: 100,
-                                    onChanged: (v) {
-                                      unawaited(_setVolume(v));
-                                      _showControls();
-                                    },
-                                  ),
-                                ),
-                              if (_bigScreen)
-                                _button(
-                                  _fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
-                                  _fullscreen ? 'Quitter le plein écran' : 'Plein écran',
-                                  () => unawaited(_toggleFullscreen()),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+              // Les commandes, dessinées comme celles du lecteur du serveur :
+              // titre en haut, Lecture au centre (au doigt), la barre et les
+              // boutons en bas. Le moteur et ses protections ne changent pas.
+              if (_controls) _osdTop(),
+              if (_controls && _error == null && !PlatformDetection.isTV) Center(child: _osdCenter()),
+              if (_controls && _error == null) _osdBottom(audioName, subName),
             ],
           ),
         ),
         ),
       ),
+    );
+  }
+
+  double get _osdScale => PlatformDetection.useMobileUi ? 1.0 : 1.0;
+
+  /// Le titre comme sur le serveur : la série ou le film en grand, puis
+  /// « Saison 1 · Ép. 2 · titre » (ou la langue et la qualité d'un film).
+  (String, String) get _osdTitle {
+    final l10n = AppLocalizations.of(context);
+    return osdTitleParts(widget.title, watch: widget.watch, season: l10n.vjodSeason, episode: l10n.vjodEpisodeShort);
+  }
+
+  Widget _osdTop() {
+    final (big, line) = _osdTitle;
+    final padding = MediaQuery.of(context).padding;
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: Container(
+        padding: EdgeInsets.only(top: padding.top + 8, left: 24, right: 24, bottom: 16),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.black87, Colors.transparent],
+          ),
+        ),
+        child: Row(
+          children: [
+            if (!PlatformDetection.isTV)
+              IconButton(
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: Icon(Icons.arrow_back, color: Colors.white, size: 24 * _osdScale),
+              ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    big.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontFamily: 'Anton', fontSize: 30, height: 1.05, color: Colors.white),
+                  ),
+                  if (line.isNotEmpty)
+                    Text(
+                      line,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 18),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  VjodOsdButton _osdButton(
+    IconData icon,
+    String tooltip,
+    VoidCallback onTap, {
+    FocusNode? focusNode,
+    double size = 24,
+    double extent = 48,
+    Color? fill,
+    Color iconColor = Colors.white,
+    String? text,
+  }) =>
+      VjodOsdButton(
+        icon: icon,
+        text: text,
+        tooltip: tooltip,
+        focusNode: focusNode,
+        size: size * _osdScale,
+        extent: extent * _osdScale,
+        fill: fill,
+        iconColor: iconColor,
+        onPressed: () {
+          onTap();
+          _showControls();
+        },
+      );
+
+  /// Au doigt : reculer, Lecture sur son disque ivoire, avancer.
+  Widget _osdCenter() => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _osdButton(Icons.replay_10_rounded, '−10 s', () => _seekBy(-10), size: 46, extent: 78),
+          const SizedBox(width: 12),
+          _osdButton(
+            _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+            _playing ? 'Pause' : 'Lecture',
+            () => unawaited(_engine.playOrPause()),
+            focusNode: PlatformDetection.isTV ? null : _playFocus,
+            size: 44,
+            extent: 92,
+            fill: vjodOsdIvory,
+            iconColor: vjodOsdInk,
+          ),
+          const SizedBox(width: 12),
+          _osdButton(Icons.forward_30_rounded, '+30 s', () => _seekBy(30), size: 46, extent: 78),
+        ],
+      );
+
+  /// À la télécommande : les mêmes, en bas à gauche, comme sur le serveur.
+  Widget _osdTvTransport() => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _osdButton(Icons.replay_rounded, '−10 s', () => _seekBy(-10), size: 28, extent: 56, fill: vjodOsdVeil),
+          const SizedBox(width: 8),
+          _osdButton(
+            _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+            _playing ? 'Pause' : 'Lecture',
+            () => unawaited(_engine.playOrPause()),
+            focusNode: _playFocus,
+            size: 28,
+            extent: 56 * 1.2,
+            fill: vjodOsdIvory,
+            iconColor: vjodOsdInk,
+          ),
+          const SizedBox(width: 8),
+          _osdButton(Icons.refresh_rounded, '+30 s', () => _seekBy(30), size: 28, extent: 56, fill: vjodOsdVeil),
+        ],
+      );
+
+  /// Les boutons de droite, icônes seules, dans l'ordre du serveur : vitesse,
+  /// sous-titres, audio, puis ce que le lecteur Ma TV a en plus.
+  List<Widget> _osdSecondary(String audioName, String subName) {
+    final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    final size = landscape ? 28.0 : 24.0;
+    final extent = landscape ? 56.0 : 48.0;
+    VjodOsdButton b(IconData i, String tip, VoidCallback f) => _osdButton(i, tip, f, size: size, extent: extent);
+    return [
+      _osdButton(Icons.speed_rounded, 'Vitesse : ${speedLabel(_speed)}', () => unawaited(_speedMenu()),
+          text: '${_speed.toString().replaceAll('.0', '')}x', size: size, extent: extent),
+      b(Icons.subtitles_outlined, 'Sous-titres : $subName', () => unawaited(_subsMenu())),
+      b(Icons.audiotrack_outlined, audioName.isEmpty ? 'Audio' : 'Audio : $audioName', () => unawaited(_audioMenu())),
+      if (iptvCastAvailable) b(Icons.cast, 'Caster', () => unawaited(_cast())),
+      b(_sleepStep == 0 ? Icons.bedtime_outlined : Icons.bedtime_rounded, videoSleepTip(_sleepStep), _nextSleep),
+      if (_engine.canZoom) b(Icons.aspect_ratio_rounded, 'Image : ${_zoom.label}', _nextZoom),
+      b(Icons.info_outline_rounded, 'Infos', () => unawaited(_infoSheet(audioName, subName))),
+      if (_bigScreen)
+        b(_volume <= 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded, 'Volume',
+            () => setState(() => _volumeOpen = !_volumeOpen)),
+      if (_bigScreen && _volumeOpen)
+        SizedBox(
+          width: 160,
+          child: Slider(
+            value: _volume,
+            max: 100,
+            onChanged: (v) {
+              unawaited(_setVolume(v));
+              _showControls();
+            },
+          ),
+        ),
+      if (_bigScreen)
+        b(_fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
+            _fullscreen ? 'Quitter le plein écran' : 'Plein écran', () => unawaited(_toggleFullscreen())),
+    ];
+  }
+
+  Widget _osdBottom(String audioName, String subName) {
+    final padding = MediaQuery.of(context).padding;
+    final tv = PlatformDetection.isTV;
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: Container(
+        padding: EdgeInsets.only(bottom: padding.bottom + 8, left: 24, right: 24, top: 48),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.bottomCenter,
+            end: Alignment.topCenter,
+            colors: [Colors.black87, Colors.transparent],
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Ce que le lecteur Ma TV propose au bon moment, à droite comme
+            // « Passer l'intro » sur le serveur.
+            if (_canSkipIntro || _canSkipAds || _resumedFrom != null)
+              Align(
+                alignment: Alignment.centerRight,
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    if (_canSkipIntro) _button(Icons.fast_forward_rounded, 'Passer le générique', _skipIntro),
+                    if (_canSkipAds) _button(Icons.fast_forward_rounded, 'Passer la pub', () => _seekBy(180)),
+                    if (_resumedFrom != null) _button(Icons.restart_alt_rounded, 'Depuis le début', _restart),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 8),
+            _osdSeekbar(),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                if (tv) ...[_osdTvTransport(), const SizedBox(width: 8)],
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    reverse: !tv,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: _osdSecondary(audioName, subName),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// La barre : où on en est à gauche, ce qui reste et l'heure de fin à
+  /// droite. Atteinte à la télécommande (haut depuis les boutons) : gauche et
+  /// droite avancent, OK ou pause y saute.
+  Widget _osdSeekbar() {
+    final at = _scrubTo ?? _pos;
+    final left = _dur > at ? _dur - at : Duration.zero;
+    final end = endsAtLabel(at, _dur, DateTime.now(), speed: _speed);
+    final accent = Theme.of(context).colorScheme.primary;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Focus(
+          focusNode: _barFocus,
+          onKeyEvent: _onBarKey,
+          onFocusChange: (_) => setState(() {}),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: _barFocus.hasFocus ? Colors.white : Colors.transparent, width: 2),
+            ),
+            child: ExcludeFocus(
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 4,
+                  activeTrackColor: vjodOsdIvory,
+                  inactiveTrackColor: Colors.white24,
+                  thumbColor: vjodOsdIvory,
+                  overlayShape: SliderComponentShape.noOverlay,
+                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                ),
+                child: Slider(
+                  value: _dur.inMilliseconds == 0 ? 0 : (at.inMilliseconds / _dur.inMilliseconds).clamp(0.0, 1.0),
+                  onChanged: _dur == Duration.zero
+                      ? null
+                      : (v) => _cu == null ? unawaited(_engine.seek(_dur * v)) : setState(() => _scrubTo = _dur * v),
+                  onChangeEnd: _cu == null || _dur == Duration.zero ? null : (v) => _commitScrub(),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            children: [
+              Text(
+                _fmt(at),
+                style: TextStyle(
+                  color: _scrubTo != null ? accent : Colors.white,
+                  fontWeight: _scrubTo != null ? FontWeight.w700 : FontWeight.normal,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                [
+                  if (_dur > Duration.zero) '-${_fmt(left)}',
+                  if (end != null) 'Fin à $end',
+                ].join(' \u00b7 '),
+                style: const TextStyle(color: Colors.white70),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

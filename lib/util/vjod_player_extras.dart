@@ -3,6 +3,9 @@
 /// et infos. Ici, ce qui se calcule sans écran, pour les tests.
 library;
 
+import '../data/services/vjod/iptv_episodes.dart' show cleanEpisodeTitle;
+import '../data/services/vjod/iptv_progress.dart' show IptvWatch;
+
 /// Les vitesses proposées, de la plus lente à la plus rapide.
 const List<double> vjodSpeeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
@@ -63,4 +66,30 @@ List<(String, String)> playerInfoLines({
     ('Vitesse', speedLabel(speed)),
     ('Lecteur', engine),
   ];
+}
+
+/// Le titre du lecteur, comme sur le serveur : (en grand, ligne dessous).
+/// Un épisode : la série, puis « Saison 1 · Épisode 2 · titre ». Un film
+/// « Dune · Français · 4K » : « Dune », puis « Français · 4K ».
+(String, String) osdTitleParts(
+  String title, {
+  IptvWatch? watch,
+  required String Function(int) season,
+  required String Function(int) episode,
+}) {
+  final parts = title.split(' · ');
+  final w = watch;
+  if (w != null && w.isSeries) {
+    final ep = cleanEpisodeTitle(w.epName, series: w.name, number: w.episode);
+    return (
+      w.name.isNotEmpty ? w.name : parts.first,
+      [
+        if (w.season > 0) season(w.season),
+        if (w.episode > 0) episode(w.episode),
+        if (ep.isNotEmpty && !ep.startsWith('Épisode')) ep,
+      ].join(' · '),
+    );
+  }
+  if (parts.length > 1) return (parts.first, parts.skip(1).join(' · '));
+  return (title.isEmpty ? (w?.name ?? '') : title, '');
 }

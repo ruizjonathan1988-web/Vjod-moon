@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/ui/screens/vjod/vod_engine.dart';
 import 'package:moonfin/util/vjod_player_extras.dart';
+import 'package:moonfin/data/services/vjod/iptv_progress.dart';
 
 void main() {
   test('vitesses : normale au milieu, écrites à la française', () {
@@ -59,5 +60,26 @@ void main() {
     expect(m['Fin prévue'], 'à 22:30');
     expect(m['Vitesse'], 'Normale');
     expect(m['Lecteur'], 'ExoPlayer');
+  });
+
+  group('titre du lecteur, comme sur le serveur', () {
+    String s(int n) => 'Saison $n';
+    String e(int n) => 'Épisode $n';
+    test('un épisode : la série, puis saison, épisode et titre', () {
+      const w = IptvWatch(
+        kind: 'series',
+        id: '7',
+        name: 'Les Simpson',
+        season: 36,
+        episode: 2,
+        epName: 'Les Simpson - S36E02 - Le lotus jaune',
+      );
+      expect(osdTitleParts('Les Simpson · S36 É2', watch: w, season: s, episode: e),
+          ('Les Simpson', 'Saison 36 · Épisode 2 · Le lotus jaune'));
+    });
+    test('un film : le nom en grand, langue et qualité dessous', () {
+      expect(osdTitleParts('Dune · Français · 4K', season: s, episode: e), ('Dune', 'Français · 4K'));
+      expect(osdTitleParts('Dune', season: s, episode: e), ('Dune', ''));
+    });
   });
 }
