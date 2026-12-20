@@ -8,3 +8,10 @@ export 'web_playback_capabilities_model.dart';
 WebPlaybackCapabilities detectWebPlaybackCapabilities() {
   return impl.detectWebPlaybackCapabilities();
 }
+
+/// Version web : demande au navigateur ce qu'il décode sans peiner, pour ne
+/// plus envoyer un film 4K ou 10 bits à un ordinateur qui le décoderait au
+/// processeur. Ne fait rien hors du web.
+Future<void> warmWebDecodeVerdicts() {
+  return impl.warmWebDecodeVerdicts();
+}
