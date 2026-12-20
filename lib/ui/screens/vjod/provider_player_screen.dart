@@ -35,6 +35,8 @@ import '../../widgets/vjod/iptv_cast_sheet.dart';
 import '../../widgets/vjod/report_problem.dart';
 import '../vjod_tv/tv_engine.dart' show TvEngineChoice;
 import 'vod_engine.dart';
+import '../../../util/vjod_player_extras.dart';
+import '../../../util/vjod_sleep_timer.dart';
 import '../../../util/vjod_log.dart';
 import '../../../util/vjod_text.dart';
 import '../../../preference/user_preferences.dart';
@@ -238,6 +240,12 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   bool _leaving = false;
   int _nextCount = 10;
   bool _nextAuto = true;
+
+  /// Comme le lecteur du serveur : vitesse, cadrage, minuterie de sommeil.
+  double _speed = 1;
+  VodZoom _zoom = VodZoom.fit;
+  int _sleepStep = 0;
+  Timer? _sleepTimer;
   Timer? _nextTimer;
   final _nextFocus = FocusNode(debugLabel: 'provider_player_next');
 
@@ -481,6 +489,9 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         _picture = true;
         _noPicture?.cancel();
         if (mounted) setState(() => _loading = false);
+        // Un autre moteur ou une autre source garde la vitesse et le cadrage.
+        if (_speed != 1) unawaited(e.setSpeed(_speed));
+        if (_zoom != VodZoom.fit) unawaited(e.setZoom(_zoom));
         // Picked up where it was left: the controls show « Depuis le début ».
         if (mounted && _resumedFrom != null) _showControls();
       }),
@@ -759,6 +770,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _saveTimer?.cancel();
     _voteTimer?.cancel();
     _nextTimer?.cancel();
+    _sleepTimer?.cancel();
     _nextFocus.dispose();
     final w = widget.watch;
     if (w != null) {
@@ -1047,6 +1059,70 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _sheetOpen = false;
     if (mounted) _showControls();
     return r;
+  }
+
+  Future<void> _speedMenu() async {
+    await _sheet<void>('Vitesse', (ctx) => [
+      for (final v in vjodSpeeds)
+        ListTile(
+          autofocus: v == _speed,
+          leading: Icon(v == _speed ? Icons.check_rounded : Icons.speed_rounded),
+          title: Text(speedLabel(v)),
+          onTap: () {
+            Navigator.of(ctx).pop();
+            setState(() => _speed = v);
+            unawaited(_engine.setSpeed(v));
+            // « Fin de l'épisode » suit la nouvelle vitesse.
+            if (_sleepStep == -1) _armSleep();
+          },
+        ),
+    ]);
+  }
+
+  void _nextZoom() {
+    setState(() => _zoom = _zoom.next);
+    unawaited(_engine.setZoom(_zoom));
+  }
+
+  /// Un appui passe à l'étape suivante : 30 min, 1 h, 1 h 30, fin de
+  /// l'épisode, puis plus de minuterie.
+  void _nextSleep() {
+    setState(() => _sleepStep = nextVideoSleepStep(_sleepStep));
+    _armSleep();
+  }
+
+  void _armSleep() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    final delay = videoSleepDelay(_sleepStep, _pos, _dur, speed: _speed);
+    if (delay == null) return;
+    _sleepTimer = Timer(delay, () {
+      if (!mounted) return;
+      // Pas d'épisode suivant lancé tout seul après la minuterie.
+      _nextAuto = false;
+      _nextTimer?.cancel();
+      if (_playing) unawaited(_engine.playOrPause());
+      setState(() => _sleepStep = 0);
+      _showControls();
+    });
+  }
+
+  Future<void> _infoSheet(String audioName, String subName) async {
+    final lines = playerInfoLines(
+      title: widget.title,
+      engine: _engine.name,
+      height: _engine.videoHeight,
+      audio: audioName,
+      subtitles: _engine.subtitleId == null ? '' : subName,
+      position: _pos,
+      duration: _dur,
+      speed: _speed,
+      now: DateTime.now(),
+    );
+    await _sheet<void>('Infos', (ctx) => [
+      for (final (i, (k, v)) in lines.indexed)
+        ListTile(autofocus: i == 0, dense: true, title: Text(k), trailing: Text(v)),
+    ]);
   }
 
   String _trackName(VodTrack t, String fallback) {
@@ -1376,6 +1452,13 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
                                   audioName.isEmpty ? 'Audio' : 'Audio : $audioName', () => unawaited(_audioMenu())),
                               _button(Icons.subtitles_rounded, 'Sous-titres : $subName',
                                   () => unawaited(_subsMenu())),
+                              _button(Icons.speed_rounded, 'Vitesse : ${speedLabel(_speed)}',
+                                  () => unawaited(_speedMenu())),
+                              _button(Icons.bedtime_rounded, videoSleepTip(_sleepStep), _nextSleep),
+                              if (_engine.canZoom)
+                                _button(Icons.aspect_ratio_rounded, 'Image : ${_zoom.label}', _nextZoom),
+                              _button(Icons.info_outline_rounded, 'Infos',
+                                  () => unawaited(_infoSheet(audioName, subName))),
                               // Phones only: the TV and the web never show it.
                               if (iptvCastAvailable)
                                 _button(Icons.cast_rounded, 'Caster', () => unawaited(_cast())),

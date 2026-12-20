@@ -39,6 +39,25 @@ class VodTrack {
   const VodTrack(this.id, this.language, this.title);
 }
 
+/// Le cadrage de l'image, comme le bouton Zoom du lecteur du serveur.
+enum VodZoom {
+  /// Toute l'image, bandes noires si besoin.
+  fit('Adapter', 'fit', BoxFit.contain),
+
+  /// L'écran rempli, les bords rognés.
+  fill('Remplir', 'zoomToFill', BoxFit.cover),
+
+  /// L'image étirée à l'écran.
+  stretch('Étirer', 'stretch', BoxFit.fill);
+
+  const VodZoom(this.label, this.wire, this.fit);
+  final String label;
+  final String wire;
+  final BoxFit fit;
+
+  VodZoom get next => VodZoom.values[(index + 1) % VodZoom.values.length];
+}
+
 abstract class VodEngine {
   String get name;
   Stream<Duration> get position;
@@ -66,6 +85,13 @@ abstract class VodEngine {
 
   /// The sound level, 0 to 100 (the volume slider on a computer).
   Future<void> setVolume(double volume);
+
+  /// La vitesse de lecture (1 = normale).
+  Future<void> setSpeed(double speed);
+
+  /// Le cadrage de l'image ; sans effet là où [canZoom] est faux.
+  Future<void> setZoom(VodZoom zoom);
+  bool get canZoom;
   Future<void> setAudio(VodTrack track);
   Future<void> setSubtitle(VodTrack? track);
 
@@ -174,6 +200,13 @@ class MpvVodEngine implements VodEngine {
   Future<void> playOrPause() => _player.playOrPause();
   @override
   Future<void> setVolume(double volume) => _player.setVolume(volume.clamp(0, 100).toDouble());
+  @override
+  Future<void> setSpeed(double speed) => _player.setRate(speed);
+  VodZoom _zoom = VodZoom.fit;
+  @override
+  bool get canZoom => true;
+  @override
+  Future<void> setZoom(VodZoom zoom) async => _zoom = zoom;
 
   @override
   Future<void> setAudio(VodTrack track) async {
@@ -207,7 +240,7 @@ class MpvVodEngine implements VodEngine {
   Widget view({required double scale, required bool raised}) => Video(
     controller: _video,
     controls: NoVideoControls,
-    fit: BoxFit.contain,
+    fit: _zoom.fit,
     fill: Colors.black,
     subtitleViewConfiguration: SubtitleViewConfiguration(
       style: TextStyle(
@@ -325,6 +358,12 @@ class ExoVodEngine implements VodEngine {
   Future<void> playOrPause() => _backend.isPlaying ? _backend.pause() : _backend.resume();
   @override
   Future<void> setVolume(double volume) => _backend.setVolume(volume.clamp(0, 100).toDouble());
+  @override
+  Future<void> setSpeed(double speed) => _backend.setPlaybackSpeed(speed);
+  @override
+  bool get canZoom => true;
+  @override
+  Future<void> setZoom(VodZoom zoom) => _backend.setZoomMode(zoom.wire);
 
   @override
   Future<void> setAudio(VodTrack track) async {
@@ -457,6 +496,12 @@ class AetherVodEngine implements VodEngine {
   Future<void> playOrPause() => _backend.isPlaying ? _backend.pause() : _backend.resume();
   @override
   Future<void> setVolume(double volume) => _backend.setVolume(volume.clamp(0, 100).toDouble());
+  @override
+  Future<void> setSpeed(double speed) => _backend.setPlaybackSpeed(speed);
+  @override
+  bool get canZoom => false;
+  @override
+  Future<void> setZoom(VodZoom zoom) async {}
   @override
   Future<void> setAudio(VodTrack track) async {}
   @override
@@ -644,6 +689,12 @@ class WebVodEngine implements VodEngine {
   Future<void> playOrPause() => _backend.isPlaying ? _backend.pause() : _backend.resume();
   @override
   Future<void> setVolume(double volume) => _backend.setVolume(volume.clamp(0, 100).toDouble());
+  @override
+  Future<void> setSpeed(double speed) => _backend.setPlaybackSpeed(speed);
+  @override
+  bool get canZoom => false;
+  @override
+  Future<void> setZoom(VodZoom zoom) async {}
   @override
   Future<void> setAudio(VodTrack track) async {}
   @override
