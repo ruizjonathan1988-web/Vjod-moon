@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
+import '../../../util/clock_format.dart';
 import '../../../util/focus/input_mode_tracker.dart';
 
 /// The pieces VJOD's screens are drawn from, after its mock-up. They take
@@ -387,6 +390,11 @@ class VjodNavBar extends StatelessWidget {
   /// Just before the avatar: Aura's Pop button, when the profile plays.
   final Widget? beforeAvatar;
 
+  /// VJOD (20/12) : l'heure, toujours visible dans la barre (Jon). Sur un
+  /// téléphone elle occupe la place vide laissée par les onglets, partis
+  /// en bas ; ailleurs elle suit les onglets, juste avant la recherche.
+  final Widget? clock;
+
   /// What the search can find, written in the bar so people see they can
   /// look for an actor or a channel too. The short one is for tight bars.
   final String? searchHint;
@@ -403,6 +411,7 @@ class VjodNavBar extends StatelessWidget {
     this.leading,
     this.scale = 1,
     this.beforeAvatar,
+    this.clock,
     this.searchHint,
     this.searchHintShort,
   });
@@ -433,8 +442,17 @@ class VjodNavBar extends StatelessWidget {
           SizedBox(width: 18 * scale),
           // The tabs take all the room the logo and buttons leave; a Flexible
           // beside a Spacer gave them half of it.
+          // Sans onglets (téléphone), l'heure prend la place libre et rétrécit
+          // plutôt que de déborder sur un écran très étroit.
           Expanded(
-            child: SingleChildScrollView(
+            child: tabs.isEmpty
+                ? (clock == null
+                    ? const SizedBox.shrink()
+                    : Align(
+                        alignment: Alignment.center,
+                        child: FittedBox(fit: BoxFit.scaleDown, child: clock),
+                      ))
+                : SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -448,6 +466,10 @@ class VjodNavBar extends StatelessWidget {
               ),
             ),
           ),
+          if (tabs.isNotEmpty && clock != null) ...[
+            SizedBox(width: 12 * scale),
+            clock!,
+          ],
           SizedBox(width: 12 * scale),
           // With the tabs in the bar (TV, computer, tablet) search is a field
           // that says what it finds; on a phone, a white magnifier that stands
@@ -501,6 +523,86 @@ class VjodNavBar extends StatelessWidget {
     ),
     );
   }
+}
+
+/// VJOD (20/12) : l'heure de la barre du haut, en grand et bien lisible sur la
+/// TV comme sur le téléphone. Elle se redessine pile au changement de
+/// minute. [now] sert aux tests.
+class VjodClock extends StatefulWidget {
+  final double scale;
+  final bool use24Hour;
+  final DateTime Function() now;
+
+  const VjodClock({
+    super.key,
+    this.scale = 1,
+    this.use24Hour = true,
+    this.now = DateTime.now,
+  });
+
+  @override
+  State<VjodClock> createState() => _VjodClockState();
+}
+
+class _VjodClockState extends State<VjodClock> {
+  Timer? _timer;
+  late String _text;
+
+  @override
+  void initState() {
+    super.initState();
+    _text = _format();
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(VjodClock old) {
+    super.didUpdateWidget(old);
+    if (old.use24Hour != widget.use24Hour) _text = _format();
+  }
+
+  String _format() =>
+      formatClockTime(widget.now(), use24Hour: widget.use24Hour);
+
+  /// Attend le début de la minute suivante, puis recommence : l'heure ne
+  /// retarde jamais d'une minute sur celle du téléphone.
+  void _schedule() {
+    final t = widget.now();
+    final wait = Duration(
+      seconds: 60 - t.second,
+      milliseconds: -t.millisecond,
+    );
+    _timer = Timer(wait, () {
+      if (!mounted) return;
+      final next = _format();
+      if (next != _text) setState(() => _text = next);
+      _schedule();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: _text,
+    excludeSemantics: true,
+    child: Text(
+      _text,
+      maxLines: 1,
+      softWrap: false,
+      style: TextStyle(
+        color: vjodInk,
+        fontSize: 24 * widget.scale,
+        fontWeight: FontWeight.w700,
+        fontFeatures: const [FontFeature.tabularFigures()],
+        letterSpacing: 0.5,
+      ),
+    ),
+  );
 }
 
 /// The search entry of the top bar: a grey pill with the magnifier and what
