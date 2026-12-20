@@ -439,7 +439,7 @@ class SearchViewModel extends ChangeNotifier {
       provider: provider,
       seerr: seerr,
     );
-    _providerResults = kept.provider;
+    _providerResults = onePerTitle(kept.provider, currentProviderLanguages());
     _seerrResults = kept.seerr;
   }
 

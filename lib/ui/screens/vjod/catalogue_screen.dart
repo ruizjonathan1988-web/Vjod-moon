@@ -35,6 +35,7 @@ import '../vjod_tv/ma_tv_player_screen.dart';
 import '../vjod_tv/ma_tv_replay_screen.dart' show playReplay;
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 import '../../navigation/tab_scroll_memory.dart';
+import '../../widgets/vjod/vjod_source_color.dart';
 
 const _tmdbPoster = 'https://image.tmdb.org/t/p/w342';
 
@@ -648,7 +649,7 @@ class _CatalogueCard extends StatelessWidget {
         vjodText(context, fr: 'Sur le serveur', en: 'On the server', ru: 'На сервере', zh: '服务器上'),
         AppColorScheme.statusAvailable,
       ),
-      CatalogueAvailability.iptv => ('IPTV', const Color(0xFF5BD18B)),
+      CatalogueAvailability.iptv => ('IPTV', vjodIptvColor),
       CatalogueAvailability.requested => (l10n.seerrTagRequested, AppColorScheme.statusRequested),
       CatalogueAvailability.toRequest => (l10n.vjodToRequest, AppColorScheme.accent),
     };
