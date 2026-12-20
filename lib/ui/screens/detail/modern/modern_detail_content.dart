@@ -93,6 +93,7 @@ import '../../../widgets/seerr/seerr_status_pill.dart';
 import '../../../widgets/seerr/seerr_stats_card.dart';
 import '../../../widgets/seerr_icons.dart';
 import '../../../widgets/vjod/vjod_widgets.dart';
+import '../../../widgets/vjod/vjod_source_color.dart';
 
 double _desktopUiScale({UserPreferences? prefs}) {
   final effectivePrefs = prefs ?? GetIt.instance<UserPreferences>();
@@ -4287,6 +4288,10 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
   /// to be requested.
   String? _heroKicker(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    // VJOD dit d'où vient le titre, en couleur (comme les badges des
+    // affiches) : vert sur le serveur, violet par l'IPTV, rouge à demander.
+    final source = _vjodTheme ? _heroSource : null;
+    if (source != null) return source.$1;
     final because = _vm.because;
     // VJOD says "not here yet" on top and gives the reason its own box.
     if (_vjodTheme && _vm.isSeerrOnly) return l10n.tonightNotHereYet;
@@ -4295,6 +4300,18 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     }
     if (_vm.isSeerrOnly) return l10n.tonightNotHereYet;
     return null;
+  }
+
+  /// La ligne au-dessus du titre d'un film ou d'une série : le texte et la
+  /// couleur de sa pastille.
+  (String, Color)? get _heroSource {
+    final type = _vm.item?.type;
+    if (type != 'Movie' && type != 'Series') return null;
+    final source = vjodHeroSourceOf(
+      onServer: !_vm.isSeerrOnly,
+      onIptv: _vm.providerCopies.isNotEmpty,
+    );
+    return (source.label, source.color);
   }
 
   Widget _buildHero(
@@ -4684,7 +4701,11 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
       children: [
         if (!hideTitleAndLogo) ...[
           if (_heroKicker(context) case final kicker?)
-            _HeroKicker(kicker, dot: !_vjodTheme || _vm.isSeerrOnly),
+            _HeroKicker(
+              kicker,
+              dot: !_vjodTheme || _vm.isSeerrOnly || _heroSource != null,
+              color: _vjodTheme ? _heroSource?.$2 : null,
+            ),
           if (showLogo && isSeason && _seriesLogoTag != null && _seriesLogoId != null) ...[
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
@@ -5821,7 +5842,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
       // Les mêmes mots et couleurs que sous les affiches de Films et Séries.
       0 => (l10n.seerrTagReady, AppColorScheme.statusAvailable),
       1 => (l10n.seerrTagRequested, AppColorScheme.statusRequested),
-      3 => ('IPTV', const Color(0xFF5BD18B)),
+      3 => ('IPTV', vjodIptvColor),
       _ => (l10n.vjodToRequest, AppColorScheme.accent),
     };
     final u = _vjodU;
@@ -6980,7 +7001,8 @@ String getExtraCategoryLabel(String key, AppLocalizations l10n) {
 class _HeroKicker extends StatelessWidget {
   final String text;
   final bool dot;
-  const _HeroKicker(this.text, {this.dot = true});
+  final Color? color;
+  const _HeroKicker(this.text, {this.dot = true, this.color});
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -6993,7 +7015,7 @@ class _HeroKicker extends StatelessWidget {
             width: 7,
             height: 7,
             decoration: BoxDecoration(
-              color: AppColorScheme.accent,
+              color: color ?? AppColorScheme.accent,
               shape: BoxShape.circle,
             ),
           ),
