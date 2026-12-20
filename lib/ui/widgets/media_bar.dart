@@ -2650,6 +2650,24 @@ class _MediaBarState extends State<MediaBar>
                       child: hero(current),
                     ),
                   ),
+                // VJOD (20/12) : l'heure en grand sur la bande-annonce, en
+                // haut à droite, sous la barre (Jon), sauf « Horloge : jamais ».
+                if (widget.prefs.get(UserPreferences.clockBehavior) !=
+                    ClockBehavior.never)
+                  Positioned(
+                    right: isMobile ? 16 : 64 * s,
+                    top: isMobile
+                        ? TopToolbar.heightFor(context) + 8
+                        : 112 * s,
+                    child: IgnorePointer(
+                      child: VjodClock(
+                        scale: isMobile ? 1.4 : 2 * s,
+                        onPicture: true,
+                        use24Hour:
+                            widget.prefs.get(UserPreferences.use24HourClock),
+                      ),
+                    ),
+                  ),
                 if (strip.isNotEmpty)
                   Positioned(
                     left: left,

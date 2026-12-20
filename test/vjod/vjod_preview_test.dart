@@ -131,6 +131,7 @@ Widget _tvHome() {
           avatarInitial: 'J',
           onSearch: () {},
           onAvatar: () {},
+          clock: VjodClock(scale: s, now: () => DateTime(2026, 12, 20, 21, 45)),
           tabs: [
             VjodNavItem(label: 'Accueil', selected: true, onTap: () {}),
             VjodNavItem(label: 'Films', onTap: () {}),
@@ -352,6 +353,7 @@ Widget _foldHome() {
           avatarInitial: 'J',
           onSearch: () {},
           onAvatar: () {},
+          clock: VjodClock(scale: s, now: () => DateTime(2026, 12, 20, 21, 45)),
           tabs: const [],
         ),
       ),
