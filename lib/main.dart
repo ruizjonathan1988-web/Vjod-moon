@@ -42,6 +42,7 @@ import 'util/startup_timeline.dart';
 import 'data/services/theme_store_service.dart';
 import 'di/injection.dart';
 import 'playback/appletv_audio_now_playing_feeder.dart';
+import 'playback/web_playback_capabilities.dart' show warmWebDecodeVerdicts;
 import 'playback/appletv_backend.dart';
 import 'playback/audio_capability_probe.dart';
 import 'playback/audio_handler.dart';
@@ -950,6 +951,8 @@ void main() async {
 
   if (PlatformDetection.isWeb) {
     await loadWebRuntimeConfig();
+    // Sans attendre : la réponse arrive bien avant le premier film.
+    unawaited(warmWebDecodeVerdicts());
   }
 
   if (PlatformDetection.isDesktop) {
