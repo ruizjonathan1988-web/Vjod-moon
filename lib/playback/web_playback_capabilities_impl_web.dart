@@ -3,9 +3,12 @@ import 'dart:js_interop_unsafe';
 
 import 'package:web/web.dart' as web;
 
+import 'web_decode_efficiency.dart';
 import 'web_playback_capabilities_model.dart';
 
 WebPlaybackCapabilities? _cached;
+WebDecodeVerdicts _decodeVerdicts = WebDecodeVerdicts.none;
+Future<void>? _decodeProbe;
 
 class _BrowserInfo {
   const _BrowserInfo({
@@ -36,6 +39,58 @@ class _BrowserInfo {
 }
 
 WebPlaybackCapabilities detectWebPlaybackCapabilities() {
+  // Lancée ici aussi au cas où le démarrage ne l'aurait pas fait : la
+  // première lecture s'en passe, les suivantes en profitent.
+  warmWebDecodeVerdicts();
+  return applyWebDecodeVerdicts(_detectRaw(), _decodeVerdicts);
+}
+
+/// Demande au navigateur, une fois, ce qu'il décode sans peiner (voir
+/// web_decode_efficiency.dart). Sans réponse, rien ne change.
+Future<void> warmWebDecodeVerdicts() {
+  return _decodeProbe ??= _probeDecodeVerdicts();
+}
+
+Future<void> _probeDecodeVerdicts() async {
+  try {
+    final navigator = web.window.navigator;
+    if (!(navigator as JSObject).has('mediaCapabilities')) return;
+    final capabilities = navigator.mediaCapabilities;
+    final answers = <String, WebDecodeVerdict>{};
+    for (final entry in webDecodeProbes.entries) {
+      final probe = entry.value;
+      try {
+        final info = await capabilities
+            .decodingInfo(
+              web.MediaDecodingConfiguration(
+                type: 'file',
+                video: web.VideoConfiguration(
+                  contentType: probe.contentType,
+                  width: probe.width,
+                  height: probe.height,
+                  bitrate: probe.bitrate,
+                  framerate: 24,
+                ),
+              ),
+            )
+            .toDart
+            .timeout(const Duration(seconds: 3));
+        answers[entry.key] = WebDecodeVerdict(
+          supported: info.supported,
+          smooth: info.smooth,
+          powerEfficient: info.powerEfficient,
+        );
+      } catch (_) {
+        // Un cas que le navigateur refuse d'évaluer reste sans réponse.
+      }
+    }
+    _decodeVerdicts = webDecodeVerdictsFrom(answers);
+  } catch (_) {
+    // Navigateur trop ancien : on garde canPlayType seul, comme avant.
+  }
+}
+
+WebPlaybackCapabilities _detectRaw() {
   final cached = _cached;
   if (cached != null) {
     return cached;
