@@ -17,6 +17,7 @@ import '../../../data/services/vjod/xtream_catalog.dart';
 import '../../../data/services/vjod/ma_tv.dart' show MaTvDevice;
 import '../../navigation/destinations.dart';
 import '../../screens/vjod/provider_player_screen.dart' show providerPlayerTitle;
+import 'vjod_source_color.dart';
 
 /// The provider's copy of a TMDB title, in the profile's language first, if
 /// the catalogue in memory has it. Null while it loads or without one.
@@ -132,7 +133,7 @@ class ProviderIptvTag extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.play_arrow_rounded, size: 12 * s, color: const Color(0xFF5BD18B)),
+          Icon(Icons.play_arrow_rounded, size: 12 * s, color: vjodIptvColor),
           SizedBox(width: 3 * s),
           Text(
             showTag ? 'IPTV · ${copy.tag}' : 'IPTV',
