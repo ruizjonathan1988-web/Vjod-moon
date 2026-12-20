@@ -20,7 +20,7 @@ void main() {
     expect(VodZoom.fit.next, VodZoom.fill);
     expect(VodZoom.fill.next, VodZoom.stretch);
     expect(VodZoom.stretch.next, VodZoom.fit);
-    expect(VodZoom.fill.fit, BoxFit.cover);
+    expect(VodZoom.fill.boxFit, BoxFit.cover);
     expect(VodZoom.fill.wire, 'zoomToFill');
   });
 

@@ -50,10 +50,10 @@ enum VodZoom {
   /// L'image étirée à l'écran.
   stretch('Étirer', 'stretch', BoxFit.fill);
 
-  const VodZoom(this.label, this.wire, this.fit);
+  const VodZoom(this.label, this.wire, this.boxFit);
   final String label;
   final String wire;
-  final BoxFit fit;
+  final BoxFit boxFit;
 
   VodZoom get next => VodZoom.values[(index + 1) % VodZoom.values.length];
 }
@@ -240,7 +240,7 @@ class MpvVodEngine implements VodEngine {
   Widget view({required double scale, required bool raised}) => Video(
     controller: _video,
     controls: NoVideoControls,
-    fit: _zoom.fit,
+    fit: _zoom.boxFit,
     fill: Colors.black,
     subtitleViewConfiguration: SubtitleViewConfiguration(
       style: TextStyle(
