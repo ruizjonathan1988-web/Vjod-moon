@@ -13,6 +13,7 @@ void main() {
   late List<(int, PhonePadState)> states;
   late List<int> menus;
   late List<List<int>> seats;
+  var visits = 0;
   var busy = <int>{};
 
   setUp(() async {
@@ -20,11 +21,13 @@ void main() {
     menus = [];
     seats = [];
     busy = {};
+    visits = 0;
     server = PhonePadServer(
       busyPorts: () => busy,
       onState: (port, state) => states.add((port, state)),
       onMenu: menus.add,
       onSeatsChanged: seats.add,
+      onVisit: () => visits++,
       key: 'secret12',
     );
     expect(
@@ -67,10 +70,12 @@ void main() {
       final ok = await get('/?k=secret12');
       expect(ok.$1, 200);
       expect(ok.$2, contains('Manette VJOD'));
+      expect(visits, 1, reason: 'la box sait qu\'un téléphone a la page');
       final wrong = await get('/?k=faux');
       expect(wrong.$1, 403);
       expect(wrong.$2, isNot(contains('Manette VJOD')));
       expect((await get('/favicon.ico')).$1, 404);
+      expect(visits, 1);
     } finally {
       client.close(force: true);
     }

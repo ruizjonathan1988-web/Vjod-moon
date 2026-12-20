@@ -167,6 +167,14 @@ void main() {
       expect(phonePadCardTitle([1, 2]), '2 téléphones connectés');
     });
 
+    test('adresse à taper, sans le code secret', () {
+      expect(
+        phonePadCardAddress('http://192.168.1.20:55437/?k=secret12'),
+        'Adresse : 192.168.1.20:55437',
+      );
+      expect(phonePadCardAddress('pas une adresse'), '');
+    });
+
     testWidgets('montre le QR code et les joueurs', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(

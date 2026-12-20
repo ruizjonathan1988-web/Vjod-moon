@@ -17,6 +17,7 @@ class PhonePadServer {
     required this.onState,
     required this.onMenu,
     this.onSeatsChanged,
+    this.onVisit,
     String? key,
   }) : key = key ?? newPhonePadKey();
 
@@ -31,6 +32,10 @@ class PhonePadServer {
 
   /// Un téléphone arrive ou part : places tenues par les téléphones.
   final void Function(List<int> ports)? onSeatsChanged;
+
+  /// Un téléphone a reçu la page (pour dire « c'est arrivé jusqu'ici » si
+  /// la manette ne se branche pas ensuite).
+  final void Function()? onVisit;
 
   /// Code secret du QR code.
   final String key;
@@ -114,6 +119,7 @@ class PhonePadServer {
           ..set(HttpHeaders.cacheControlHeader, 'no-store');
         response.write(phonePadPageHtml);
         await response.close();
+        onVisit?.call();
         return;
       }
       response.statusCode = path == '/'
