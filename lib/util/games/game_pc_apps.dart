@@ -83,8 +83,18 @@ String gamePcFriendMessage({String? detectorUrl}) {
     '(gratuites) :\n'
     '1. Sunshine : $sunshineUrl\n'
     '2. Tailscale : $tailscaleWindowsUrl\n'
-    'Puis connecte Tailscale avec le même compte que moi et dis-moi '
-    'l’adresse 100.x.x.x qu’il affiche.',
+    'Ensuite, avec TON compte Tailscale (pas le mien) :\n'
+    '- Partage seulement ce PC avec moi (Machines › Share), rien d’autre '
+    'de ton réseau.\n'
+    '- Dans Sunshine : manette seulement si tu veux (clavier et souris '
+    'coupés), page de réglage réservée à ton PC, UPnP coupé, et ajoute '
+    'les jeux que tu me prêtes (ou « Playnite plein écran » pour toute ta '
+    'bibliothèque). Jamais « Desktop ».\n'
+    '- Envoie-moi l’adresse 100.x.x.x de ce PC et le nom exact de chaque '
+    'jeu ajouté.\n'
+    'Je l’appaire une fois dans Moonlight avec un code que tu valides chez '
+    'toi : je n’ai jamais ton mot de passe Sunshine, et tu peux me couper '
+    'quand tu veux (Sunshine › Clients, ou retirer le partage Tailscale).',
   );
   if (detectorUrl != null && detectorUrl.isNotEmpty) {
     text.write(

@@ -112,6 +112,8 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
 
   Future<void> _loadGamePc() async {
     await GamePcStore.preload();
+    // Un ami a pu ajouter ce profil à son PC (par Ma TV).
+    if (!GamePcStore.configured) await GamePcShare.pull();
     if (mounted && GamePcStore.configured != _gamePc) {
       setState(() => _gamePc = GamePcStore.configured);
     }
