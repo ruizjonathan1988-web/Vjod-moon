@@ -1332,6 +1332,14 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
       },
       onAvatar: _openVjodMenu,
       beforeAvatar: !_kidsMode && vjodAuraOn() ? AuraPopButton(scale: s) : null,
+      // VJOD (20/12) : l'heure dans la barre, sauf si le profil a choisi
+      // « Horloge : jamais » dans les réglages.
+      clock: _prefs.get(UserPreferences.clockBehavior) == ClockBehavior.never
+          ? null
+          : VjodClock(
+              scale: s,
+              use24Hour: _prefs.get(UserPreferences.use24HourClock),
+            ),
       tabs: narrow ? const [] : tabs,
       searchHint: vjodText(
         context,
