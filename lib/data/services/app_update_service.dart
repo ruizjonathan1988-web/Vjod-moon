@@ -202,8 +202,12 @@ class AppUpdateService {
           ? _persoReleasePath
           : _latestReleasePath,
     );
-    // No trial release yet: the validated one.
-    if (release == null && trial) release = await _fetchLatestRelease(_persoReleasePath);
+    // No trial release yet (GitHub answers 404): the validated one. Any other
+    // failure (no network, GitHub's hourly limit) says it couldn't check,
+    // rather than « à jour » against the validated version.
+    if (release == null && trial && trialFallsBackToValidated(_lastFetchStatus)) {
+      release = await _fetchLatestRelease(_persoReleasePath);
+    }
     if (release == null) {
       return const DesktopUpdateCheckResult(
         status: DesktopUpdateCheckStatus.checkFailed,
@@ -294,15 +298,18 @@ class AppUpdateService {
       }
     } catch (_) {}
     if (asset == null ||
-        published == null ||
-        installed == null ||
-        !published.isAfter(installed.add(const Duration(minutes: 2)))) {
+        !persoUpdateIsNewer(
+          published: published,
+          installed: installed,
+          releaseVersion: vjodVersionFromTitle(release.title),
+          currentVersion: VjodBuild.version,
+        )) {
       return const DesktopUpdateCheckResult(
         status: DesktopUpdateCheckStatus.upToDate,
       );
     }
 
-    final local = published.toLocal();
+    final local = (published ?? DateTime.now().toUtc()).toLocal();
     String two(int n) => n.toString().padLeft(2, '0');
     // Shown as "v2026.10.25-2241": the day and time the build was published.
     final version =
@@ -353,7 +360,11 @@ class AppUpdateService {
     return '0.0.0';
   }
 
+  /// The HTTP status of the last release fetch (null: no answer at all).
+  int? _lastFetchStatus;
+
   Future<_LatestRelease?> _fetchLatestRelease(String path) async {
+    _lastFetchStatus = null;
     final client = HttpClient()
       ..userAgent = 'MoonfinUpdateChecker/1.0'
       ..connectionTimeout = const Duration(seconds: 10);
@@ -363,6 +374,7 @@ class AppUpdateService {
       request.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
 
       final response = await request.close().timeout(const Duration(seconds: 10));
+      _lastFetchStatus = response.statusCode;
       if (response.statusCode < 200 || response.statusCode >= 300) {
         await response.drain<void>();
         return null;
@@ -604,3 +616,45 @@ String? selectTvApkName(List<String> names, {required bool arm32}) {
   if (arm32 && light.isNotEmpty) return light.first;
   return full.firstOrNull;
 }
+
+/// Whether the perso APK of a release should replace this copy. The VJOD
+/// number decides when the release title carries one that differs from this
+/// copy's (5.70 replaces 5.65 even when 5.65 was reinstalled by hand after
+/// 5.70 came out). Same number, or none: the upload time decides, as before.
+@visibleForTesting
+bool persoUpdateIsNewer({
+  required DateTime? published,
+  required DateTime? installed,
+  required String? releaseVersion,
+  required String currentVersion,
+}) {
+  final cmp = compareVjodVersions(releaseVersion, currentVersion);
+  if (cmp != null && cmp != 0) return cmp > 0;
+  if (published == null || installed == null) return false;
+  return published.isAfter(installed.add(const Duration(minutes: 2)));
+}
+
+/// Compares two VJOD numbers (« 5.70 » and « 5.65 »), part by part. Null when
+/// either can't be read.
+@visibleForTesting
+int? compareVjodVersions(String? a, String? b) {
+  List<int>? parts(String? v) {
+    if (v == null || !RegExp(r'^\d+(\.\d+)*$').hasMatch(v.trim())) return null;
+    return v.trim().split('.').map(int.parse).toList();
+  }
+
+  final x = parts(a);
+  final y = parts(b);
+  if (x == null || y == null) return null;
+  for (var i = 0; i < x.length || i < y.length; i++) {
+    final l = i < x.length ? x[i] : 0;
+    final r = i < y.length ? y[i] : 0;
+    if (l != r) return l > r ? 1 : -1;
+  }
+  return 0;
+}
+
+/// Whether a device set to trial versions may look at the validated release
+/// when the trial one can't be read: only when it doesn't exist (404).
+@visibleForTesting
+bool trialFallsBackToValidated(int? status) => status == 404;
