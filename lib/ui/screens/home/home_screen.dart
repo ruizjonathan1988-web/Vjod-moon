@@ -688,7 +688,7 @@ class _HomeShellState extends State<_HomeShell>
                       effect: seasonalEffect,
                       density: _userPrefs.get(UserPreferences.seasonalDensity),
                       reducedFrameRate:
-                          _userPrefs.resolveDevicePerformanceTier() ==
+                          _userPrefs.resolveInterfaceTier() ==
                           DevicePerformanceTier.reduced,
                     ),
                   ),

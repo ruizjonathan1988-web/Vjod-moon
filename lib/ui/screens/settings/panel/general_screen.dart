@@ -148,12 +148,16 @@ class _GeneralScreenState extends State<_GeneralScreen> {
                     description: l10n.performanceModeSubtitle,
                     icon: Icons.speed_outlined,
                     labelOf: (v) => switch (v) {
-                      DevicePerformanceMode.auto => l10n.performanceModeAuto,
+                      DevicePerformanceMode.auto =>
+                        performanceAutoLabel(l10n.performanceModeAuto, learned: VjodLight.learned),
                       DevicePerformanceMode.standard =>
                         l10n.performanceModeStandard,
                       DevicePerformanceMode.reduced =>
                         l10n.performanceModeReduced,
                     },
+                    // VJOD : changer de choix oublie la mesure, pour essayer
+                    // et voir ce qui marche sur cet appareil.
+                    onChangedValue: (_) => VjodLight.forgetLearned(),
                   ),
                   if (PlatformDetection.isTV)
                     EnumPreferenceTile<RendererMode>(

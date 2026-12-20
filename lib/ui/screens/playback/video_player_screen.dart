@@ -102,6 +102,8 @@ import '../../../util/system_ui.dart';
 import '../../../util/vjod_recap.dart';
 import '../../../data/services/vjod/background_playback.dart';
 import '../../../util/vjod_sleep_timer.dart';
+import '../../../playback/server_film_rescue.dart';
+import '../../../util/vjod_log.dart';
 import 'playback_takeover.dart';
 import 'episode_browser.dart';
 import 'episode_browser_panel.dart';
@@ -838,6 +840,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _loadSegmentsForCurrentItem();
     unawaited(_syncAutoHdrSwitching());
     _positionSub = _state.positionStream.listen(_onPositionUpdate);
+    _rescueTimer = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => _checkServerFilmRescue(),
+    );
     _completedSub = _manager.sessionEndedStream.listen((_) {
       if (!mounted || _isStopping) return;
       unawaited(_exitPlayback());
@@ -1065,6 +1071,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       });
     }
     _positionSub?.cancel();
+    _rescueTimer?.cancel();
     _queueSub?.cancel();
     _episodeBrowser?.dispose();
     _backendSub?.cancel();
@@ -2511,6 +2518,37 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _checkNextUp(position);
     _checkVjodVote(position);
     _checkRecap(position);
+  }
+
+  // VJOD : un film du serveur qui ne démarre pas (ou reste bloqué) 20 s est
+  // repris par Ma TV, quand la fiche a armé le relais (voir
+  // server_film_rescue.dart). Le lecteur se ferme, la fiche lance Ma TV.
+  Timer? _rescueTimer;
+  final _stuckWatch = StuckWatch();
+
+  void _checkServerFilmRescue() {
+    if (!mounted || _isStopping || _castService.activeKind != null) return;
+    final current = _queue.currentItem;
+    final id = current is AggregatedItem ? current.id : null;
+    if (!ServerFilmRescue.isArmed(id)) {
+      _stuckWatch.reset();
+      return;
+    }
+    // Un démarrage raté compte aussi : Ma TV a peut-être le film.
+    final waiting =
+        _isBringupInProgress(_bringupState.phase) ||
+        _bringupState.phase == PlaybackBringupPhase.failed ||
+        _state.isBuffering;
+    if (!_stuckWatch.observe(DateTime.now(), _state.position, waiting: waiting)) {
+      return;
+    }
+    vjodLogError(
+      'Relais Ma TV',
+      'film du serveur bloqué ${ServerFilmRescue.wait.inSeconds} s '
+          '(${_bringupState.phase.name}, ${_bringupState.playMethod ?? '?'})',
+    );
+    ServerFilmRescue.request(id!, _state.position);
+    unawaited(_exitPlayback());
   }
 
   // VJOD 5.54 : « Précédemment », une fois par épisode, au début.

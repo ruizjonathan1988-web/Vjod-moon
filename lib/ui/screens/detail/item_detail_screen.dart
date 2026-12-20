@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import '../../theme/focus_foreground.dart';
+import '../../widgets/baked_blur_image.dart';
 import '../../widgets/bounded_network_image.dart';
 import '../../widgets/floating_notification.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
@@ -11,7 +12,9 @@ import '../../widgets/vjod/provider_play.dart' show playIptvEpisode;
 import '../../../data/services/vjod/simple_mode.dart';
 import '../../../data/services/vjod/xtream_catalog.dart';
 import '../../../data/services/vjod/ma_tv.dart' show MaTvDevice;
-import '../vjod/provider_player_screen.dart' show providerPlayerTitle;
+import '../vjod/provider_player_screen.dart'
+    show providerPlayerTitle, seedProviderResume;
+import '../../../playback/server_film_rescue.dart';
 import '../../../data/services/seerr/taste_profile.dart';
 import '../../../data/services/seerr/for_you_ranker.dart' show forYouKey;
 import '../../widgets/offline_aware_image.dart';
@@ -141,6 +144,7 @@ import '../../../util/platform_detection.dart';
 import 'detail_layout_metrics.dart';
 import '../../widgets/vjod/aura_drawer.dart' show showAuraPropose;
 import '../../../data/services/vjod/aura/aura_service.dart' show vjodAuraOn;
+import '../../../util/vjod_light.dart';
 
 const _textShadows = [Shadow(blurRadius: 4, color: Colors.black54)];
 
@@ -3828,6 +3832,19 @@ class _Backdrop extends StatelessWidget {
     );
     if (!blurred) return image;
     final sigma = GlassSettings.decorativeSigma(blur);
+    if (VjodLight.on) {
+      // VJOD : sur un petit appareil, le flou est dessiné une seule fois
+      // quand l'image arrive, au lieu d'être recalculé à chaque image.
+      return OfflineAwareImage(
+        imageUrl: imageUrl,
+        fit: BoxFit.cover,
+        fadeInDuration: Duration.zero,
+        memCacheWidth: BackgroundService.backdropBlurredDecodeWidth,
+        priority: ImageFetchPriority.high,
+        errorWidget: (_, _, _) => const SizedBox.shrink(),
+        imageBuilder: (_, provider) => BakedBlurImage(image: provider, sigma: sigma),
+      );
+    }
     return RepaintBoundary(
       child: ImageFiltered(
         imageFilter: ImageFilter.blur(
@@ -10363,6 +10380,13 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       },
     );
 
+    // VJOD : un film du serveur que Ma TV a aussi est repris par Ma TV s'il
+    // ne démarre pas (voir server_film_rescue.dart).
+    final rescueCopy = !isAudio && !useExternalPlayer && item.type == 'Movie'
+        ? _rescueCopy()
+        : null;
+    if (rescueCopy != null) ServerFilmRescue.arm(item.id);
+
     await _pushPlayerRouteWhileStartingPlayback(
       context,
       destination: isAudio
@@ -10372,6 +10396,50 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         launchSession = session;
         return preparePlayback();
       },
+    );
+
+    if (rescueCopy == null) return;
+    final rescueAt = ServerFilmRescue.take(item.id);
+    if (rescueAt != null && context.mounted) {
+      _rescueWithMaTv(context, rescueCopy, rescueAt);
+    }
+  }
+
+  /// La version Ma TV qui reprendrait ce film du serveur s'il bloquait.
+  XtreamTitle? _rescueCopy() {
+    if (viewModel.providerCatalog == null) return null;
+    return ServerFilmRescue.copyFor(
+      viewModel.providerCopies,
+      currentProviderLanguages(),
+    );
+  }
+
+  /// Le film du serveur n'a pas démarré : Ma TV le lit, à la qualité de
+  /// l'écran, à la minute où le serveur en était.
+  void _rescueWithMaTv(BuildContext context, XtreamTitle copy, Duration at) {
+    final catalog = viewModel.providerCatalog;
+    if (catalog == null) return;
+    final quality = defaultQuality(copy.qualities, MaTvDevice.maxHeight);
+    final url = catalog.movieUrl(
+      copy,
+      quality: copy.qualities.length > 1 ? quality : '',
+    );
+    seedProviderResume(url, at);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Le serveur mettait trop de temps : VJOD lit le film par Ma TV.',
+        ),
+      ),
+    );
+    unawaited(
+      context.push(
+        Destinations.providerPlayer(
+          url: url,
+          title: providerPlayerTitle(copy, quality: quality),
+          watch: IptvWatch.movie(copy),
+        ),
+      ),
     );
   }
 

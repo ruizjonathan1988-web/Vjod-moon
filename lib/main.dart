@@ -68,6 +68,7 @@ import 'util/platform_detection.dart';
 import 'util/web_tv_detect.dart';
 import 'util/web_tv_remote.dart';
 import 'util/process_exit_reporter.dart';
+import 'util/vjod_light.dart';
 import 'util/vjod_smoothness.dart';
 import 'util/system_ui.dart';
 import 'util/tv_image_cache_stub.dart'
@@ -1111,6 +1112,8 @@ void main() async {
       return '?';
     }
   }, appRouter.routerDelegate);
+  // VJOD : une box qui saccade sur l'Accueil passe en marche allégée.
+  VjodLight.watchSmoothness();
 }
 
 /// Startup work that runs after the first frame. The internal order matters:
