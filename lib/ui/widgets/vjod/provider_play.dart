@@ -7,6 +7,7 @@ import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../data/repositories/seerr_repository.dart';
+import '../../../data/services/connectivity_service.dart';
 import '../../../data/services/vjod/simple_mode.dart';
 
 import '../../../data/services/vjod/provider_catalog_access.dart';
@@ -57,18 +58,27 @@ bool openProviderFiche(
   required String? tmdbId,
   String title = '',
 }) {
-  final getIt = GetIt.instance;
-  final ready = getIt.isRegistered<SeerrRepository>() && getIt<SeerrRepository>().isAvailable;
   final route = providerFicheRoute(
     series: series,
     tmdbId: tmdbId,
     title: title,
-    fichesReady: ready,
+    fichesReady: providerFichesReachable(),
     simple: vjodSimpleMode(),
   );
   if (route == null) return false;
   context.push(route);
   return true;
+}
+
+/// Les fiches peuvent s'ouvrir : Seerr est là et le serveur répond (serveur
+/// injoignable, l'appli renvoie les fiches vers l'accueil ; un film Ma TV se
+/// lance alors directement, Ma TV ne dépendant pas du serveur).
+bool providerFichesReachable() {
+  final getIt = GetIt.instance;
+  if (getIt.isRegistered<ConnectivityService>() && !getIt<ConnectivityService>().canReachServer) {
+    return false;
+  }
+  return getIt.isRegistered<SeerrRepository>() && getIt<SeerrRepository>().isAvailable;
 }
 
 /// Plays the provider's copy of a TMDB title. False when it has none, so the
