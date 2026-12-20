@@ -54,6 +54,13 @@ import '../../../playback/iptv_exo_policy.dart';
 /// and coming back picks up there.
 final Map<String, Duration> _resumeAt = {};
 
+/// Ouvre [url] à [position] la prochaine fois (le relais Ma TV d'un film du
+/// serveur bloqué reprend à la même minute). Ignoré sous une minute, comme
+/// toute reprise.
+void seedProviderResume(String url, Duration position) {
+  if (position > const Duration(minutes: 1)) _resumeAt[url] = position;
+}
+
 /// The language of an audio or subtitle track, in French, from its code
 /// (`fre`, `fra`, `fr`, `eng`…) or its title. Empty when nothing says.
 String trackLanguageName(String? language, String? title) {
