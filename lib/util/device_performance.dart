@@ -55,6 +55,13 @@ DevicePerformanceTier resolveDevicePerformanceTierFor(
         : DevicePerformanceTier.standard,
 };
 
+/// VJOD : le palier de l'interface. Une box en marche allégée passe au palier
+/// réduit pour l'interface, quelle que soit sa mémoire.
+DevicePerformanceTier interfaceTierFor(
+  DevicePerformanceTier tier, {
+  required bool light,
+}) => light ? DevicePerformanceTier.reduced : tier;
+
 /// How many decoded images to hold, in bytes. Only the byte ceiling moves,
 /// since that is what actually bounds the memory.
 int imageCacheBytesFor(DevicePerformanceTier tier, int standardBytes) =>
