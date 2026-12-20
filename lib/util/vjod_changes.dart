@@ -15,6 +15,12 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.69', [
+    'Ma TV : le lecteur des films et séries a l’allure et les boutons du lecteur du serveur : vitesse, minuterie de sommeil, cadrage de l’image et infos.',
+    'Ma TV : le bouton « Version » du lecteur change de langue, de qualité ou de fichier, et reprend au même endroit.',
+    'Ma TV : si une version ne marche pas, le lecteur passe tout seul à une autre (même langue d’abord).',
+    'Ma TV : une série s’ouvre toujours sur sa fiche, plus jamais sur l’ancienne page des saisons.',
+  ]),
   VjodRelease('5.68', [
     'L’heure s’affiche en grand dans la barre du haut (télé, Fold et téléphone).',
     '« Ton année VJOD » : le récap animé de ton année (heures, séries, films, mois), dans À propos (pour l’instant sur un seul profil d’essai).',
