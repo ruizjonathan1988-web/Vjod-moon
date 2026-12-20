@@ -334,6 +334,11 @@ class NetplayRelayBridge implements NetplayClosable {
   bool _closed = false;
   void Function()? _onClosed;
 
+  /// Ma TV ne laisse pas passer la WebSocket : requêtes ordinaires, bien
+  /// plus lentes (le jeu en ligne rame). Il faut régler le serveur web
+  /// (install-ultra.sh update).
+  bool get slow => _link is _HttpLink;
+
   /// Invité : le port où le moteur doit se connecter (127.0.0.1).
   int get localPort => _listener?.port ?? 0;
 
@@ -496,6 +501,9 @@ class NetplayRelayHost {
 
   /// Le code du salon qui attend un ami, s'il y en a un.
   String? get code => _openCode;
+
+  /// Au moins un pont passe par des requêtes ordinaires (lentes).
+  bool get slow => _bridges.any((b) => b is NetplayRelayBridge && b.slow);
 
   /// Les amis branchés en ce moment.
   int get guests => _guests;

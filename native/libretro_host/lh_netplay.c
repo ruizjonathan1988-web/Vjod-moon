@@ -152,7 +152,15 @@ enum {
 #define CONNECT_TIMEOUT_MS 15000
 #define HANDSHAKE_TIMEOUT_MS 30000
 #define SILENCE_TIMEOUT_MS 20000
-#define PING_EVERY_MS 1000
+#define PING_EVERY_MS 500
+// Le délai suit le temps de trajet : les dernières mesures comptent.
+#define PING_HISTORY 6
+#define FRAME_MS 16.67
+// Marge pour les à-coups du réseau, en millisecondes.
+#define JITTER_MS 12
+// On raccourcit le délai d'une image à la fois, pas plus souvent que ça.
+#define DELAY_DOWN_MS 4000
+#define PLAYERS_EVERY_MS 2000
 #define CHECK_SLOTS 8
 #define CLOSING_MS 3000
 // Emplacements de liaison de l'hôte : trois invités, plus de quoi répondre
@@ -191,6 +199,8 @@ typedef struct {
   uint64_t last_rx_ms;
   uint64_t last_ping_ms;
   int ping_ms;
+  int ping_hist[PING_HISTORY];
+  int ping_count;
   int wanted;  // hôte : joueurs demandés par cet invité
 
   // Hôte : empreintes de cet invité, et recalages.
@@ -221,6 +231,10 @@ struct lh_np {
   uint64_t wait_start_ms;
   int waiting;
   int players;     // joueurs sur cet appareil
+  int base_delay;  // délai de départ : le délai ne descend jamais en dessous
+  int far_ms;      // invité : pire aller-retour d'un autre appareil vers l'hôte
+  uint64_t delay_changed_ms;
+  uint64_t last_players_ms;
   int seats_asked; // invité : joueurs déjà demandés à l'hôte
 
   // Invité : départ reçu.
@@ -239,6 +253,9 @@ struct lh_np {
 
   check_slot mine[CHECK_SLOTS];
 };
+
+static int worst_guest_ping(const lh_np *np);
+static void adapt_delay(lh_np *np);
 
 static uint64_t now_ms(void) {
   struct timespec ts;
@@ -318,6 +335,7 @@ static void link_open(np_link *l, int fd, int stage) {
   l->in_len = l->out_len = l->out_off = 0;
   l->phase_start_ms = l->last_rx_ms = l->last_ping_ms = now;
   l->ping_ms = -1;
+  l->ping_count = 0;
   l->wanted = 1;
   memset(l->theirs, 0, sizeof(l->theirs));
   l->resync_pending = l->has_resynced = l->mismatch_after_resync = 0;
@@ -569,10 +587,15 @@ static void host_publish_players(lh_np *np) {
   np->st.used_ports = (int)used;
   np->st.devices = devices;
   np->st.my_ports = (int)my_ports(np);
-  uint8_t buf[2] = {(uint8_t)used, (uint8_t)devices};
+  int worst = worst_guest_ping(np);
+  if (worst < 0) worst = 0;
+  if (worst > 65535) worst = 65535;
+  uint8_t buf[4] = {(uint8_t)used, (uint8_t)devices, 0, 0};
+  put_u16(buf + 2, (uint16_t)worst);
+  np->last_players_ms = now_ms();
   for (int i = 0; i < LINKS; i++) {
     np_link *l = &np->links[i];
-    if (l->stage == LINK_PLAYING && !l->dead) send_msg(l, MSG_PLAYERS, buf, 2);
+    if (l->stage == LINK_PLAYING && !l->dead) send_msg(l, MSG_PLAYERS, buf, 4);
   }
 }
 
@@ -718,6 +741,69 @@ static void guest_fill(lh_np *np, const lh_np_pad *local) {
   }
 }
 
+// --- Délai ---------------------------------------------------------------------
+
+// Aller-retour retenu pour [l] : le pire des dernières mesures, pour que les
+// à-coups du réseau ne fassent pas attendre.
+static void record_ping(np_link *l, int ms) {
+  l->ping_hist[l->ping_count % PING_HISTORY] = ms;
+  l->ping_count++;
+  int n = l->ping_count < PING_HISTORY ? l->ping_count : PING_HISTORY;
+  int worst = 0;
+  for (int i = 0; i < n; i++) {
+    if (l->ping_hist[i] > worst) worst = l->ping_hist[i];
+  }
+  l->ping_ms = worst;
+}
+
+static int worst_guest_ping(const lh_np *np) {
+  int worst = -1;
+  for (int i = 0; i < LINKS; i++) {
+    const np_link *l = &np->links[i];
+    if (l->stage == LINK_PLAYING && !l->dead && l->ping_ms > worst) {
+      worst = l->ping_ms;
+    }
+  }
+  return worst;
+}
+
+// Images d'avance qu'il faut pour un trajet de [ms] en sens unique.
+static int frames_for(int ms) {
+  int frames = (int)((ms + JITTER_MS) / FRAME_MS + 0.999) + 1;
+  return frames;
+}
+
+// Chaque appareil envoie ses manettes assez tôt pour qu'elles arrivent chez
+// tous les autres avant d'être jouées. Le délai peut changer en pleine
+// partie sans rien casser : plus long, les images en plus reçoivent la même
+// manette ; plus court, on attend simplement que l'image rattrape ce qui est
+// déjà parti. Il monte tout de suite, et redescend doucement.
+static void adapt_delay(lh_np *np) {
+  int one_way;
+  if (np->is_host) {
+    int worst = worst_guest_ping(np);
+    if (worst < 0) return;
+    one_way = worst / 2;
+  } else {
+    int mine = np->links[0].ping_ms;
+    if (mine < 0) return;
+    // Vers un autre invité, ça passe par l'hôte : les deux trajets.
+    int far = np->far_ms > mine ? np->far_ms : mine;
+    one_way = mine / 2 + far / 2;
+  }
+  int want = frames_for(one_way);
+  if (want < np->base_delay) want = np->base_delay;
+  if (want > LH_NP_MAX_DELAY) want = LH_NP_MAX_DELAY;
+  uint64_t now = now_ms();
+  if (want > np->st.delay) {
+    np->st.delay = want;
+    np->delay_changed_ms = now;
+  } else if (want < np->st.delay && now - np->delay_changed_ms > DELAY_DOWN_MS) {
+    np->st.delay--;
+    np->delay_changed_ms = now;
+  }
+}
+
 // --- Réception -------------------------------------------------------------
 
 static void host_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
@@ -789,7 +875,7 @@ static void host_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
       if (len >= 8) {
         uint64_t sent = (uint64_t)get_u32(p) | ((uint64_t)get_u32(p + 4) << 32);
         uint64_t now = now_ms();
-        l->ping_ms = now >= sent ? (int)(now - sent) : 0;
+        record_ping(l, now >= sent ? (int)(now - sent) : 0);
       }
       break;
     case MSG_BYE:
@@ -810,6 +896,7 @@ static void guest_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
       if (len < 5) break;
       np->welcome_frame = get_u32(p);
       np->st.delay = p[4] < 1 ? 1 : p[4] > LH_NP_MAX_DELAY ? LH_NP_MAX_DELAY : p[4];
+      np->base_delay = np->st.delay;
       np->has_welcome = 1;
       break;
     case MSG_STATE: {
@@ -866,6 +953,7 @@ static void guest_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
       if (len < 2) break;
       np->st.used_ports = p[0];
       np->st.devices = p[1];
+      if (len >= 4) np->far_ms = get_u16(p + 2);
       break;
     case MSG_PING:
       send_msg(l, MSG_PONG, p, len);
@@ -874,7 +962,7 @@ static void guest_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
       if (len >= 8) {
         uint64_t sent = (uint64_t)get_u32(p) | ((uint64_t)get_u32(p + 4) << 32);
         uint64_t now = now_ms();
-        l->ping_ms = now >= sent ? (int)(now - sent) : 0;
+        record_ping(l, now >= sent ? (int)(now - sent) : 0);
         np->st.ping_ms = l->ping_ms;
       }
       break;
@@ -1143,13 +1231,15 @@ static void host_between_frames(lh_np *np, const lh_np_pad *local) {
       host_send_state(np, l);
     }
   }
-  int worst = -1;
-  for (int i = 0; i < LINKS; i++) {
-    np_link *l = &np->links[i];
-    if (l->stage == LINK_PLAYING && l->ping_ms > worst) worst = l->ping_ms;
-  }
-  np->st.ping_ms = worst;
+  np->st.ping_ms = worst_guest_ping(np);
   np->st.my_ports = (int)my_ports(np);
+  if (np->st.state == LH_NP_PLAYING) {
+    // Les invités apprennent régulièrement le pire trajet, pour leur délai.
+    if (now_ms() - np->last_players_ms >= PLAYERS_EVERY_MS) {
+      host_publish_players(np);
+    }
+    adapt_delay(np);
+  }
 }
 
 // --- API -------------------------------------------------------------------
@@ -1171,6 +1261,7 @@ static lh_np *alloc_np(int is_host, const char *content_id, int delay,
   if (delay < 1) delay = LH_NP_DEFAULT_DELAY;
   if (delay > LH_NP_MAX_DELAY) delay = LH_NP_MAX_DELAY;
   np->st.delay = delay;
+  np->base_delay = delay;
   np->st.is_host = is_host;
   np->st.ping_ms = -1;
   np->st.devices = 1;
@@ -1291,6 +1382,7 @@ int lh_np_frame(lh_np *np, const lh_np_pad *local,
   } else {
     guest_pump(np);
     if (np->st.state == LH_NP_PLAYING) {
+      adapt_delay(np);
       if (local) guest_fill(np, local);
       if (np->players > np->seats_asked) {
         np->seats_asked = np->players;
