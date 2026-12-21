@@ -15,6 +15,11 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.75', [
+    'Enregistrements : les pubs se sautent toutes seules. « Revoir » (▲ sur la télécommande) y revient si besoin.',
+    'Enregistrements : quand Ma TV hésite, elle ne saute rien et propose « Passer la pub ».',
+    'Enregistrements : la liste dit combien de pubs ont été repérées, et « Sauter les pubs tout seul » se coupe là.',
+  ]),
   VjodRelease('5.74', [
     'PC de jeu : plusieurs PC d’amis, un bouton par PC, plus « Ajouter un PC ». Tu choisis quels profils voient chaque PC.',
     'PC de jeu : VJOD ne garde plus aucun mot de passe Sunshine ni accès à une Freebox ; ceux déjà rangés sont effacés tout seuls.',
