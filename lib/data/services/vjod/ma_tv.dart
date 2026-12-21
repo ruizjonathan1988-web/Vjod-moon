@@ -27,6 +27,7 @@ import 'ma_tv_alerts.dart';
 import 'ma_tv_ceiling.dart';
 import 'vjod_snapshots.dart';
 import 'ma_tv_sports.dart';
+import '../sport/match_stats.dart';
 import 'tv_sources.dart';
 import '../../../util/vjod_log.dart';
 import '../../../util/vjod_timings.dart';
@@ -247,6 +248,13 @@ class MaTvClient {
     });
     if (json is! Map) return null;
     return MaTvSports.fromJson(Map<String, dynamic>.from(json));
+  }
+
+  /// VJOD 5.80 : corners, cartons, buts d'un match en direct (Ma TV 3.135).
+  /// Null quand Ma TV ne répond pas ou ne connaît pas encore cette demande.
+  Future<MatchStats?> matchStats(String matchId) async {
+    final json = await _get('/tv/api/sports/match', {'id': matchId});
+    return json is Map ? MatchStats.fromJson(Map<String, dynamic>.from(json)) : null;
   }
 
   /// What Ma TV wants the administrator to know (failed night, account about

@@ -45,6 +45,10 @@ import '../../../l10n/app_localizations.dart';
 import '../../widgets/vjod/vjod_osd_button.dart';
 import '../../widgets/vjod/vjod_subtitle_layer.dart';
 import '../../../util/vjod_sleep_timer.dart';
+import '../../../data/repositories/seerr_repository.dart';
+import '../../../playback/second_screen/second_screen.dart';
+import '../../../playback/second_screen/second_screen_state.dart';
+import '../../widgets/vjod/second_screen_dialog.dart';
 import '../../../util/vjod_log.dart';
 import '../../../util/vjod_text.dart';
 import '../../../preference/user_preferences.dart';
@@ -334,6 +338,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _listen();
     unawaited(_open());
     unawaited(_loadAds());
+    SecondScreen.instance.attach(this, SecondScreenSource(read: _secondScreenNow, details: _secondScreenDetails));
     // Demande tout de suite à Ma TV les autres versions du titre (bouton
     // « Version », et la bascule si celle-ci ne répond pas).
     if (_versionKind != null) _versionCopies;
@@ -1086,6 +1091,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _adRetry?.cancel();
     _nextTimer?.cancel();
     _sleepTimer?.cancel();
+    SecondScreen.instance.detach(this);
     _nextFocus.dispose();
     final w = widget.watch;
     if (w != null) {
@@ -1401,6 +1407,50 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   void _nextZoom() {
     setState(() => _zoom = _zoom.next);
     unawaited(_engine.setZoom(_zoom));
+  }
+
+  /// VJOD 5.80 : ce que le téléphone en 2e écran montre du titre.
+  SecondScreenNow? _secondScreenNow() {
+    if (!mounted) return null;
+    final w = widget.watch;
+    final series = w != null && w.isSeries;
+    return SecondScreenNow(
+      key: widget.url,
+      title: series && w.name.isNotEmpty ? w.name : widget.title,
+      subtitle: !series
+          ? ''
+          : [
+              if (w.season > 0) 'Saison ${w.season}',
+              if (w.episode > 0) 'Épisode ${w.episode}',
+              if (w.epName.isNotEmpty) w.epName,
+            ].join(' · '),
+      image: w?.poster ?? '',
+      position: _pos,
+      duration: _dur,
+      playing: _playing && !_buffering,
+      speed: _speed,
+    );
+  }
+
+  /// La distribution vient de la fiche du titre (Seerr) ; un replay ou un
+  /// enregistrement n'en a pas.
+  Future<SecondScreenDetails> _secondScreenDetails() async {
+    final w = widget.watch;
+    final id = int.tryParse(w?.tmdb ?? '');
+    if (w == null || w.isReplay || id == null || id <= 0) return const SecondScreenDetails();
+    final repo = await GetIt.instance.getAsync<SeerrRepository>();
+    final (credits, text, poster) = w.isSeries
+        ? await repo.getTvDetails(id).then((d) => (d.credits, d.overview, d.posterPath))
+        : await repo.getMovieDetails(id).then((d) => (d.credits, d.overview, d.posterPath));
+    String picture(String? path) => path == null || path.isEmpty ? '' : 'https://image.tmdb.org/t/p/w342$path';
+    return SecondScreenDetails(
+      text: text ?? '',
+      image: picture(poster),
+      people: [
+        for (final p in (credits?.cast ?? const []).take(30))
+          SecondScreenPerson(name: p.name, role: p.character ?? '', image: picture(p.profilePath)),
+      ],
+    );
   }
 
   /// Un appui passe à l'étape suivante : 30 min, 1 h, 1 h 30, fin de
@@ -1949,6 +1999,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       if (_versionCopies.isNotEmpty) b(Icons.video_library_outlined, 'Version', () => unawaited(_versionMenu())),
       if (iptvCastAvailable) b(Icons.cast, 'Caster', () => unawaited(_cast())),
       b(_sleepStep == 0 ? Icons.bedtime_outlined : Icons.bedtime_rounded, videoSleepTip(_sleepStep), _nextSleep),
+      if (SecondScreen.offered) b(Icons.phonelink_rounded, 'Téléphone en 2e écran', () => unawaited(showSecondScreenDialog(context))),
       if (_engine.canZoom) b(Icons.aspect_ratio_rounded, 'Image : ${_zoom.label}', _nextZoom),
       b(Icons.info_outline_rounded, 'Infos', () => unawaited(_infoSheet(audioName, subName))),
       if (_bigScreen)

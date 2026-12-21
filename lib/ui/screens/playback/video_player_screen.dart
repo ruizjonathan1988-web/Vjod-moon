@@ -102,6 +102,9 @@ import '../../../util/system_ui.dart';
 import '../../../util/vjod_recap.dart';
 import '../../../data/services/vjod/background_playback.dart';
 import '../../../util/vjod_sleep_timer.dart';
+import '../../../playback/second_screen/second_screen.dart';
+import '../../../playback/second_screen/second_screen_state.dart';
+import '../../widgets/vjod/second_screen_dialog.dart';
 import '../../../playback/server_film_rescue.dart';
 import '../../../util/vjod_log.dart';
 import 'playback_takeover.dart';
@@ -840,6 +843,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _loadSegmentsForCurrentItem();
     unawaited(_syncAutoHdrSwitching());
     _positionSub = _state.positionStream.listen(_onPositionUpdate);
+    SecondScreen.instance.attach(this, SecondScreenSource(read: _secondScreenNow, details: _secondScreenDetails));
     _rescueTimer = Timer.periodic(
       const Duration(seconds: 2),
       (_) => _checkServerFilmRescue(),
@@ -1004,6 +1008,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   @override
   void dispose() {
     unawaited(VjodBackgroundPlayback.stop(this));
+    SecondScreen.instance.detach(this);
     _recapTimer?.cancel();
     _sleepTimer?.cancel();
     _vjodVoteTimer?.cancel();
@@ -6648,6 +6653,17 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               tooltip: videoSleepTip(_sleepStep),
               iconColor: _sleepStep == 0 ? Colors.white : const Color(0xFFF2A93B),
             ),
+          if (OsdButton.secondScreen.isOffered && shows(OsdButton.secondScreen))
+            OsdButton.secondScreen: _controlButton(
+              Icons.phonelink_rounded,
+              onPressed: () {
+                unawaited(showSecondScreenDialog(context));
+                _showControls();
+              },
+              size: secondaryIconSize,
+              extent: secondaryExtent,
+              tooltip: OsdButton.secondScreen.label(l10n),
+            ),
           if (PlatformDetection.useDesktopUi &&
               !PlatformDetection.isWeb &&
               !_isDesktopFullscreen &&
@@ -8530,6 +8546,55 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     } catch (_) {
       return const <Map<String, dynamic>>[];
     }
+  }
+
+  /// VJOD 5.80 : ce que le téléphone en 2e écran montre du titre du serveur.
+  SecondScreenNow? _secondScreenNow() {
+    final item = _queue.currentItem;
+    if (!mounted || item is! AggregatedItem || _isPrerollQueueItem(item)) return null;
+    final season = item.parentIndexNumber, number = item.indexNumber;
+    final series = item.seriesName ?? '';
+    final episode = [
+      if (season != null) 'Saison $season',
+      if (number != null) 'Épisode $number',
+      if (item.name.isNotEmpty && item.name != series) item.name,
+    ].join(' · ');
+    return SecondScreenNow(
+      key: item.id,
+      title: _currentItemTitle(),
+      subtitle: series.isEmpty ? '' : episode,
+      text: _currentItemDescription() ?? '',
+      image: _artworkUrlForQueueItem(item) ?? '',
+      position: _activeBackend?.position ?? _state.position,
+      duration: _state.duration,
+      playing: _state.isPlaying,
+      speed: _state.playbackSpeed,
+    );
+  }
+
+  Future<SecondScreenDetails> _secondScreenDetails() async {
+    final item = _queue.currentItem;
+    if (item is! AggregatedItem) return const SecondScreenDetails();
+    final client = _clientForItem(item);
+    final data = await client.itemsApi.getItem(item.id);
+    List<Map<String, dynamic>> peopleOf(Object? raw) => [
+      if (raw is List)
+        for (final p in raw)
+          if (p is Map) Map<String, dynamic>.from(p),
+    ];
+    final own = peopleOf(data['People']);
+    // La distribution d'une série est sur sa fiche ; l'épisode n'a parfois
+    // que ses invités.
+    final isEpisode = item.type == 'Episode';
+    final cast = isEpisode ? await _resolveCastPeople(item) : own;
+    return SecondScreenDetails(
+      text: data['Overview']?.toString() ?? '',
+      people: secondScreenPeople(
+        cast,
+        episode: isEpisode ? own : const [],
+        image: (id, tag) => client.imageApi.getPrimaryImageUrl(id, maxHeight: 450, tag: tag),
+      ),
+    );
   }
 
   Future<void> _showCast() async {
