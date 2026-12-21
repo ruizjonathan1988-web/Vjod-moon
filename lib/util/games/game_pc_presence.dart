@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../data/services/vjod/tv_sources.dart';
+import 'game_pc.dart';
 import 'game_pc_share.dart';
 
 /// VJOD 5.61 : le pote est-il devant son PC ? Sunshine ne le dit pas (le PC
@@ -155,14 +156,17 @@ class GamePcPresenceClient {
 
   /// Le dernier état, ou null (pas de détecteur, Ma TV muette, ou plus de
   /// 4 secondes : on ne fait jamais attendre le joueur).
-  static Future<GamePcPresence?> fetch({http.Client? client}) async {
+  static Future<GamePcPresence?> fetch({
+    String pcId = gamePcLegacyId,
+    http.Client? client,
+  }) async {
     if (!gamePcAllowed) return null;
     final server = _server();
     if (server == null) return null;
     final c = client ?? http.Client();
     try {
       final res = await c
-          .get(server.endpoint('/tv/api/pc_ami/etat'))
+          .get(server.endpoint('/tv/api/pc_ami/etat', {'pc': pcId}))
           .timeout(const Duration(seconds: 4));
       if (res.statusCode != 200) return null;
       final body = jsonDecode(utf8.decode(res.bodyBytes));
@@ -174,17 +178,19 @@ class GamePcPresenceClient {
     }
   }
 
-  /// L'adresse à donner au détecteur, jeton compris. [renew] : change le
-  /// jeton, ce qui coupe l'ancien détecteur. Null si Ma TV ne répond pas
-  /// (il faut Ma TV 3.129).
+  /// L'adresse à donner au détecteur du PC [pcId], jeton compris (un jeton
+  /// par PC : il ne sert qu'à envoyer l'état de ce PC-là). [renew] : change
+  /// le jeton, ce qui coupe l'ancien détecteur. Null si Ma TV ne répond pas
+  /// (il faut Ma TV 3.129, et 3.131 pour plusieurs PC).
   static Future<String?> detectorUrl({
+    String pcId = gamePcLegacyId,
     bool renew = false,
     http.Client? client,
   }) async {
     if (!gamePcAllowed) return null;
     final server = _server();
     if (server == null) return null;
-    final uri = server.endpoint('/tv/api/pc_ami/jeton');
+    final uri = server.endpoint('/tv/api/pc_ami/jeton', {'pc': pcId});
     final c = client ?? http.Client();
     try {
       final res = await (renew ? c.post(uri) : c.get(uri))

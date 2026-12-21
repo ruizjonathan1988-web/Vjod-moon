@@ -12,8 +12,9 @@ import '../vjod/vjod_widgets.dart';
 
 /// La carte « PC de ton pote » en tête de la bibliothèque de jeux : le voyant
 /// libre / occupé / éteint et le nombre de jeux, et un appui ouvre l'écran
-/// du PC. VJOD 5.57 : visible d'emblée pour juan et ava88 (« À régler »
-/// tant que personne ne l'a réglé), jamais pour les autres.
+/// du PC. Visible d'emblée pour les profils qui peuvent ajouter un PC
+/// (« À régler » tant qu'il n'y en a pas), et pour ceux qu'un ami a ajoutés
+/// à son PC.
 class GamePcCard extends StatefulWidget {
   final double scale;
   final FocusNode? focusNode;
@@ -35,10 +36,9 @@ class _GamePcCardState extends State<GamePcCard> {
   }
 
   Future<void> _load() async {
-    if (!gamePcAllowed) return;
     var config = await GamePcStore.load();
     if (mounted) setState(() => _config = config);
-    // Le réglage fait par l'autre joueur arrive par Ma TV.
+    // Les PC réglés par les amis arrivent par Ma TV.
     if (await GamePcShare.pull()) config = await GamePcStore.load();
     if (!mounted) return;
     setState(() => _config = config);
@@ -56,12 +56,14 @@ class _GamePcCardState extends State<GamePcCard> {
   @override
   Widget build(BuildContext context) {
     final config = _config;
-    if (config == null) return const SizedBox.shrink();
+    if (config == null || (!config.isSet && !gamePcOwner)) {
+      return const SizedBox.shrink();
+    }
     final s = widget.scale;
     final status = _status;
     final label = config.isSet
         ? gamePcCardSubtitle(status?.state, config.games.length)
-        : 'À régler : appuie ici, une seule fois pour vous deux';
+        : 'À régler : appuie ici, une seule fois pour tes amis';
     final color = switch (status?.state) {
       GamePcState.free => const Color(0xFF3DDC84),
       GamePcState.busy => const Color(0xFFFFB020),
@@ -88,7 +90,7 @@ class _GamePcCardState extends State<GamePcCard> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'PC de ton pote',
+                    config.isSet ? config.label : 'PC de ton pote',
                     style: TextStyle(
                       color: vjodInk,
                       fontSize: 19 * s,
