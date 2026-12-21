@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 
+import '../../../data/services/sport/score_guard.dart';
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_ceiling.dart';
 import '../../../platform/pip_service.dart';
@@ -1672,7 +1673,10 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       _sportStates[e.id] = e.state;
     }
     String? flash;
-    final moment = match?.last;
+    // VJOD 5.77 : ni score ni but d'un match enregistré pas encore vu, ni en
+    // différé (le score de Ma TV est celui du direct).
+    if (match != null) match = ScoreGuard.read().safe(match);
+    final moment = _behindLive ? null : match?.last;
     if (c.banner && moment != null && DateTime.now().difference(moment.at) < const Duration(minutes: 3) &&
         (_momentSeen == null || moment.at.isAfter(_momentSeen!))) {
       _momentSeen = moment.at;
@@ -1694,6 +1698,9 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       });
     }
   }
+
+  /// On ne regarde pas le direct : son score en dirait trop.
+  bool get _behindLive => _delay > Duration.zero || _pausedAt != null || _replaying != null;
 
   Widget _sportChip(SportEvent e) {
     final odds = _sportsChoices.odds && e.odds.isNotEmpty
@@ -1858,11 +1865,11 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
                   ),
                 // VJOD 5.43 : le score suit le bandeau de la chaîne, il ne reste plus
                 // affiché pendant toute la lecture.
-                if (sport != null && ch != null && _banner && sport.channels.any((c) => c.id == ch.id) && _overlay == _Overlay.none)
+                if (sport != null && !sport.hidden && !_behindLive && ch != null && _banner && sport.channels.any((c) => c.id == ch.id) && _overlay == _Overlay.none)
                   Positioned(top: 24, left: 28, child: _sportChip(sport)),
                 if (_sportFlash != null && _overlay == _Overlay.none)
                   Positioned(
-                    top: sport != null && _banner ? 92 : 24,
+                    top: sport != null && !sport.hidden && !_behindLive && _banner ? 92 : 24,
                     left: 28,
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

@@ -73,7 +73,27 @@ class SportEvent {
     this.odds = const {},
     this.last,
     this.channels = const [],
+    this.hidden = false,
   });
+
+  /// Le score est caché (« Zéro spoiler », voir score_guard.dart).
+  final bool hidden;
+
+  /// Le même match sans score, ni but, ni cotes, ni minute : rien qui dise ce
+  /// qui s'y est passé (une prolongation en dit déjà trop).
+  SportEvent withoutScore() => SportEvent(
+    id: id,
+    sport: sport,
+    sportName: sportName,
+    competition: competition,
+    country: country,
+    home: home,
+    away: away,
+    start: start,
+    state: state,
+    channels: channels,
+    hidden: true,
+  );
 
   bool get live => state == 'live';
   bool get finished => state == 'end';

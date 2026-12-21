@@ -15,6 +15,11 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.77', [
+    'Zéro spoiler : le score d’un match que tu enregistres reste caché partout (Sport, Accueil, lecteur) tant que tu ne l’as pas vu.',
+    'Zéro spoiler : « Voir le score » sur la fiche du match le montre quand même, et le réglage se coupe dans « Mes sports et réglages ».',
+    'Lecteur : en différé ou en pause, le score et les buts du direct ne s’affichent plus.',
+  ]),
   VjodRelease('5.75', [
     'Enregistrements : les pubs se sautent toutes seules. « Revoir » (▲ sur la télécommande) y revient si besoin.',
     'Enregistrements : quand Ma TV hésite, elle ne saute rien et propose « Passer la pub ».',

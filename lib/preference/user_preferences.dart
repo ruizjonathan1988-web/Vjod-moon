@@ -1698,6 +1698,11 @@ class UserPreferences extends ChangeNotifier {
   /// means all of them.
   static final vjodSportsKinds = Preference<String>(key: 'vjod_sports_kinds', defaultValue: '');
 
+  /// VJOD 5.77 : « Zéro spoiler » cache le score d'un match enregistré tant
+  /// qu'il n'est pas vu ; et ce qui a été vu ou demandé (« | » entre deux).
+  static final vjodSportsHideScores = Preference(key: 'vjod_sports_hide_scores', defaultValue: true);
+  static final vjodSportsScoresShown = Preference<String>(key: 'vjod_sports_scores_shown', defaultValue: '');
+
   /// Teams followed (shown first, a word when they play or score), « | » separated.
   static final vjodSportsTeams = Preference<String>(key: 'vjod_sports_teams', defaultValue: '');
 
