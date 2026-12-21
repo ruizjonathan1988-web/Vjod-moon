@@ -8,30 +8,16 @@ void main() {
           'http://100.64.1.2:47989/serverinfo');
     });
 
-    test('la liste des jeux est en HTTPS sur le port suivant', () {
-      expect(gamePcAppsUri('pc-de-max').toString(),
-          'https://pc-de-max:47990/api/apps');
-      expect(gamePcCoverUri('pc-de-max', 3).toString(),
-          'https://pc-de-max:47990/api/covers/3');
-    });
-
     test('un port tapé est respecté, le schéma ignoré', () {
       expect(gamePcStatusUri('https://pc:48989/truc').toString(),
           'http://pc:48989/serverinfo');
-      expect(gamePcAppsUri('pc:48989').toString(),
-          'https://pc:48990/api/apps');
     });
 
     test('rien d\'exploitable donne null', () {
       expect(gamePcStatusUri(''), isNull);
       expect(gamePcStatusUri('   '), isNull);
-      expect(gamePcCoverUri('pc', -1), isNull);
       expect(const GamePcConfig().isSet, isFalse);
       expect(const GamePcConfig(address: '100.64.1.2').isSet, isTrue);
-    });
-
-    test('identification Basic', () {
-      expect(sunshineAuthHeader('max', 'secret'), 'Basic bWF4OnNlY3JldA==');
     });
   });
 
@@ -64,59 +50,65 @@ void main() {
     });
   });
 
-  group('Liste des jeux (/api/apps)', () {
-    test('garde la place de chaque jeu, retire le bureau et les doublons', () {
-      final games = parseSunshineApps('{"apps":['
-          '{"name":"Desktop"},'
-          '{"name":"Steam Big Picture"},'
-          '{"name":" Elden Ring "},'
-          '{"name":""},'
-          '{"name":"elden ring"},'
-          '{"cmd":"sans nom"},'
-          '{"name":"Forza Horizon 5"}]}');
+  group('Jeux tapés à la main', () {
+    test('un par ligne, sans bureau, vides ni doublons', () {
+      final games = parseGamePcGames(
+          'Desktop\n Elden Ring \n\nelden ring\r\nPlaynite plein écran\nBureau');
       expect(games, const [
-        GamePcGame('Steam Big Picture', 1),
-        GamePcGame('Elden Ring', 2),
-        GamePcGame('Forza Horizon 5', 6),
+        GamePcGame('Elden Ring', 0),
+        GamePcGame('Playnite plein écran', 1),
       ]);
+      expect(parseGamePcGames(''), isEmpty);
     });
 
-    test('réponse illisible = null', () {
-      expect(parseSunshineApps('pas du json'), isNull);
-      expect(parseSunshineApps('{"autre":1}'), isNull);
-      expect(parseSunshineApps('{"apps":[]}'), isEmpty);
+    test('200 jeux au plus, noms trop longs écartés', () {
+      final many = List.generate(250, (i) => 'Jeu $i').join('\n');
+      expect(parseGamePcGames(many).length, 200);
+      expect(parseGamePcGames('x' * 121), isEmpty);
     });
   });
 
   group('Configuration', () {
-    test('aller-retour', () {
+    test('aller-retour, sans aucun secret', () {
       const config = GamePcConfig(
+        id: 'pc-phil',
+        name: 'PC de Phil',
         address: '100.64.1.2',
-        pcName: 'PC-MAX',
-        sunshineUser: 'max',
-        games: [GamePcGame('Elden Ring', 2)],
+        pcName: 'PC-PHIL',
+        games: [GamePcGame('Elden Ring', 0)],
+        profiles: ['phil', 'juan'],
+        at: 5,
       );
       final back = GamePcConfig.decode(config.encode());
+      expect(back.id, 'pc-phil');
+      expect(back.label, 'PC de Phil');
       expect(back.address, '100.64.1.2');
-      expect(back.pcName, 'PC-MAX');
-      expect(back.sunshineUser, 'max');
-      expect(back.games, const [GamePcGame('Elden Ring', 2)]);
+      expect(back.pcName, 'PC-PHIL');
+      expect(back.games, const [GamePcGame('Elden Ring', 0)]);
+      expect(back.profiles, ['phil', 'juan']);
+      expect(back.at, 5);
+      final text = config.encode().toLowerCase();
+      for (final word in ['password', 'mot de passe', 'sunshineuser', 'freebox', 'token', 'jeton']) {
+        expect(text, isNot(contains(word)));
+      }
     });
 
-    test('le mot de passe n\'est jamais dans les préférences', () {
-      const config = GamePcConfig(address: 'pc', sunshineUser: 'max');
-      expect(config.encode().toLowerCase(), isNot(contains('password')));
+    test('l\'ancien format est lu, ses secrets ignorés', () {
+      final old = GamePcConfig.decode(
+          '{"address":"pc","pcName":"PC-MAX","sunshineUser":"max",'
+          '"password":"secret","games":[{"name":"A","index":4},{"name":1}]}');
+      expect(old.address, 'pc');
+      expect(old.pcName, 'PC-MAX');
+      expect(old.games, const [GamePcGame('A', 0)]);
+      expect(old.encode(), isNot(contains('max"')));
+      expect(old.encode(), isNot(contains('secret')));
+      expect(old.label, 'PC de ton pote');
     });
 
     test('texte abîmé = configuration vide', () {
       expect(GamePcConfig.decode(null).isSet, isFalse);
       expect(GamePcConfig.decode('{cassé').isSet, isFalse);
       expect(GamePcConfig.decode('[1,2]').games, isEmpty);
-      expect(
-        GamePcConfig.decode('{"address":"pc","games":[{"name":1},{"name":"A","index":0}]}')
-            .games,
-        const [GamePcGame('A', 0)],
-      );
     });
   });
 
