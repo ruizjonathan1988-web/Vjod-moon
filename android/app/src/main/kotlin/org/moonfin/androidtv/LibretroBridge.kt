@@ -91,6 +91,14 @@ class LibretroBridge(
   // not resume a game the user left paused.
   @Volatile private var userPaused = false
 
+  // Whether the app is off screen (Home, or the TV in standby). Kept apart from
+  // userPaused because Dart may still ask to resume then: a pad that drops its
+  // Bluetooth link as the TV goes to sleep used to start the game, and its
+  // music, again in the background.
+  @Volatile private var hostStopped = false
+  @Volatile private var screenOff = false
+  private val offScreen get() = hostStopped || screenOff
+
   // Whether Flutter's SurfaceProducer callbacks have ever actually fired.
   //
   // They do not fire on every device. Flutter picks the producer implementation
@@ -128,8 +136,11 @@ class LibretroBridge(
     when (method) {
       "load" -> load(args, result)
       "start" -> {
-        if (nativeStart() == 0) result.success(null)
-        else result.error("start_failed", "The render thread could not be started.", null)
+        if (nativeStart() == 0) {
+          // The TV may have gone to standby while the game was loading.
+          if (offScreen) nativePause()
+          result.success(null)
+        } else result.error("start_failed", "The render thread could not be started.", null)
       }
       "pause" -> { userPaused = true; nativePause(); result.success(null) }
       "resume" -> {
@@ -138,7 +149,7 @@ class LibretroBridge(
         // nativeResume means the core never runs a frame seeing it.
         onBeforeResume()
         userPaused = false
-        nativeResume()
+        resumeIfAllowed()
         result.success(null)
       }
       "restart" -> {
@@ -323,7 +334,7 @@ class LibretroBridge(
       override fun onSurfaceAvailable() {
         producerCallbacksObserved = true
         nativeSetSurface(producer.surface)
-        if (isActive && !userPaused) nativeResume()
+        resumeIfAllowed()
       }
 
       override fun onSurfaceCleanup() {
@@ -411,7 +422,30 @@ class LibretroBridge(
     if (!isActive) return
     val producer = surfaceProducer ?: return
     nativeSetSurface(producer.surface)
-    if (!userPaused) nativeResume()
+    resumeIfAllowed()
+  }
+
+  private fun resumeIfAllowed() {
+    if (isActive && !userPaused && !offScreen) nativeResume()
+  }
+
+  /// The activity left the screen: nothing may run until it is back.
+  fun onHostStop() {
+    hostStopped = true
+    if (isActive) nativePause()
+  }
+
+  fun onHostStart() {
+    hostStopped = false
+    screenOff = false
+    // Without surface callbacks, onHostResume restores the surface first.
+    if (producerCallbacksObserved) resumeIfAllowed()
+  }
+
+  /// Standby on devices that leave the activity running behind a dark screen.
+  fun onScreenPower(on: Boolean) {
+    screenOff = !on
+    if (on) resumeIfAllowed() else if (isActive) nativePause()
   }
 
   // Reachable from three places: the "stop" method call, load() (which calls

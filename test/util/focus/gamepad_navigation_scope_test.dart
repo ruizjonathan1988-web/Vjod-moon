@@ -212,6 +212,7 @@ void main() {
       'the Activity hears the stored value on mount and each change',
       (tester) async {
         await on(TargetPlatform.android, () async {
+          await prefs.set(UserPreferences.gamepadNavigationEnabled, false);
           await mount(tester);
           await tester.pump();
           expect(pushes(), ['false']);
