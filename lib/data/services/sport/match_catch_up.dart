@@ -57,7 +57,9 @@ DateTime? catchUpJump(DateTime shown, List<MatchBreak> breaks, {bool exact = tru
 /// Le retard sur le direct après [elapsed], quand l'image a avancé de
 /// [played] : il fond en accéléré, il grandit quand l'image attend.
 Duration catchUpDelay(Duration delay, {required Duration elapsed, required Duration played}) {
-  final ok = played < Duration.zero || played > const Duration(seconds: 10) ? elapsed : played;
+  // Plus que la lecture la plus rapide ne peut avancer : l'horloge du flux a sauté.
+  final most = elapsed * 2.5 + const Duration(seconds: 5);
+  final ok = played < Duration.zero || played > most ? elapsed : played;
   final next = delay + elapsed - ok;
   return next < Duration.zero ? Duration.zero : next;
 }
