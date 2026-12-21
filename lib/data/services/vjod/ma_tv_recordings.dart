@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'ma_tv.dart';
+import 'ma_tv_ad_breaks.dart';
 
 class MaTvRecording {
   final String id;
@@ -24,6 +25,12 @@ class MaTvRecording {
   final int size;
   final String message;
 
+  /// Les pubs repérées par Ma TV (3.132), une fois l'enregistrement fini.
+  final List<MaTvAdBreak> ads;
+
+  /// Ma TV est en train de les chercher.
+  final bool adsPending;
+
   const MaTvRecording({
     required this.id,
     required this.channelId,
@@ -38,6 +45,8 @@ class MaTvRecording {
     this.keep = false,
     this.size = 0,
     this.message = '',
+    this.ads = const [],
+    this.adsPending = false,
   });
 
   bool get scheduled => status == 'scheduled';
@@ -70,6 +79,8 @@ class MaTvRecording {
       keep: j['keep'] == true,
       size: j['size'] is num ? (j['size'] as num).toInt() : 0,
       message: '${j['msg'] ?? ''}',
+      ads: MaTvAdBreak.listFrom(j['ads']),
+      adsPending: j['ads_state'] == 'running',
     );
   }
 }
