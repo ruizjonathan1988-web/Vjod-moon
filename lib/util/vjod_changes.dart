@@ -15,6 +15,12 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.74', [
+    'PC de jeu : plusieurs PC d’amis, un bouton par PC, plus « Ajouter un PC ». Tu choisis quels profils voient chaque PC.',
+    'PC de jeu : VJOD ne garde plus aucun mot de passe Sunshine ni accès à une Freebox ; ceux déjà rangés sont effacés tout seuls.',
+    'PC de jeu : les jeux se notent à la main, un par ligne, ou « Playnite plein écran » pour toute la bibliothèque.',
+    'PC de jeu : l’allumage du PC par la Freebox est retiré, c’est ton ami qui allume son PC.',
+  ]),
   VjodRelease('5.73', [
     'Fiche : un point de couleur dit d’où vient le titre : vert « Sur le serveur », violet « Merci l’IPTV », rouge « À demander ».',
     'Le badge « IPTV » des affiches passe en violet.',
