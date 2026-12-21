@@ -19,6 +19,7 @@ import 'marquee_text.dart';
 import 'media_badge.dart';
 import 'seerr/seerr_status_dot.dart';
 import '../mixins/focus_state_mixin.dart';
+import 'vjod/vjod_source_color.dart';
 
 class MediaCard extends StatefulWidget {
   /// How much a focused card grows. A card with a title grows from the bottom
@@ -1106,13 +1107,13 @@ class ProviderStreamBadge extends StatelessWidget {
         color: const Color(0xCC0E1117),
         borderRadius: AppRadius.circular(6),
         border: const Border.fromBorderSide(
-          BorderSide(color: Color(0x6687B5FF), width: 1),
+          BorderSide(color: Color(0x66B48CFF), width: 1),
         ),
       ),
       child: const Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.cell_tower_rounded, size: 12, color: Color(0xFF9CC2FF)),
+          Icon(Icons.cell_tower_rounded, size: 12, color: vjodIptvColor),
           SizedBox(width: 4),
           Text(
             'IPTV',
