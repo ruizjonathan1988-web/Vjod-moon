@@ -24,6 +24,10 @@ const vjodReleases = <VjodRelease>[
     'Zéro spoiler : « Voir le score » sur la fiche du match le montre quand même, et le réglage se coupe dans « Mes sports et réglages ».',
     'Lecteur : en différé ou en pause, le score et les buts du direct ne s’affichent plus.',
   ]),
+  VjodRelease('5.76', [
+    'Films et séries de l’IPTV : le menu Sous-titres propose français, russe et anglais même quand le fichier n’en a pas. Ma TV les cherche et les télécharge au moment où tu les demandes.',
+    'Sous-titres mal calés : « Essayer un autre sous-titre », ou décale-les par demi-seconde. Dans une série, ta langue est gardée pour l’épisode suivant.',
+  ]),
   VjodRelease('5.75', [
     'Enregistrements : les pubs se sautent toutes seules. « Revoir » (▲ sur la télécommande) y revient si besoin.',
     'Enregistrements : quand Ma TV hésite, elle ne saute rien et propose « Passer la pub ».',
