@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:custom_tv_text_field/custom_tv_text_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../../data/repositories/user_views_repository.dart';
+import '../../../data/services/sport/match_catch_up.dart';
 import '../../../data/services/sport/score_guard.dart';
 import '../../../data/services/sport/sport_hub.dart';
 import '../../../data/services/sport/sportarr_client.dart' as arr;
@@ -321,6 +323,8 @@ class _SportScreenState extends State<SportScreen> {
       actions: [
         if (e.channels.isNotEmpty)
           VjodSheetAction('watch', Icons.play_arrow_rounded, e.live ? 'Regarder' : 'Regarder la chaîne maintenant', accent: e.live),
+        if (!kIsWeb && e.channels.isNotEmpty && canCatchUp(live: e.live, start: e.start, now: DateTime.now()))
+          const VjodSheetAction('late', Icons.fast_forward_rounded, 'Rattraper le match en accéléré'),
         if (e.channels.isNotEmpty)
           VjodSheetAction('rec', Icons.fiber_manual_record_rounded,
               recorded ? 'Annuler l’enregistrement' : 'Enregistrer le match', accent: !recorded),
@@ -343,6 +347,8 @@ class _SportScreenState extends State<SportScreen> {
     switch (choice) {
       case 'watch':
         await _watchChannel(e);
+      case 'late':
+        await _watchChannel(e, fromKickOff: true);
       case 'rec':
         await _recordMatch(e);
       case 'remind':
@@ -386,17 +392,29 @@ class _SportScreenState extends State<SportScreen> {
     _say(was ? 'Tu ne seras plus prévenu.' : 'Tu seras prévenu au coup d’envoi de ${e.home} – ${e.away}.');
   }
 
-  Future<void> _watchChannel(tv.SportEvent e) async {
+  Future<void> _watchChannel(tv.SportEvent e, {bool fromKickOff = false}) async {
     final chans = await _tv.channelsByIds([for (final c in e.channels) c.id]);
     if (!mounted) return;
     if (chans == null || chans.isEmpty) {
       _say('Ma TV ne répond pas pour le moment.');
       return;
     }
-    await _play(chans, sportBestChannel(chans, e.channels.first.id, [e.home, e.away, e.competition]));
+    var index = sportBestChannel(chans, e.channels.first.id, [e.home, e.away, e.competition]);
+    if (fromKickOff) {
+      // VJOD 5.78 : la chaîne dont la seedbox a gardé le coup d'envoi
+      // (regardée ou enregistrée depuis le début) passe devant.
+      final kept = await Future.wait([for (final c in chans) _tv.shiftInfo(c)]);
+      if (!mounted) return;
+      bool holds(int i) => kept[i]?.holds(e.start) ?? false;
+      if (!holds(index)) {
+        final other = [for (var i = 0; i < chans.length; i++) if (holds(i)) i].firstOrNull;
+        if (other != null) index = other;
+      }
+    }
+    await _play(chans, index, catchUp: fromKickOff ? e : null);
   }
 
-  Future<void> _play(List<MaTvChannel> chans, int index) async {
+  Future<void> _play(List<MaTvChannel> chans, int index, {tv.SportEvent? catchUp}) async {
     await Navigator.of(context, rootNavigator: true).push(
       maTvRoute<void>(
         (_) => MaTvPlayerScreen(
@@ -404,6 +422,7 @@ class _SportScreenState extends State<SportScreen> {
           startIndex: index,
           categoryId: 'sports',
           categoryLabel: 'Sport',
+          catchUp: catchUp,
         ),
       ),
     );
