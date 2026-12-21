@@ -21,7 +21,9 @@ import '../../../data/services/vjod/iptv_next.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
 import '../../../data/services/vjod/iptv_subtitles.dart';
 import '../../../data/services/vjod/ma_tv.dart' show MaTvDevice;
+import '../../../data/services/vjod/ma_tv_ad_breaks.dart';
 import '../../../data/services/vjod/ma_tv_ceiling.dart';
+import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_reports.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/vjod_votes.dart';
@@ -262,6 +264,15 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   bool _voteAsked = false;
   Timer? _voteTimer;
 
+  // VJOD 5.75 : les pubs d'un enregistrement de Ma TV, sautées toutes seules ;
+  // « Revoir » revient à [_adFrom] pendant quelques secondes.
+  MaTvAdSkipper? _ads;
+  MaTvAdBreak? _adNow;
+  MaTvAdBreak? _adSkipped;
+  Duration _adFrom = Duration.zero;
+  Timer? _adTimer;
+  Timer? _adRetry;
+
   // The episode after this one (series only), offered in the last seconds.
   XtreamEpisode? _nextEp;
   bool _nextVisible = false;
@@ -321,6 +332,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     if (_engine is ExoVodEngine) unawaited(Media3Fallback.instance.playing(Media3Fallback.iptvMark));
     _listen();
     unawaited(_open());
+    unawaited(_loadAds());
     // Demande tout de suite à Ma TV les autres versions du titre (bouton
     // « Version », et la bascule si celle-ci ne répond pas).
     if (_versionKind != null) _versionCopies;
@@ -331,6 +343,94 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       unawaited(_findNext());
       unawaited(IptvIntroSkip.lengthFor(widget.watch!.id).then((d) => _introLen = d));
     }
+  }
+
+  /// Les pubs de cet enregistrement ; redemandées tant que Ma TV les cherche.
+  Future<void> _loadAds() async {
+    final id = recordingIdOfUrl(widget.url);
+    if (id == null) return;
+    final auto = await MaTvAdSkipSetting.get();
+    final all = await MaTvRecorder().list();
+    if (!mounted) return;
+    final rec = all?.items.where((r) => r.id == id).firstOrNull;
+    if (rec == null) return;
+    if (rec.ads.isNotEmpty) {
+      _ads = MaTvAdSkipper(rec.ads, auto: auto);
+    } else if (rec.adsPending) {
+      _adRetry = Timer(const Duration(minutes: 1), () => unawaited(_loadAds()));
+    }
+  }
+
+  /// À chaque avancée de la lecture : saute la pub qui commence, ou propose
+  /// de passer celle dont Ma TV n'est pas sûre.
+  void _checkAds() {
+    final ads = _ads;
+    if (ads == null || !_picture || _scrubTo != null || !mounted) return;
+    final skip = ads.take(_pos);
+    if (skip != null) {
+      _adFrom = _pos;
+      _seekTo(skip.end);
+      _adTimer?.cancel();
+      _adTimer = Timer(const Duration(seconds: 8), () {
+        if (mounted) setState(() => _adSkipped = null);
+      });
+      setState(() {
+        _adSkipped = skip;
+        _adNow = null;
+      });
+      return;
+    }
+    final now = ads.at(_pos);
+    if (now != _adNow) setState(() => _adNow = now);
+  }
+
+  bool get _adPillVisible => _error == null && (_adSkipped != null || _adNow != null);
+
+  /// Le bouton de la pub : « Revoir » après un saut, sinon « Passer la pub ».
+  void _adAction() {
+    final now = _adNow;
+    if (_adSkipped != null) {
+      _adTimer?.cancel();
+      setState(() => _adSkipped = null);
+      _seekTo(_adFrom);
+    } else if (now != null) {
+      setState(() => _adNow = null);
+      _seekTo(now.end);
+    }
+  }
+
+  Widget _adPill() {
+    final skipped = _adSkipped;
+    final arrow = PlatformDetection.isTV ? '▲  ' : '';
+    return Positioned(
+      right: 24,
+      bottom: 120,
+      child: Material(
+        color: const Color(0xE60B0B0D),
+        borderRadius: BorderRadius.circular(22),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(22),
+          canRequestFocus: false,
+          onTap: _adAction,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(skipped != null ? Icons.replay_rounded : Icons.fast_forward_rounded, size: 18, color: Colors.white),
+                const SizedBox(width: 8),
+                Text(
+                  skipped != null
+                      ? 'Pub sautée (${adBreakLength(skipped.length)})  ·  ${arrow}Revoir'
+                      : '${arrow}Passer la pub',
+                  style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /// Looks up, in the background, the episode that follows this one.
@@ -498,6 +598,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         _posAt = DateTime.now();
         if (_dur > Duration.zero && p > Duration.zero) _resumeAt[widget.url] = p;
         _checkVote();
+        _checkAds();
         if (mounted) _checkNext();
         if (_controls && mounted) setState(() {});
       }),
@@ -968,6 +1069,8 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _stall?.cancel();
     _saveTimer?.cancel();
     _voteTimer?.cancel();
+    _adTimer?.cancel();
+    _adRetry?.cancel();
     _nextTimer?.cancel();
     _sleepTimer?.cancel();
     _nextFocus.dispose();
@@ -1203,6 +1306,10 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         key == LogicalKeyboardKey.mediaPause) {
       unawaited(_engine.playOrPause());
       _showControls();
+      return KeyEventResult.handled;
+    }
+    if (_adPillVisible && !_controls && key.isUpKey) {
+      _adAction();
       return KeyEventResult.handled;
     }
     if (_voteVisible && !_controls && (key.isUpKey || key.isDownKey)) {
@@ -1657,6 +1764,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
                   ),
                 ),
               if (_voteVisible && _error == null) _votePrompt(),
+              if (_adPillVisible && !_controls) _adPill(),
               if (_nextVisible && _error == null) _nextPrompt(),
               // Sur une erreur, sans commandes : une sortie visible.
               if (_error != null && !_controls)
@@ -1873,7 +1981,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
           children: [
             // Ce que le lecteur Ma TV propose au bon moment, à droite comme
             // « Passer l'intro » sur le serveur.
-            if (_canSkipIntro || _canSkipAds || _resumedFrom != null)
+            if (_canSkipIntro || _canSkipAds || _adPillVisible || _resumedFrom != null)
               Align(
                 alignment: Alignment.centerRight,
                 child: Wrap(
@@ -1881,6 +1989,10 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
                   children: [
                     if (_canSkipIntro) _button(Icons.fast_forward_rounded, 'Passer le générique', _skipIntro),
                     if (_canSkipAds) _button(Icons.fast_forward_rounded, 'Passer la pub', () => _seekBy(180)),
+                    if (_adPillVisible)
+                      _adSkipped != null
+                          ? _button(Icons.replay_rounded, 'Revoir la pub', _adAction)
+                          : _button(Icons.fast_forward_rounded, 'Passer la pub', _adAction),
                     if (_resumedFrom != null) _button(Icons.restart_alt_rounded, 'Depuis le début', _restart),
                   ],
                 ),

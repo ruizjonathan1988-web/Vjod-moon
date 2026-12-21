@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../data/services/vjod/ma_tv.dart';
+import '../../../data/services/vjod/ma_tv_ad_breaks.dart';
 import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../navigation/destinations.dart';
 import 'ma_tv_search_screen.dart';
@@ -143,6 +144,7 @@ class _MaTvRecordingsScreenState extends State<MaTvRecordingsScreen> {
   final _recorder = MaTvRecorder();
   MaTvRecordings? _data;
   bool _failed = false;
+  bool _skipAds = true;
   Timer? _refresh;
   String? _toast;
   Timer? _toastTimer;
@@ -151,6 +153,9 @@ class _MaTvRecordingsScreenState extends State<MaTvRecordingsScreen> {
   void initState() {
     super.initState();
     unawaited(_load());
+    unawaited(MaTvAdSkipSetting.get().then((on) {
+      if (mounted) setState(() => _skipAds = on);
+    }));
     // Sizes grow and statuses change while something records.
     _refresh = Timer.periodic(const Duration(seconds: 20), (_) => unawaited(_load()));
   }
@@ -309,6 +314,24 @@ class _MaTvRecordingsScreenState extends State<MaTvRecordingsScreen> {
                                   ],
                                 ),
                               ),
+                              _FocusRow(
+                                onTap: () {
+                                  setState(() => _skipAds = !_skipAds);
+                                  unawaited(MaTvAdSkipSetting.set(_skipAds));
+                                },
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.fast_forward_rounded, color: MaTvColors.accent),
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                      child: Text(_tn('Sauter les pubs tout seul', 'Skip ads automatically', 'Пропускать рекламу автоматически', '自动跳过广告'),
+                                          style: const TextStyle(color: MaTvColors.ink, fontSize: 16, fontWeight: FontWeight.w600)),
+                                    ),
+                                    Text(_skipAds ? _tn('Oui', 'Yes', 'Да', '是') : _tn('Non', 'No', 'Нет', '否'),
+                                        style: TextStyle(color: _skipAds ? MaTvColors.good : MaTvColors.mute, fontSize: 15)),
+                                  ],
+                                ),
+                              ),
                               if (running.isNotEmpty) ...[
                                 _header(_tn('En cours', 'Recording now', 'Идёт запись', '录制中')),
                                 for (final r in running) _row(r, now),
@@ -370,6 +393,14 @@ class _MaTvRecordingsScreenState extends State<MaTvRecordingsScreen> {
     );
   }
 
+  /// « · 3 pubs repérées », « · recherche des pubs… », ou rien.
+  String _adsLine(MaTvRecording r) {
+    if (r.adsPending) return ' · ${_tn('recherche des pubs…', 'looking for ads…', 'поиск рекламы…', '正在查找广告…')}';
+    final n = r.ads.length;
+    if (n == 0) return '';
+    return ' · ${_tn(n == 1 ? '1 pub repérée' : '$n pubs repérées', n == 1 ? '1 ad break found' : '$n ad breaks found', 'рекламных блоков: $n', '找到 $n 段广告')}';
+  }
+
   Widget _header(String text) => Padding(
     padding: const EdgeInsets.fromLTRB(4, 16, 0, 8),
     child: Text(text.toUpperCase(),
@@ -402,7 +433,7 @@ class _MaTvRecordingsScreenState extends State<MaTvRecordingsScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${r.number != null ? '${r.number} ' : ''}${r.channelName} · ${_when(r.start, r.end, now)}',
+                  '${r.number != null ? '${r.number} ' : ''}${r.channelName} · ${_when(r.start, r.end, now)}${_adsLine(r)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: MaTvColors.mute, fontSize: 13.5),
