@@ -16,6 +16,7 @@ import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../data/services/seerr/taste_profile.dart';
+import '../../../data/services/sport/score_guard.dart';
 import '../../../data/services/vjod/iptv_learning.dart';
 import '../../../data/services/vjod/iptv_next.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
@@ -354,11 +355,22 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     if (!mounted) return;
     final rec = all?.items.where((r) => r.id == id).firstOrNull;
     if (rec == null) return;
+    _rec = rec;
     if (rec.ads.isNotEmpty) {
       _ads = MaTvAdSkipper(rec.ads, auto: auto);
     } else if (rec.adsPending) {
       _adRetry = Timer(const Duration(minutes: 1), () => unawaited(_loadAds()));
     }
+  }
+
+  /// L'enregistrement lu, pour savoir quand il a été vu (« Zéro spoiler »).
+  MaTvRecording? _rec;
+
+  void _checkSeen() {
+    final rec = _rec;
+    if (rec == null || _watched < const Duration(minutes: 2) || !recordingSeenAt(rec, _pos)) return;
+    _rec = null;
+    unawaited(ScoreGuard.markSeen(rec.id));
   }
 
   /// À chaque avancée de la lecture : saute la pub qui commence, ou propose
@@ -599,6 +611,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         if (_dur > Duration.zero && p > Duration.zero) _resumeAt[widget.url] = p;
         _checkVote();
         _checkAds();
+        _checkSeen();
         if (mounted) _checkNext();
         if (_controls && mounted) setState(() {});
       }),

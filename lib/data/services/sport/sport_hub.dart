@@ -122,8 +122,9 @@ String sportLiveLine(tv.SportEvent e, DateTime now) {
   if (e.live) {
     return [
       'En direct',
-      if (e.clockText.isNotEmpty) e.clockText,
+      if (e.clockText.isNotEmpty && !e.hidden) e.clockText,
       if (e.scoreText.isNotEmpty) e.scoreText,
+      if (e.hidden) 'score caché',
     ].join(' · ');
   }
   return [

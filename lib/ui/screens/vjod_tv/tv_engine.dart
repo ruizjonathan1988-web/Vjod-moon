@@ -102,6 +102,9 @@ abstract class TvEngine {
   /// The sound level, 0 to 100 (the volume slider of the player on a
   /// computer or a phone).
   Future<void> setVolume(double volume);
+
+  /// 1 : la vitesse normale (rattraper un match, VJOD 5.78).
+  Future<void> setSpeed(double speed);
   Widget view();
   Future<void> dispose();
 }
@@ -199,6 +202,9 @@ class MpvTvEngine implements TvEngine {
 
   @override
   Future<void> setVolume(double volume) => _player.setVolume(volume.clamp(0, 100).toDouble());
+
+  @override
+  Future<void> setSpeed(double speed) => _player.setRate(speed);
 
   @override
   Widget view() => Video(
@@ -355,6 +361,9 @@ class ExoTvEngine implements TvEngine {
   Future<void> setVolume(double volume) => _backend.setVolume(volume.clamp(0, 100).toDouble());
 
   @override
+  Future<void> setSpeed(double speed) => _backend.setPlaybackSpeed(speed);
+
+  @override
   Widget view() => Media3VideoView(
     fill: Colors.black,
     onPlatformViewCreated: (id) {
@@ -445,6 +454,9 @@ class AppleTvEngine implements TvEngine {
 
   @override
   Future<void> setVolume(double volume) => _backend.setVolume(volume.clamp(0, 100).toDouble());
+
+  @override
+  Future<void> setSpeed(double speed) => _backend.setPlaybackSpeed(speed);
   @override
   Widget view() => const ColoredBox(color: Colors.black, child: AetherVideoView());
 
@@ -560,6 +572,9 @@ class WebTvEngine implements TvEngine {
 
   @override
   Future<void> setVolume(double volume) => _backend.setVolume(volume.clamp(0, 100).toDouble());
+
+  @override
+  Future<void> setSpeed(double speed) => _backend.setPlaybackSpeed(speed);
 
   @override
   Widget view() => ColoredBox(color: Colors.black, child: _backend.buildView());
