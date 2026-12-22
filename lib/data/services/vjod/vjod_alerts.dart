@@ -352,6 +352,10 @@ class VjodAlerts {
 
   static final Set<String> _watchShown = <String>{};
 
+  /// VJOD 5.87 : ce qu'on vient d'envoyer sur la télé ne revient pas en
+  /// « Regarder ici ».
+  static void sentToTv(String sessionId, String itemId) => _watchShown.add('$sessionId:$itemId');
+
   static Future<void> _checkWatchHere() async {
     if (!PlatformDetection.isMobile) return;
     final getIt = GetIt.instance;

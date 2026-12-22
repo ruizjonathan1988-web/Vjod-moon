@@ -25,6 +25,7 @@ import '../../../util/platform_detection.dart';
 import 'jellyfin_vjod_config.dart';
 import 'ma_tv_alerts.dart';
 import 'ma_tv_ceiling.dart';
+import 'ma_tv_health.dart';
 import 'vjod_snapshots.dart';
 import 'ma_tv_sports.dart';
 import '../sport/match_stats.dart';
@@ -224,11 +225,32 @@ class MaTvClient {
     try {
       final uri = s.endpoint(path, query);
       final r = await VjodTimings.time('Ma TV', (_http?.get(uri) ?? http.get(uri)).timeout(timeout), what: path);
+      if (MaTvHealth.isAnswer(r.statusCode)) {
+        _health?.answered();
+      } else {
+        _health?.failed(isThere);
+      }
       if (r.statusCode != 200) return null;
       return jsonDecode(utf8.decode(r.bodyBytes));
+    } on FormatException {
+      return null;
     } catch (_) {
+      _health?.failed(isThere);
       return null;
     }
+  }
+
+  /// L'état de Ma TV ne suit que les vraies demandes, pas un client d'essai.
+  MaTvHealth? get _health => _http == null && _fixed == null ? MaTvHealth.instance : null;
+
+  /// VJOD 5.87 : Ma TV est-elle là ? La plus petite demande qu'elle connaisse ;
+  /// même un refus prouve qu'elle tourne.
+  Future<bool> isThere() async {
+    final s = server;
+    if (s == null) return true;
+    final uri = s.endpoint('/tv/api/support');
+    final r = await (_http?.get(uri) ?? http.get(uri)).timeout(_timeout);
+    return MaTvHealth.isAnswer(r.statusCode);
   }
 
   /// Sports (Ma TV 3.55): the day's matches of [kinds] (all when empty),

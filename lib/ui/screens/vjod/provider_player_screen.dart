@@ -61,6 +61,7 @@ import '../../../platform/pip_service.dart';
 import '../../../data/services/vjod/background_playback.dart';
 import '../../../playback/media3_fallback.dart';
 import '../../../playback/iptv_exo_policy.dart';
+import '../../../playback/remote_play_yield.dart';
 
 /// Where each film was left, for this run of the app, so leaving by mistake
 /// and coming back picks up there.
@@ -342,6 +343,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     unawaited(_open());
     unawaited(_loadAds());
     SecondScreen.instance.attach(this, SecondScreenSource(read: _secondScreenNow, details: _secondScreenDetails, music: _secondScreenMusic));
+    RemotePlayYield.attach(this);
     // Demande tout de suite à Ma TV les autres versions du titre (bouton
     // « Version », et la bascule si celle-ci ne répond pas).
     if (_versionKind != null) _versionCopies;
@@ -1095,6 +1097,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _nextTimer?.cancel();
     _sleepTimer?.cancel();
     SecondScreen.instance.detach(this);
+    RemotePlayYield.detach(this);
     _nextFocus.dispose();
     final w = widget.watch;
     if (w != null) {

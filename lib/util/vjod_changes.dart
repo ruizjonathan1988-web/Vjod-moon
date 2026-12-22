@@ -15,8 +15,13 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
-  VjodRelease('5.86', [
+  VjodRelease('5.88', [
     'VJOD arrive sur les ordinateurs Windows, avec son propre installateur. Il se met à jour depuis l’appli, comme sur Mac.',
+  ]),
+  VjodRelease('5.87', [
+    '« Continuer sur la télé » : dans le lecteur du téléphone (bouton Plus), le film ou l’épisode reprend sur la télé, à la même seconde. VJOD doit y être ouvert avec ton compte.',
+    'Si une chaîne passait sur la télé, elle se ferme pour laisser la place au film envoyé.',
+    'Ma TV en panne : un bandeau « Ma TV fait une petite pause » le dit, et les chaînes reviennent toutes seules dès qu’elle répond.',
   ]),
   VjodRelease('5.85', [
     '« Ok Google, mets TF1 » : les chaînes se lancent à la voix, par leur nom ou leur numéro (« la 6 », « la chaîne 15 »).',
