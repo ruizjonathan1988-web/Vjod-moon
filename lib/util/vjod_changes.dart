@@ -15,13 +15,13 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.93', [
+    'Jouer en ligne sur PlayStation (Tekken…) : la partie ne se fige plus au bout de quelques secondes, et l’ami qui rejoint n’est plus déconnecté. Mettez tous VJOD à jour.',
+  ]),
   VjodRelease('5.91', [
     'Plus rien à signaler toi-même : quand une chaîne, un film ou un épisode se coupe, se bloque, met trop longtemps à démarrer ou ne se lance pas, VJOD le note tout seul, avec le titre, la minute et l’appareil, pour qu’on puisse réparer.',
     'Pareil quand des sous-titres demandés sont introuvables.',
     'Tu préfères ne rien envoyer ? Coupe « Signaler les soucis tout seul » dans les réglages de diagnostic.',
-  ]),
-  VjodRelease('5.90', [
-    'Jouer en ligne sur PlayStation (Tekken…) : la partie ne se fige plus au bout de quelques secondes, et l’ami qui rejoint n’est plus déconnecté. Mettez tous VJOD à jour.',
   ]),
   VjodRelease('5.89', [
     'VJOD Arena, dans Jeux : des tournois entre potes sur les jeux rétro. Choisis un jeu, inscris tout le monde, et le tableau se dessine sur la télé.',
