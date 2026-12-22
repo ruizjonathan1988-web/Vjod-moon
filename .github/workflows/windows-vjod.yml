@@ -1,0 +1,102 @@
+name: VJOD Windows
+
+# VJOD for Windows: an installer for the current user, not signed (no paid
+# certificate), so Windows warns at the first opening. A pull request touching
+# the Windows side publishes a trial (win-essai); perso-apk.yml calls this for
+# the real one (win-latest), whose notes name the commit: the app offers the
+# update when it was built from another one. The APKs are never touched.
+on:
+  pull_request:
+    branches: [matv]
+    paths:
+      - 'windows/**'
+      - 'build-windows.ps1'
+      - '.github/workflows/windows-vjod.yml'
+  workflow_call:
+    inputs:
+      release:
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  installateur:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RELEASE: ${{ inputs.release || 'win-essai' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+
+      - name: Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Construire l'installateur
+        env:
+          VJOD_SERVEUR: ${{ secrets.VJOD_SERVEUR }}
+          VJOD_ROMM: ${{ secrets.VJOD_ROMM }}
+        run: |
+          $built = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'UTC', 'Romance Standard Time').ToString('yyyy-MM-ddTHH:mm')
+          $defines = @(
+            "--dart-define=VJOD_SERVEUR=$env:VJOD_SERVEUR",
+            "--dart-define=VJOD_ROMM=$env:VJOD_ROMM",
+            "--dart-define=VJOD_BUILD=$built",
+            "--dart-define=VJOD_COMMIT=$($env:GITHUB_SHA.Substring(0, 7))"
+          )
+          try {
+            .\build-windows.ps1 -AppName VJOD -DartDefines $defines *>&1 | Tee-Object build-win.txt
+          } catch {
+            Select-String -Path build-win.txt -Pattern 'error [A-Z]+\d+|Error:|\.dart:\d+|FAILED|failed' |
+              Select-Object -First 30 | ForEach-Object { Write-Host "::error::$($_.Line)" }
+            throw
+          }
+          Copy-Item (Get-ChildItem VJOD_Windows_v*.exe | Select-Object -First 1) vjod-windows.exe
+
+      # Installs it like a user would, opens it and looks at the screen.
+      - name: Installer et ouvrir VJOD
+        run: |
+          $setup = Start-Process .\vjod-windows.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installation : code $($setup.ExitCode)" }
+          $app = Start-Process "$env:LOCALAPPDATA\Programs\VJOD\vjod.exe" -PassThru
+          Start-Sleep -Seconds 45
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $image = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $image.Save("$PWD\ouverture.png")
+          $app.Refresh()
+          if ($app.HasExited) { throw "VJOD s'est fermé à l'ouverture (code $($app.ExitCode))" }
+          Write-Host "Fenêtre : $($app.MainWindowTitle), répond : $($app.Responding)"
+          Stop-Process -Id $app.Id
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ouverture-windows
+          path: ouverture.png
+          if-no-files-found: warn
+
+      - name: Publier
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONUTF8: '1'
+        run: |
+          python tool/vjod_release_notes.py > notes.txt
+          version=$(head -1 notes.txt | tr -d '\r')
+          tail -n +2 notes.txt > nouveautes.txt
+          suffix="Windows"; [ "$RELEASE" = win-essai ] && suffix="Windows, essai"
+          gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --title "VJOD Windows" --notes "VJOD pour Windows." --prerelease || true
+          gh release upload "$RELEASE" vjod-windows.exe nouveautes.txt --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$RELEASE" --repo "$GITHUB_REPOSITORY" --title "VJOD $version ($suffix)" --notes "commit ${GITHUB_SHA::7}
+          Au premier lancement, si Windows affiche un avertissement : Informations complémentaires, puis Exécuter quand même."

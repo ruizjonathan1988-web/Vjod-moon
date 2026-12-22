@@ -96,10 +96,24 @@ class AppUpdateService {
       AppDistribution.channel == DistributionChannel.macosDmg &&
       VjodBuild.commit.isNotEmpty;
 
+  /// VJOD on Windows: the same, on its own release (win-latest).
+  static const _persoWindowsReleasePath =
+      '/repos/ruizjonathan1988-web/Vjod-moon/releases/tags/win-latest';
+
+  static bool get _isPersoWindows =>
+      AppDistribution.channel == DistributionChannel.windows &&
+      VjodBuild.commit.isNotEmpty;
+
+  /// VJOD on a computer: updates go by the commit, with no trial channel.
+  static bool get _isPersoDesktop => _isPersoMac || _isPersoWindows;
+
+  /// Whether this build can choose the trial versions (Android only).
+  static bool get hasTrialChannel => isPersoBuild && !_isPersoDesktop;
+
   static bool get isPersoBuild =>
       AppDistribution.channel == DistributionChannel.apk ||
       AppDistribution.channel == DistributionChannel.androidTvApk ||
-      _isPersoMac;
+      _isPersoDesktop;
   static const _checkCooldown = Duration(hours: 24);
 
   static const _lastCheckMsKey = 'app_update_last_check_ms';
@@ -192,10 +206,12 @@ class AppUpdateService {
 
     await _store.setInt(_lastCheckMsKey, now.millisecondsSinceEpoch);
 
-    final trial = isPersoBuild && !_isPersoMac && betaChannel;
+    final trial = hasTrialChannel && betaChannel;
     var release = await _fetchLatestRelease(
       _isPersoMac
           ? _persoMacReleasePath
+          : _isPersoWindows
+          ? _persoWindowsReleasePath
           : trial
           ? _persoBetaReleasePath
           : isPersoBuild
@@ -214,7 +230,7 @@ class AppUpdateService {
       );
     }
 
-    if (_isPersoMac) return _persoMacResult(release, suppressIfAlreadyNotified);
+    if (_isPersoDesktop) return _persoDesktopResult(release, suppressIfAlreadyNotified);
     if (isPersoBuild) {
       return _persoResult(release, suppressIfAlreadyNotified);
     }
@@ -249,10 +265,10 @@ class AppUpdateService {
     );
   }
 
-  /// VJOD on the Mac is out of date when the release was built from another
-  /// commit than this copy (the DMG has to be opened and the app dragged in,
-  /// so the update is offered, never installed on its own).
-  Future<DesktopUpdateCheckResult> _persoMacResult(
+  /// VJOD on a computer is out of date when the release was built from another
+  /// commit than this copy. The update is offered, never installed on its own
+  /// (on the Mac the DMG has to be opened and the app dragged in).
+  Future<DesktopUpdateCheckResult> _persoDesktopResult(
     _LatestRelease release,
     bool suppressIfAlreadyNotified,
   ) async {

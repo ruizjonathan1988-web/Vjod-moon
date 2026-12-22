@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.84', [
+    'VJOD arrive sur les ordinateurs Windows, avec son propre installateur. Il se met à jour depuis l’appli, comme sur Mac.',
+  ]),
   VjodRelease('5.83', [
     'Ma TV, sur la version web (ordinateur) : un bouton « Télécharger » sur un film l’enregistre sur l’ordinateur pour le regarder hors ligne. Selon le format, il se télécharge tout de suite ou s’ouvre dans un onglet pour que tu l’enregistres.',
   ]),
