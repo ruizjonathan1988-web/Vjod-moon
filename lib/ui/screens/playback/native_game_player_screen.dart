@@ -269,6 +269,16 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       !usesOnScreenControls &&
       _phonePadPorts.isEmpty;
 
+  // The TV in standby or another app in front. A pad that drops or regains its
+  // Bluetooth link then must not start the game again behind a dark screen;
+  // didChangeAppLifecycleState resumes it once the app is back.
+  bool get _inBackground => switch (WidgetsBinding.instance.lifecycleState) {
+    AppLifecycleState.paused ||
+    AppLifecycleState.hidden ||
+    AppLifecycleState.detached => true,
+    _ => false,
+  };
+
   // Guards the "playing with the remote" notice so it shows once per
   // session rather than every time the remote's Bluetooth link naps and
   // wakes, which would otherwise re-fire controllersChanged repeatedly.
@@ -511,7 +521,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         if (!usesKeyboardInput && !usesOnScreenControls) {
           if (_hasNoUsableInput) {
             _player.pause();
-          } else if (!_overlayOpen) {
+          } else if (!_overlayOpen && !_inBackground) {
             // The overlay owns the visible pause, so a device connecting or
             // waking while it is open must not start the game moving
             // underneath it. Closing the overlay resumes.
@@ -766,6 +776,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       // Le jeu attendait une manette : un téléphone suffit.
       if (_controllers == 0 &&
           !_overlayOpen &&
+          !_inBackground &&
           !usesKeyboardInput &&
           !usesOnScreenControls) {
         _player.resume();
@@ -1401,6 +1412,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     final netplay = widget.netplay;
     if (netplay != null) await _beginNetplay(netplay);
     if (mounted) setState(() => _textureId = info.textureId);
+    // The app may have left the screen while the game was loading.
+    if (mounted && _inBackground) unawaited(_player.pause());
   }
 
   /// Petites box : saute des images quand l'appareil prend du retard, et

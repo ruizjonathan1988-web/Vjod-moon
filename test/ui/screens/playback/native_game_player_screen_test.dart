@@ -1151,6 +1151,56 @@ void main() {
     }
   });
 
+  testWidgets('télé en veille : une manette qui se déconnecte ne relance pas le '
+      'jeu', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    PlatformDetection.setTvMode(true);
+    try {
+      final router = GoRouter(
+        initialLocation: '/game',
+        routes: [
+          GoRoute(
+            path: '/game',
+            builder: (context, state) => NativeGamePlayerScreen(
+              libraryId: 'lib1',
+              gameId: 'game1',
+              core: 'snes',
+              startFresh: true,
+              player: player,
+            ),
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        MaterialApp.router(
+          routerConfig: router,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+        ),
+      );
+      await tester.pump();
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      final resumes = player.resumeCount;
+      // La manette s'éteint, la télécommande reste : une entrée utilisable.
+      player.emitControllersChanged(1, navigationOnly: true);
+      await tester.pump();
+      expect(player.resumeCount, resumes);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      player.emitControllersChanged(1);
+      await tester.pump();
+      expect(player.resumeCount, greaterThan(resumes));
+      // Laisse partir l'avis « tu joues avec la télécommande ».
+      await tester.pump(const Duration(seconds: 4));
+    } finally {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('backgrounding never saves state', (tester) async {
     // A save is destructive, so it stays a deliberate choice; a Home button
     // press is not one.

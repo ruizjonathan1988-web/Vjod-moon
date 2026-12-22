@@ -15,14 +15,16 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
-  VjodRelease('5.78', [
+  VjodRelease('5.81', [
     'Sport : « Rattraper le match » quand tu arrives en retard. Le match repart du coup d’envoi en ×1,5 (ou ×2), saute la mi-temps et te ramène au direct.',
     'Lecteur : après une pause, « Rattraper le match » repart de là où tu t’étais arrêté.',
-  ]),
-  VjodRelease('5.77', [
     'Zéro spoiler : le score d’un match que tu enregistres reste caché partout (Sport, Accueil, lecteur) tant que tu ne l’as pas vu.',
     'Zéro spoiler : « Voir le score » sur la fiche du match le montre quand même, et le réglage se coupe dans « Mes sports et réglages ».',
     'Lecteur : en différé ou en pause, le score et les buts du direct ne s’affichent plus.',
+  ]),
+  VjodRelease('5.79', [
+    'Jeux : quand tu mets la télé en veille ou que tu quittes VJOD, le jeu et sa musique se mettent en pause. La partie reprend au retour.',
+    'Manette : elle pilote maintenant tout VJOD (croix ou stick pour se déplacer, A pour valider, B pour revenir). Réglable dans Paramètres, « Navigation à la manette ».',
   ]),
   VjodRelease('5.76', [
     'Films et séries de l’IPTV : le menu Sous-titres propose français, russe et anglais même quand le fichier n’en a pas. Ma TV les cherche et les télécharge au moment où tu les demandes.',
