@@ -1168,12 +1168,17 @@ class VjodButton extends StatelessWidget {
               Icon(icon, color: fg, size: 22 * s),
               SizedBox(width: 8 * s),
             ],
-            Text(
-              label,
-              style: TextStyle(
-                color: fg,
-                fontSize: (compact ? 18 : 21) * s,
-                fontWeight: FontWeight.w700,
+            // Un libellé plus long que l'écran se coupe au lieu de déborder.
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: (compact ? 18 : 21) * s,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ],

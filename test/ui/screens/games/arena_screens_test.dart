@@ -104,7 +104,7 @@ void main() {
           ..etat = etat
           ..formule = formule;
         await _show(tester, size, ArenaCupScreen(cupId: 'ab12', me: 'Jon', api: tv.api()));
-        expect(find.textContaining('Le tableau est tiré'), findsOneWidget);
+        expect(find.textContaining('Quatre joueurs entrent'), findsOneWidget);
         if (etat == 'inscription') expect(find.text('Lancer le tournoi'), findsOneWidget);
         if (etat == 'fini') expect(find.text('JON'), findsOneWidget);
         expect(tester.takeException(), isNull);
