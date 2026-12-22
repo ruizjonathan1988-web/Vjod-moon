@@ -112,8 +112,6 @@ class VoiceCommand {
     'joue a',
     'joue au',
     'joue aux',
-    'joue au jeu',
-    'jouer au jeu',
     'fais une partie de',
     'lance une partie de',
   ];
@@ -224,7 +222,11 @@ class VoiceCommand {
     if (verb != null) {
       play = true;
       words = _dropWords(words, verb.split(' ').length);
-      if (_gameVerbs.contains(verb)) kind = VoiceKind.game;
+      if (_gameVerbs.contains(verb)) {
+        kind = VoiceKind.game;
+        // « joue au jeu Sonic »
+        if (lower().startsWith('jeu ')) words = _dropWords(words, 1);
+      }
       if (_channelVerbs.contains(verb)) kind = VoiceKind.channel;
     }
 
