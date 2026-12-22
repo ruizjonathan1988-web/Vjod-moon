@@ -201,6 +201,16 @@ class Destinations {
   /// VJOD : demander un jeu à SeerrNG et suivre ses demandes.
   /// Hors de « /games » : ce préfixe a ses propres règles hors ligne.
   static const gameRequests = '/game-requests';
+
+  /// VJOD 5.89 : VJOD Arena, les tournois entre potes.
+  static const arena = '/arena';
+  static const arenaChannel = '/arena/direct';
+  static const arenaCup = '/arena/tournoi/:cupId';
+  static String arenaOf(String libraryId) =>
+      Uri(path: arena, queryParameters: {'jeux': libraryId}).toString();
+  static String arenaCupOf(String cupId) => '/arena/tournoi/${Uri.encodeComponent(cupId)}';
+  static String arenaChannelOf({required String cup, required String match}) =>
+      Uri(path: arenaChannel, queryParameters: {'arena': '$cup~$match'}).toString();
   // VJOD 5.32 : demandes de sport (Sportarr).
   static const sport = '/sport';
 

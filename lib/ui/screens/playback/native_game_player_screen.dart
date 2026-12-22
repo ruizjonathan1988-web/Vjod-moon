@@ -14,8 +14,11 @@ import 'package:server_core/server_core.dart';
 
 import '../../../data/services/core_download_service.dart';
 import '../../../data/services/games/local_games.dart';
+import '../../../data/services/vjod/arena/arena.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
+import '../../../playback/arena/arena_broadcast.dart';
+import '../../../playback/arena/arena_native.dart';
 import '../../../playback/game_archive.dart';
 import '../../../auth/repositories/user_repository.dart';
 import '../../../playback/game_netplay.dart';
@@ -157,6 +160,7 @@ class NativeGamePlayerScreen extends StatefulWidget {
     this.startFresh = false,
     this.hardwareRenderingEnabled = true,
     this.netplay,
+    this.arena,
     @visibleForTesting this.player,
   }) : localGame = null;
 
@@ -175,7 +179,8 @@ class NativeGamePlayerScreen extends StatefulWidget {
   }) : libraryId = localGameLibraryId,
        gameId = localGameSaveId(localGame),
        core = localGame.system,
-       gameName = localGame.title;
+       gameName = localGame.title,
+       arena = null;
 
   /// The device game being played, or null for a server game.
   final LocalGame? localGame;
@@ -192,6 +197,10 @@ class NativeGamePlayerScreen extends StatefulWidget {
   /// Jeu en réseau à deux : créer la partie ou rejoindre celle d'un ami.
   /// null pour jouer seul.
   final NetplaySetup? netplay;
+
+  /// VJOD 5.89 : le match de VJOD Arena que l'on joue. La partie part de
+  /// zéro et ne touche à la sauvegarde de personne.
+  final ArenaMatchRef? arena;
 
   /// Test-only seam: a fake [NativeGamePlayer] widget tests can drive
   /// through load/event lifecycles without a native runner. Always null in
@@ -256,6 +265,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// chargée au départ ni remplacée en quittant.
   bool get _isNetplayGuest =>
       widget.netplay != null && !widget.netplay!.isHost;
+
+  bool get _isArena => widget.arena != null;
+
+  /// La sauvegarde du joueur reste comme elle était.
+  bool get _leavesSaveAlone => _isNetplayGuest || _isArena;
   String? _inputNotice;
   Timer? _inputNoticeTimer;
   int? _textureId;
@@ -475,6 +489,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _startHoldTimer?.cancel();
     _coreMessageTimer?.cancel();
     _netplayTimer?.cancel();
+    _arenaBroadcast?.stop();
+    _arenaApi?.close();
     _phonePadCardTimer?.cancel();
     unawaited(_phonePads?.stop());
     _phonePads = null;
@@ -1236,7 +1252,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       await GameStorage.migrateOffCache();
       if (!await _installSupportFiles(coreId)) return;
       final systemDir = await GameStorage.systemDir();
-      final saveDir = await GameStorage.saveDir();
+      var saveDir = await GameStorage.saveDir();
+      if (_isArena) {
+        // Un match a sa propre pile de cartouche : pas celle du joueur.
+        saveDir = Directory(p.join(saveDir.path, 'arena'));
+        await saveDir.create(recursive: true);
+      }
       final cacheDir = await GameStorage.romDir(
         widget.libraryId,
         widget.gameId,
@@ -1402,7 +1423,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
     await _player.start();
     unawaited(_startSpeedMeter());
-    if (!widget.startFresh && !_isNetplayGuest) {
+    if (!widget.startFresh && !_leavesSaveAlone) {
       final save = await _readSavedState(games);
       if (save != null && save.isNotEmpty) {
         await _player.loadState(Uint8List.fromList(save));
@@ -1412,6 +1433,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     final netplay = widget.netplay;
     if (netplay != null) await _beginNetplay(netplay);
     if (mounted) setState(() => _textureId = info.textureId);
+    if (mounted) _startArenaBroadcast();
     // The app may have left the screen while the game was loading.
     if (mounted && _inBackground) unawaited(_player.pause());
   }
@@ -1520,6 +1542,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
               onClosed: onClosed,
             ),
         onCode: (code) {
+          _shareArenaCode(code);
           if (mounted) setState(() => _relayCode = code);
         },
       );
@@ -1535,6 +1558,44 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (bridge == null) return null;
     _relayBridge = bridge;
     return setup.localJoin(bridge.localPort);
+  }
+
+  // VJOD Arena : les images du match pour la chaîne Arena.
+  ArenaBroadcast? _arenaBroadcast;
+  ArenaApi? _arenaApi;
+
+  /// Seul l'appareil qui a lancé le match envoie ses images ; en ligne, c'est
+  /// l'hôte.
+  void _startArenaBroadcast() {
+    final ref = widget.arena;
+    if (ref == null || _isNetplayGuest || !ArenaNative.supported) return;
+    const native = ArenaNative();
+    final api = _arenaApi ??= ArenaApi();
+    // Petite box, ou partie en ligne : moins d'images, le jeu d'abord.
+    var gentle = widget.netplay != null;
+    try {
+      gentle = gentle || currentGameDeviceTier == GameDeviceTier.light;
+    } catch (_) {}
+    _arenaBroadcast = ArenaBroadcast(
+      capture: () => native.frame(width: 320, aspect: _aspect),
+      send: (jpeg) => api.sendFrame(ref, jpeg),
+      active: () => mounted && !_exiting && !_overlayOpen && !_inBackground,
+      watched: Duration(milliseconds: gentle ? 300 : 130),
+    )..start();
+  }
+
+  /// Match en ligne : le code à rejoindre s'affiche tout seul chez
+  /// l'adversaire, dans le tableau du tournoi.
+  void _shareArenaCode(String? code) {
+    final ref = widget.arena;
+    if (ref == null) return;
+    // Un client à part : ce mot part aussi quand l'écran se ferme.
+    final api = ArenaApi();
+    unawaited(
+      api
+          .act(_jellyfinName(), ref.cup, 'salon', {'match': ref.match, 'salon': code ?? ''})
+          .whenComplete(api.close),
+    );
   }
 
   Future<void> _beginNetplay(NetplaySetup setup) async {
@@ -2095,7 +2156,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       final l10n = AppLocalizations.of(context);
       return [
         _OverlayAction(l10n.gameKeepPlaying, _cancelExitConfirmation),
-        _OverlayAction(l10n.gameSaveAndExit, _saveAndExit),
+        if (!_isArena) _OverlayAction(l10n.gameSaveAndExit, _saveAndExit),
         _OverlayAction(l10n.gameExitGame, _exit, danger: true),
       ];
     }
@@ -2119,12 +2180,15 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _OverlayAction('Reprendre', _closeOverlay),
     _OverlayAction('Appuyer sur Start', () => _pressButton(3)),
     _OverlayAction('Appuyer sur Select', () => _pressButton(2)),
-    _OverlayAction('Sauvegarder la partie', _saveState),
-    _OverlayAction('Charger la sauvegarde', _loadState),
-    _OverlayAction(
-      _fastForward > 1 ? 'Avance rapide : activée' : 'Avance rapide : désactivée',
-      _toggleFastForward,
-    ),
+    // Pendant un match d'Arena : ni sauvegarde à charger, ni avance rapide.
+    if (!_isArena) ...[
+      _OverlayAction('Sauvegarder la partie', _saveState),
+      _OverlayAction('Charger la sauvegarde', _loadState),
+      _OverlayAction(
+        _fastForward > 1 ? 'Avance rapide : activée' : 'Avance rapide : désactivée',
+        _toggleFastForward,
+      ),
+    ],
     _OverlayAction('Recommencer', _restart),
     // Hidden when nothing was found to remap, which covers both the Apple
     // platforms (no remapping at all) and a desktop session with no controller
@@ -3224,7 +3288,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       if (_textureId != null && games != null) {
         if (!_savingForExit) setState(() => _savingForExit = true);
         // L'invité jouait la partie de son ami : sa sauvegarde reste la sienne.
-        if (!stateSaved && !_isNetplayGuest) {
+        if (!stateSaved && !_leavesSaveAlone) {
           final state = await _player.saveState();
           if (state != null && state.isNotEmpty) {
             await games.putSave(_stateKey, state);
@@ -3852,11 +3916,13 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (_confirmingExit)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
               child: Text(
-                'Quitter ce jeu ? La progression depuis la dernière sauvegarde sera perdue.',
-                style: TextStyle(color: Colors.white70, fontSize: 18),
+                _isArena
+                    ? 'Le match est fini ? VJOD te demandera qui a gagné.'
+                    : 'Quitter ce jeu ? La progression depuis la dernière sauvegarde sera perdue.',
+                style: const TextStyle(color: Colors.white70, fontSize: 18),
               ),
             ),
           if (_confirmingControllerMappingExit)

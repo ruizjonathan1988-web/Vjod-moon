@@ -29,6 +29,7 @@ import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
 import '../../navigation/route_lifecycle_observer.dart';
 import '../../widgets/game/game_system_card.dart';
+import '../../widgets/games/arena_card.dart';
 import '../../widgets/games/game_origin_filter_bar.dart';
 import '../../widgets/games/game_pc_card.dart';
 import '../../widgets/games/netplay_card.dart';
@@ -198,6 +199,12 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   bool get _showNetplay =>
       !_localOnly &&
       NetplayCard.available &&
+      (!_showFilter || _filter == GameOriginFilter.all);
+
+  /// VJOD 5.89 : les tournois entre potes, au même endroit.
+  bool get _showArena =>
+      !_localOnly &&
+      ArenaCard.available &&
       (!_showFilter || _filter == GameOriginFilter.all);
 
   bool get _showGamePc =>
@@ -480,7 +487,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     }
 
     final recent = readRecentGames();
-    if (!_showFilter && !_showGamePc && !_showRomm && !_showNetplay && recent.isEmpty && _shelves.isEmpty) {
+    if (!_showFilter && !_showGamePc && !_showRomm && !_showNetplay && !_showArena && recent.isEmpty && _shelves.isEmpty) {
       return _buildGrid();
     }
     final grid = _buildGrid(inList: true);
@@ -507,6 +514,14 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: 520 * layoutScale),
               child: NetplayCard(scale: layoutScale),
+            ),
+          ),
+        if (_showArena)
+          Padding(
+            padding: EdgeInsets.fromLTRB(side, 14 * layoutScale, side, 0),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 520 * layoutScale),
+              child: ArenaCard(libraryId: widget.libraryId, scale: layoutScale),
             ),
           ),
         if (_showGamePc)
