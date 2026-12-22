@@ -40,6 +40,9 @@ import 'ma_tv_widgets.dart';
 import 'tv_engine.dart';
 import 'vjod_player_band.dart';
 import '../../../util/vjod_sleep_timer.dart';
+import '../../../playback/second_screen/second_screen.dart';
+import '../../../playback/second_screen/second_screen_state.dart';
+import '../../widgets/vjod/second_screen_dialog.dart';
 import '../../../playback/media3_fallback.dart';
 import '../../../playback/iptv_exo_policy.dart';
 
@@ -286,6 +289,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       if (mounted) setState(() => _now = DateTime.now());
     });
     _refreshTimer = Timer.periodic(const Duration(minutes: 5), (_) => _refreshList());
+    SecondScreen.instance.attach(this, SecondScreenSource(read: _secondScreenNow, stats: _client.matchStats));
     if (!widget.kids) {
       _sportsChoices = SportsChoices.read();
       final c = _sportsChoices;
@@ -574,6 +578,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       s.cancel();
     }
     _stopCatchUp();
+    SecondScreen.instance.detach(this);
     final exo = _exo, mpv = _mpv, apple = _apple;
     if (exo != null) unawaited(exo.dispose());
     if (mpv != null) unawaited(mpv.dispose());
@@ -1341,6 +1346,8 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       if (!widget.kids) (icon: Icons.tune_rounded, label: _t('Sources', 'Sources', 'Источники', '片源'), action: _GuideAction.sources),
       (icon: Icons.list_rounded, label: _t('Liste des chaînes', 'Channel list', 'Список каналов', '频道列表'), action: _GuideAction.list),
       (icon: Icons.bedtime_rounded, label: sleepLabel(_sleepAt, _now), action: _GuideAction.sleep),
+      if (SecondScreen.offered)
+        (icon: Icons.phonelink_rounded, label: _t('Téléphone en 2e écran', 'Phone as second screen', 'Телефон как второй экран', '手机作第二屏幕'), action: _GuideAction.secondScreen),
       // To the admin by WhatsApp, with the channel and what went wrong.
       if (!widget.kids && vjodSupportNumber.value != null)
         (icon: Icons.chat_rounded, label: _t('Signaler un problème', 'Report a problem', 'Сообщить о проблеме', '报告问题'), action: _GuideAction.report),
@@ -1423,6 +1430,10 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       case _GuideAction.favorite:
         await _toggleFavorite();
         if (mounted) setState(() {});
+      case _GuideAction.secondScreen:
+        _close();
+        await showSecondScreenDialog(context);
+        if (mounted) _focus.requestFocus();
       case _GuideAction.sleep:
         _sleepStep = nextSleepStep(_sleepStep);
         _sleepTimer?.cancel();
@@ -1925,6 +1936,33 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     });
   }
 
+  /// VJOD 5.80 : ce que le téléphone en 2e écran montre de la chaîne : le
+  /// programme à l'image (en différé, celui d'alors) et le match.
+  SecondScreenNow? _secondScreenNow() {
+    if (!mounted || _list.isEmpty) return null;
+    final ch = _channel;
+    final replay = _replaying;
+    final shown = (_pausedAt ?? DateTime.now()).subtract(_delay);
+    final p = replay ?? ch.programAt(shown);
+    final live = replay == null && !_behindLive;
+    var match = _match;
+    if (match != null && ((replay != null && !_catchUp) || !match.channels.any((c) => c.id == ch.id))) match = null;
+    if (match != null) match = _behindLive ? match.withoutScore() : ScoreGuard.read().safe(match);
+    return SecondScreenNow(
+      key: '${ch.id}|${p?.start.millisecondsSinceEpoch ?? 0}',
+      title: p?.title ?? ch.name,
+      subtitle: [
+        if (p != null) ch.name,
+        if (p != null && p.subtitle.isNotEmpty) p.subtitle,
+      ].join(' · '),
+      text: p?.description ?? '',
+      image: p?.image ?? '',
+      start: live ? p?.start : null,
+      end: live ? p?.end : null,
+      match: match,
+    );
+  }
+
   /// On ne regarde pas le direct : son score en dirait trop.
   bool get _behindLive => _delay > Duration.zero || _pausedAt != null || _replaying != null;
 
@@ -2302,7 +2340,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
 }
 
 /// What an entry of the player's menu does.
-enum _GuideAction { live, fromStart, record, replay, favorite, grid, multiview, quality, engine, sources, list, report, sleep }
+enum _GuideAction { live, fromStart, record, replay, favorite, grid, multiview, quality, engine, sources, list, report, sleep, secondScreen }
 
 /// L'écran du zapping : l'image du programme en cours, assombrie, et le logo
 /// de la chaîne au centre. Rien si le guide n'a pas d'image : le noir reste.

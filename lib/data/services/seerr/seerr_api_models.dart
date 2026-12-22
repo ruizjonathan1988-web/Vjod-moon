@@ -377,6 +377,7 @@ class SeerrMovieDetails {
   final int id;
   final String? mediaType;
   final String title;
+  final String? originalTitle;
   final String? tagline;
   final String? posterPath;
   final String? backdropPath;
@@ -400,6 +401,7 @@ class SeerrMovieDetails {
     required this.id,
     this.mediaType = 'movie',
     required this.title,
+    this.originalTitle,
     this.tagline,
     this.posterPath,
     this.backdropPath,
@@ -432,6 +434,7 @@ class SeerrTvDetails {
   final String? mediaType;
   final String? name;
   final String? title;
+  final String? originalName;
   final String? posterPath;
   final String? backdropPath;
   final String? overview;
@@ -457,6 +460,7 @@ class SeerrTvDetails {
     this.mediaType = 'tv',
     this.name,
     this.title,
+    this.originalName,
     this.posterPath,
     this.backdropPath,
     this.overview,
