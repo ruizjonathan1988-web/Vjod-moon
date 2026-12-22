@@ -26,6 +26,7 @@ import '../../../data/services/vjod/ma_tv_ad_breaks.dart';
 import '../../../data/services/vjod/ma_tv_ceiling.dart';
 import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_reports.dart';
+import '../../../data/services/vjod/playback_trouble.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/vjod_votes.dart';
 import '../../../data/services/web_download_helper.dart';
@@ -205,8 +206,17 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     return u.replace(queryParameters: {...u.queryParameters, 'start': '$start', 'dur': '$left'}).toString();
   }
 
+  /// VJOD 5.91 : coupures et démarrages trop longs, envoyés tout seuls à Ma TV.
+  late final PlaybackTrouble _trouble = PlaybackTrouble(
+    where: 'iptv',
+    now: () => (player: _playerName, position: _pos),
+  );
+
+  String get _playerName => _engine.runtimeType.toString().replaceAll('VodEngine', '');
+
   /// Every jump: in the file, or, for a recorded broadcast, from that minute.
   void _seekTo(Duration target) {
+    _trouble.seeked();
     if (_cu == null) {
       unawaited(_engine.seek(target));
       return;
@@ -616,6 +626,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         final step = p - _lastPos;
         if (_playing && step > Duration.zero && step < const Duration(seconds: 5)) _watched += step;
         _lastPos = p;
+        _trouble.position(p);
         _pos = _cu == null ? p : _cuOffset + p;
         _posAt = DateTime.now();
         if (_dur > Duration.zero && p > Duration.zero) _resumeAt[widget.url] = p;
@@ -634,6 +645,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       e.buffering.listen((b) {
         if (!mounted) return;
         setState(() => _buffering = b);
+        _trouble.buffering(b);
         // Buffering with no end means a stuck source: arm the step-down.
         if (b) {
           _stall ??= Timer(_stallTimeout, _onStall);
@@ -644,6 +656,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       }),
       e.firstFrame.listen((_) {
         _picture = true;
+        _trouble.picture();
         _noPicture?.cancel();
         if (mounted) {
           setState(() {
@@ -669,7 +682,13 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         if (_webSub != null && _engine.subtitleId != null) unawaited(_engine.setSubtitle(null));
       }),
       e.errors.listen((msg) {
-        if (!mounted || _picture) return;
+        if (!mounted) return;
+        if (_picture) {
+          // Le flux a lâché en plein film : signalé si l'image ne repart pas.
+          // En pause, mpv peut se plaindre sans que rien ne soit perdu.
+          if (_playing || _engine is ExoVodEngine) _trouble.interrupted();
+          return;
+        }
         final exo = _engine;
         if (exo is ExoVodEngine) {
           final step = IptvExoPolicy.onExoError(exo.lastTrouble, retried: _exoRetried);
@@ -686,6 +705,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
 
   Future<void> _open() async {
     final seq = ++_openSeq;
+    _trouble.open(widget.url, title: widget.title, source: _cu == null ? 'film ou série IPTV' : 'replay');
     // Ma TV's file measure (film page badges) leaves the accounts to us.
     markProviderPlayStarted();
     _picture = false;
@@ -772,6 +792,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
 
   void _failWith(String message) {
     setState(() => _error = message);
+    _trouble.failed();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _error != null && vjodSupportNumber.value != null) _reportFocus.requestFocus();
     });
@@ -779,8 +800,9 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       message,
       where: 'iptv',
       title: widget.title,
-      player: _engine.runtimeType.toString().replaceAll('VodEngine', ''),
+      player: _playerName,
       source: widget.url,
+      position: _pos,
     );
   }
 
@@ -1077,6 +1099,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
 
   @override
   void dispose() {
+    _trouble.close();
     unawaited(VjodBackgroundPlayback.stop(this));
     for (final s in _pipSubs) {
       unawaited(s.cancel());
@@ -1578,6 +1601,12 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       if (!mounted || seq != _webSubSeq) return;
       setState(() => _webSubLoading = null);
       say(e.message);
+      MaTvReports.instance.subtitles(
+        'Sous-titres introuvables (${iptvSubtitleLanguageName(lang).toLowerCase()}) : ${e.message}',
+        where: 'iptv',
+        title: widget.title,
+        player: _playerName,
+      );
     }
   }
 

@@ -22,9 +22,10 @@ void vjodLogError(String where, Object error) {
 // The Ma TV key travels as `k=` (or `key=`), the provider's account as
 // `username=`/`password=` in its API and in the path of every stream
 // (`/movie/<user>/<password>/<id>.mkv`, the same under /series, /live and
-// /timeshift, and Ma TV's own `/tv/xc/movie/vjod/<key>/`).
+// /timeshift, and Ma TV's own `/tv/xc/movie/vjod/<key>/`). Jellyfin's own
+// addresses carry the person's token as `api_key=` or `ApiKey=`.
 final _iptvQuery = RegExp(
-  r'([?&;](?:k|key|username|user|password|pass|pwd)=)[^&\s"\x27<>]+',
+  r'([?&;](?:k|key|api_?key|access_?token|token|username|user|password|pass|pwd)=)[^&\s"\x27<>]+',
   caseSensitive: false,
 );
 final _iptvPath = RegExp(

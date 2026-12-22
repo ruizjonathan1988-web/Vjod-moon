@@ -1894,7 +1894,7 @@ List<_SettingsSearchEntry> _buildSettingsSearchIndex({
     diagnostics.screen(keywords: ['logs', 'report', 'debug']),
     diagnostics.leaf(
       'pref_crash_reports_enabled',
-      'Send Crash Reports to Server',
+      'Signaler les soucis tout seul',
       keywords: ['error', 'bug', 'crashes'],
     ),
   ];

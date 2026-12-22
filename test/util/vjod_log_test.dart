@@ -23,6 +23,12 @@ void main() {
       expect(redactIptvSecrets('/tv/xc/live/vjod/MACLE/12.ts'), '/tv/xc/live/[REDACTED]/[REDACTED]/12.ts');
     });
 
+    test('le jeton Jellyfin de la personne', () {
+      expect(redactIptvSecrets('http://x/Videos/1/stream?static=true&api_key=abc123'),
+          'http://x/Videos/1/stream?static=true&api_key=[REDACTED]');
+      expect(redactIptvSecrets('http://x/master.m3u8?ApiKey=abc123&a=1'), 'http://x/master.m3u8?ApiKey=[REDACTED]&a=1');
+    });
+
     test('le reste ne bouge pas', () {
       const text = 'Media3: buffer target 32MB, /api/v1/movie/550?language=fr';
       expect(redactIptvSecrets(text), text);
