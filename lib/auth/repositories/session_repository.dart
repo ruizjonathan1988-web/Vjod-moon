@@ -51,6 +51,7 @@ import '../../playback/audio_handler.dart';
 import '../../playback/headless_session_bootstrap.dart';
 import '../../playback/last_playback_session_store.dart';
 import '../../playback/media_browse_service.dart';
+import '../../playback/remote_play_yield.dart';
 import '../../preference/preference_constants.dart';
 import '../../preference/user_preferences.dart';
 import '../../syncplay/syncplay_manager.dart';
@@ -907,6 +908,7 @@ class SessionRepository {
           )
         : true;
 
+    await RemotePlayYield.closeAll();
     _ensurePlayerRouteForItem(item);
     await manager.playItems(
       items,

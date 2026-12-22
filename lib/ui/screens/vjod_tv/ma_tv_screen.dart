@@ -11,6 +11,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../data/services/sport/sport_hub.dart';
 import '../../../data/services/vjod/ma_tv.dart';
+import '../../../data/services/vjod/ma_tv_health.dart';
 import '../../../data/services/vjod/tv_sources.dart' show maTvAccessCut;
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/remote_list_nav.dart';
@@ -166,10 +167,22 @@ class _MaTvBrowserScreenState extends State<MaTvBrowserScreen> {
     // What this device plays and what the connection carries, for the relay.
     unawaited(MaTvDevice.caps().then((_) => MaTvDevice.measure(_client)));
     unawaited(_load());
+    MaTvHealth.instance.down.addListener(_onHealth);
+  }
+
+  /// Ma TV est revenue : l'écran resté vide se remplit sans « Réessayer ».
+  void _onHealth() {
+    if (!mounted || MaTvHealth.instance.down.value) return;
+    if (_failed) {
+      unawaited(_load(fresh: true));
+    } else if (_cats.isNotEmpty && _chans.isEmpty && !_isAction(_cats[_cat])) {
+      unawaited(_openCategory(_cat, fresh: true));
+    }
   }
 
   @override
   void dispose() {
+    MaTvHealth.instance.down.removeListener(_onHealth);
     _clock?.cancel();
     _detailsTimer?.cancel();
     _toastTimer?.cancel();

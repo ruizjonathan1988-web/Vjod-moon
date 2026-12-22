@@ -45,6 +45,7 @@ import '../../../playback/second_screen/second_screen_state.dart';
 import '../../widgets/vjod/second_screen_dialog.dart';
 import '../../../playback/media3_fallback.dart';
 import '../../../playback/iptv_exo_policy.dart';
+import '../../../playback/remote_play_yield.dart';
 
 enum _Overlay { none, guide, list, sources, replay }
 
@@ -290,6 +291,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     });
     _refreshTimer = Timer.periodic(const Duration(minutes: 5), (_) => _refreshList());
     SecondScreen.instance.attach(this, SecondScreenSource(read: _secondScreenNow, stats: _client.matchStats));
+    RemotePlayYield.attach(this);
     if (!widget.kids) {
       _sportsChoices = SportsChoices.read();
       final c = _sportsChoices;
@@ -579,6 +581,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     }
     _stopCatchUp();
     SecondScreen.instance.detach(this);
+    RemotePlayYield.detach(this);
     final exo = _exo, mpv = _mpv, apple = _apple;
     if (exo != null) unawaited(exo.dispose());
     if (mpv != null) unawaited(mpv.dispose());

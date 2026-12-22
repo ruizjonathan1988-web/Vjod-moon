@@ -8855,7 +8855,7 @@
     "adminGeneralDisplayLanguage": "Langue d'affichage préférée",
     "offlineBannerTitle": "Vous êtes hors ligne",
     "offlineBannerSubtitle": "Affichage de vos téléchargements",
-    "serverUnreachableBannerTitle": "Impossible de joindre votre serveur",
+    "serverUnreachableBannerTitle": "Le serveur fait une petite pause",
     "serverUnreachableBannerSubtitle": "Maintenance en cours : VJOD revient tout seul dès qu’il répond",
     "contextMenuHideFromContinueWatching": "Masquer de « Continuer de regarder »",
     "@contextMenuHideFromContinueWatching": {

@@ -12,6 +12,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/services/vjod/direct_hub.dart';
 import '../../../data/services/vjod/ma_tv.dart';
+import '../../../data/services/vjod/ma_tv_health.dart';
 import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_replay.dart';
 import '../../../preference/preference_constants.dart';
@@ -61,10 +62,19 @@ class _DirectScreenState extends State<DirectScreen> {
     _tick = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) unawaited(_refreshMine());
     });
+    MaTvHealth.instance.down.addListener(_onHealth);
+  }
+
+  /// Ma TV est revenue : les rangées se relisent toutes seules.
+  void _onHealth() {
+    if (!mounted || MaTvHealth.instance.down.value) return;
+    unawaited(_load());
+    unawaited(_loadReplay());
   }
 
   @override
   void dispose() {
+    MaTvHealth.instance.down.removeListener(_onHealth);
     _tabScroll.dispose();
     _tick?.cancel();
     super.dispose();
