@@ -57,7 +57,11 @@ import '../screens/games/local_game_detail_screen.dart';
 import '../../data/services/games/local_games.dart';
 import '../../util/games/merged_game_library.dart';
 import '../screens/playback/game_emulator_screen.dart';
+import '../../data/services/vjod/arena/arena.dart';
 import '../../playback/game_netplay.dart';
+import '../screens/games/arena/arena_channel_screen.dart';
+import '../screens/games/arena/arena_cup_screen.dart';
+import '../screens/games/arena/arena_home_screen.dart';
 import '../screens/playback/native_game_player_screen.dart';
 import 'local_game_navigation.dart';
 import '../screens/detail/item_list_screen.dart';
@@ -416,6 +420,25 @@ final appRouter = GoRouter(
           GamePcScreen(playTitle: state.uri.queryParameters['jeu']),
     ),
     GoRoute(
+      path: Destinations.arena,
+      builder: (context, state) => ArenaHomeScreen(
+        libraryId: state.uri.queryParameters['jeux'] ?? rommLibraryId,
+      ),
+    ),
+    GoRoute(
+      path: Destinations.arenaChannel,
+      builder: (context, state) => ArenaChannelScreen(
+        initial: ArenaMatchRef.fromQuery(state.uri.queryParameters),
+      ),
+    ),
+    GoRoute(
+      path: Destinations.arenaCup,
+      builder: (context, state) => ArenaCupScreen(
+        key: ValueKey('arena-${state.pathParameters['cupId']}'),
+        cupId: state.pathParameters['cupId']!,
+      ),
+    ),
+    GoRoute(
       path: Destinations.rommSettings,
       builder: (context, state) => const RommSettingsScreen(),
     ),
@@ -561,6 +584,7 @@ final appRouter = GoRouter(
       builder: (context, state) => GameSearchScreen(
         key: ValueKey('game-search-${state.pathParameters['libraryId']}'),
         libraryId: state.pathParameters['libraryId']!,
+        pick: state.uri.queryParameters['choix'] == '1',
       ),
     ),
     GoRoute(
@@ -638,6 +662,7 @@ final appRouter = GoRouter(
                   startFresh: startFresh,
                   hardwareRenderingEnabled: hardwareRenderingEnabled,
                   netplay: NetplaySetup.fromQuery(state.uri.queryParameters),
+                  arena: ArenaMatchRef.fromQuery(state.uri.queryParameters),
                 )
               : GameEmulatorScreen(
                   libraryId: libraryId,
