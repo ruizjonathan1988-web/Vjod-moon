@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:go_router/go_router.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/services/retro_artwork/retro_artwork_activity_gate.dart';
@@ -13,6 +14,7 @@ import 'package:moonfin/data/services/retro_artwork/retro_artwork_data_source.da
 import 'package:moonfin/data/services/retro_artwork/retro_artwork_transport.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/user_preferences.dart';
+import 'package:moonfin/ui/navigation/destinations.dart';
 import 'package:moonfin/ui/screens/games/game_detail_screen.dart';
 import 'package:moonfin/ui/widgets/game/retro_artwork_image.dart';
 import 'package:moonfin/util/game_cores.dart';
@@ -334,6 +336,52 @@ void main() {
     await tester.pump();
 
     expect(find.text('Continuer'), findsOneWidget);
+  });
+
+  testWidgets('VJOD 5.85 : demandé à la voix, le jeu se lance une fois la sauvegarde vérifiée', (
+    tester,
+  ) async {
+    await _registerInstalledCores(const ['fbneo']);
+    final save = Completer<List<int>?>();
+    when(() => gamesApi.getSave(any())).thenAnswer((_) => save.future);
+    final opened = <String>[];
+    final router = GoRouter(
+      initialLocation: Destinations.gameDetailOf('library', 'game', autoPlay: true),
+      routes: [
+        GoRoute(
+          path: Destinations.gameDetail,
+          builder: (_, state) => GameDetailScreen(
+            libraryId: 'library',
+            gameId: 'game',
+            autoPlay: state.uri.queryParameters['lance'] == '1',
+          ),
+        ),
+        GoRoute(
+          path: Destinations.gamePlayer,
+          builder: (_, state) {
+            opened.add(state.uri.path);
+            return const SizedBox();
+          },
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      MaterialApp.router(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        routerConfig: router,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(opened, isEmpty);
+
+    save.complete([1, 2, 3]);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(opened.toSet(), {'/game-player/library/game'});
   });
 
   testWidgets('a failed save check offers a retry before launch', (

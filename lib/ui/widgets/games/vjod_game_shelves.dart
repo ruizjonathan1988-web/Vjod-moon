@@ -4,11 +4,16 @@
 // se suivent ; « Tout voir » ouvre la console entière.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../../data/services/games/local_game_thumbnails.dart';
+import '../../../data/services/games/local_games.dart';
 import '../../../util/games/game_ready.dart';
 import '../../../util/games/game_search.dart';
+import '../../../util/games/merged_game_library.dart';
+import '../../../util/games/romm.dart';
+import '../../../util/games/romm_service.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../game/game_poster_card.dart';
 import '../game/retro_artwork_shape.dart';
@@ -333,4 +338,44 @@ class VjodReadyBadge extends StatelessWidget {
           style: TextStyle(color: Color(0xFFF2EDE4), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.6),
         ),
       );
+}
+
+/// Tous les jeux que VJOD connaît (RomM, serveur, appareil), pour les
+/// demander à la voix sans passer par l'écran Jeux.
+Future<List<GameSearchItem>> loadAllGameItems() async {
+  final sources = <VjodGameSource>[];
+  await RommStore.preload();
+  final romm = RommStore.configured ? RommStore.api : null;
+  if (romm != null) sources.add((libraryId: rommLibraryId, api: romm, systems: null));
+  final server = GetIt.instance.isRegistered<MediaServerClient>()
+      ? GetIt.instance<MediaServerClient>().gamesApi
+      : null;
+  if (server != null) {
+    try {
+      for (final library in await server.getLibraries()) {
+        sources.add((libraryId: library.id, api: server, systems: null));
+      }
+    } catch (e) {
+      debugPrint('[Jeux] bibliothèques du serveur : $e');
+    }
+  }
+  return [
+    if (sources.isNotEmpty) ...await VjodGameShelvesLoader.searchItems(sources),
+    ...await loadLocalGameItems(),
+  ];
+}
+
+/// Les jeux de l'appareil.
+Future<List<GameSearchItem>> loadLocalGameItems() async {
+  final store = LocalGamesStore.instance;
+  await store.load();
+  return [
+    for (final g in store.games)
+      GameSearchItem(
+        libraryId: localGamesLibraryId,
+        systemName: libretroThumbnailSystem(g.system)?.label ?? g.system,
+        game: GameSummary(id: g.id, title: g.title, system: g.system, core: '', fileName: g.fileName),
+        local: g,
+      ),
+  ];
 }

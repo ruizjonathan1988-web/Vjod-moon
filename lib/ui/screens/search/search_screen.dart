@@ -41,6 +41,9 @@ import '../../navigation/route_lifecycle_observer.dart';
 import '../../../util/artwork_request_size.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/game_library.dart';
+import '../../../util/games/game_search.dart';
+import '../../widgets/games/vjod_game_shelves.dart' show loadAllGameItems;
+import '../../../data/services/games/local_game_thumbnails.dart' show libretroThumbnailSystem;
 import '../../../util/focus/dpad_keys.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../util/error_message.dart';
@@ -219,28 +222,61 @@ class _SearchScreenState extends State<SearchScreen>
     } catch (_) {}
   }
 
-  /// Titre à lancer dès que sa recherche répond (« mets Coco »).
-  String? _pendingVoiceLaunch;
+  /// Demande à lancer dès que ses sources répondent (« mets Coco »,
+  /// « mets TF1 », « joue à Sonic »).
+  VoiceCommand? _pendingVoice;
+  Timer? _voiceDeadline;
+  // Passé ce délai, on décide avec ce qui a répondu : rien ne doit se lancer
+  // tout seul longtemps après la demande.
+  static const _voicePatience = Duration(seconds: 10);
+
+  Future<List<GameSearchItem>>? _voiceGamesFuture;
+  List<GameSearchItem>? _voiceGames;
+
+  Future<List<GameSearchItem>> _loadVoiceGames() =>
+      _voiceGamesFuture ??= loadAllGameItems().then((games) {
+        _voiceGames = games;
+        if (mounted) _maybeLaunchVoiceCommand();
+        return games;
+      }).catchError((Object e) {
+        vjodLogError('Recherche : jeux à la voix', e);
+        _voiceGames = const [];
+        if (mounted) _maybeLaunchVoiceCommand();
+        return const <GameSearchItem>[];
+      });
 
   void _runVoiceCommand(VoiceCommand command) {
     _searchController.text = command.query;
     _searchController.selection =
         TextSelection.collapsed(offset: command.query.length);
-    _pendingVoiceLaunch = command.play ? command.query : null;
+    _voiceDeadline?.cancel();
+    _pendingVoice = command.play ? command : null;
+    if (command.play) {
+      _voiceDeadline = Timer(_voicePatience, () {
+        if (mounted) _maybeLaunchVoiceCommand(lastCall: true);
+      });
+      if (_userPreferences.get(UserPreferences.kidsModeEnabled)) {
+        _voiceGames = const [];
+      } else if (command.kind == VoiceKind.any || command.kind == VoiceKind.game) {
+        _vm.allGameItems = _loadVoiceGames;
+        unawaited(_loadVoiceGames());
+      }
+    }
     _vm.searchImmediate(command.query);
   }
 
-  /// Lance le titre demandé à la voix quand un seul résultat convient ; sinon
-  /// la liste reste affichée pour choisir.
-  void _maybeLaunchVoiceCommand() {
-    final wanted = _pendingVoiceLaunch;
-    if (wanted == null) return;
-    if (_vm.query.trim() != wanted.trim()) return;
-    if (_vm.state == SearchState.loading || _vm.state == SearchState.idle) {
+  /// Lance ce qui est demandé à la voix quand un seul résultat convient ;
+  /// sinon la liste reste affichée pour choisir.
+  void _maybeLaunchVoiceCommand({bool lastCall = false}) {
+    final command = _pendingVoice;
+    if (command == null) return;
+    // Autre chose tapé ou ouvert entre-temps : la demande est oubliée.
+    if (_vm.query.trim() != command.query.trim() ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      if (lastCall || _vm.state != SearchState.idle) _pendingVoice = null;
       return;
     }
-    _pendingVoiceLaunch = null;
-    if (_vm.state != SearchState.ready) return;
+    final answered = _vm.state == SearchState.ready || _vm.state == SearchState.error;
     final seen = <String>{};
     final candidates = <AggregatedItem>[
       for (final group in _vm.results)
@@ -249,15 +285,51 @@ class _SearchScreenState extends State<SearchScreen>
               seen.add('${item.serverId}/${item.id}'))
             item,
     ];
-    final index = VoiceCommand.pickBest(
-      wanted,
-      [for (final item in candidates) item.name],
+    final channels = _tvChannels ?? const <MaTvChannel>[];
+    final allGames = _voiceGames;
+    final games = allGames == null
+        ? null
+        : searchGameItems(allGames, command.query);
+    final decision = command.choose(
+      videos: answered ? [for (final item in candidates) item.name] : null,
+      channels: _tvChannelsAnswered
+          ? [for (final c in channels) (name: c.name, number: c.number, country: c.country)]
+          : null,
+      games: games == null
+          ? null
+          : [
+              for (final g in games)
+                (
+                  title: gameDisplayTitle(g.game.title, g.game.fileName),
+                  consoles: [
+                    g.systemName,
+                    ?libretroThumbnailSystem(g.game.core)?.label,
+                    ?libretroThumbnailSystem(g.game.system)?.label,
+                  ],
+                ),
+            ],
+      lastCall: lastCall,
     );
-    if (index == null || !mounted) return;
-    final item = candidates[index];
-    context.push(
-      Destinations.item(item.id, serverId: item.serverId, autoPlay: true),
-    );
+    if (decision.wait) return;
+    _pendingVoice = null;
+    _voiceDeadline?.cancel();
+    switch (decision.kind) {
+      case VoiceKind.video:
+        final item = candidates[decision.index];
+        context.push(
+          Destinations.item(item.id, serverId: item.serverId, autoPlay: true),
+        );
+      case VoiceKind.channel:
+        // Toute la liste, pour zapper ensuite comme dans Direct.
+        _openChannel(channels, decision.index, category: 'all');
+      case VoiceKind.game:
+        final item = games![decision.index];
+        context.push(
+          Destinations.gameDetailOf(item.libraryId, item.game.id, autoPlay: true),
+        );
+      case VoiceKind.any || null:
+        break;
+    }
   }
 
   void _onViewModelChanged() {
@@ -445,8 +517,17 @@ class _SearchScreenState extends State<SearchScreen>
   // VJOD: Ma TV's channels (name, number, programme on now) come first in the
   // results, so « TF1 » or « PSG » finds the channel and not only films.
   List<MaTvChannel>? _tvChannels;
+  // Vrai aussi quand Ma TV n'est pas là : la voix n'attend plus de chaînes.
+  bool _tvChannelsAnswered = false;
 
   Future<void> _loadTvChannels() async {
+    await _fetchTvChannels();
+    if (!mounted) return;
+    _tvChannelsAnswered = true;
+    _maybeLaunchVoiceCommand();
+  }
+
+  Future<void> _fetchTvChannels() async {
     if (_userPreferences.get(UserPreferences.kidsModeEnabled)) return;
     try {
       if (!await ensureMaTvConfigured() || !await MaTvAccess.allowed()) return;
@@ -737,6 +818,7 @@ class _SearchScreenState extends State<SearchScreen>
   void dispose() {
     pageRouteLifecycleObserver.unsubscribe(this);
     widget.remoteSearch?.close();
+    _voiceDeadline?.cancel();
     _vm.removeListener(_onViewModelChanged);
     _searchController.removeListener(_onSearchTextChanged);
     _voiceFocus.removeListener(_onFocusChanged);
@@ -2056,14 +2138,16 @@ class _SearchScreenState extends State<SearchScreen>
 
   /// Plays the channel in Ma TV's player, the other channels found to zap
   /// through.
-  void _openChannel(List<MaTvChannel> found, int index) {
+  void _openChannel(List<MaTvChannel> found, int index, {String category = 'search'}) {
     unawaited(Navigator.of(context, rootNavigator: true).push<void>(
       maTvRoute(
         (_) => MaTvPlayerScreen(
           channels: found,
           startIndex: index,
-          categoryId: 'search',
-          categoryLabel: vjodText(context, fr: 'Recherche', en: 'Search', ru: 'Поиск', zh: '搜索'),
+          categoryId: category,
+          categoryLabel: category == 'search'
+              ? vjodText(context, fr: 'Recherche', en: 'Search', ru: 'Поиск', zh: '搜索')
+              : '',
         ),
       ),
     ));
@@ -2114,7 +2198,7 @@ class _SearchScreenState extends State<SearchScreen>
     final game = result.game;
     return MediaCard(
       title: gameDisplayTitle(game.title, game.fileName),
-      subtitle: game.system,
+      subtitle: result.systemName.isEmpty ? game.system : result.systemName,
       imageUrl: gameThumbUrl(result.libraryId, game.id),
       width: width,
       aspectRatio: 2 / 3,

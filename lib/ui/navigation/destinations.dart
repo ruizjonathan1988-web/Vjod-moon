@@ -274,16 +274,22 @@ class Destinations {
   }
 
   /// [serverGameId] is given for a device game the server also has, so its
-  /// page can offer the server copy (saves kept on the server).
+  /// page can offer the server copy (saves kept on the server). [autoPlay]
+  /// lance la partie dès que la fiche est prête (« joue à Sonic »).
   static String gameDetailOf(
     String libraryId,
     String gameId, {
     String? serverGameId,
+    bool autoPlay = false,
   }) {
     final base =
         '/game/${Uri.encodeComponent(libraryId)}/${Uri.encodeComponent(gameId)}';
-    if (serverGameId == null || serverGameId.isEmpty) return base;
-    return '$base?server=${Uri.encodeQueryComponent(serverGameId)}';
+    final params = <String>[
+      if (serverGameId != null && serverGameId.isNotEmpty)
+        'server=${Uri.encodeQueryComponent(serverGameId)}',
+      if (autoPlay) 'lance=1',
+    ];
+    return params.isEmpty ? base : '$base?${params.join('&')}';
   }
   static String gamePlayerOf(
     String libraryId,

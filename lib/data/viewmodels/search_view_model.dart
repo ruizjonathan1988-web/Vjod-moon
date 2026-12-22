@@ -6,6 +6,7 @@ import 'package:server_core/server_core.dart';
 
 import '../../l10n/current_app_localizations.dart';
 import '../../util/accent_folding.dart';
+import '../../util/games/game_search.dart';
 import '../models/aggregated_item.dart';
 import '../repositories/multi_server_repository.dart';
 import '../repositories/search_repository.dart';
@@ -38,7 +39,14 @@ class GameSearchResult {
   final String libraryId;
   final GameSummary game;
 
-  const GameSearchResult({required this.libraryId, required this.game});
+  /// Le nom de sa console à l'écran ; vide : celui que donne le serveur.
+  final String systemName;
+
+  const GameSearchResult({
+    required this.libraryId,
+    required this.game,
+    this.systemName = '',
+  });
 }
 
 enum SearchState { idle, loading, ready, error }
@@ -116,6 +124,10 @@ class SearchViewModel extends ChangeNotifier {
   // All games across every game library, fetched once per session and filtered
   // client-side since the plugin exposes no search endpoint.
   Future<List<GameSearchResult>>? _allGamesFuture;
+
+  /// Les jeux de toutes les sources (RomM, serveur, appareil), pour une
+  /// demande à la voix. Sans lui, la recherche lit ceux du serveur.
+  Future<List<GameSearchItem>> Function()? allGameItems;
 
   Object? _error;
   Object? get error => _error;
@@ -611,6 +623,21 @@ class SearchViewModel extends ChangeNotifier {
     // folding is this side's to do.
     final q = foldForSearch(query.trim());
     if (q.isEmpty || q.startsWith('studio:')) return const [];
+    final everywhere = allGameItems;
+    if (everywhere != null) {
+      try {
+        return [
+          for (final item in searchGameItems(await everywhere(), query, max: _resultLimit))
+            GameSearchResult(
+              libraryId: item.libraryId,
+              game: item.game,
+              systemName: item.systemName,
+            ),
+        ];
+      } catch (_) {
+        return const [];
+      }
+    }
     final gamesApi = _client.gamesApi;
     if (gamesApi == null) return const [];
     try {

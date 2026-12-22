@@ -40,6 +40,100 @@ void main() {
       expect(VoiceCommand.parse(null), isNull);
       expect(p('mets sur VJOD'), isNull);
     });
+
+    test('les chaînes par leur nom, leur numéro ou « la une »', () {
+      expect(p('mets TF1')!.kind, VoiceKind.any);
+      final c = p('mets la chaîne 15')!;
+      expect((c.query, c.kind), ('15', VoiceKind.channel));
+      expect(p('mets la 6 sur VJOD')!.query, 'M6');
+      expect(p('mets la 6')!.kind, VoiceKind.channel);
+      expect(p('mets la une')!.query, 'TF1');
+      expect(p('mets la 21')!.query, '21');
+      expect(p('mets canal plus sport')!.query, 'Canal+ sport');
+      expect(p('zappe sur Arte')!.kind, VoiceKind.channel);
+    });
+
+    test('les jeux, avec ou sans leur console', () {
+      final c = p('joue à Super Mario Kart')!;
+      expect((c.query, c.kind, c.play), ('Super Mario Kart', VoiceKind.game, true));
+      expect(p('lance le jeu Sonic')!.kind, VoiceKind.game);
+      expect(p('je veux jouer au jeu Tetris')!.query, 'Tetris');
+      final t = p('lance Tetris sur la Game Boy')!;
+      expect((t.query, t.kind, t.console), ('Tetris', VoiceKind.game, 'gameboy'));
+      expect(p('joue Coco')!.kind, VoiceKind.any);
+    });
+
+    test('un titre qui commence comme une précision reste entier', () {
+      final c = p('mets Le Jeu de la dame')!;
+      expect((c.query, c.kind), ('Le Jeu de la dame', VoiceKind.any));
+      expect(p('mets le film Le Jeu')!.query, 'Le Jeu');
+      expect(p('mets la 7e compagnie')!.query, 'la 7e compagnie');
+    });
+  });
+
+  group('VoiceCommand.choose', () {
+    const channels = <VoiceChannel>[
+      (name: 'TF1', number: 901, country: 'BE'),
+      (name: 'TF1', number: 1, country: 'FR'),
+      (name: 'TF1 Séries Films', number: 20, country: 'FR'),
+      (name: 'BFM TV', number: 13, country: 'FR'),
+      (name: 'BFM Business', number: 40, country: 'FR'),
+      (name: "L'Équipe", number: 21, country: 'FR'),
+      (name: 'beIN SPORTS 1', number: 50, country: 'FR'),
+      (name: 'Canal+', number: 4, country: 'FR'),
+    ];
+    const games = <VoiceGame>[
+      (title: 'Tetris (World)', consoles: ['Game Boy']),
+      (title: 'Tetris', consoles: ['NES']),
+      (title: 'Sonic The Hedgehog (Europe)', consoles: ['Mega Drive']),
+      (title: 'Sonic The Hedgehog (USA)', consoles: ['Mega Drive']),
+      (title: 'Mario Kart 64', consoles: ['Nintendo 64']),
+    ];
+
+    (VoiceKind?, int) pick(
+      String phrase, {
+      List<String>? videos = const [],
+      List<VoiceChannel>? ch = channels,
+      List<VoiceGame>? g = games,
+      bool lastCall = false,
+    }) {
+      final d = VoiceCommand.parse(phrase)!
+          .choose(videos: videos, channels: ch, games: g, lastCall: lastCall);
+      return (d.kind, d.index);
+    }
+
+    test('la chaîne française du nom demandé', () {
+      expect(pick('mets TF1'), (VoiceKind.channel, 1));
+      expect(pick('mets la 1'), (VoiceKind.channel, 1));
+      expect(pick("mets la chaîne l'équipe"), (VoiceKind.channel, 5));
+      expect(pick('mets bein sport 1'), (VoiceKind.channel, 6));
+      expect(pick('mets canal plus'), (VoiceKind.channel, 7));
+      expect(pick('mets la chaîne 13'), (VoiceKind.channel, 3));
+      expect(pick('mets BFM'), (VoiceKind.channel, 3));
+    });
+
+    test('un jeu, et la console quand il y en a deux', () {
+      expect(pick('joue à Sonic the Hedgehog'), (VoiceKind.game, 2));
+      expect(pick('joue à Tetris'), (null, -1));
+      expect(pick('joue à Tetris sur NES'), (VoiceKind.game, 1));
+      expect(pick('lance le jeu Mario Kart'), (VoiceKind.game, 4));
+      expect(pick('lance Mario Kart'), (null, -1), reason: 'pas dit que c’est un jeu');
+    });
+
+    test('un film du nom exact passe avant, comme avant la 5.85', () {
+      expect(pick('mets Coco', videos: ['Coco'], ch: null, g: null), (VoiceKind.video, 0));
+      expect(pick('mets TF1', videos: ['TF1, une histoire']), (VoiceKind.channel, 1));
+      expect(pick('mets Avatar', videos: ['Avatar : la voie de l’eau']), (VoiceKind.video, 0));
+      expect(pick('mets Dune', videos: ['Dune', 'Dune']), (null, -1));
+    });
+
+    test('on attend les sources utiles, pas au-delà du délai', () {
+      final tf1 = VoiceCommand.parse('mets TF1')!;
+      expect(tf1.choose(videos: const []).wait, isTrue);
+      expect(tf1.choose(videos: const [], lastCall: true).wait, isFalse);
+      expect(pick('mets la 1', videos: null, g: null), (VoiceKind.channel, 1));
+      expect(pick('joue à Tetris sur NES', videos: null, ch: null), (VoiceKind.game, 1));
+    });
   });
 
   group('VoiceCommand.pickBest', () {
