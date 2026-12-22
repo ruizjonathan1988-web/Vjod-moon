@@ -65,7 +65,7 @@ String reportProblemText({
   if (last != null && at != null && n.difference(at) < const Duration(hours: 24)) {
     final mins = n.difference(at).inMinutes;
     final ago = mins < 1 ? 'à l’instant' : (mins < 60 ? 'il y a $mins min' : 'il y a ${mins ~/ 60} h');
-    final kind = switch (last.kind) { 'crash' => 'plantage', 'play' => 'lecture ratée', _ => 'erreur' };
+    final kind = switch (last.kind) { 'crash' => 'plantage', 'play' => 'lecture ratée', 'cut' => 'coupure', 'slow' => 'démarrage lent', 'subs' => 'sous-titres', _ => 'erreur' };
     var msg = last.message.split('\n').first.trim();
     if (msg.length > 120) msg = '${msg.substring(0, 117)}…';
     final where = [last.channel, last.title].where((s) => s.isNotEmpty).join(' · ');

@@ -38,6 +38,7 @@ import '../../playback/auto_bitrate_service.dart';
 import '../../playback/aether_backend.dart';
 import '../../playback/media_kit_player_backend.dart';
 import '../../data/services/vjod/ma_tv_reports.dart';
+import '../../data/services/vjod/server_playback_trouble.dart';
 import '../../playback/media3_fallback.dart';
 import '../../playback/media3_player_backend.dart';
 import '../../playback/offline_stream_resolver.dart';
@@ -481,6 +482,7 @@ void registerPlaybackModule() {
   manager.setBackend(initialBackend);
   final watchedMedia3 = media3Backend;
   if (watchedMedia3 != null) _watchMedia3(manager, watchedMedia3);
+  ServerPlaybackTrouble(manager);
   manager.setBackendSelector((resolution, currentBackend) {
     if (PlatformDetection.isAppleTV) {
       if (currentBackend is AppleTvBackend) return currentBackend;
