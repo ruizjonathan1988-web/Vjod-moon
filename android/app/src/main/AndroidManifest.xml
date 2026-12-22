@@ -227,6 +227,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService"/>
         </intent>
+        <!-- VJOD Arena : la voix de Pop. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE"/>
+        </intent>
         <!-- The TV tab can launch these IPTV players when one is installed. -->
         <package android:name="ar.tvplayer.tv"/>
         <package android:name="studio.scillarium.ottnavigator"/>

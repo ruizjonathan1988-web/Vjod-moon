@@ -45,6 +45,19 @@ class LibretroBridge(
   private var eventSink: EventChannel.EventSink? = null
   private var surfaceProducer: TextureRegistry.SurfaceProducer? = null
 
+  // The surface the native side draws into right now, for VjodArena to read
+  // back. Kept here rather than asked of the producer, whose getter can create
+  // a new surface.
+  private var drawnSurface: Surface? = null
+
+  /** The running game's surface, or null when nothing plays (VJOD Arena). */
+  fun gameSurface(): Surface? = if (isActive) drawnSurface else null
+
+  private fun useSurface(surface: Surface?) {
+    drawnSurface = surface
+    nativeSetSurface(surface)
+  }
+
   private var audioTrack: AudioTrack? = null
   private var audioThread: Thread? = null
   @Volatile private var audioRunning = false
@@ -333,14 +346,14 @@ class LibretroBridge(
     producer.setCallback(object : TextureRegistry.SurfaceProducer.Callback {
       override fun onSurfaceAvailable() {
         producerCallbacksObserved = true
-        nativeSetSurface(producer.surface)
+        useSurface(producer.surface)
         resumeIfAllowed()
       }
 
       override fun onSurfaceCleanup() {
         producerCallbacksObserved = true
         nativePause()
-        nativeSetSurface(null)
+        useSurface(null)
       }
     })
 
@@ -369,7 +382,7 @@ class LibretroBridge(
     val height = av[1].toInt()
     val presentSize = hardwarePresentSize() ?: Pair(width, height)
     producer.setSize(presentSize.first, presentSize.second)
-    nativeSetSurface(producer.surface)
+    useSurface(producer.surface)
 
     startAudio(av[4].toInt())
     isActive = true
@@ -413,7 +426,7 @@ class LibretroBridge(
     if (producerCallbacksObserved) return
     if (!isActive) return
     nativePause()
-    nativeSetSurface(null)
+    useSurface(null)
   }
 
   /// Resume after a platform-driven pause.
@@ -421,7 +434,7 @@ class LibretroBridge(
     if (producerCallbacksObserved) return
     if (!isActive) return
     val producer = surfaceProducer ?: return
-    nativeSetSurface(producer.surface)
+    useSurface(producer.surface)
     resumeIfAllowed()
   }
 
@@ -467,6 +480,7 @@ class LibretroBridge(
     loadedCore = null
     stopAudio()
     if (hadActiveSession) resetAllMasks() else clearMaskArrays()
+    drawnSurface = null
     nativeStop()
     // See the comment on the load() failure branch: release() NPEs inside the
     // Flutter engine if .surface was never read first. A producer can reach
@@ -783,7 +797,7 @@ class LibretroBridge(
       // Hardware restarts can change the render target without re-entering load.
       val size = hardwarePresentSize() ?: Pair(width, height)
       producer?.setSize(size.first, size.second)
-      if (producer != null) nativeSetSurface(producer.surface)
+      if (producer != null) useSurface(producer.surface)
       eventSink?.success(
         mapOf("event" to "videoGeometry", "width" to width, "height" to height,
           "aspect" to aspect))

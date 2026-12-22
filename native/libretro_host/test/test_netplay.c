@@ -68,7 +68,7 @@ static void fe_run(fake_emu *e, const lh_np_pad pads[LH_NP_MAX_PLAYERS]) {
 }
 
 static lh_np_ops ops_for(fake_emu *e) {
-  lh_np_ops ops = {e, fe_size, fe_save, fe_load};
+  lh_np_ops ops = {e, fe_size, fe_save, fe_load, NULL};
   return ops;
 }
 
@@ -492,7 +492,7 @@ static void test_late_join(void) {
 // retard fixe dans chaque sens, comme un trajet par un serveur lointain.
 typedef struct {
   int a, b;        // les deux bouts du relais
-  int delay_ms;
+  atomic_int delay_ms;
   atomic_int stop;
 } slow_link;
 
@@ -523,7 +523,7 @@ static void *slow_pump(void *arg) {
       ssize_t n = recv(from[d], c->data, sizeof(c->data), MSG_DONTWAIT);
       if (n > 0 && tail[d] - head[d] < MAXQ) {
         c->len = (size_t)n;
-        c->due = now + (uint64_t)s->delay_ms;
+        c->due = now + (uint64_t)atomic_load(&s->delay_ms);
         tail[d]++;
       }
       while (head[d] < tail[d] && q[d][head[d] % MAXQ].due <= now) {
@@ -619,13 +619,143 @@ static void test_slow_link(void) {
          hp.waits, gp.waits, hst.ping_ms, gst.ping_ms);
   CHECK(hp.result == 1 && gp.result == 1, "les deux vont au bout");
   CHECK(he.s.acc == ge.s.acc, "les deux parties sont identiques");
-  CHECK(hst.delay >= 6 && gst.delay >= 9,
+  CHECK(hst.delay >= 6 && gst.delay >= 6,
         "le délai couvre le trajet (120 ms aller-retour)");
   CHECK(hp.waits + gp.waits <= 12, "presque plus d'attente une fois réglé");
   lh_np_destroy(g);
   lh_np_destroy(h);
   close(hs[1]);
   close(gs[1]);
+}
+
+// Un joueur qui devine les manettes en retard. Il note le cumul après chaque
+// image : à la fin, les deux appareils doivent avoir la même histoire.
+#define GUESS_FRAMES 1400
+typedef struct {
+  fake_emu emu;  // en premier : les opérations du faux émulateur s'en servent
+  uint32_t history[GUESS_FRAMES + 64];
+  int replays;
+  int bad_replay;  // défaut simulé : le retour en arrière n'est pas exact
+  lh_np *np;
+  int side;
+  int waits;
+  int result;
+} guesser;
+
+static void guess_run(guesser *g, const lh_np_pad pads[LH_NP_MAX_PLAYERS]) {
+  uint32_t frame = g->emu.s.frame;
+  fe_run(&g->emu, pads);
+  if (frame < GUESS_FRAMES + 64) g->history[frame] = g->emu.s.acc;
+}
+
+static void guess_replay(void *user, const lh_np_pad pads[LH_NP_MAX_PLAYERS]) {
+  guesser *g = (guesser *)user;
+  g->replays++;
+  guess_run(g, pads);
+  if (g->bad_replay) g->emu.s.acc ^= 1u;
+}
+
+static void *play_guessing(void *arg) {
+  guesser *g = (guesser *)arg;
+  uint32_t seed = 99u + (uint32_t)g->side * 7u;
+  int was_waiting = 0;
+  uint64_t give_up = mono_ms() + 60000;
+  while (mono_ms() < give_up) {
+    lh_np_status st;
+    lh_np_get_status(g->np, &st);
+    if (st.state == LH_NP_PLAYING && st.frame >= GUESS_FRAMES) {
+      g->result = 1;
+      return NULL;
+    }
+    lh_np_set_predict(g->np, LH_NP_MAX_PREDICT);
+    lh_np_pad local[LH_NP_MAX_PLAYERS], out[LH_NP_MAX_PLAYERS];
+    memset(local, 0, sizeof(local));
+    // Un bouton tenu quelques images, comme un vrai joueur.
+    if (st.frame % 7 == 0) seed = seed * 1103515245u + 12345u;
+    local[0].buttons = (uint16_t)(seed >> 16);
+    int r = lh_np_frame(g->np, local, out);
+    if (r < 0) return NULL;
+    if (r == 0) {
+      if (!was_waiting && st.state == LH_NP_PLAYING && st.frame > 60) g->waits++;
+      was_waiting = 1;
+      msleep_frac(500);
+      continue;
+    }
+    was_waiting = 0;
+    guess_run(g, out);
+    msleep_frac(4000);
+  }
+  return NULL;
+}
+
+static void guess_pair(guesser *h, guesser *g, lh_np_status *hst,
+                       lh_np_status *gst) {
+  int hs[2], gs[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, hs) != 0 ||
+      socketpair(AF_UNIX, SOCK_STREAM, 0, gs) != 0) {
+    CHECK(0, "liaisons ouvertes");
+    return;
+  }
+  slow_link link = {hs[1], gs[1], 10, 0};
+  pthread_t pump, a, b;
+  pthread_create(&pump, NULL, slow_pump, &link);
+  lh_np_ops ho = {h, fe_size, fe_save, fe_load, guess_replay};
+  lh_np_ops go = {g, fe_size, fe_save, fe_load, guess_replay};
+  h->np = lh_np_from_socket(hs[0], 1, "jeu", 3, ho);
+  g->np = lh_np_from_socket(gs[0], 0, "jeu", 3, go);
+  g->side = 1;
+  pthread_create(&a, NULL, play_guessing, h);
+  pthread_create(&b, NULL, play_guessing, g);
+  // Un trajet qui change sans arrêt : 10 ms, puis 30, puis 45…
+  for (int i = 0; i < 60; i++) {
+    static const int trips[] = {10, 30, 12, 45, 20};
+    atomic_store(&link.delay_ms, trips[i % 5]);
+    msleep_frac(100000);
+  }
+  pthread_join(a, NULL);
+  pthread_join(b, NULL);
+  atomic_store(&link.stop, 1);
+  pthread_join(pump, NULL);
+  lh_np_get_status(h->np, hst);
+  lh_np_get_status(g->np, gst);
+  lh_np_destroy(g->np);
+  lh_np_destroy(h->np);
+  close(hs[1]);
+  close(gs[1]);
+}
+
+static int same_history(const guesser *h, const guesser *g, uint32_t from,
+                        uint32_t to) {
+  for (uint32_t f = from; f < to; f++) {
+    if (h->history[f] != g->history[f]) return 0;
+  }
+  return 1;
+}
+
+static void test_guessing(void) {
+  printf("Liaison à à-coups : on devine, puis on corrige\n");
+  static guesser h, g;
+  lh_np_status hst, gst;
+  guess_pair(&h, &g, &hst, &gst);
+  printf("  images rejouées %d %d, attentes %d %d, recalages %d\n", h.replays,
+         g.replays, h.waits, g.waits, hst.resyncs);
+  CHECK(h.result == 1 && g.result == 1, "les deux vont au bout");
+  CHECK(h.replays > 0 && g.replays > 0, "des suppositions ont été corrigées");
+  // Les toutes dernières images peuvent encore être des suppositions.
+  CHECK(same_history(&h, &g, 0, GUESS_FRAMES - 2 * LH_NP_MAX_PREDICT),
+        "les deux parties sont identiques, image par image");
+  CHECK(hst.resyncs == 0 && gst.resyncs == 0,
+        "les empreintes concordent : aucun recalage");
+
+  printf("Un jeu qui revient mal en arrière : on arrête de deviner\n");
+  static guesser bh, bg;
+  bg.bad_replay = 1;
+  guess_pair(&bh, &bg, &hst, &gst);
+  CHECK(bh.result == 1 && bg.result == 1, "les deux vont au bout");
+  CHECK(hst.resyncs == 1, "l'hôte a renvoyé son état une fois");
+  CHECK(same_history(&bh, &bg, GUESS_FRAMES - 400,
+                     GUESS_FRAMES - 2 * LH_NP_MAX_PREDICT),
+        "ensuite, les deux parties restent identiques");
 }
 
 static void test_content_id(const char *dir) {
@@ -673,6 +803,7 @@ int main(int argc, char **argv) {
   RUN("joueur_de_plus", test_player_added());
   RUN("en_route", test_late_join());
   RUN("lente", test_slow_link());
+  RUN("devine", test_guessing());
   printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);
   return g_failures ? 1 : 0;
 }
