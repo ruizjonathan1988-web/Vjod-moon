@@ -99,6 +99,8 @@ class _MaTvPauseBannerState extends ConsumerState<MaTvPauseBanner> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && (_health.down.value || _back)) setState(() {});
     });
+    // Un rappel d'après-image n'en demande pas une à lui seul.
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   @override
