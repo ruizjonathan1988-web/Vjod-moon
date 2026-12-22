@@ -66,6 +66,18 @@ td:first-child{text-align:left;font-weight:700}
 #goals{margin-top:14px}
 #idle{text-align:center;padding:26vh 20px 0;color:#a9a7a2;font-size:17px}
 #idle b{display:block;color:#edebe6;font-size:23px;margin-bottom:8px}
+#music{margin-top:26px}
+#mh{display:flex;gap:14px;align-items:center;margin-bottom:8px}
+#mi{width:72px;height:72px;border-radius:10px;background:#1b1b20;flex:none}
+#mn{font-weight:700;line-height:1.25;overflow-wrap:anywhere}
+#ma,#mo{color:#a9a7a2;font-size:14px}
+#mo{margin-bottom:10px}
+.k{display:flex;width:100%;gap:12px;align-items:baseline;background:none;border:0;border-top:1px solid #26262c;padding:11px 0;color:inherit;font:inherit;text-align:left}
+.k i{font-style:normal;color:#a9a7a2;width:22px;flex:none;text-align:center;font-size:14px}
+.k.on,.k.on i{color:#f2a93b}
+.k small{display:block;color:#a9a7a2;font-size:13px}
+#ml{display:block;color:#edebe6;text-align:center;border-radius:12px;background:#2a2a30;padding:12px;margin-top:10px;font-weight:700;text-decoration:none}
+#mm{display:block;width:100%;background:none;border:0;color:#f2a93b;font:inherit;padding:12px}
 #sheet{position:fixed;inset:0;background:rgba(0,0,0,.72);display:flex;align-items:flex-end;justify-content:center}
 #card{background:#16161a;width:100%;max-width:720px;border-radius:20px 20px 0 0;padding:20px 20px calc(24px + env(safe-area-inset-bottom));display:flex;gap:16px}
 #card .ph{width:120px;flex:none;align-self:flex-start}
@@ -92,6 +104,13 @@ td:first-child{text-align:left;font-weight:700}
     </section>
     <p id="text"></p>
     <div id="people"></div>
+    <section id="music" hidden>
+      <h2>La bande originale</h2>
+      <div id="mh"><img id="mi" alt=""><div><div id="mn"></div><div id="ma"></div></div></div>
+      <div id="mo">Touche un titre pour en écouter un extrait.</div>
+      <div id="mt"></div><button id="mm"></button>
+      <a id="ml" target="_blank" rel="noopener noreferrer">Ouvrir dans Apple Music</a>
+    </section>
   </div>
 </main>
 <div id="sheet" hidden><div id="card"><div class="ph" id="cp"></div><div id="ci"><div id="cn"></div><div id="cr"></div><a id="cl" target="_blank" rel="noopener noreferrer">Ses films et séries</a><button id="cx">Fermer</button></div></div></div>
@@ -101,7 +120,7 @@ td:first-child{text-align:left;font-weight:700}
   function $(id){return document.getElementById(id)}
   function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined&&text!==null)e.textContent=text;return e}
   function clear(e){while(e.firstChild)e.removeChild(e.firstChild);return e}
-  var time={},timeAt=0,last={people:'',match:''},lost=0;
+  var time={},timeAt=0,last={people:'',match:'',music:''},audio=null,on=null,lost=0;
   function photo(box,p){
     clear(box);
     var initials=p.n.split(/\s+/).map(function(w){return w[0]||''}).slice(0,2).join('').toUpperCase();
@@ -135,6 +154,29 @@ td:first-child{text-align:left;font-weight:700}
     box.appendChild(group('Invités de cet épisode',guests));
     box.appendChild(group('Qui joue',rest));
   }
+  function quiet(){if(audio)audio.pause();if(on){on.classList.remove('on');on.firstChild.textContent=on.dataset.n}on=null}
+  function listen(b,url){
+    var same=on===b;quiet();if(same||!url)return;
+    if(!audio){audio=new Audio();audio.onended=quiet;audio.onerror=quiet}
+    on=b;b.classList.add('on');b.firstChild.textContent='■';
+    audio.src=url;var p=audio.play();if(p&&p.catch)p.catch(function(){if(on===b)quiet()});
+  }
+  function music(m){
+    var k=m?JSON.stringify(m):'';if(k===last.music)return;last.music=k;
+    quiet();$('music').hidden=!m;if(!m)return;
+    $('mi').hidden=!m.image;if(m.image)$('mi').src=m.image;
+    $('mn').textContent=m.album;$('ma').textContent=m.artist;
+    $('ml').hidden=!/^https:/.test(m.link);$('ml').href=/^https:/.test(m.link)?m.link:'#';
+    var box=clear($('mt'));
+    m.tracks.forEach(function(t,i){
+      var b=el('button','k'),d=el('div','',t[0]);
+      b.dataset.n=i+1;b.hidden=i>=6;b.appendChild(el('i','',i+1));
+      if(t[1])d.appendChild(el('small','',t[1]));
+      b.appendChild(d);b.disabled=!t[2];b.onclick=function(){listen(b,t[2])};box.appendChild(b);
+    });
+    var more=m.tracks.length-6;$('mm').hidden=more<=0;$('mm').textContent='Voir les '+m.tracks.length+' titres';
+    $('mm').onclick=function(){[].forEach.call(box.children,function(b){b.hidden=false});$('mm').hidden=true};
+  }
   function match(m){
     $('match').hidden=!m;if(!m){last.match='';return}
     var k=JSON.stringify(m);if(k===last.match)return;last.match=k;
@@ -162,7 +204,7 @@ td:first-child{text-align:left;font-weight:700}
   }
   function show(s){
     $('idle').hidden=!s.idle;$('on').hidden=!!s.idle;
-    if(s.idle){$('idle').firstChild.textContent='Rien ne joue à la télé';$('idle').lastChild.textContent='Lance un film, une série ou une chaîne, la page suit toute seule.';$('sheet').hidden=true;return}
+    if(s.idle){music(null);$('idle').firstChild.textContent='Rien ne joue à la télé';$('idle').lastChild.textContent='Lance un film, une série ou une chaîne, la page suit toute seule.';$('sheet').hidden=true;return}
     $('title').textContent=s.title;$('sub').textContent=s.sub;$('text').textContent=s.text;$('text').hidden=!s.text;
     var img=$('img');
     if(!s.image){img.hidden=true;img.removeAttribute('src')}
@@ -171,7 +213,7 @@ td:first-child{text-align:left;font-weight:700}
       img.onload=function(){img.hidden=false;$('top').className=img.naturalWidth>img.naturalHeight*1.2?'wide':''};
       img.src=s.image;
     }
-    people(s.people);match(s.match);
+    people(s.people);music(s.music);match(s.match);
   }
   function hms(ms){var s=Math.max(0,Math.floor(ms/1000)),h=Math.floor(s/3600),m=Math.floor(s/60)%60;s=s%60;
     return (h?h+':'+('0'+m).slice(-2):m)+':'+('0'+s).slice(-2)}

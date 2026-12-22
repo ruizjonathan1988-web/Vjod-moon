@@ -104,6 +104,7 @@ import '../../../data/services/vjod/background_playback.dart';
 import '../../../util/vjod_sleep_timer.dart';
 import '../../../playback/second_screen/second_screen.dart';
 import '../../../playback/second_screen/second_screen_state.dart';
+import '../../../data/services/vjod/soundtrack.dart';
 import '../../widgets/vjod/second_screen_dialog.dart';
 import '../../../playback/server_film_rescue.dart';
 import '../../../util/vjod_log.dart';
@@ -843,7 +844,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _loadSegmentsForCurrentItem();
     unawaited(_syncAutoHdrSwitching());
     _positionSub = _state.positionStream.listen(_onPositionUpdate);
-    SecondScreen.instance.attach(this, SecondScreenSource(read: _secondScreenNow, details: _secondScreenDetails));
+    SecondScreen.instance.attach(this, SecondScreenSource(read: _secondScreenNow, details: _secondScreenDetails, music: _secondScreenMusic));
     _rescueTimer = Timer.periodic(
       const Duration(seconds: 2),
       (_) => _checkServerFilmRescue(),
@@ -8594,6 +8595,22 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         episode: isEpisode ? own : const [],
         image: (id, tag) => client.imageApi.getPrimaryImageUrl(id, maxHeight: 450, tag: tag),
       ),
+    );
+  }
+
+  Future<Soundtrack?> _secondScreenMusic() async {
+    final item = _queue.currentItem;
+    if (item is! AggregatedItem) return null;
+    final series = item.type == 'Episode';
+    if (!series && item.type != 'Movie') return null;
+    final id = series ? (item.seriesId ?? '') : item.id;
+    if (id.isEmpty) return null;
+    final data = await _clientForItem(item).itemsApi.getItem(id);
+    return Soundtracks().find(
+      titles: [data['Name']?.toString() ?? '', data['OriginalTitle']?.toString() ?? ''],
+      year: (data['ProductionYear'] as num?)?.toInt(),
+      series: series,
+      season: item.parentIndexNumber,
     );
   }
 

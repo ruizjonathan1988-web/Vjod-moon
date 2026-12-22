@@ -295,8 +295,11 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF ->
+                Intent.ACTION_SCREEN_OFF -> {
+                    libretroBridge?.onScreenPower(false)
                     methodChannel?.invokeMethod("onScreenLock", true)
+                }
+                Intent.ACTION_SCREEN_ON -> libretroBridge?.onScreenPower(true)
                 Intent.ACTION_USER_PRESENT ->
                     methodChannel?.invokeMethod("onScreenLock", false)
             }
@@ -1077,6 +1080,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
 
         val screenFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1099,7 +1103,12 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         if (gameInputRouter.onKeyEvent(event)) return true
         // A native session decides for itself what a pad button does, so the
         // gate waits for it to finish.
-        if (pad?.active != true && gameInputRouter.blocksNavigation(event)) return true
+        if (pad?.active != true) {
+            if (gameInputRouter.blocksNavigation(event)) return true
+            gameInputRouter.remoteKeyFor(event.keyCode)?.let {
+                return dispatchAsRemoteKey(event, it)
+            }
+        }
         // keyHandler is the gamepads_android plugin's registration
         // (GamepadsCompatibleActivity.registerKeyEventHandler), which forwards
         // to the xyz.luan/gamepads channel's Gamepads.normalizedEvents stream.
@@ -1129,6 +1138,36 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) nativePad?.releaseHeldInput()
+    }
+
+    // Many screens only know the remote's keys, so outside a game A and B are
+    // sent as OK and Back.
+    private fun dispatchAsRemoteKey(event: KeyEvent, keyCode: Int): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // With enableOnBackInvokedCallback the system no longer acts on a
+            // Back key an app dispatches itself, so go back directly.
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                @Suppress("DEPRECATION")
+                onBackPressed()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(
+            KeyEvent(
+                event.downTime, event.eventTime, event.action, keyCode, event.repeatCount,
+                event.metaState, event.deviceId, event.scanCode, event.flags, event.source,
+            ),
+        )
+    }
+
+    override fun onStart() {
+        super.onStart()
+        libretroBridge?.onHostStart()
+    }
+
+    override fun onStop() {
+        libretroBridge?.onHostStop()
+        super.onStop()
     }
 
     override fun onPause() {

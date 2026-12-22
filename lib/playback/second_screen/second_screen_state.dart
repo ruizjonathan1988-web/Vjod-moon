@@ -1,5 +1,6 @@
 import '../../data/services/sport/match_stats.dart';
 import '../../data/services/vjod/ma_tv_sports.dart';
+import '../../data/services/vjod/soundtrack.dart';
 
 /// « Le téléphone en 2e écran » : ce que la télé raconte au téléphone. La
 /// partie sans réseau, testée sans appareil.
@@ -69,12 +70,15 @@ class SecondScreenNow {
 
 /// Ce que le lecteur prête au 2e écran.
 class SecondScreenSource {
-  const SecondScreenSource({required this.read, this.details, this.stats});
+  const SecondScreenSource({required this.read, this.details, this.music, this.stats});
 
   final SecondScreenNow? Function() read;
 
   /// La distribution du titre qui joue.
   final Future<SecondScreenDetails> Function()? details;
+
+  /// La bande originale du titre qui joue, null si on n'en est pas sûr.
+  final Future<Soundtrack?> Function()? music;
 
   /// Les stats d'un match, par son identifiant.
   final Future<MatchStats?> Function(String matchId)? stats;
@@ -123,6 +127,7 @@ Map<String, Object?> _matchJson(SportEvent m, MatchStats? stats) {
 Map<String, Object?> secondScreenPage(
   SecondScreenNow? now, {
   SecondScreenDetails details = const SecondScreenDetails(),
+  Soundtrack? music,
   MatchStats? stats,
 }) {
   if (now == null) return const {'idle': true};
@@ -142,6 +147,16 @@ Map<String, Object?> secondScreenPage(
           if (p.guest) 'g': 1,
         },
     ],
+    if (music != null)
+      'music': {
+        'album': music.album,
+        'artist': music.artist,
+        'link': music.link,
+        'image': secondScreenImage(music.image),
+        'tracks': [
+          for (final t in music.tracks) [t.name, t.artist == music.artist ? '' : t.artist, secondScreenImage(t.preview)],
+        ],
+      },
     if (match != null) 'match': _matchJson(match, stats),
   };
 }

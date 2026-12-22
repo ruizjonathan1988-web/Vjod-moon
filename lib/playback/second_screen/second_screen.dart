@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../../data/services/sport/match_stats.dart';
+import '../../data/services/vjod/soundtrack.dart';
 import '../../util/platform_detection.dart';
 import '../phone_pad/phone_pad_server.dart' show PhonePadServer;
 import 'second_screen_server.dart';
@@ -48,6 +49,10 @@ class SecondScreen extends ChangeNotifier {
   SecondScreenDetails _details = const SecondScreenDetails();
   bool _detailsDone = false;
   DateTime? _detailsAt;
+
+  Soundtrack? _music;
+  bool _musicDone = false;
+  DateTime? _musicAt;
 
   String? _matchId;
   MatchStats? _stats;
@@ -119,6 +124,9 @@ class SecondScreen extends ChangeNotifier {
     _details = const SecondScreenDetails();
     _detailsDone = false;
     _detailsAt = null;
+    _music = null;
+    _musicDone = false;
+    _musicAt = null;
     _matchId = null;
     _stats = null;
     _statsAt = null;
@@ -147,9 +155,12 @@ class SecondScreen extends ChangeNotifier {
       _forget();
       _key = now?.key;
     }
-    if (now != null) _loadDetails(source!, clock);
+    if (now != null) {
+      _loadDetails(source!, clock);
+      _loadMusic(source, clock);
+    }
     _loadStats(source, now, clock);
-    final page = jsonEncode(secondScreenPage(now, details: _details, stats: _stats));
+    final page = jsonEncode(secondScreenPage(now, details: _details, music: _music, stats: _stats));
     final time = jsonEncode(secondScreenTime(now, clock));
     if (page != _sent) {
       _sent = page;
@@ -171,6 +182,26 @@ class SecondScreen extends ChangeNotifier {
         if (key != _key || !identical(source, _source)) return;
         _details = got;
         _detailsDone = true;
+        if (_phones > 0) push();
+      } catch (_) {
+        // Réessayé dans une demi-minute.
+      }
+    }());
+  }
+
+  /// À part de la distribution : l'une n'attend pas l'autre.
+  void _loadMusic(SecondScreenSource source, DateTime clock) {
+    final load = source.music;
+    final last = _musicAt;
+    if (load == null || _musicDone || (last != null && clock.difference(last) < _detailsRetry)) return;
+    _musicAt = clock;
+    final key = _key;
+    unawaited(() async {
+      try {
+        final got = await load();
+        if (key != _key || !identical(source, _source)) return;
+        _music = got;
+        _musicDone = true;
         if (_phones > 0) push();
       } catch (_) {
         // Réessayé dans une demi-minute.

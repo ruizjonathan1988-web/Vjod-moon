@@ -48,6 +48,7 @@ import '../../../util/vjod_sleep_timer.dart';
 import '../../../data/repositories/seerr_repository.dart';
 import '../../../playback/second_screen/second_screen.dart';
 import '../../../playback/second_screen/second_screen_state.dart';
+import '../../../data/services/vjod/soundtrack.dart';
 import '../../widgets/vjod/second_screen_dialog.dart';
 import '../../../util/vjod_log.dart';
 import '../../../util/vjod_text.dart';
@@ -338,7 +339,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _listen();
     unawaited(_open());
     unawaited(_loadAds());
-    SecondScreen.instance.attach(this, SecondScreenSource(read: _secondScreenNow, details: _secondScreenDetails));
+    SecondScreen.instance.attach(this, SecondScreenSource(read: _secondScreenNow, details: _secondScreenDetails, music: _secondScreenMusic));
     // Demande tout de suite à Ma TV les autres versions du titre (bouton
     // « Version », et la bascule si celle-ci ne répond pas).
     if (_versionKind != null) _versionCopies;
@@ -1450,6 +1451,22 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         for (final p in (credits?.cast ?? const []).take(30))
           SecondScreenPerson(name: p.name, role: p.character ?? '', image: picture(p.profilePath)),
       ],
+    );
+  }
+
+  Future<Soundtrack?> _secondScreenMusic() async {
+    final w = widget.watch;
+    final id = int.tryParse(w?.tmdb ?? '');
+    if (w == null || w.isReplay || id == null || id <= 0) return null;
+    final repo = await GetIt.instance.getAsync<SeerrRepository>();
+    final (titles, date) = w.isSeries
+        ? await repo.getTvDetails(id).then((d) => ([d.name ?? '', d.originalName ?? ''], d.firstAirDate))
+        : await repo.getMovieDetails(id).then((d) => ([d.title, d.originalTitle ?? ''], d.releaseDate));
+    return Soundtracks().find(
+      titles: titles,
+      year: DateTime.tryParse(date ?? '')?.year,
+      series: w.isSeries,
+      season: w.season > 0 ? w.season : null,
     );
   }
 

@@ -1557,12 +1557,15 @@ class UserPreferences extends ChangeNotifier {
   /// themselves either way. Belongs to the device rather than the account,
   /// like [useExternalPlayer], so it's neither synced nor stored per server.
   ///
+  /// On by default on Android too (VJOD): a pad that plays the games but can't
+  /// open them reads as broken.
+  ///
   /// On by default on Apple TV. Off there routes controller input to the
   /// GameController profiles instead of the responder chain, which takes the
   /// arrow presses third party remotes send along with it.
   static final gamepadNavigationEnabled = Preference(
     key: 'pref_gamepad_navigation_enabled',
-    defaultValue: PlatformDetection.isAppleTV,
+    defaultValue: PlatformDetection.isAppleTV || PlatformDetection.isAndroid,
   );
 
   /// How far a Siri Remote touchpad swipe moves focus on Apple TV. Belongs to

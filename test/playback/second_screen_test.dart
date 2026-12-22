@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/data/services/sport/match_stats.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_sports.dart';
+import 'package:moonfin/data/services/vjod/soundtrack.dart';
 import 'package:moonfin/playback/second_screen/second_screen.dart';
 import 'package:moonfin/playback/second_screen/second_screen_state.dart';
 
@@ -188,9 +189,11 @@ void main() {
       screen.attach(film, SecondScreenSource(
         read: () => const SecondScreenNow(key: 'f', title: 'Film', duration: Duration(hours: 2)),
         details: () async => const SecondScreenDetails(people: [SecondScreenPerson(name: 'Ana', role: 'Léa')]),
+        music: () async => const Soundtrack(album: 'Film (BO)', tracks: [SoundtrackSong(name: 'Ouverture')]),
       ));
       await phone.until(() => (phone.page?['people'] as List?)?.isNotEmpty ?? false);
       expect(phone.page!['title'], 'Film');
+      await phone.until(() => (phone.page?['music'] as Map?)?['album'] == 'Film (BO)');
       expect(phone.time!['d'], 7200000);
 
       // Le lecteur suivant s'ouvre avant que l'ancien se ferme.
@@ -198,6 +201,7 @@ void main() {
       screen.detach(film);
       await phone.until(() => phone.page?['title'] == 'Suite');
       expect(phone.page!['people'], isEmpty);
+      expect(phone.page!['music'], isNull);
 
       screen.detach(next);
       await phone.until(() => phone.page?['idle'] == true);
