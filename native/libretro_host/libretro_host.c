@@ -16,6 +16,9 @@
 #define LH_NP_AUDIO_SECONDS 0.08
 // Temps accordé pour rejouer des images après une supposition fausse.
 #define NP_REPLAY_BUDGET_NS 25000000.0
+// Au-delà (PlayStation, N64), revenir en arrière vide aussi le code déjà
+// traduit par le cœur : bien plus lent que ce qu'on mesure.
+#define NP_PREDICT_MAX_STATE ((size_t)1 << 20)
 
 #ifdef _WIN32
 #include <windows.h>
@@ -553,8 +556,9 @@ struct lh_host {
   // Une image rejouée après une supposition fausse : ni image ni son.
   // Seulement sur le fil d'émulation.
   int replaying;
-  // Coût moyen d'une image et d'une sauvegarde d'état, en ns (0 : inconnu).
-  double np_run_ns, np_save_ns;
+  // Coût moyen d'une image, d'une sauvegarde d'état et d'un retour, en ns (0 : inconnu).
+  double np_run_ns, np_save_ns, np_load_ns;
+  int np_big_state;
   _Atomic(lh_np *) netplay_pending;
   atomic_int netplay_stop;
   atomic_int np_active;
@@ -2542,7 +2546,30 @@ static int np_save_state(void *user, void *dst, size_t size) {
 
 static int np_load_state(void *user, const void *src, size_t size) {
   struct lh_host *h = (struct lh_host *)user;
-  return h->core.unserialize && h->core.unserialize(src, size) ? 0 : -1;
+  if (!h->core.unserialize) return -1;
+  const uint64_t start = now_ns();
+  if (!h->core.unserialize(src, size)) return -1;
+  smooth(&h->np_load_ns, (double)(now_ns() - start));
+  return 0;
+}
+
+// Empreinte de la mémoire vive du jeu, huit octets à la fois : une PlayStation
+// en a 2 Mo, à lire dans le temps d'une image sur une petite box.
+static uint32_t np_fingerprint(void *user) {
+  struct lh_host *h = (struct lh_host *)user;
+  if (!h->core.get_memory_data || !h->core.get_memory_size) return 0;
+  const size_t size = h->core.get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
+  const uint8_t *ram = h->core.get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+  if (!ram || size < 8) return 0;
+  uint64_t hash = 0xcbf29ce484222325ull;
+  for (size_t i = 0; i + 8 <= size; i += 8) {
+    uint64_t word;
+    memcpy(&word, ram + i, 8);
+    hash = (hash ^ word) * 0x9e3779b97f4a7c15ull;
+    hash ^= hash >> 29;
+  }
+  const uint32_t print = (uint32_t)(hash ^ (hash >> 32));
+  return print ? print : 1;
 }
 
 static void np_publish(struct lh_host *h) {
@@ -2582,12 +2609,14 @@ static void np_adopt(struct lh_host *h) {
   if (!pending) return;
   np_close(h);
   h->netplay = pending;
-  h->np_run_ns = h->np_save_ns = 0;
+  h->np_run_ns = h->np_save_ns = h->np_load_ns = 0;
+  h->np_big_state = 0;
   // Une sauvegarde pour rien : son temps dit si ce jeu peut être deviné.
   const size_t size = np_state_size(h);
   void *probe = size > 0 ? malloc(size) : NULL;
   if (probe) np_save_state(h, probe, size);
   free(probe);
+  h->np_big_state = size > NP_PREDICT_MAX_STATE;
   atomic_store(&h->np_active, 1);
   np_publish(h);
 }
@@ -2639,9 +2668,10 @@ static void np_replay(void *user, const lh_np_pad pads[LH_NP_MAX_PLAYERS]) {
 // doit tenir dans une image et demie. Un jeu lourd (3D, gros état) attend les
 // manettes, comme avant.
 static int np_predict_frames(const struct lh_host *h) {
-  if (h->hw_requested || h->np_run_ns <= 0 || h->np_save_ns <= 0) return 0;
+  if (h->hw_requested || h->np_big_state) return 0;
+  if (h->np_run_ns <= 0 || h->np_save_ns <= 0) return 0;
   const double cost = h->np_run_ns + h->np_save_ns;
-  const int frames = (int)(NP_REPLAY_BUDGET_NS / cost);
+  const int frames = (int)((NP_REPLAY_BUDGET_NS - h->np_load_ns) / cost);
   return frames < 3 ? 0 : frames;
 }
 
@@ -3875,7 +3905,7 @@ int lh_set_controller_type(lh_host *h, int port, unsigned device) {
 
 static lh_np_ops np_ops_for(lh_host *h) {
   lh_np_ops ops = {h, np_state_size, np_save_state, np_load_state,
-                   np_replay};
+                   np_replay, np_fingerprint};
   return ops;
 }
 

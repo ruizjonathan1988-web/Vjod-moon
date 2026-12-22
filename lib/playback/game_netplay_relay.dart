@@ -305,7 +305,9 @@ Future<_RelayLink?> _openLink(
     final ws = await WebSocket.connect(
       netplayRelaySocketUri(server, code, role).toString(),
     ).timeout(const Duration(seconds: 10));
-    ws.pingInterval = const Duration(seconds: 10);
+    // Une partie PlayStation envoie 4 Mo d'un coup : sur une connexion lente,
+    // la réponse au ping attend derrière, sans que l'ami soit parti.
+    ws.pingInterval = const Duration(seconds: 30);
     return _SocketLink(ws);
   } catch (_) {
     // Pas de WebSocket (serveur web pas encore réglé) : requêtes ordinaires.
