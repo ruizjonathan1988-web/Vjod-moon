@@ -17,10 +17,10 @@ import 'gamepad_suppressor.dart';
 ///
 /// Mount once, inside MaterialApp and above the router's Navigator. Android
 /// goes through the native channel instead, since pad buttons already arrive
-/// there as real key events and only the left stick needs bridging.
+/// there as real key events and only the d-pad and left stick need bridging.
 ///
 /// Everything here answers to [UserPreferences.gamepadNavigationEnabled], which
-/// is off by default everywhere but Apple TV. The stream is only listened to
+/// is off by default everywhere but Android and Apple TV. The stream is only listened to
 /// while it's on, and the platforms that gate the pad natively are told
 /// whenever it changes.
 ///
@@ -110,8 +110,7 @@ class _GamepadNavigationScopeState extends State<GamepadNavigationScope> {
   }
 
   /// A channel failure shouldn't take the app down. The user is left with
-  /// whatever the native side last heard, and the preference default matches
-  /// what it starts with.
+  /// whatever the native side last heard.
   Future<void> _tellNative(bool enabled) async {
     try {
       if (PlatformDetection.isAndroid) {

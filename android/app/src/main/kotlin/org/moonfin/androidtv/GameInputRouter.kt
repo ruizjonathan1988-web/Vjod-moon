@@ -21,8 +21,8 @@ internal class GameInputRouter(
 
     private var gameActive = false
     private var emulatorControlsActive = false
-    // Off until Dart says otherwise, matching the preference default, so a pad
-    // can't drive the UI in the moments before the flag arrives.
+    // Off until Dart sends the stored preference, so a pad whose owner turned
+    // it off can't drive the UI in the moments before the flag arrives.
     private var navigationEnabled = false
     // Per controller, not global.
     private class PadState {
@@ -93,6 +93,14 @@ internal class GameInputRouter(
     fun blocksNavigation(event: KeyEvent): Boolean =
         !gameActive && !navigationEnabled && KeyEvent.isGamepadButton(event.keyCode)
 
+    /** The remote key a pad button stands for outside a game, null for none. */
+    fun remoteKeyFor(keyCode: Int): Int? = when {
+        gameActive || !navigationEnabled -> null
+        keyCode == KeyEvent.KEYCODE_BUTTON_A -> KeyEvent.KEYCODE_DPAD_CENTER
+        keyCode == KeyEvent.KEYCODE_BUTTON_B -> KeyEvent.KEYCODE_BACK
+        else -> null
+    }
+
     fun gamepadDevices(): List<Map<String, String>> =
         InputDevice.getDeviceIds()
             .asIterable()
@@ -152,12 +160,17 @@ internal class GameInputRouter(
             return true
         }
 
-        // Outside a game the left stick drives UI focus. Ignore the HAT here:
-        // Android already exposes its d-pad as keys, and double delivery can
-        // cause one path to release the other's held direction.
+        // Outside a game the d-pad and the left stick drive UI focus. Most pads
+        // report their d-pad as a HAT axis, which Android only turns into arrow
+        // keys when nobody consumes the motion. The gamepads plugin always
+        // does, so the HAT has to be read here. Consumed for the same reason:
+        // those arrow keys would come on top of these.
         if (!gameActive && navigationEnabled && isJoystickMove(event)) {
-            updateNavigation("h", stickDirection(event, MotionEvent.AXIS_X), navX) { navX = it }
-            updateNavigation("v", stickDirection(event, MotionEvent.AXIS_Y), navY) { navY = it }
+            val x = axisDirection(event, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_X)
+            val y = axisDirection(event, MotionEvent.AXIS_HAT_Y, MotionEvent.AXIS_Y)
+            updateNavigation("h", x, navX) { navX = it }
+            updateNavigation("v", y, navY) { navY = it }
+            return true
         }
         return false
     }
@@ -168,6 +181,9 @@ internal class GameInputRouter(
      * after a reconnect under the same descriptor.
      */
     fun onDeviceRemoved(deviceId: Int) {
+        // Same for UI focus: a pad switched off mid-push would scroll for ever.
+        updateNavigation("h", 0, navX) { navX = it }
+        updateNavigation("v", 0, navY) { navY = it }
         val descriptor = descriptorsByDeviceId.remove(deviceId) ?: return
         padStates.remove(descriptor)?.let { state ->
             for (label in state.heldLabels) {
@@ -308,8 +324,6 @@ internal class GameInputRouter(
     private fun axisDirection(event: MotionEvent, hatAxis: Int, stickAxis: Int): Int =
         direction(event.getAxisValue(hatAxis)).takeIf { it != 0 }
             ?: direction(event.getAxisValue(stickAxis))
-
-    private fun stickDirection(event: MotionEvent, axis: Int): Int = direction(event.getAxisValue(axis))
 
     private fun direction(value: Float): Int = when {
         value <= -AXIS_PRESS_THRESHOLD -> -1

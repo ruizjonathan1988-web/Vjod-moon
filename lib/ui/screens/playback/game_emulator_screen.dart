@@ -76,7 +76,7 @@ class GameEmulatorScreen extends StatefulWidget {
 }
 
 class _GameEmulatorScreenState extends State<GameEmulatorScreen>
-    with GameAudioOwner, ImmersiveSystemUi {
+    with WidgetsBindingObserver, GameAudioOwner, ImmersiveSystemUi {
   final MediaServerClient _client = GetIt.instance<MediaServerClient>();
 
   /// VJOD 5.62 : un jeu RomM (version web) garde ses parties dans RomM ;
@@ -165,6 +165,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _acquireGameplayArtworkBlock();
     _enterImmersive();
     // A game owns every key from here; a stale IME binding from the browse
@@ -428,6 +429,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     switch (message['type']) {
       case 'moonfin-ready':
         if (mounted) setState(() => _emulatorReady = true);
+        if (_inBackground) unawaited(_setPlayerPaused(true));
         unawaited(_registerGamepads());
         unawaited(_loadPendingRommState());
         break;
@@ -1361,18 +1363,46 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
   }
 
   @override
-  Future<void> pauseForAudioClaim() async {
+  Future<void> pauseForAudioClaim() => _setPlayerPaused(true);
+
+  Future<void> _setPlayerPaused(bool paused) async {
     await _invokePlayer(
       'moonfinPause',
-      [true],
+      [paused],
       () async => _controller?.evaluateJavascript(
-        source: 'window.moonfinPause && window.moonfinPause(true);',
+        source: 'window.moonfinPause && window.moonfinPause($paused);',
       ),
     );
   }
 
+  bool _inBackground = false;
+
+  /// The WebView keeps running when the app leaves the screen, so a TV put in
+  /// standby went on playing the game's music.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    switch (state) {
+      case AppLifecycleState.resumed:
+        if (!_inBackground) return;
+        _inBackground = false;
+        // A menu keeps the pause it took; closing it resumes.
+        if (!_menuOpen && !_exiting) unawaited(_setPlayerPaused(false));
+      case AppLifecycleState.inactive:
+        // Transient (a system dialog, the volume panel).
+        break;
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        if (_inBackground) return;
+        _inBackground = true;
+        unawaited(_setPlayerPaused(true));
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _disposeHostMessages?.call();
     _releaseGameplayArtworkBlock();
     _releaseScreensaverBlock();
