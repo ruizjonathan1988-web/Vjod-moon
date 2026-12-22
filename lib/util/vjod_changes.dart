@@ -15,6 +15,11 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.87', [
+    '« Continuer sur la télé » : dans le lecteur du téléphone (bouton Plus), le film ou l’épisode reprend sur la télé, à la même seconde. VJOD doit y être ouvert avec ton compte.',
+    'Si une chaîne passait sur la télé, elle se ferme pour laisser la place au film envoyé.',
+    'Ma TV en panne : un bandeau « Ma TV fait une petite pause » le dit, et les chaînes reviennent toutes seules dès qu’elle répond.',
+  ]),
   VjodRelease('5.85', [
     '« Ok Google, mets TF1 » : les chaînes se lancent à la voix, par leur nom ou leur numéro (« la 6 », « la chaîne 15 »).',
     '« Ok Google, joue à Sonic » : les jeux aussi, et la partie reprend là où tu l’avais laissée. Précise la console s’il y en a plusieurs : « Tetris sur Game Boy ».',

@@ -25,6 +25,8 @@ enum OsdButton {
   // Follows the cast switch and sits beside it in the row, so it gets no
   // switch of its own.
   castControls('castControls'),
+  // VJOD 5.87 : le film du téléphone continue sur la télé.
+  continueOnTv('continueOnTv'),
   volume('volume'),
   quality('quality'),
   zoom('zoom'),
@@ -46,6 +48,7 @@ enum OsdButton {
   bool get isOffered => switch (this) {
     OsdButton.castControls => false,
     OsdButton.cast => !PlatformDetection.isTV,
+    OsdButton.continueOnTv => PlatformDetection.isMobile,
     OsdButton.volume => PlatformDetection.useDesktopUi,
     OsdButton.orientation => PlatformDetection.isMobile,
     OsdButton.fullscreen => PlatformDetection.useDesktopUi,
@@ -66,6 +69,7 @@ enum OsdButton {
     OsdButton.castAndCrew => Icons.people_outline_rounded,
     OsdButton.cast => Icons.cast,
     OsdButton.castControls => Icons.cast_connected,
+    OsdButton.continueOnTv => Icons.tv_rounded,
     OsdButton.volume => Icons.volume_up_rounded,
     OsdButton.quality => Icons.video_settings_outlined,
     OsdButton.zoom => Icons.zoom_out_map,
@@ -88,6 +92,7 @@ enum OsdButton {
     OsdButton.castAndCrew => l10n.castAndCrew,
     OsdButton.cast => l10n.cast,
     OsdButton.castControls => l10n.playerTooltipCastControls,
+    OsdButton.continueOnTv => 'Continuer sur la télé',
     OsdButton.volume => l10n.playerTooltipVolume,
     OsdButton.quality => l10n.playerTooltipPlaybackQuality,
     OsdButton.zoom => l10n.playerZoomMode,
