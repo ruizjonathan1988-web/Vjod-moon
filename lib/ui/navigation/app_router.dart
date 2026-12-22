@@ -598,12 +598,14 @@ final appRouter = GoRouter(
             libraryId: libraryId,
             gameId: gameId,
             serverGameId: state.uri.queryParameters['server'],
+            autoPlay: state.uri.queryParameters['lance'] == '1',
           );
         }
         return GameDetailScreen(
           key: ValueKey('game-$gameId'),
           libraryId: libraryId,
           gameId: gameId,
+          autoPlay: state.uri.queryParameters['lance'] == '1',
         );
       },
     ),

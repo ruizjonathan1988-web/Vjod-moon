@@ -15,8 +15,13 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
-  VjodRelease('5.84', [
+  VjodRelease('5.86', [
     'VJOD arrive sur les ordinateurs Windows, avec son propre installateur. Il se met à jour depuis l’appli, comme sur Mac.',
+  ]),
+  VjodRelease('5.85', [
+    '« Ok Google, mets TF1 » : les chaînes se lancent à la voix, par leur nom ou leur numéro (« la 6 », « la chaîne 15 »).',
+    '« Ok Google, joue à Sonic » : les jeux aussi, et la partie reprend là où tu l’avais laissée. Précise la console s’il y en a plusieurs : « Tetris sur Game Boy ».',
+    'Au micro de la recherche, sur la télé comme sur le téléphone, les mêmes phrases marchent. Quand VJOD hésite, il montre la liste.',
   ]),
   VjodRelease('5.83', [
     'Ma TV, sur la version web (ordinateur) : un bouton « Télécharger » sur un film l’enregistre sur l’ordinateur pour le regarder hors ligne. Selon le format, il se télécharge tout de suite ou s’ouvre dans un onglet pour que tu l’enregistres.',

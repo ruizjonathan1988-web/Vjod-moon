@@ -7,8 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:server_core/server_core.dart';
 
-import '../../../data/services/games/local_game_thumbnails.dart';
-import '../../../data/services/games/local_games.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/game_search.dart';
 import '../../../util/games/merged_game_library.dart';
@@ -76,16 +74,7 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
       items.addAll(await VjodGameShelvesLoader.searchItems(sources));
     }
     if (scope.device) {
-      final store = LocalGamesStore.instance;
-      await store.load();
-      for (final g in store.games) {
-        items.add(GameSearchItem(
-          libraryId: localGamesLibraryId,
-          systemName: libretroThumbnailSystem(g.system)?.label ?? g.system,
-          game: GameSummary(id: g.id, title: g.title, system: g.system, core: '', fileName: g.fileName),
-          local: g,
-        ));
-      }
+      items.addAll(await loadLocalGameItems());
     }
     if (mounted) setState(() => _all = items);
   }
