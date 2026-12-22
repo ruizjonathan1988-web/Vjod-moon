@@ -31,12 +31,16 @@ class LocalGameDetailScreen extends StatefulWidget {
     required this.libraryId,
     required this.gameId,
     this.serverGameId,
+    this.autoPlay = false,
     @visibleForTesting this.store,
   });
 
   final String libraryId;
   final String gameId;
   final String? serverGameId;
+
+  /// Demandé à la voix : la partie se lance dès que le jeu est lu.
+  final bool autoPlay;
 
   /// Defaults to [LocalGamesStore.instance]. Tests pass their own.
   @visibleForTesting
@@ -68,6 +72,7 @@ class _LocalGameDetailScreenState extends State<LocalGameDetailScreen> {
       _game = store.byId(widget.gameId);
       _loading = false;
     });
+    if (widget.autoPlay) unawaited(_play());
   }
 
   Future<void> _play() async {
