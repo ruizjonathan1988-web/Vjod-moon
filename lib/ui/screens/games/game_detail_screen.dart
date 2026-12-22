@@ -58,6 +58,7 @@ class GameDetailScreen extends StatefulWidget {
     super.key,
     required this.libraryId,
     required this.gameId,
+    this.autoPlay = false,
     @visibleForTesting this.debugArtworkDataSource,
     @visibleForTesting this.debugArtworkTransport,
     @visibleForTesting this.debugArtworkActivityGate,
@@ -65,6 +66,10 @@ class GameDetailScreen extends StatefulWidget {
 
   final String libraryId;
   final String gameId;
+
+  /// Demandé à la voix : la partie reprend (ou commence) dès que la
+  /// sauvegarde est vérifiée.
+  final bool autoPlay;
 
   /// Test-only seam. When supplied, [_initializeArtworkDataSource] wires
   /// these directly instead of resolving the real capability probe and
@@ -103,6 +108,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
   ModalRoute<dynamic>? _observedRoute;
   bool _routeIsCovered = false;
   bool _artworkRefreshQueued = false;
+  late bool _autoPlayPending = widget.autoPlay;
 
   /// Number of in-flight `showDialog` calls from this screen. Dialogs push a
   /// route too, which fires [didPushNext] the same as navigating away to the
@@ -364,6 +370,11 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
         return;
       }
       _primaryActionFocusNode.requestFocus();
+      // Une seule fois : revenir de la partie laisse sur la fiche.
+      if (_autoPlayPending && _saveReadiness != _SaveReadiness.failed) {
+        _autoPlayPending = false;
+        _play(fresh: false);
+      }
     });
   }
 
