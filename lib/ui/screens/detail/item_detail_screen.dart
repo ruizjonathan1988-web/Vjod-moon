@@ -7,6 +7,7 @@ import '../../widgets/bounded_network_image.dart';
 import '../../widgets/floating_notification.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
+import '../../../data/services/vjod/ma_tv_reports.dart';
 import '../../../data/services/vjod/iptv_episodes.dart' show iptvNextEpisode;
 import '../../widgets/vjod/provider_play.dart' show playIptvEpisode;
 import '../../../data/services/vjod/simple_mode.dart';
@@ -10840,6 +10841,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         () => searchRemoteSubtitlesIn(client.itemsApi, item.id, languages),
       );
     } catch (error) {
+      MaTvReports.instance.subtitles('Recherche de sous-titres impossible : $error', where: 'serveur', title: item.displayTitle);
       if (!context.mounted) {
         return;
       }
@@ -10862,6 +10864,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       return;
     }
     if (results.isEmpty) {
+      MaTvReports.instance.subtitles('Sous-titres introuvables (${languages.join(', ')})', where: 'serveur', title: item.displayTitle);
       trySnackBar(
         messenger,
         SnackBar(
@@ -10952,6 +10955,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         ),
       );
     } catch (error) {
+      MaTvReports.instance.subtitles('Téléchargement du sous-titre impossible : $error', where: 'serveur', title: item.displayTitle);
       if (!context.mounted) {
         return;
       }

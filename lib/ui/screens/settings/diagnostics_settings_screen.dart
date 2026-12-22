@@ -150,11 +150,12 @@ class _DiagnosticsSettingsScreenState extends State<DiagnosticsSettingsScreen> {
               ),
               SwitchPreferenceTile(
                 preference: UserPreferences.crashReportsEnabled,
-                title: 'Send Crash Reports to Server',
+                title: 'Signaler les soucis tout seul',
                 subtitle:
-                    'Save a report when the app crashes and send it to your '
-                    'own server the next time it connects. Nothing is sent '
-                    'anywhere else.',
+                    'Plantage, lecture ratée ou coupée, démarrage trop long, '
+                    'sous-titres introuvables : envoyés au serveur de la '
+                    'maison avec le titre, la minute et l’appareil. Rien ne '
+                    'part ailleurs.',
                 icon: Icons.report_outlined,
               ),
               _Section(

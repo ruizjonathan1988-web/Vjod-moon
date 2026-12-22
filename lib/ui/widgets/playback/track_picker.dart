@@ -8,6 +8,7 @@ import 'package:server_core/server_core.dart';
 import '../../../auth/repositories/user_repository.dart';
 import '../../../data/models/aggregated_item.dart';
 import '../../../data/services/log_service.dart';
+import '../../../data/services/vjod/ma_tv_reports.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../playback/delay_limits.dart';
 import '../../../playback/media3_player_backend.dart';
@@ -354,6 +355,7 @@ abstract final class TrackPicker {
         () => searchRemoteSubtitlesIn(client.itemsApi, item.id, languages),
       );
     } catch (error) {
+      MaTvReports.instance.subtitles('Recherche de sous-titres impossible : $error', where: 'serveur', title: item.displayTitle);
       if (!context.mounted) return;
       messenger.showSnackBar(
         SnackBar(
@@ -367,6 +369,7 @@ abstract final class TrackPicker {
 
     if (!context.mounted) return;
     if (results.isEmpty) {
+      MaTvReports.instance.subtitles('Sous-titres introuvables (${languages.join(', ')})', where: 'serveur', title: item.displayTitle);
       messenger.showSnackBar(
         SnackBar(
           content: Text(l10n.noRemoteSubtitlesFound(languages.join(', '))),
@@ -463,6 +466,7 @@ abstract final class TrackPicker {
         SnackBar(content: Text(l10n.subtitleDownloadedPending)),
       );
     } catch (error) {
+      MaTvReports.instance.subtitles('Téléchargement du sous-titre impossible : $error', where: 'serveur', title: item.displayTitle);
       if (!context.mounted) return;
       messenger.showSnackBar(
         SnackBar(
