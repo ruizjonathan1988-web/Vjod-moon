@@ -28,11 +28,13 @@ import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_reports.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/vjod_votes.dart';
+import '../../../data/services/web_download_helper.dart';
 import '../../../preference/seerr_preferences.dart';
 import '../../../data/services/vjod/iptv_versions.dart';
 import '../../../data/services/vjod/xtream_catalog.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/fullscreen_helper.dart';
+import '../../../util/matv_download_name.dart';
 import '../../../util/system_ui.dart';
 import '../../navigation/destinations.dart';
 import '../../screensaver/screensaver_controller.dart';
@@ -2001,6 +2003,17 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         ],
       );
 
+  /// Web only: asks the browser to save the current film so it can be watched
+  /// offline on the computer. The browser decides where it lands; depending on
+  /// the format it downloads straight away or opens so it can be saved by hand.
+  void _downloadToComputer() {
+    final url = _urlOverride ?? widget.url;
+    triggerBrowserDownload(url, maTvDownloadName(widget.title, url));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text('Téléchargement lancé dans le navigateur.')),
+    );
+  }
+
   /// Les boutons de droite, icônes seules, dans l'ordre du serveur : vitesse,
   /// sous-titres, audio, puis ce que le lecteur Ma TV a en plus.
   List<Widget> _osdSecondary(String audioName, String subName) {
@@ -2013,6 +2026,10 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
           text: '${_speed.toString().replaceAll('.0', '')}x', size: size, extent: extent),
       b(Icons.subtitles_outlined, 'Sous-titres : $subName', () => unawaited(_subsMenu())),
       b(Icons.audiotrack_outlined, audioName.isEmpty ? 'Audio' : 'Audio : $audioName', () => unawaited(_audioMenu())),
+      // Web only: let the computer save the film file to watch it offline.
+      // Films have a movie URL; live and recordings don't, so they never show it.
+      if (kIsWeb && movieIdOfUrl(_urlOverride ?? widget.url) != null)
+        b(Icons.download_rounded, 'Télécharger', _downloadToComputer),
       if (_versionCopies.isNotEmpty) b(Icons.video_library_outlined, 'Version', () => unawaited(_versionMenu())),
       if (iptvCastAvailable) b(Icons.cast, 'Caster', () => unawaited(_cast())),
       b(_sleepStep == 0 ? Icons.bedtime_outlined : Icons.bedtime_rounded, videoSleepTip(_sleepStep), _nextSleep),

@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.83', [
+    'Ma TV, sur la version web (ordinateur) : un bouton « Télécharger » sur un film l’enregistre sur l’ordinateur pour le regarder hors ligne. Selon le format, il se télécharge tout de suite ou s’ouvre dans un onglet pour que tu l’enregistres.',
+  ]),
   VjodRelease('5.82', [
     'Le téléphone en 2e écran : dans le lecteur, « Téléphone en 2e écran » montre un QR code. Scanne-le et ton téléphone suit la télé, sans rien installer.',
     'Films et séries : qui joue, avec photo et rôle, et les invités de l’épisode en premier.',
