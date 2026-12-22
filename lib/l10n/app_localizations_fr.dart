@@ -10937,7 +10937,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get serverUnreachableBannerTitle =>
-      'Impossible de joindre votre serveur';
+      'Le serveur fait une petite pause';
 
   @override
   String get serverUnreachableBannerSubtitle =>

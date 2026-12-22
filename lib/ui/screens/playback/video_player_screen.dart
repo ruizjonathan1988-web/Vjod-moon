@@ -19,6 +19,7 @@ import 'package:volume_controller/volume_controller.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../../data/services/seerr/taste_profile.dart';
+import '../../../data/services/vjod/vjod_alerts.dart';
 import '../../../data/services/vjod/vjod_votes.dart';
 import '../../../data/utils/chapter_markers.dart';
 import '../../../preference/seerr_preferences.dart';
@@ -99,6 +100,7 @@ import '../../../l10n/app_localizations.dart';
 import '../../util/error_message.dart';
 import '../../../playback/media3_player_backend.dart';
 import '../../../util/system_ui.dart';
+import '../../../util/vjod_continue_on_tv.dart';
 import '../../../util/vjod_recap.dart';
 import '../../../data/services/vjod/background_playback.dart';
 import '../../../util/vjod_sleep_timer.dart';
@@ -106,6 +108,7 @@ import '../../../playback/second_screen/second_screen.dart';
 import '../../../playback/second_screen/second_screen_state.dart';
 import '../../../data/services/vjod/soundtrack.dart';
 import '../../widgets/vjod/second_screen_dialog.dart';
+import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../../../playback/server_film_rescue.dart';
 import '../../../util/vjod_log.dart';
 import 'playback_takeover.dart';
@@ -6582,6 +6585,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               extent: secondaryExtent,
               tooltip: l10n.playerTooltipCastControls,
             ),
+          if (OsdButton.continueOnTv.isOffered && shows(OsdButton.continueOnTv))
+            OsdButton.continueOnTv: _controlButton(
+              OsdButton.continueOnTv.icon,
+              onPressed: () => unawaited(_continueOnTv()),
+              size: secondaryIconSize,
+              extent: secondaryExtent,
+              tooltip: OsdButton.continueOnTv.label(l10n),
+            ),
           if (PlatformDetection.useDesktopUi &&
               _castService.activeKind == null &&
               shows(OsdButton.volume))
@@ -8721,6 +8732,86 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       subtitleStreamIndex: _manager.subtitleStreamIndex,
     );
     await pauseLocalPlaybackForCastHandoff();
+  }
+
+  bool _sendingToTv = false;
+
+  /// VJOD 5.87 : « Continuer sur la télé ». Le film reprend sur la télé où
+  /// VJOD est ouvert avec le même compte, puis ce lecteur se ferme. Tant que
+  /// la télé n'a pas vraiment démarré, rien n'est perdu ici : juste en pause.
+  Future<void> _continueOnTv() async {
+    final item = _queue.currentItem;
+    if (_sendingToTv || item is! AggregatedItem) return;
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String text) => messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+    if (_manager.isOfflinePlayback) {
+      say(AppLocalizations.of(context).castingUnavailableOffline);
+      return;
+    }
+    _sendingToTv = true;
+    try {
+      final client = GetIt.instance<MediaServerClientFactory>().getClientIfExists(item.serverId) ??
+          GetIt.instance<MediaServerClient>();
+      final sessions = await client.sessionApi.getSessions();
+      final tvs = tvSessions(sessions, userId: client.userId ?? '', selfDeviceId: client.deviceInfo.id);
+      if (!mounted) return;
+      if (tvs.isEmpty) {
+        say('Ouvre VJOD sur la télé avec ton compte, puis réessaie.');
+        return;
+      }
+      var tv = tvs.first;
+      if (tvs.length > 1) {
+        final picked = await showVjodActionSheet(
+          context,
+          title: 'Continuer sur la télé',
+          actions: [for (final t in tvs) VjodSheetAction(t.sessionId, Icons.tv_rounded, t.deviceName)],
+        );
+        if (picked == null || !mounted) return;
+        tv = tvs.firstWhere((t) => t.sessionId == picked);
+      }
+
+      await _manager.pause();
+      say('Envoi sur ${tv.deviceName}…');
+      final start = _queue.currentIndex < 0 ? 0 : _queue.currentIndex;
+      final next = _queue.items.skip(start).whereType<AggregatedItem>().take(50).toList(growable: false);
+      await _castService.playToTarget(
+        CastTarget(id: tv.sessionId, kind: CastTargetKind.jellyfinSession, title: tv.deviceName),
+        item: item,
+        queueItems: next.length > 1 ? next : null,
+        startPositionTicks: _state.position.inMicroseconds * 10,
+        audioStreamIndex: _manager.audioStreamIndex,
+        subtitleStreamIndex: _manager.subtitleStreamIndex,
+      );
+      VjodAlerts.sentToTv(tv.sessionId, item.id);
+
+      // Le serveur accepte l'envoi même si la télé dort : on attend de la voir
+      // démarrer.
+      var started = false;
+      for (var i = 0; i < 10 && !started && mounted; i++) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        try {
+          started = tvIsPlaying(await client.sessionApi.getSessions(), sessionId: tv.sessionId, itemId: item.id);
+        } catch (_) {
+          // Le prochain tour redemande.
+        }
+      }
+      if (!mounted) return;
+      if (started) {
+        say('Ça continue sur ${tv.deviceName}');
+        await _exitPlayback();
+      } else {
+        await _castService.stop(CastTargetKind.jellyfinSession).catchError((_) {});
+        say('${tv.deviceName} n’a pas démarré. Vérifie que VJOD y est ouvert et réessaie.');
+      }
+    } catch (e) {
+      vjodLogError('Continuer sur la télé', e);
+      if (_castService.activeKind == CastTargetKind.jellyfinSession) _castService.setActiveKind(null);
+      if (mounted) say('Impossible de joindre la télé. Réessaie dans un instant.');
+    } finally {
+      _sendingToTv = false;
+    }
   }
 
   void _showCastControls() {
