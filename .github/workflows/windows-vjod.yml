@@ -61,29 +61,18 @@ jobs:
           }
           Copy-Item (Get-ChildItem VJOD_Windows_v*.exe | Select-Object -First 1) vjod-windows.exe
 
-      # Installs it like a user would, opens it and looks at the screen.
+      # Installs it like a user would and checks it stays open. No screenshot:
+      # it would show the server's address on a public repository.
       - name: Installer et ouvrir VJOD
         run: |
           $setup = Start-Process .\vjod-windows.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER' -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Installation : code $($setup.ExitCode)" }
           $app = Start-Process "$env:LOCALAPPDATA\Programs\VJOD\vjod.exe" -PassThru
           Start-Sleep -Seconds 45
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $image = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $image.Save("$PWD\ouverture.png")
           $app.Refresh()
           if ($app.HasExited) { throw "VJOD s'est fermé à l'ouverture (code $($app.ExitCode))" }
           Write-Host "Fenêtre : $($app.MainWindowTitle), répond : $($app.Responding)"
           Stop-Process -Id $app.Id
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ouverture-windows
-          path: ouverture.png
-          if-no-files-found: warn
 
       - name: Publier
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
