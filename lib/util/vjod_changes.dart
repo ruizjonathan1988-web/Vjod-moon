@@ -15,6 +15,12 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.82', [
+    'Le téléphone en 2e écran : dans le lecteur, « Téléphone en 2e écran » montre un QR code. Scanne-le et ton téléphone suit la télé, sans rien installer.',
+    'Films et séries : qui joue, avec photo et rôle, et les invités de l’épisode en premier.',
+    'Films et séries : l’album de la bande originale et ses titres, avec un extrait de 30 secondes à écouter sur le téléphone.',
+    'Matchs en direct : score, buts, corners, cartons ou score par période. « Zéro spoiler » cache tout quand tu n’es pas au direct ou que tu enregistres le match.',
+  ]),
   VjodRelease('5.81', [
     'Sport : « Rattraper le match » quand tu arrives en retard. Le match repart du coup d’envoi en ×1,5 (ou ×2), saute la mi-temps et te ramène au direct.',
     'Lecteur : après une pause, « Rattraper le match » repart de là où tu t’étais arrêté.',

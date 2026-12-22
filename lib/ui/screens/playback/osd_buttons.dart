@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../preference/button_layout.dart';
+import '../../../playback/second_screen/second_screen.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
 
@@ -32,7 +33,9 @@ enum OsdButton {
   fullscreen('fullscreen'),
   floatOnTop('floatOnTop'),
   // VJOD 5.54 : minuterie de sommeil.
-  sleep('sleep');
+  sleep('sleep'),
+  // VJOD 5.80 : le téléphone en 2e écran.
+  secondScreen('secondScreen');
 
   const OsdButton(this.id);
 
@@ -48,6 +51,7 @@ enum OsdButton {
     OsdButton.fullscreen => PlatformDetection.useDesktopUi,
     OsdButton.floatOnTop =>
       PlatformDetection.useDesktopUi && !PlatformDetection.isWeb,
+    OsdButton.secondScreen => SecondScreen.offered,
     _ => true,
   };
 
@@ -70,6 +74,7 @@ enum OsdButton {
     OsdButton.fullscreen => Icons.fullscreen_rounded,
     OsdButton.floatOnTop => Icons.push_pin_outlined,
     OsdButton.sleep => Icons.bedtime_outlined,
+    OsdButton.secondScreen => Icons.phonelink_rounded,
   };
 
   String label(AppLocalizations l10n) => switch (this) {
@@ -91,6 +96,7 @@ enum OsdButton {
     OsdButton.fullscreen => l10n.fullscreen,
     OsdButton.floatOnTop => l10n.playerTooltipFloatOnTop,
     OsdButton.sleep => 'Minuterie de sommeil',
+    OsdButton.secondScreen => 'Téléphone en 2e écran',
   };
 }
 
