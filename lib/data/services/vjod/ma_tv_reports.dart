@@ -25,7 +25,9 @@ import '../../../util/vjod_timings.dart';
 /// One thing that went wrong, as Ma TV stores it (`/tv/api/report`).
 @immutable
 class MaTvReport {
-  /// `crash`, `error` or `play`.
+  /// `crash`, `error`, `play` (would not play), `cut` (the picture stopped),
+  /// `slow` (too long to start) or `subs` (no subtitles). A Ma TV before
+  /// 3.137 files the last three under `error`.
   final String kind;
   final String message;
   final String stack;
@@ -36,6 +38,9 @@ class MaTvReport {
   final String title;
   final String player;
   final String source;
+
+  /// Where in the film, in seconds (0: unknown, or live).
+  final int position;
   final int at;
 
   MaTvReport({
@@ -47,6 +52,7 @@ class MaTvReport {
     this.title = '',
     this.player = '',
     this.source = '',
+    this.position = 0,
     int? at,
   }) : at = at ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
@@ -59,6 +65,7 @@ class MaTvReport {
     if (title.isNotEmpty) 'title': title,
     if (player.isNotEmpty) 'player': player,
     if (source.isNotEmpty) 'source': source,
+    if (position > 0) 'pos': position,
     'at': at,
   };
 
@@ -76,6 +83,7 @@ class MaTvReport {
       title: m['title']?.toString() ?? '',
       player: m['player']?.toString() ?? '',
       source: m['source']?.toString() ?? '',
+      position: (m['pos'] as num?)?.toInt() ?? 0,
       at: (m['at'] as num?)?.toInt(),
     );
   }
@@ -91,6 +99,7 @@ class MaTvReport {
     title: title,
     player: player,
     source: _cut(redactIptvSecrets(source), 120),
+    position: position,
     at: at,
   );
 
@@ -152,7 +161,7 @@ class MaTvReports {
   }
 
   /// A channel, film or episode that would not play.
-  void play(String message, {String where = 'tv', String channel = '', String title = '', String player = '', String source = ''}) {
+  void play(String message, {String where = 'tv', String channel = '', String title = '', String player = '', String source = '', Duration position = Duration.zero}) {
     report(MaTvReport(
       kind: 'play',
       message: message,
@@ -161,7 +170,14 @@ class MaTvReports {
       title: title,
       player: player,
       source: source,
+      position: position.inSeconds,
     ), key: 'play|$where|$channel|$title|$message');
+  }
+
+  /// Subtitles asked for, and none found (or they would not show).
+  void subtitles(String message, {required String where, String title = '', String player = ''}) {
+    report(MaTvReport(kind: 'subs', message: message, where: where, title: title, player: player),
+        key: 'subs|$where|$title|$message');
   }
 
   /// Keeps [r] and sends it shortly (it waits on the device if Ma TV can't

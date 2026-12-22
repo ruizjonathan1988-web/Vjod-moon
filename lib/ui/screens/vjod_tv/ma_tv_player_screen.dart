@@ -21,6 +21,7 @@ import '../../../data/services/vjod/background_playback.dart';
 import '../../../data/services/vjod/ma_tv_multiview.dart';
 import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_reports.dart';
+import '../../../data/services/vjod/playback_trouble.dart';
 import '../../../data/services/vjod/ma_tv_sports.dart';
 import '../../../data/services/vjod/stall_memory.dart';
 import '../../../data/services/vjod/tv_sources.dart';
@@ -195,14 +196,24 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   /// The picture never came: Ma TV hears which channel, with which player,
   /// and what the screen said.
   void _reportFailure() {
+    _trouble.failed();
     final ch = _channel;
     MaTvReports.instance.play(
       _status ?? 'Pas d’image',
       channel: '${ch.number} ${ch.name}',
-      player: _engine.runtimeType.toString().replaceAll('TvEngine', ''),
-      source: _replaying != null ? 'replay' : (_delay > Duration.zero ? 'différé' : 'direct'),
+      player: _playerName,
+      source: _sourceKind,
     );
   }
+
+  String get _playerName => _engine.runtimeType.toString().replaceAll('TvEngine', '');
+  String get _sourceKind => _replaying != null ? 'replay' : (_delay > Duration.zero ? 'différé' : 'direct');
+
+  /// VJOD 5.91 : coupures et démarrages trop longs, envoyés tout seuls à Ma TV.
+  late final PlaybackTrouble _trouble = PlaybackTrouble(
+    where: 'tv',
+    now: () => (player: _playerName, position: Duration.zero),
+  );
   bool get _touch => !PlatformDetection.isTV;
 
   /// A computer (or its browser): a mouse moves over the picture, the window
@@ -338,6 +349,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _subs.add(e.firstFrame.listen((_) {
       if (!identical(e, _engine) || _picture) return;
       _picture = true;
+      _trouble.picture();
       _zapCover = false;
       _armSmooth(false);
       final opened = _openedAt;
@@ -356,6 +368,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _subs.add(e.buffering.listen((b) {
       if (!identical(e, _engine) || !mounted || !_picture) return;
       setState(() => _status = b ? _t('Mise en mémoire…', 'Buffering…', 'Буферизация…', '缓冲中…') : null);
+      if (_pausedAt == null) _trouble.buffering(b);
       _onBuffering(b);
     }));
     _subs.add(e.errors.listen((_) {
@@ -375,6 +388,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         // Back to no picture: a recovery before the reconnect delay sets it
         // again and cancels the reopen.
         _picture = false;
+        _trouble.interrupted();
         _reconnect();
       }
     }));
@@ -389,6 +403,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         return;
       }
       _picture = false;
+      _trouble.interrupted();
       _reconnect();
     }));
     return e;
@@ -570,6 +585,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
 
   @override
   void dispose() {
+    _trouble.close();
     _stopPip();
     unawaited(VjodBackgroundPlayback.stop(this));
     _screensaver(false);
@@ -649,6 +665,13 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       return;
     }
     final seq = ++_tuneSeq;
+    final kind = _sourceKind;
+    _trouble.open(
+      '${ch.id}|$kind|${_replaying?.start}',
+      channel: '${ch.number} ${ch.name}',
+      title: _replaying?.title ?? '',
+      source: kind,
+    );
     _freezeTimer?.cancel();
     _freezeTimer = null;
     _picture = false;
@@ -924,6 +947,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     }
     if (_replaying != null) {
       final pos = _engine.position + Duration(seconds: seconds);
+      _trouble.seeked();
       unawaited(_engine.seek(pos < Duration.zero ? Duration.zero : pos));
       setState(() => _status = seconds < 0 ? '−30 s' : '+30 s');
       _showBanner(time: const Duration(seconds: 2));
@@ -990,6 +1014,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     final paused = _pausedAt;
     if (paused == null) {
       _pausedAt = DateTime.now();
+      _trouble.pause();
       unawaited(_engine.pause());
       _bannerTimer?.cancel();
       setState(() {
@@ -1461,6 +1486,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     final here = _channel;
     _watchdog?.cancel();
     _zapTimer?.cancel();
+    _trouble.close();
     await _engine.stop().catchError((_) {});
     if (!mounted) return;
     final pick = await Navigator.of(context).push<MaTvChannel>(
