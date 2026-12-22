@@ -8,6 +8,7 @@
 import 'package:get_it/get_it.dart';
 
 import '../../../preference/user_preferences.dart';
+import '../sport/match_catch_up.dart';
 
 class SportChannel {
   final String id;
@@ -73,7 +74,32 @@ class SportEvent {
     this.odds = const {},
     this.last,
     this.channels = const [],
+    this.hidden = false,
+    this.breaks = const [],
   });
+
+  /// Les mi-temps vues par Ma TV (3.134), pour rattraper le match.
+  final List<MatchBreak> breaks;
+
+  /// Le score est caché (« Zéro spoiler », voir score_guard.dart).
+  final bool hidden;
+
+  /// Le même match sans score, ni but, ni cotes, ni minute : rien qui dise ce
+  /// qui s'y est passé (une prolongation en dit déjà trop).
+  SportEvent withoutScore() => SportEvent(
+    id: id,
+    sport: sport,
+    sportName: sportName,
+    competition: competition,
+    country: country,
+    home: home,
+    away: away,
+    start: start,
+    state: state,
+    channels: channels,
+    hidden: true,
+    breaks: breaks,
+  );
 
   bool get live => state == 'live';
   bool get finished => state == 'end';
@@ -121,6 +147,7 @@ class SportEvent {
       period: j['period']?.toString(),
       odds: odds,
       last: last,
+      breaks: MatchBreak.listFrom(j['breaks']),
       channels: [
         if (j['chans'] is List)
           for (final c in j['chans'] as List)

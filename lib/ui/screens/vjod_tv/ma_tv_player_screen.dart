@@ -12,6 +12,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 
+import '../../../data/services/sport/match_catch_up.dart';
+import '../../../data/services/sport/score_guard.dart';
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_ceiling.dart';
 import '../../../platform/pip_service.dart';
@@ -53,6 +55,9 @@ class MaTvPlayerScreen extends StatefulWidget {
   /// A past programme to open in replay rather than the live channel.
   final MaTvProgram? startReplay;
 
+  /// VJOD 5.78 : le match à rattraper dès l'ouverture (fiche de Sport).
+  final SportEvent? catchUp;
+
   /// Kids Mode: only the channels given, no sources, no other categories.
   final bool kids;
 
@@ -64,6 +69,7 @@ class MaTvPlayerScreen extends StatefulWidget {
     required this.categoryLabel,
     this.categories = const [],
     this.startReplay,
+    this.catchUp,
     this.kids = false,
   });
 
@@ -283,14 +289,19 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     if (!widget.kids) {
       _sportsChoices = SportsChoices.read();
       final c = _sportsChoices;
-      if (c.banner || c.teams.isNotEmpty || c.reminders.isNotEmpty) {
+      if (c.on || c.banner || c.teams.isNotEmpty || c.reminders.isNotEmpty) {
         unawaited(_readSports());
         _sportsTimer = Timer.periodic(const Duration(seconds: 60), (_) => unawaited(_readSports()));
       }
     }
     if (_list.isNotEmpty) {
       final replay = widget.startReplay;
-      if (replay != null) {
+      final missed = widget.catchUp;
+      if (missed != null && !WebTvEngine.wanted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_startCatchUp(missed));
+        });
+      } else if (replay != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _playReplay(replay);
         });
@@ -364,6 +375,10 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     // The picture had started and the stream ended anyway (the link to the
     // seedbox dropped, the provider closed…): open the same address again.
     _subs.add(e.completed.listen((done) {
+      if (identical(e, _engine) && done == true && mounted && _catchUp && _replaying != null && _picture) {
+        _catchReplayEnded();
+        return;
+      }
       if (!identical(e, _engine) || done != true || !mounted || _replaying != null || _pausedAt != null || !_picture) {
         return;
       }
@@ -558,6 +573,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     for (final s in _subs) {
       s.cancel();
     }
+    _stopCatchUp();
     final exo = _exo, mpv = _mpv, apple = _apple;
     if (exo != null) unawaited(exo.dispose());
     if (mpv != null) unawaited(mpv.dispose());
@@ -592,6 +608,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     if (_tunedId != null && _tunedId != tunedId) _prev = _tunedSnap;
     _tunedId = tunedId;
     _tunedSnap = (list: _list, index: _index, catId: _catId, catLabel: _catLabel);
+    _stopCatchUp();
     _replaying = null;
     _delay = Duration.zero;
     _pausedAt = null;
@@ -637,6 +654,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _openedCh = ch;
     _retried = retry;
     _openedAt = DateTime.now();
+    _catchPos = null;
     _exoSoundSince = null;
     _playingId = ch.id;
     final engine = _engineFor(ch);
@@ -886,6 +904,16 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   /// LEFT / RIGHT: 30 s back or forward. Presses in a row add up and the
   /// stream reopens once, a moment after the last one.
   void _seekBy(int seconds) {
+    if (_catchUp && _replaying != null) {
+      // Le replay du fournisseur se rouvre à la minute voulue.
+      final back = _delay - Duration(seconds: seconds);
+      if (back <= catchUpLiveAt) {
+        _goLive();
+      } else {
+        _openCatchUpReplay(DateTime.now().subtract(back));
+      }
+      return;
+    }
     if (_replaying != null) {
       final pos = _engine.position + Duration(seconds: seconds);
       unawaited(_engine.seek(pos < Duration.zero ? Duration.zero : pos));
@@ -967,6 +995,194 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     unawaited(_applyDelay(DateTime.now().difference(shownAt), resume: true));
   }
 
+  // ---------------------------------------------------------------- rattraper un match
+  // VJOD 5.78 : [_delay] fond pendant la lecture accélérée ; à zéro, c'est le
+  // direct. L'image vient du tampon de la seedbox, sinon du replay du
+  // fournisseur ([_replaying]).
+  bool _catchUp = false;
+  double _catchRate = catchUpRates.first;
+  Timer? _catchTimer;
+  DateTime? _catchAt;
+  Duration? _catchPos;
+  DateTime? _catchReopenedAt;
+  String _catchShown = '';
+  final Set<DateTime> _catchSkipped = {};
+
+  /// Le match en cours sur la chaîne, et celui qu'on rattrape.
+  SportEvent? _match;
+  SportEvent? _catchMatch;
+
+  Future<void> _startCatchUp(SportEvent match) async {
+    final ch = _channel;
+    final now = DateTime.now();
+    final wasBehind = _pausedAt != null || _delay > Duration.zero;
+    // Déjà en différé ou en pause : on repart de là, sinon du coup d'envoi.
+    final from = wasBehind ? (_pausedAt ?? now).subtract(_delay) : match.start;
+    final info = await _client.shiftInfo(ch);
+    if (!mounted || _channel.id != ch.id) return;
+    final kept = info != null && info.available ? info.from : null;
+    _catchMatch = match;
+    _catchReopenedAt = null;
+    if (kept != null && !from.isBefore(kept)) {
+      _beginCatchUp();
+      await _catchFromBuffer(DateTime.now().difference(from));
+    } else if (ch.replayDays > 0) {
+      _beginCatchUp();
+      _openCatchUpReplay(from);
+    } else if (kept != null && now.difference(kept) > const Duration(minutes: 2)) {
+      // Le début n'est plus là : du plus loin qu'on a gardé.
+      _beginCatchUp();
+      await _catchFromBuffer(DateTime.now().difference(kept));
+    } else {
+      _catchMatch = null;
+      final msg = _t('Rien de gardé pour ce match : enregistre-le la prochaine fois pour pouvoir le rattraper',
+          'Nothing kept for this match: record it next time to catch up', 'Этот матч не сохранён: в следующий раз запиши его', '此比赛没有缓存：下次请录制以便追看');
+      if (_openedCh == null) _tune(immediate: true);
+      setState(() => _status = msg);
+      _showBanner(time: const Duration(seconds: 8));
+    }
+  }
+
+  void _beginCatchUp() {
+    _catchUp = true;
+    _catchSkipped.clear();
+    _catchAt = DateTime.now();
+    _catchPos = null;
+    _catchTimer?.cancel();
+    _catchTimer = Timer.periodic(const Duration(seconds: 1), (_) => _catchTick());
+  }
+
+  /// Ouvre le tampon [delay] derrière le direct. D'ici là, [_picture] est
+  /// faux : l'horloge du rattrapage attend la nouvelle image.
+  Future<void> _catchFromBuffer(Duration delay) async {
+    final opened = _openedAt, before = _delay, picture = _picture;
+    _delay = delay;
+    _picture = false;
+    await _applyDelay(delay);
+    if (!mounted || !identical(_openedAt, opened)) return;
+    // Le tampon n'a pas répondu : l'image d'avant continue.
+    _picture = picture;
+    if (before > Duration.zero) {
+      _delay = before;
+      return;
+    }
+    _delay = Duration.zero;
+    setState(_stopCatchUp);
+    if (_openedCh == null) _tune(immediate: true);
+  }
+
+  void _openCatchUpReplay(DateTime at) {
+    final now = DateTime.now();
+    final match = _catchMatch;
+    final title = match == null ? _channel.name : '${match.home} \u2013 ${match.away}';
+    _seekTimer?.cancel();
+    _seekPending = false;
+    _pausedAt = null;
+    setState(() {
+      _overlay = _Overlay.none;
+      _delay = now.difference(at);
+      _replaying = MaTvProgram(title: title, start: at, end: now);
+      _status = _t('Ouverture du replay…', 'Opening the replay…', 'Открытие повтора…', '正在打开回放…');
+      _sourceLine = null;
+    });
+    _showBanner(time: const Duration(seconds: 6));
+    // [MaTvClient.replayUri] part deux minutes plus tôt, pour les guides peu
+    // précis : ici l'heure est la bonne.
+    final asked = MaTvProgram(title: title, start: at.add(const Duration(minutes: 2)), end: now.add(const Duration(minutes: 5)));
+    unawaited(_open(_channel, _client.replayUri(_channel, asked)));
+  }
+
+  /// Le replay s'arrête à ce que le fournisseur avait quand on l'a ouvert : on
+  /// le rouvre où on en est ; s'il n'a rien de plus, c'est le direct.
+  void _catchReplayEnded() {
+    final now = DateTime.now();
+    final last = _catchReopenedAt;
+    if (_delay <= catchUpLiveAt || (last != null && now.difference(last) < const Duration(minutes: 1))) {
+      _goLive();
+      return;
+    }
+    _catchReopenedAt = now;
+    _openCatchUpReplay(now.subtract(_delay));
+  }
+
+  void _catchTick() {
+    if (!mounted || !_catchUp) return;
+    final now = DateTime.now();
+    final elapsed = now.difference(_catchAt ?? now);
+    _catchAt = now;
+    if (_pausedAt != null) {
+      _catchPos = null;
+      return;
+    }
+    if (!_picture) {
+      // Pas encore d'image : on attend au même instant du match.
+      _catchPos = null;
+      _delay += elapsed;
+      return;
+    }
+    final pos = _engine.position;
+    final before = _catchPos;
+    _catchPos = pos;
+    if (before == null) {
+      // Chaque ouverture repart à la vitesse normale.
+      unawaited(_engine.setSpeed(_catchRate).catchError((_) {}));
+    } else {
+      _delay = catchUpDelay(_delay, elapsed: elapsed, played: pos - before);
+    }
+    if (_seekPending) return;
+    if (_delay <= catchUpLiveAt) {
+      _goLive();
+      setState(() => _status = _t('Tu as rattrapé le direct', 'You’re back to live', 'Ты догнал эфир', '已追上直播'));
+      return;
+    }
+    final breaks = [
+      for (final b in _catchMatch?.breaks ?? const <MatchBreak>[]) if (!_catchSkipped.contains(b.start)) b,
+    ];
+    final to = catchUpJump(now.subtract(_delay), breaks, exact: _replaying == null);
+    if (to != null) {
+      // Une seule fois : un retour en arrière la laisse passer.
+      _catchSkipped.addAll([for (final b in breaks) if (b.start.isBefore(to)) b.start]);
+      final left = now.difference(to);
+      if (left <= catchUpLiveAt) {
+        _goLive();
+      } else if (_replaying != null) {
+        _openCatchUpReplay(to);
+      } else {
+        unawaited(_catchFromBuffer(left));
+      }
+      _sayFlash(_t('Mi-temps sautée', 'Half-time skipped', 'Перерыв пропущен', '已跳过中场休息'));
+      return;
+    }
+    final label = catchUpBehind(_delay);
+    if (label != _catchShown) setState(() => _catchShown = label);
+  }
+
+  /// ×1,5, puis ×2, puis vitesse normale (en différé).
+  void _nextCatchUpRate() {
+    final i = catchUpRates.indexOf(_catchRate);
+    if (i + 1 < catchUpRates.length) {
+      setState(() => _catchRate = catchUpRates[i + 1]);
+      unawaited(_engine.setSpeed(_catchRate).catchError((_) {}));
+    } else {
+      setState(_stopCatchUp);
+    }
+    _showBanner(time: const Duration(seconds: 6));
+  }
+
+  void _stopCatchUp() {
+    _catchTimer?.cancel();
+    _catchTimer = null;
+    if (!_catchUp) return;
+    _catchUp = false;
+    _catchMatch = null;
+    _catchRate = catchUpRates.first;
+    unawaited(_engine.setSpeed(1).catchError((_) {}));
+  }
+
+  String get _delayLabel => _catchUp
+      ? '${_t('Rattrapage', 'Catching up', 'Догоняем', '追看')} ${catchUpRateLabel(_catchRate)} · ${catchUpBehind(_delay)}'
+      : '${_t('Différé', 'Delayed', 'Задержка', '延时')} ${fmtDelay(_delay)}';
+
   /// "Watch from the start": out of the buffer when it goes back that far,
   /// else from the provider's replay.
   Future<void> _fromStart(MaTvProgram cur) async {
@@ -1011,6 +1227,12 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       if (away) VjodPlayerAction(Icons.live_tv_rounded, _t('Revenir au direct', 'Back to live', 'Вернуться в эфир', '回到直播'), _goLive, accent: true),
       VjodPlayerAction(Icons.list_rounded, _t('Chaînes', 'Channels', 'Каналы', '频道'), _openList),
       VjodPlayerAction(Icons.grid_view_rounded, _t('Guide', 'Guide', 'Гид', '指南'), () => unawaited(_openGrid())),
+      if (_catchUp)
+        VjodPlayerAction(Icons.speed_rounded, '${_t('Vitesse', 'Speed', 'Скорость', '速度')} ${catchUpRateLabel(_catchRate)}', _nextCatchUpRate)
+      else if (_match case final m?
+          when !WebTvEngine.wanted && _replaying == null && canCatchUp(live: m.live, start: m.start, now: _now))
+        VjodPlayerAction(Icons.fast_forward_rounded, _t('Rattraper le match', 'Catch up on the match', 'Догнать матч', '追看比赛'),
+            () => unawaited(_startCatchUp(m))),
       if (cur != null && _replaying == null)
         VjodPlayerAction(Icons.restart_alt_rounded, _t('Depuis le début', 'From the start', 'С начала', '从头'), () => _doGuide(_GuideAction.fromStart)),
       VjodPlayerAction(Icons.replay_30_rounded, '−30 s', () {
@@ -1363,6 +1585,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   void _playReplay(MaTvProgram p) {
     final ch = _channel;
     final uri = _client.replayUri(ch, p);
+    _stopCatchUp();
     setState(() {
       _overlay = _Overlay.none;
       _replaying = p;
@@ -1672,7 +1895,13 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       _sportStates[e.id] = e.state;
     }
     String? flash;
-    final moment = match?.last;
+    // VJOD 5.77 : ni score ni but d'un match enregistré pas encore vu, ni en
+    // différé (le score de Ma TV est celui du direct).
+    _match = match;
+    final missed = _catchMatch;
+    if (missed != null) _catchMatch = data.events.where((e) => e.id == missed.id).firstOrNull ?? missed;
+    if (match != null) match = ScoreGuard.read().safe(match);
+    final moment = _behindLive ? null : match?.last;
     if (c.banner && moment != null && DateTime.now().difference(moment.at) < const Duration(minutes: 3) &&
         (_momentSeen == null || moment.at.isAfter(_momentSeen!))) {
       _momentSeen = moment.at;
@@ -1683,17 +1912,21 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       final where = e.channels.isEmpty ? '' : ' · ${e.channels.first.name}';
       flash = 'Coup d\u2019envoi : ${e.home} \u2013 ${e.away}$where';
     }
-    setState(() {
-      _sport = c.banner ? match : null;
-      if (flash != null) _sportFlash = flash;
-    });
-    if (flash != null) {
-      _flashTimer?.cancel();
-      _flashTimer = Timer(const Duration(seconds: 8), () {
-        if (mounted) setState(() => _sportFlash = null);
-      });
-    }
+    setState(() => _sport = c.banner ? match : null);
+    if (flash != null) _sayFlash(flash);
   }
+
+  /// Un mot en haut de l'image, 8 secondes.
+  void _sayFlash(String text) {
+    setState(() => _sportFlash = text);
+    _flashTimer?.cancel();
+    _flashTimer = Timer(const Duration(seconds: 8), () {
+      if (mounted) setState(() => _sportFlash = null);
+    });
+  }
+
+  /// On ne regarde pas le direct : son score en dirait trop.
+  bool get _behindLive => _delay > Duration.zero || _pausedAt != null || _replaying != null;
 
   Widget _sportChip(SportEvent e) {
     final odds = _sportsChoices.odds && e.odds.isNotEmpty
@@ -1842,7 +2075,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
                         favorite: _favorites.contains(ch.id),
                         status: _status ??
                             (_delay > Duration.zero
-                                ? '${_t('Différé', 'Delayed', 'Задержка', '延时')} ${fmtDelay(_delay)}'
+                                ? _delayLabel
                                 : (_pausedAt != null ? _t('En pause', 'Paused', 'Пауза', '已暂停') : null)),
                         sourceLine: _sourceLine,
                         replayLabel: _replaying != null
@@ -1858,11 +2091,11 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
                   ),
                 // VJOD 5.43 : le score suit le bandeau de la chaîne, il ne reste plus
                 // affiché pendant toute la lecture.
-                if (sport != null && ch != null && _banner && sport.channels.any((c) => c.id == ch.id) && _overlay == _Overlay.none)
+                if (sport != null && !sport.hidden && !_behindLive && ch != null && _banner && sport.channels.any((c) => c.id == ch.id) && _overlay == _Overlay.none)
                   Positioned(top: 24, left: 28, child: _sportChip(sport)),
                 if (_sportFlash != null && _overlay == _Overlay.none)
                   Positioned(
-                    top: sport != null && _banner ? 92 : 24,
+                    top: sport != null && !sport.hidden && !_behindLive && _banner ? 92 : 24,
                     left: 28,
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -1889,7 +2122,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                       decoration: BoxDecoration(color: MaTvColors.panel, borderRadius: BorderRadius.circular(10)),
                       child: Text(
-                        '${_t('Différé', 'Delayed', 'Задержка', '延时')} ${fmtDelay(_delay)}',
+                        _delayLabel,
                         style: const TextStyle(color: MaTvColors.ink, fontSize: 16, fontWeight: FontWeight.w700),
                       ),
                     ),

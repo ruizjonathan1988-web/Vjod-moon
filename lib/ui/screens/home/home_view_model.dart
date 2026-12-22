@@ -51,6 +51,7 @@ import '../../../data/services/chart_cards.dart';
 import '../../../data/services/trakt/trakt_client.dart';
 import '../../../data/services/vjod/vjod_collection_service.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
+import '../../../data/services/sport/score_guard.dart';
 import '../../../data/services/sport/sport_hub.dart';
 import '../../../data/services/vjod/direct_hub.dart';
 import '../../../data/services/vjod/ma_tv.dart';
@@ -1673,7 +1674,12 @@ class HomeViewModel extends ChangeNotifier {
           .timeout(const Duration(seconds: 8), onTimeout: () => null);
       if (data == null) return null;
       final now = DateTime.now();
-      final live = [for (final e in sportLiveRow(data.events, now)) if (e.live && e.channels.isNotEmpty) e];
+      // VJOD 5.77 : le score d'un match enregistré reste caché tant qu'il n'est pas vu.
+      if (MaTvRecorder.last == null) await MaTvRecorder().list();
+      final guard = ScoreGuard.read();
+      final live = [
+        for (final e in sportLiveRow(data.events, now)) if (e.live && e.channels.isNotEmpty) guard.safe(e),
+      ];
       if (live.isEmpty) return null;
       final cards = [
         for (final e in live)

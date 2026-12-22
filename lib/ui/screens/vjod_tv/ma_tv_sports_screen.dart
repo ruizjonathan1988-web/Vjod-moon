@@ -7,7 +7,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../data/services/sport/score_guard.dart';
 import '../../../data/services/vjod/ma_tv.dart';
+import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_sports.dart';
 import '../../../util/vjod_log.dart';
 import 'ma_tv_search_screen.dart';
@@ -51,6 +53,8 @@ class _MaTvSportsScreenState extends State<MaTvSportsScreen> {
   Future<void> _load() async {
     final c = SportsChoices.read();
     final data = await _client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams), limit: 120);
+    // Les enregistrements disent quels scores cacher (« Zéro spoiler »).
+    await MaTvRecorder().list();
     if (!mounted) return;
     if (data != null) {
       final started = kickOffs(Map.of(_states), data.events, reminders: c.reminders, teams: c.teams);
@@ -96,6 +100,7 @@ class _MaTvSportsScreenState extends State<MaTvSportsScreen> {
               _choices.teams.any((t) => t.toLowerCase() == team.toLowerCase()) ? Icons.star_rounded : Icons.star_border_rounded,
               _choices.teams.any((t) => t.toLowerCase() == team.toLowerCase()) ? 'Ne plus suivre $team' : 'Suivre $team',
             ),
+          if (e.hidden) ('score', Icons.visibility_outlined, 'Voir le score'),
           ('none', Icons.close_rounded, 'Retour'),
         ],
       ),
@@ -107,6 +112,8 @@ class _MaTvSportsScreenState extends State<MaTvSportsScreen> {
     } else if (pick.startsWith('team:')) {
       await SportsChoices.toggleTeam(pick.substring(5));
       _say('Équipes suivies mises à jour');
+    } else if (pick == 'score') {
+      await ScoreGuard.showScore(e);
     } else if (pick == 'search') {
       await _search(e);
       return;
@@ -165,7 +172,8 @@ class _MaTvSportsScreenState extends State<MaTvSportsScreen> {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final narrow = width < 700;
-    final events = _data?.events ?? const <SportEvent>[];
+    final guard = ScoreGuard.read();
+    final events = [for (final e in _data?.events ?? const <SportEvent>[]) guard.safe(e)];
     Widget body;
     if (_loading) {
       body = const Center(child: CircularProgressIndicator(strokeWidth: 2));
@@ -387,6 +395,14 @@ class _SportCardState extends State<SportCard> {
                 ],
               ),
             ],
+            if (e.hidden)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text('Score caché · match enregistré',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: MaTvColors.mute, fontSize: 13)),
+              ),
             const Spacer(),
             if (recent)
               Padding(
@@ -489,7 +505,7 @@ class _SportChoices extends StatelessWidget {
                   style: const TextStyle(color: MaTvColors.ink, fontSize: 20, fontWeight: FontWeight.w700)),
               const SizedBox(height: 4),
               Text(
-                [event.competition, event.clockText, event.scoreText].where((x) => x.isNotEmpty).join(' · '),
+                [event.competition, event.clockText, event.hidden ? 'score caché' : event.scoreText].where((x) => x.isNotEmpty).join(' · '),
                 style: const TextStyle(color: MaTvColors.mute, fontSize: 14),
               ),
               const SizedBox(height: 14),
@@ -580,6 +596,7 @@ class MaTvSportsSettingsScreen extends StatefulWidget {
 
 class _MaTvSportsSettingsScreenState extends State<MaTvSportsSettingsScreen> {
   SportsChoices _c = SportsChoices.read();
+  bool _hideScores = ScoreGuard.read().on;
 
   Future<void> _do(Future<void> Function() change) async {
     try {
@@ -625,6 +642,15 @@ class _MaTvSportsSettingsScreenState extends State<MaTvSportsSettingsScreen> {
                   label: 'Score sur la chaîne du match',
                   trailing: _onOff(_c.banner),
                   onTap: () => _do(() => SportsChoices.setBanner(!_c.banner)),
+                ),
+                _Tile(
+                  icon: Icons.visibility_off_outlined,
+                  label: 'Zéro spoiler : cacher le score des matchs enregistrés pas encore vus',
+                  trailing: _onOff(_hideScores),
+                  onTap: () => _do(() async {
+                    await ScoreGuard.setOn(!_hideScores);
+                    _hideScores = ScoreGuard.read().on;
+                  }),
                 ),
                 _Tile(
                   icon: Icons.percent_rounded,

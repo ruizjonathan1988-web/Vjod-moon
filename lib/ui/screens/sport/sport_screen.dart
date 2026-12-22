@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:custom_tv_text_field/custom_tv_text_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,8 @@ import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../../data/repositories/user_views_repository.dart';
+import '../../../data/services/sport/match_catch_up.dart';
+import '../../../data/services/sport/score_guard.dart';
 import '../../../data/services/sport/sport_hub.dart';
 import '../../../data/services/sport/sportarr_client.dart' as arr;
 import '../../../data/services/vjod/ma_tv.dart';
@@ -320,6 +323,8 @@ class _SportScreenState extends State<SportScreen> {
       actions: [
         if (e.channels.isNotEmpty)
           VjodSheetAction('watch', Icons.play_arrow_rounded, e.live ? 'Regarder' : 'Regarder la chaîne maintenant', accent: e.live),
+        if (!kIsWeb && e.channels.isNotEmpty && canCatchUp(live: e.live, start: e.start, now: DateTime.now()))
+          const VjodSheetAction('late', Icons.fast_forward_rounded, 'Rattraper le match en accéléré'),
         if (e.channels.isNotEmpty)
           VjodSheetAction('rec', Icons.fiber_manual_record_rounded,
               recorded ? 'Annuler l’enregistrement' : 'Enregistrer le match', accent: !recorded),
@@ -333,6 +338,7 @@ class _SportScreenState extends State<SportScreen> {
         if (e.competition.trim().isNotEmpty)
           VjodSheetAction('league', follows(league) ? Icons.emoji_events : Icons.emoji_events_outlined,
               follows(league) ? 'Ne plus suivre ${e.competition}' : 'Suivre ${e.competition}'),
+        if (e.hidden) const VjodSheetAction('score', Icons.visibility_outlined, 'Voir le score'),
         if (e.channels.isEmpty)
           const VjodSheetAction('all', Icons.sports_soccer_rounded, 'Chercher la chaîne dans les matchs du jour'),
       ],
@@ -341,17 +347,30 @@ class _SportScreenState extends State<SportScreen> {
     switch (choice) {
       case 'watch':
         await _watchChannel(e);
+      case 'late':
+        await _watchChannel(e, fromKickOff: true);
       case 'rec':
         await _recordMatch(e);
       case 'remind':
         await _remind(e);
       case 'league':
         await _toggleTeam(league);
+      case 'score':
+        await _showScore(e);
       case 'all':
         await _openTvSports();
       default:
         if (choice.startsWith('team:')) await _toggleTeam(choice.substring(5));
     }
+  }
+
+  /// « Voir le score » d'un match enregistré pas encore vu.
+  Future<void> _showScore(tv.SportEvent e) async {
+    await ScoreGuard.showScore(e);
+    if (!mounted) return;
+    setState(() {});
+    final score = _live.where((x) => x.id == e.id).firstOrNull?.scoreText ?? '';
+    _say(score.isEmpty ? 'Pas encore de score pour ce match.' : '${e.home} $score ${e.away}');
   }
 
   /// Un match du jour : il se regarde sur sa chaîne ; sans chaîne, on est
@@ -373,17 +392,29 @@ class _SportScreenState extends State<SportScreen> {
     _say(was ? 'Tu ne seras plus prévenu.' : 'Tu seras prévenu au coup d’envoi de ${e.home} – ${e.away}.');
   }
 
-  Future<void> _watchChannel(tv.SportEvent e) async {
+  Future<void> _watchChannel(tv.SportEvent e, {bool fromKickOff = false}) async {
     final chans = await _tv.channelsByIds([for (final c in e.channels) c.id]);
     if (!mounted) return;
     if (chans == null || chans.isEmpty) {
       _say('Ma TV ne répond pas pour le moment.');
       return;
     }
-    await _play(chans, sportBestChannel(chans, e.channels.first.id, [e.home, e.away, e.competition]));
+    var index = sportBestChannel(chans, e.channels.first.id, [e.home, e.away, e.competition]);
+    if (fromKickOff) {
+      // VJOD 5.78 : la chaîne dont la seedbox a gardé le coup d'envoi
+      // (regardée ou enregistrée depuis le début) passe devant.
+      final kept = await Future.wait([for (final c in chans) _tv.shiftInfo(c)]);
+      if (!mounted) return;
+      bool holds(int i) => kept[i]?.holds(e.start) ?? false;
+      if (!holds(index)) {
+        final other = [for (var i = 0; i < chans.length; i++) if (holds(i)) i].firstOrNull;
+        if (other != null) index = other;
+      }
+    }
+    await _play(chans, index, catchUp: fromKickOff ? e : null);
   }
 
-  Future<void> _play(List<MaTvChannel> chans, int index) async {
+  Future<void> _play(List<MaTvChannel> chans, int index, {tv.SportEvent? catchUp}) async {
     await Navigator.of(context, rootNavigator: true).push(
       maTvRoute<void>(
         (_) => MaTvPlayerScreen(
@@ -391,6 +422,7 @@ class _SportScreenState extends State<SportScreen> {
           startIndex: index,
           categoryId: 'sports',
           categoryLabel: 'Sport',
+          catchUp: catchUp,
         ),
       ),
     );
@@ -690,15 +722,19 @@ class _SportScreenState extends State<SportScreen> {
       return out;
     }
 
+    // VJOD 5.77 : un match enregistré et pas encore vu n'a plus de score.
+    final guard = ScoreGuard.read(recordings: _recs);
+    final live = [for (final e in _live) guard.safe(e)];
+
     // La Une : un match à la fois, proposé, jamais lancé tout seul.
-    final hero = all ? sportHeroPick(_live, _choices.teams) : null;
+    final hero = all ? sportHeroPick(live, _choices.teams) : null;
     if (hero != null) out.add(_hero(hero, s, autofocus: takeFocus()));
 
     if (all || _filter == SportFilter.live) {
       out.add(_section('En direct et aujourd’hui', s));
       final now = DateTime.now();
       final cards = <Widget>[
-        for (final e in _live)
+        for (final e in live)
           _WideCard(
             width: wideW,
             scale: s,
@@ -761,7 +797,7 @@ class _SportScreenState extends State<SportScreen> {
               imageUrl: r.imageUrl,
               dot: AppColorScheme.statusAvailable,
               status: r.subtitle.isEmpty ? 'Prêt' : 'Prêt · ${r.subtitle}',
-              title: r.title,
+              title: guard.on ? titleWithoutScore(r.title) : r.title,
               onTap: () => context.push(Destinations.item(r.id)),
             ),
           for (final e in _tvReplays)
