@@ -8,7 +8,15 @@
 // manettes de la partie sont connues (une place libre reçoit une manette au
 // repos, envoyée par l'hôte). Le délai (quelques images) absorbe le temps de
 // trajet. À l'arrivée d'un invité, même en cours de partie, l'hôte lui envoie
-// sa sauvegarde d'état : il part exactement du même point. Ensuite, une
+// sa sauvegarde d'état : il part exactement du même point.
+//
+// Quand une manette tarde malgré le délai (Wi-Fi ou 4G à à-coups), un appareil
+// assez rapide n'attend pas : il joue l'image en supposant que l'autre tient
+// les mêmes boutons, et garde l'état d'avant. Si la vraie manette est
+// différente, il revient à cet état et rejoue les images, sans les montrer.
+// Chaque appareil le fait pour lui : rien ne change dans les messages.
+//
+// Une
 // empreinte de l'état est comparée régulièrement ; si un invité diverge,
 // l'hôte lui renvoie son état et il s'y recale.
 //
@@ -43,6 +51,7 @@ extern "C" {
 #define LH_NP_MAX_GUESTS 3
 // Une empreinte de l'état est comparée toutes les LH_NP_CHECK_EVERY images.
 #define LH_NP_CHECK_EVERY 600
+#define LH_NP_MAX_PREDICT 12
 
 typedef struct lh_np lh_np;
 
@@ -59,6 +68,9 @@ typedef struct {
   // 0 si réussi.
   int (*save_state)(void *user, void *dst, size_t size);
   int (*load_state)(void *user, const void *src, size_t size);
+  // Rejoue une image avec ces manettes, sans image ni son. Peut être NULL :
+  // alors on attend toujours les manettes des autres.
+  void (*replay)(void *user, const lh_np_pad pads[LH_NP_MAX_PLAYERS]);
 } lh_np_ops;
 
 typedef enum {
@@ -122,6 +134,11 @@ int lh_np_add_socket(lh_np *np, int fd);
 // au repos.
 void lh_np_set_players(lh_np *np, int players);
 
+// Images que cet appareil peut jouer sans attendre les manettes des autres
+// (0 à LH_NP_MAX_PREDICT, 0 par défaut), d'après sa vitesse. Coupé pour de bon
+// dès qu'un recalage a lieu : ce cœur ne revient pas exactement en arrière.
+void lh_np_set_predict(lh_np *np, int frames);
+
 // À appeler avant chaque image, sur le fil d'émulation. [local] contient les
 // manettes des joueurs de cet appareil (autant que lh_np_set_players), ou
 // NULL en pause. Le joueur local i tient la i-ème place de cet appareil (par
@@ -133,6 +150,13 @@ int lh_np_frame(lh_np *np, const lh_np_pad *local,
                 lh_np_pad out[LH_NP_MAX_PLAYERS]);
 
 void lh_np_get_status(const lh_np *np, lh_np_status *out);
+
+// Décalage de cet appareil avec l'hôte, en images : positif, il est en retard
+// (il peut accélérer un peu) ; négatif, il est en avance (il doit ralentir un
+// peu) ; toujours 0 chez l'hôte, qui donne le rythme. Sans ce réglage, celui
+// qui est en avance joue chaque image à la seconde où elle devient possible,
+// et le moindre à-coup du réseau se voit. À lire après chaque image.
+double lh_np_drift(const lh_np *np);
 
 // Prévient l'autre (si possible) et ferme.
 void lh_np_destroy(lh_np *np);

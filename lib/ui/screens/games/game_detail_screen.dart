@@ -13,6 +13,7 @@ import 'package:server_core/server_core.dart';
 
 import '../../../playback/game_netplay.dart';
 import '../../../playback/game_speed.dart';
+import 'arena/arena_new.dart';
 import 'netplay_sheet.dart';
 import '../../navigation/destinations.dart';
 import '../../navigation/route_lifecycle_observer.dart';
@@ -540,6 +541,21 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
         usesNativeGameBackendFor(game.core);
   }
 
+  /// VJOD 5.89 : ce jeu peut faire un tournoi de VJOD Arena.
+  bool get _canTournament {
+    final game = _game;
+    return game != null && arenaFits(core: game.core, players: game.players);
+  }
+
+  void _startTournament() {
+    final game = _game;
+    if (game == null) return;
+    unawaited(startArenaCup(
+      context,
+      arenaGameOf(libraryId: widget.libraryId, gameId: game.id, core: game.core, title: game.title),
+    ));
+  }
+
   Future<void> _playTogether() async {
     final game = _game;
     if (game == null ||
@@ -701,6 +717,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
                 onPlay: () => _play(fresh: false),
                 onRestart: () => _play(fresh: true),
                 onPlayTogether: _canPlayTogether ? _playTogether : null,
+                onTournament: _canTournament ? _startTournament : null,
                 onRetrySave: _retrySaveCheck,
                 onSelectCore: _selectCore,
                 hardwareRenderingEnabled: _hardwareRenderingEnabled,
@@ -725,6 +742,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
                 onPlay: () => _play(fresh: false),
                 onRestart: () => _play(fresh: true),
                 onPlayTogether: _canPlayTogether ? _playTogether : null,
+                onTournament: _canTournament ? _startTournament : null,
                 onRetrySave: _retrySaveCheck,
                 onSelectCore: _selectCore,
                 hardwareRenderingEnabled: _hardwareRenderingEnabled,
@@ -754,6 +772,7 @@ class _PortraitBody extends StatelessWidget {
     required this.onToggleHardwareRendering,
     required this.onOpenGame,
     this.onPlayTogether,
+    this.onTournament,
   });
 
   final GameDetail game;
@@ -772,6 +791,7 @@ class _PortraitBody extends StatelessWidget {
   final VoidCallback onToggleHardwareRendering;
   final ValueChanged<GameSummary> onOpenGame;
   final VoidCallback? onPlayTogether;
+  final VoidCallback? onTournament;
 
   @override
   Widget build(BuildContext context) {
@@ -838,6 +858,7 @@ class _PortraitBody extends StatelessWidget {
               onRetrySave: onRetrySave,
               onSelectCore: onSelectCore,
               onPlayTogether: onPlayTogether,
+              onTournament: onTournament,
             ),
           ),
           if (_gamesAdvanced && PlatformDetection.isAndroid && _usesNativeBackend(game))
@@ -901,6 +922,7 @@ class _LandscapeBody extends StatelessWidget {
     required this.onToggleHardwareRendering,
     required this.onOpenGame,
     this.onPlayTogether,
+    this.onTournament,
   });
 
   final GameDetail game;
@@ -920,6 +942,7 @@ class _LandscapeBody extends StatelessWidget {
   final VoidCallback onToggleHardwareRendering;
   final ValueChanged<GameSummary> onOpenGame;
   final VoidCallback? onPlayTogether;
+  final VoidCallback? onTournament;
 
   @override
   Widget build(BuildContext context) {
@@ -977,6 +1000,7 @@ class _LandscapeBody extends StatelessWidget {
                               onRetrySave: onRetrySave,
                               onSelectCore: onSelectCore,
                               onPlayTogether: onPlayTogether,
+                              onTournament: onTournament,
                             ),
                             if (_gamesAdvanced &&
                                 PlatformDetection.isAndroid &&
@@ -1538,6 +1562,7 @@ class _ActionRow extends StatelessWidget {
     required this.onRetrySave,
     required this.onSelectCore,
     this.onPlayTogether,
+    this.onTournament,
   });
 
   final GameDetail game;
@@ -1550,11 +1575,13 @@ class _ActionRow extends StatelessWidget {
   final VoidCallback onRetrySave;
   final VoidCallback onSelectCore;
   final VoidCallback? onPlayTogether;
+  final VoidCallback? onTournament;
 
   @override
   Widget build(BuildContext context) {
     final row = _buildRow(context);
     final together = onPlayTogether;
+    final tournament = onTournament;
     // Petites box : un jeu trop lourd ici se joue sur le PC du pote.
     final fromPc = offerPlayFromPc(
       tooHeavyHere: GameSpeeds.forCore(game.core) == GameSpeedVerdict.tooHeavy,
@@ -1562,7 +1589,7 @@ class _ActionRow extends StatelessWidget {
       pcAllowed: gamePcAllowed,
       android: MoonlightLauncher.supported,
     );
-    if (together == null && !fromPc) return row;
+    if (together == null && tournament == null && !fromPc) return row;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1581,6 +1608,14 @@ class _ActionRow extends StatelessWidget {
         if (together != null) ...[
           const SizedBox(height: 12),
           NetplayButton(onPressed: together),
+        ],
+        if (tournament != null) ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: tournament,
+            icon: const Icon(Icons.emoji_events_outlined),
+            label: const Text('Tournoi entre potes'),
+          ),
         ],
       ],
     );

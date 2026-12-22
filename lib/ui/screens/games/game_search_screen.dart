@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:server_core/server_core.dart';
 
+import '../../../util/game_cores.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/game_search.dart';
 import '../../../util/games/merged_game_library.dart';
@@ -20,7 +21,12 @@ import '../../widgets/games/vjod_game_shelves.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 
 class GameSearchScreen extends StatefulWidget {
-  const GameSearchScreen({super.key, required this.libraryId});
+  const GameSearchScreen({super.key, required this.libraryId, this.pick = false});
+
+  /// VJOD 5.89 : on choisit le jeu d'un tournoi. Un appui rend le jeu au lieu
+  /// d'ouvrir sa fiche ; ceux de l'appareil, que les autres n'ont pas, sont
+  /// laissés de côté.
+  final bool pick;
 
   /// La bibliothèque d'où l'on vient (voir [gameSearchScope]).
   final String libraryId;
@@ -73,13 +79,18 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
     if (sources.isNotEmpty) {
       items.addAll(await VjodGameShelvesLoader.searchItems(sources));
     }
-    if (scope.device) {
+    if (scope.device && !widget.pick) {
       items.addAll(await loadLocalGameItems());
     }
+    if (widget.pick) items.removeWhere((i) => !gameCoreSupported(i.game.core));
     if (mounted) setState(() => _all = items);
   }
 
   void _open(GameSearchItem item) {
+    if (widget.pick) {
+      context.pop(item);
+      return;
+    }
     context.push(Destinations.gameDetailOf(item.libraryId, item.game.id));
   }
 
@@ -102,7 +113,7 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
                   BackButton(color: vjodInk, onPressed: () => context.pop()),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text('CHERCHER UN JEU', style: vjodDisplay(mobile ? 28 : 40)),
+                    child: Text(widget.pick ? 'LE JEU DU TOURNOI' : 'CHERCHER UN JEU', style: vjodDisplay(mobile ? 28 : 40)),
                   ),
                 ],
               ),

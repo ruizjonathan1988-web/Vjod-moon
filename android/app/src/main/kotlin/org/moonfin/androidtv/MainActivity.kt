@@ -111,6 +111,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
     private var externalPlayerPendingResult: MethodChannel.Result? = null
     private var gamepadChannel: MethodChannel? = null
     private var libretroBridge: LibretroBridge? = null
+    private var vjodArena: VjodArena? = null
     // Native path: constructed alongside libretroBridge in configureFlutterEngine
     // (it needs that instance to reach nativeSetMask). Nullable rather than
     // lateinit since dispatchKeyEvent can run before the engine is configured.
@@ -564,6 +565,14 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         ).setMethodCallHandler { call, result ->
             TvAppLauncher.handle(this, call, result)
         }
+        // VJOD 5.89 : VJOD Arena (image du jeu en cours, voix de Pop).
+        vjodArena?.dispose()
+        val arena = VjodArena(this) { bridge.gameSurface() }
+        vjodArena = arena
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            VjodArena.CHANNEL,
+        ).setMethodCallHandler { call, result -> arena.handle(call, result) }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             GamePcLauncher.CHANNEL,
@@ -1375,6 +1384,8 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         // stop() is idempotent, so calling it here even when nothing is loaded,
         // or when killProcess() runs moments later, is safe.
         libretroBridge?.stop()
+        vjodArena?.dispose()
+        vjodArena = null
         // After stop(), so its onActiveChanged(false) can still reach
         // setActive(false) on a live pad.
         nativePad?.dispose()

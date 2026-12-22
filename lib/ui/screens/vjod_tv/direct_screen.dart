@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
+import '../../../data/services/vjod/arena/arena.dart';
 import '../../../data/services/vjod/direct_hub.dart';
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_health.dart';
@@ -58,9 +59,12 @@ class _DirectScreenState extends State<DirectScreen> {
     super.initState();
     unawaited(_load());
     unawaited(_loadReplay());
+    unawaited(_loadArena());
     // What is on changes: the cards follow, once a minute.
     _tick = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) unawaited(_refreshMine());
+      if (!mounted) return;
+      unawaited(_refreshMine());
+      unawaited(_loadArena());
     });
     MaTvHealth.instance.down.addListener(_onHealth);
   }
@@ -77,6 +81,7 @@ class _DirectScreenState extends State<DirectScreen> {
     MaTvHealth.instance.down.removeListener(_onHealth);
     _tabScroll.dispose();
     _tick?.cancel();
+    _arenaApi.close();
     super.dispose();
   }
 
@@ -108,6 +113,16 @@ class _DirectScreenState extends State<DirectScreen> {
   Future<void> _loadRecordings() async {
     final r = await MaTvRecorder().list();
     if (mounted && r != null) setState(() => _recs = r);
+  }
+
+  /// VJOD 5.89 : les matchs de VJOD Arena en cours. Aucun : pas de rangée.
+  final _arenaApi = ArenaApi();
+  List<ArenaLive> _arena = const [];
+
+  Future<void> _loadArena() async {
+    final lives = (await _arenaApi.home()).value?.lives ?? const <ArenaLive>[];
+    if (!mounted || (lives.isEmpty && _arena.isEmpty)) return;
+    setState(() => _arena = lives);
   }
 
   void _setThemes(List<MaTvCategory> server) {
@@ -336,6 +351,27 @@ class _DirectScreenState extends State<DirectScreen> {
               statusColor: const Color(0xFFFF5A5F),
               title: c.now!.title,
               onTap: () => _play(nowRow, i),
+            ),
+        ],
+      ));
+    }
+    if (directShowsNow(_filter) && _arena.isNotEmpty) {
+      rows.add(_Row(
+        title: 'VJOD Arena',
+        scale: s,
+        left: left,
+        children: [
+          for (final l in _arena)
+            VjodWideCard(
+              width: cardW,
+              scale: s,
+              fallback: 'ARENA',
+              corner: 'ARENA',
+              live: true,
+              status: '${l.roundName} · ${l.game}',
+              statusColor: const Color(0xFFFF5A5F),
+              title: '${l.a} contre ${l.b}',
+              onTap: () => context.push(Destinations.arenaChannelOf(cup: l.cup, match: l.match)),
             ),
         ],
       ));
