@@ -15,7 +15,8 @@
 //   SEAT    (hôte → invité) : place u8, première image u32 dont l'invité
 //           envoie la manette pour cette place
 //   SEATS   (invité → hôte) : joueurs u8 (il en veut davantage)
-//   PLAYERS (hôte → invités) : places tenues u8, appareils u8
+//   PLAYERS (hôte → invités) : places tenues u8, appareils u8, pire
+//           aller-retour u16, délai de l'hôte u8
 
 #include "lh_netplay.h"
 
@@ -112,6 +113,11 @@ void lh_np_get_status(const lh_np *np, lh_np_status *out) {
   (void)np;
   if (out) memset(out, 0, sizeof(*out));
 }
+void lh_np_set_predict(lh_np *np, int frames) { (void)np; (void)frames; }
+double lh_np_drift(const lh_np *np) {
+  (void)np;
+  return 0;
+}
 void lh_np_destroy(lh_np *np) { (void)np; }
 
 #else
@@ -160,6 +166,18 @@ enum {
 #define JITTER_MS 12
 // On raccourcit le délai d'une image à la fois, pas plus souvent que ça.
 #define DELAY_DOWN_MS 4000
+// Une attente en pleine partie : le réseau a des à-coups que la mesure du
+// trajet n'a pas vus. On garde des images d'avance en plus, et on les rend
+// une par une quand tout va bien.
+#define STALL_MS 8
+#define STALL_MAX_MS 1000  // au-delà, l'autre est en pause ou parti
+#define STALL_RAISE_MS 1000
+#define STALL_CALM_MS 15000
+#define EXTRA_MAX 4
+// Quand on sait jouer sans attendre, un délai court suffit : les commandes
+// répondent mieux, et la prédiction couvre le reste.
+#define PREDICT_MAX_DELAY 5
+#define SNAPS (LH_NP_MAX_PREDICT + 4)
 #define PLAYERS_EVERY_MS 2000
 #define CHECK_SLOTS 8
 #define CLOSING_MS 3000
@@ -175,6 +193,14 @@ typedef struct {
   uint32_t crc;
   int used;
 } check_slot;
+
+// L'état du jeu au début d'une image jouée sans toutes les manettes.
+typedef struct {
+  uint32_t frame;
+  uint8_t *data;
+  size_t size, cap;
+  int used;
+} snapshot;
 
 // Étapes d'une liaison.
 enum {
@@ -232,8 +258,13 @@ struct lh_np {
   int waiting;
   int players;     // joueurs sur cet appareil
   int base_delay;  // délai de départ : le délai ne descend jamais en dessous
-  int far_ms;      // invité : pire aller-retour d'un autre appareil vers l'hôte
+  int far_ms;      // invité : pire aller-retour vers l'hôte, tous invités
   uint64_t delay_changed_ms;
+  int extra;       // images d'avance ajoutées après des attentes
+  uint64_t extra_changed_ms;
+  uint32_t played; // images jouées depuis l'arrivée dans la partie
+  int host_delay;  // invité : délai de l'hôte (0 tant qu'inconnu)
+  double drift;    // invité : décalage lissé avec l'hôte, en images
   uint64_t last_players_ms;
   int seats_asked; // invité : joueurs déjà demandés à l'hôte
 
@@ -252,6 +283,14 @@ struct lh_np {
   uint32_t pad_frame[LH_NP_MAX_PLAYERS][RING];
 
   check_slot mine[CHECK_SLOTS];
+
+  // Prédiction : toutes les images avant [confirmed] ont été jouées avec les
+  // vraies manettes ; de [confirmed] à [frame], certaines sont supposées.
+  int predict;
+  int predict_off;
+  uint32_t confirmed;
+  lh_np_pad played_pads[RING][LH_NP_MAX_PLAYERS];
+  snapshot snaps[SNAPS];
 };
 
 static int worst_guest_ping(const lh_np *np);
@@ -483,11 +522,24 @@ static uint8_t *save_now(lh_np *np, size_t *size) {
   return buf;
 }
 
+static snapshot *find_snap(lh_np *np, uint32_t frame) {
+  snapshot *s = &np->snaps[frame % SNAPS];
+  return s->used && s->frame == frame ? s : NULL;
+}
+
+// L'état envoyé est toujours sûr : celui d'avant la première image jouée avec
+// une manette supposée.
 static void host_send_state(lh_np *np, np_link *l) {
+  uint8_t head[4];
+  put_u32(head, np->confirmed);
+  if (np->confirmed != np->frame) {
+    const snapshot *s = find_snap(np, np->confirmed);
+    if (s) send_msg2(l, MSG_STATE, head, 4, s->data, s->size);
+    else l->dead = 1;
+    return;
+  }
   size_t size = 0;
   uint8_t *state = save_now(np, &size);
-  uint8_t head[4];
-  put_u32(head, np->frame);
   // Un cœur sans sauvegarde d'état : on envoie un état vide, l'invité part
   // de zéro lui aussi (ça ne marche que pour un tout début de partie).
   send_msg2(l, MSG_STATE, head, 4, state, state ? size : 0);
@@ -531,25 +583,127 @@ static void host_compare(lh_np *np, np_link *l, uint32_t frame) {
   l->resync_pending = 1;
 }
 
-static void take_check(lh_np *np) {
-  if (np->st.checks_off && !np->is_host) return;
-  if (np->frame == 0 || np->frame % LH_NP_CHECK_EVERY != 0) return;
-  size_t size = 0;
-  uint8_t *state = save_now(np, &size);
-  if (!state) return;
+static int is_check_frame(const lh_np *np, uint32_t frame) {
+  if (np->st.checks_off && !np->is_host) return 0;
+  return frame != 0 && frame % LH_NP_CHECK_EVERY == 0;
+}
+
+static void publish_check(lh_np *np, uint32_t frame, const uint8_t *state,
+                          size_t size) {
   uint32_t crc = lh_np_crc32(0, state, size);
-  free(state);
   if (np->is_host) {
-    remember_check(np->mine, np->frame, crc);
+    remember_check(np->mine, frame, crc);
     for (int i = 0; i < LINKS; i++) {
-      host_compare(np, &np->links[i], np->frame);
+      host_compare(np, &np->links[i], frame);
     }
   } else {
     uint8_t buf[8];
-    put_u32(buf, np->frame);
+    put_u32(buf, frame);
     put_u32(buf + 4, crc);
     send_msg(&np->links[0], MSG_CHECK, buf, sizeof(buf));
   }
+}
+
+static void take_check(lh_np *np) {
+  if (!is_check_frame(np, np->frame)) return;
+  size_t size = 0;
+  uint8_t *state = save_now(np, &size);
+  if (!state) return;
+  publish_check(np, np->frame, state, size);
+  free(state);
+}
+
+// --- Prédiction ----------------------------------------------------------------
+
+static int all_pads(const lh_np *np, uint32_t frame) {
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    if (!has_pad(np, p, frame)) return 0;
+  }
+  return 1;
+}
+
+// Manettes de [frame] : les vraies, sinon la dernière connue de chaque place.
+static void guess_pads(const lh_np *np, uint32_t frame,
+                       lh_np_pad out[LH_NP_MAX_PLAYERS]) {
+  memset(out, 0, sizeof(lh_np_pad) * LH_NP_MAX_PLAYERS);
+  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+    if (has_pad(np, p, frame)) {
+      out[p] = np->pads[p][frame % RING];
+    } else if (has_pad(np, p, np->known_upto[p])) {
+      out[p] = np->pads[p][np->known_upto[p] % RING];
+    }
+  }
+}
+
+// Garde l'état du début de [frame] (l'état actuel). 0 si réussi.
+static int take_snap(lh_np *np, uint32_t frame) {
+  snapshot *s = &np->snaps[frame % SNAPS];
+  s->used = 0;
+  size_t size = np->ops.state_size(np->ops.user);
+  if (size == 0) return -1;
+  if (size > s->cap) {
+    uint8_t *data = (uint8_t *)realloc(s->data, size);
+    if (!data) return -1;
+    s->data = data;
+    s->cap = size;
+  }
+  if (np->ops.save_state(np->ops.user, s->data, size) != 0) return -1;
+  s->size = size;
+  s->frame = frame;
+  s->used = 1;
+  return 0;
+}
+
+// Oublie les suppositions : l'état actuel est le bon.
+static void settle(lh_np *np) {
+  np->confirmed = np->frame;
+  for (int i = 0; i < SNAPS; i++) np->snaps[i].used = 0;
+}
+
+// Avance [confirmed] tant que les images ont été jouées avec les vraies
+// manettes.
+static void confirm(lh_np *np) {
+  while (np->confirmed != np->frame) {
+    uint32_t f = np->confirmed;
+    // L'état d'une image à comparer n'est sûr que maintenant.
+    if (is_check_frame(np, f)) {
+      snapshot *s = find_snap(np, f);
+      if (s && s->used == 1) {
+        s->used = 2;  // empreinte faite
+        publish_check(np, f, s->data, s->size);
+      }
+    }
+    if (!all_pads(np, f)) return;
+    for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
+      if (memcmp(&np->pads[p][f % RING], &np->played_pads[f % RING][p],
+                 sizeof(lh_np_pad)) != 0) {
+        return;
+      }
+    }
+    np->confirmed++;
+  }
+}
+
+// De vraies manettes sont arrivées : si une supposition était fausse, revient
+// à l'état d'avant et rejoue jusqu'à l'image actuelle.
+static void correct(lh_np *np) {
+  confirm(np);
+  if (np->confirmed == np->frame || !all_pads(np, np->confirmed)) return;
+  const snapshot *from = find_snap(np, np->confirmed);
+  if (!from ||
+      np->ops.load_state(np->ops.user, from->data, from->size) != 0) {
+    // Impossible de revenir en arrière : la prochaine empreinte verra la
+    // différence, et l'hôte enverra son état.
+    np->predict_off = 1;
+    settle(np);
+    return;
+  }
+  for (uint32_t f = np->confirmed; f != np->frame; f++) {
+    if (f != np->confirmed && take_snap(np, f) != 0) np->predict_off = 1;
+    guess_pads(np, f, np->played_pads[f % RING]);
+    np->ops.replay(np->ops.user, np->played_pads[f % RING]);
+  }
+  confirm(np);
 }
 
 // --- Places (hôte) -------------------------------------------------------------
@@ -590,12 +744,13 @@ static void host_publish_players(lh_np *np) {
   int worst = worst_guest_ping(np);
   if (worst < 0) worst = 0;
   if (worst > 65535) worst = 65535;
-  uint8_t buf[4] = {(uint8_t)used, (uint8_t)devices, 0, 0};
+  uint8_t buf[5] = {(uint8_t)used, (uint8_t)devices, 0, 0,
+                    (uint8_t)np->st.delay};
   put_u16(buf + 2, (uint16_t)worst);
   np->last_players_ms = now_ms();
   for (int i = 0; i < LINKS; i++) {
     np_link *l = &np->links[i];
-    if (l->stage == LINK_PLAYING && !l->dead) send_msg(l, MSG_PLAYERS, buf, 4);
+    if (l->stage == LINK_PLAYING && !l->dead) send_msg(l, MSG_PLAYERS, buf, 5);
   }
 }
 
@@ -673,6 +828,7 @@ static void host_start(lh_np *np) {
     }
   }
   memset(np->mine, 0, sizeof(np->mine));
+  settle(np);
   np->st.state = LH_NP_PLAYING;
   np->st.frame = np->frame;
 }
@@ -688,12 +844,12 @@ static void host_welcome(lh_np *np, np_link *l) {
   }
   if (np->st.state == LH_NP_WAITING) host_start(np);
   uint8_t buf[5];
-  put_u32(buf, np->frame);
+  put_u32(buf, np->confirmed);
   buf[4] = (uint8_t)np->st.delay;
   send_msg(l, MSG_WELCOME, buf, sizeof(buf));
   host_send_state(np, l);
   for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
-    for (uint32_t f = np->frame; !after(f, np->known_upto[p]); f++) {
+    for (uint32_t f = np->confirmed; !after(f, np->known_upto[p]); f++) {
       if (has_pad(np, p, f)) send_input(l, np, p, f);
     }
   }
@@ -788,13 +944,20 @@ static void adapt_delay(lh_np *np) {
     int mine = np->links[0].ping_ms;
     if (mine < 0) return;
     // Vers un autre invité, ça passe par l'hôte : les deux trajets.
+    // À deux appareils, il n'y a que le trajet jusqu'à l'hôte.
     int far = np->far_ms > mine ? np->far_ms : mine;
-    one_way = mine / 2 + far / 2;
+    one_way = np->st.devices > 2 ? mine / 2 + far / 2 : mine / 2;
+  }
+  uint64_t now = now_ms();
+  if (np->extra > 0 && now - np->extra_changed_ms > STALL_CALM_MS) {
+    np->extra--;
+    np->extra_changed_ms = now;
   }
   int want = frames_for(one_way);
+  if (np->predict > 0 && want > PREDICT_MAX_DELAY) want = PREDICT_MAX_DELAY;
+  want += np->extra;
   if (want < np->base_delay) want = np->base_delay;
   if (want > LH_NP_MAX_DELAY) want = LH_NP_MAX_DELAY;
-  uint64_t now = now_ms();
   if (want > np->st.delay) {
     np->st.delay = want;
     np->delay_changed_ms = now;
@@ -802,6 +965,40 @@ static void adapt_delay(lh_np *np) {
     np->st.delay--;
     np->delay_changed_ms = now;
   }
+}
+
+// Une image vient enfin de pouvoir tourner après [ms] d'attente.
+static void note_stall(lh_np *np, int ms) {
+  if (ms < STALL_MS || ms > STALL_MAX_MS || np->played < 60) return;
+  uint64_t now = now_ms();
+  if (np->extra < EXTRA_MAX && now - np->extra_changed_ms > STALL_RAISE_MS) {
+    np->extra++;
+    np->extra_changed_ms = now;
+  }
+}
+
+// Invité : compare les manettes de l'hôte reçues d'avance à ce qu'on aurait
+// si les deux appareils jouaient la même image au même moment. La place 0 est
+// toujours à l'hôte.
+static void measure_drift(lh_np *np) {
+  const np_link *l = &np->links[0];
+  if (np->is_host || l->ping_count == 0 || np->played < 2) {
+    np->drift = 0;
+    return;
+  }
+  int n = l->ping_count < PING_HISTORY ? l->ping_count : PING_HISTORY;
+  int best = l->ping_hist[0];
+  for (int i = 1; i < n; i++) {
+    if (l->ping_hist[i] < best) best = l->ping_hist[i];
+  }
+  double ahead = (double)(int32_t)(np->known_upto[0] - np->frame);
+  // Un hôte plus ancien ne dit pas son délai : on le suppose comme le nôtre.
+  int host_delay = np->host_delay > 0 ? np->host_delay : np->st.delay;
+  double fair = (host_delay + np->st.delay) / 2.0 - best / 2.0 / FRAME_MS;
+  double off = ahead - fair;
+  // Un gros retard (recalage, appareil gelé) se rattrape tout de suite.
+  if (off > 4) np->drift = off;
+  else np->drift += (off - np->drift) / 16.0;
 }
 
 // --- Réception -------------------------------------------------------------
@@ -912,10 +1109,13 @@ static void guest_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
         // Recalage : on reprend à l'image de l'hôte. Les manettes déjà
         // connues restent valables, celles qui manquent seront envoyées.
         np->frame = frame;
+        settle(np);
+        np->predict_off = 1;
         np->st.resyncs++;
       } else if (np->has_welcome) {
         clear_pads(np);
         np->frame = frame;
+        settle(np);
         np->my_ports = 0;
         np->st.state = LH_NP_PLAYING;
         np->st.frame = frame;
@@ -954,6 +1154,7 @@ static void guest_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
       np->st.used_ports = p[0];
       np->st.devices = p[1];
       if (len >= 4) np->far_ms = get_u16(p + 2);
+      if (len >= 5) np->host_delay = p[4];
       break;
     case MSG_PING:
       send_msg(l, MSG_PONG, p, len);
@@ -1227,6 +1428,7 @@ static void host_between_frames(lh_np *np, const lh_np_pad *local) {
       l->resync_pending = 0;
       l->has_resynced = 1;
       l->last_resync_frame = np->frame;
+      np->predict_off = 1;
       np->st.resyncs++;
       host_send_state(np, l);
     }
@@ -1395,8 +1597,15 @@ int lh_np_frame(lh_np *np, const lh_np_pad *local,
   if (np->st.state == LH_NP_ENDED) return -1;
   if (np->st.state != LH_NP_PLAYING || !local) return 0;
 
-  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
-    if (has_pad(np, p, np->frame)) continue;
+  correct(np);
+  const int known = all_pads(np, np->frame);
+  int guessed = 0;
+  if (!known && np->predict > 0 && !np->predict_off &&
+      np->frame - np->confirmed < (uint32_t)np->predict) {
+    if (take_snap(np, np->frame) == 0) guessed = 1;
+    else np->predict_off = 1;
+  }
+  if (!known && !guessed) {
     uint64_t now = now_ms();
     if (!np->waiting) {
       np->waiting = 1;
@@ -1405,14 +1614,18 @@ int lh_np_frame(lh_np *np, const lh_np_pad *local,
     np->st.waiting_ms = (int)(now - np->wait_start_ms);
     return 0;
   }
+  if (np->waiting) note_stall(np, (int)(now_ms() - np->wait_start_ms));
   np->waiting = 0;
   np->st.waiting_ms = 0;
+  np->played++;
+  measure_drift(np);
 
-  take_check(np);
-  for (int p = 0; p < LH_NP_MAX_PLAYERS; p++) {
-    out[p] = np->pads[p][np->frame % RING];
-  }
+  if (known) take_check(np);
+  guess_pads(np, np->frame, out);
+  memcpy(np->played_pads[np->frame % RING], out,
+         sizeof(lh_np_pad) * LH_NP_MAX_PLAYERS);
   np->frame++;
+  if (known) np->confirmed = np->frame;
   np->st.frame = np->frame;
   // Une divergence vue ici fait partir le recalage au prochain appel, au
   // début de l'image suivante.
@@ -1427,6 +1640,17 @@ void lh_np_get_status(const lh_np *np, lh_np_status *out) {
     return;
   }
   *out = np->st;
+}
+
+void lh_np_set_predict(lh_np *np, int frames) {
+  if (!np) return;
+  if (!np->ops.replay || np->predict_off || frames < 0) frames = 0;
+  if (frames > LH_NP_MAX_PREDICT) frames = LH_NP_MAX_PREDICT;
+  np->predict = frames;
+}
+
+double lh_np_drift(const lh_np *np) {
+  return np && np->st.state == LH_NP_PLAYING ? np->drift : 0;
 }
 
 void lh_np_destroy(lh_np *np) {
@@ -1450,6 +1674,7 @@ void lh_np_destroy(lh_np *np) {
       free(np->links[i].out);
     }
   }
+  for (int i = 0; i < SNAPS; i++) free(np->snaps[i].data);
   if (np->listen_fd >= 0) close(np->listen_fd);
   if (np->addrs) freeaddrinfo(np->addrs);
   free(np);

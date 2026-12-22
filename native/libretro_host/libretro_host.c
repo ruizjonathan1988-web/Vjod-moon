@@ -12,6 +12,11 @@
 #include "lh_frameskip.h"
 #include "lh_netplay.h"
 
+// Son gardé d'avance pendant une partie en réseau, en secondes.
+#define LH_NP_AUDIO_SECONDS 0.08
+// Temps accordé pour rejouer des images après une supposition fausse.
+#define NP_REPLAY_BUDGET_NS 25000000.0
+
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -413,6 +418,9 @@ struct lh_host {
   int ring_stored;
   lh_mutex audio_lock;
   atomic_int audio_paced;
+  // Jeu en réseau : son vidé par une attente, à remplir avant de reprendre
+  // (protégé par audio_lock).
+  int ring_priming;
 
   // Environment commands this host answered with the default false, recorded
   // so each is reported once instead of every frame. Atomic because a core
@@ -542,6 +550,11 @@ struct lh_host {
   // les autres fils passent par netplay_pending et netplay_stop, et lisent
   // l'état recopié dans les np_* atomiques.
   lh_np *netplay;
+  // Une image rejouée après une supposition fausse : ni image ni son.
+  // Seulement sur le fil d'émulation.
+  int replaying;
+  // Coût moyen d'une image et d'une sauvegarde d'état, en ns (0 : inconnu).
+  double np_run_ns, np_save_ns;
   _Atomic(lh_np *) netplay_pending;
   atomic_int netplay_stop;
   atomic_int np_active;
@@ -1963,7 +1976,7 @@ static void RETRO_CALLCONV video_refresh_cb(const void *data, unsigned width,
   if (!h || width == 0 || height == 0) return;
   // Image sautée (saut d'images automatique) : ni copie ni affichage, l'écran
   // garde la précédente.
-  if (atomic_load(&h->skip_video)) return;
+  if (atomic_load(&h->skip_video) || h->replaying) return;
   // Reject an out-of-bounds frame here, before it ever reaches convert_frame's
   // allocation math. width/height come straight from the core on every frame
   // (unlike notify_geometry's SET_SYSTEM_AV_INFO/SET_GEOMETRY, this path has
@@ -2031,7 +2044,7 @@ static size_t RETRO_CALLCONV audio_batch_cb(const int16_t *data,
   // reports anything close to this many frames in one callback; this is
   // purely a guard against untrusted core input.
   size_t clamped = frames > (size_t)(INT_MAX / 2) ? (size_t)(INT_MAX / 2) : frames;
-  if (h->fast_forward <= 1) audio_push(h, data, (int)clamped);
+  if (h->fast_forward <= 1 && !h->replaying) audio_push(h, data, (int)clamped);
   return frames;
 }
 
@@ -2509,6 +2522,10 @@ static void wait_for_start(struct lh_host *h) {
 // entre deux images, là où sauvegarder et charger un état est permis.
 // ---------------------------------------------------------------------------
 
+static void smooth(double *avg, double value) {
+  *avg = *avg > 0 ? *avg + (value - *avg) / 16.0 : value;
+}
+
 static size_t np_state_size(void *user) {
   struct lh_host *h = (struct lh_host *)user;
   return h->core.serialize_size ? h->core.serialize_size() : 0;
@@ -2516,7 +2533,11 @@ static size_t np_state_size(void *user) {
 
 static int np_save_state(void *user, void *dst, size_t size) {
   struct lh_host *h = (struct lh_host *)user;
-  return h->core.serialize && h->core.serialize(dst, size) ? 0 : -1;
+  if (!h->core.serialize) return -1;
+  const uint64_t start = now_ns();
+  if (!h->core.serialize(dst, size)) return -1;
+  smooth(&h->np_save_ns, (double)(now_ns() - start));
+  return 0;
 }
 
 static int np_load_state(void *user, const void *src, size_t size) {
@@ -2561,6 +2582,12 @@ static void np_adopt(struct lh_host *h) {
   if (!pending) return;
   np_close(h);
   h->netplay = pending;
+  h->np_run_ns = h->np_save_ns = 0;
+  // Une sauvegarde pour rien : son temps dit si ce jeu peut être deviné.
+  const size_t size = np_state_size(h);
+  void *probe = size > 0 ? malloc(size) : NULL;
+  if (probe) np_save_state(h, probe, size);
+  free(probe);
   atomic_store(&h->np_active, 1);
   np_publish(h);
 }
@@ -2582,31 +2609,8 @@ static void np_read_port(struct lh_host *h, int port, lh_np_pad *pad) {
   pad->r2 = (uint16_t)unpack_y(trig);
 }
 
-// Manettes de l'image suivante. 1 : l'image peut tourner, avec les quatre
-// places de la partie publiées sur les ports 0 à 3 (joueurs 1 à 4). 0 :
-// attendre les autres. Sur une fin de partie en réseau, on continue seul
-// (retour 1).
-static int np_step(struct lh_host *h) {
-  // Les joueurs de cet appareil : le port 0, plus les ports ajoutés
-  // (manettes, téléphones). Le i-ème tient la i-ème place de l'appareil.
-  unsigned mask = (unsigned)atomic_load(&h->np_local_ports) | 1u;
-  lh_np_pad local[LH_NP_MAX_PLAYERS];
-  int players = 0;
-  for (int p = 0; p < LH_NP_MAX_PLAYERS && p < LH_MAX_PORTS; p++) {
-    if (mask & (1u << p)) np_read_port(h, p, &local[players++]);
-  }
-  lh_np_set_players(h->netplay, players);
-
-  lh_np_pad pads[LH_NP_MAX_PLAYERS];
-  int r = lh_np_frame(h->netplay, local, pads);
-  np_publish(h);
-  if (r < 0) {
-    if (h->cb.message) h->cb.message(h->cb.user, "Partie en réseau terminée");
-    np_close(h);
-    latch_input(h);
-    return 1;
-  }
-  if (r == 0) return 0;
+// Donne au cœur les manettes d'une image : joueurs 1 à 4 sur les ports 0 à 3.
+static void np_publish_pads(struct lh_host *h, const lh_np_pad *pads) {
   for (int p = 0; p < LH_NP_MAX_PLAYERS && p < LH_MAX_PORTS; p++) {
     atomic_store_explicit(&h->input_frame[p],
                           pack_input_frame(pads[p].buttons, 0),
@@ -2621,6 +2625,53 @@ static int np_step(struct lh_host *h) {
                           pack_axes((int16_t)pads[p].l2, (int16_t)pads[p].r2),
                           memory_order_release);
   }
+}
+
+static void np_replay(void *user, const lh_np_pad pads[LH_NP_MAX_PLAYERS]) {
+  struct lh_host *h = (struct lh_host *)user;
+  np_publish_pads(h, pads);
+  h->replaying = 1;
+  if (h->core.run) h->core.run();
+  h->replaying = 0;
+}
+
+// Images que cet appareil peut deviner : revenir en arrière et les rejouer
+// doit tenir dans une image et demie. Un jeu lourd (3D, gros état) attend les
+// manettes, comme avant.
+static int np_predict_frames(const struct lh_host *h) {
+  if (h->hw_requested || h->np_run_ns <= 0 || h->np_save_ns <= 0) return 0;
+  const double cost = h->np_run_ns + h->np_save_ns;
+  const int frames = (int)(NP_REPLAY_BUDGET_NS / cost);
+  return frames < 3 ? 0 : frames;
+}
+
+// Manettes de l'image suivante. 1 : l'image peut tourner, avec les quatre
+// places de la partie publiées sur les ports 0 à 3 (joueurs 1 à 4). 0 :
+// attendre les autres. Sur une fin de partie en réseau, on continue seul
+// (retour 1).
+static int np_step(struct lh_host *h) {
+  // Les joueurs de cet appareil : le port 0, plus les ports ajoutés
+  // (manettes, téléphones). Le i-ème tient la i-ème place de l'appareil.
+  unsigned mask = (unsigned)atomic_load(&h->np_local_ports) | 1u;
+  lh_np_pad local[LH_NP_MAX_PLAYERS];
+  int players = 0;
+  for (int p = 0; p < LH_NP_MAX_PLAYERS && p < LH_MAX_PORTS; p++) {
+    if (mask & (1u << p)) np_read_port(h, p, &local[players++]);
+  }
+  lh_np_set_players(h->netplay, players);
+  lh_np_set_predict(h->netplay, np_predict_frames(h));
+
+  lh_np_pad pads[LH_NP_MAX_PLAYERS];
+  int r = lh_np_frame(h->netplay, local, pads);
+  np_publish(h);
+  if (r < 0) {
+    if (h->cb.message) h->cb.message(h->cb.user, "Partie en réseau terminée");
+    np_close(h);
+    latch_input(h);
+    return 1;
+  }
+  if (r == 0) return 0;
+  np_publish_pads(h, pads);
   return 1;
 }
 
@@ -2629,7 +2680,7 @@ static void run_loop(struct lh_host *h) {
   const uint64_t frame_ns =
       (uint64_t)(1000000000.0 / (h->av.fps > 0 ? h->av.fps : 60.0));
   // Seconds of audio to keep queued.
-  const double pace_seconds = 0.05;
+  const double solo_pace_seconds = 0.05;
   uint64_t next = now_ns();
   lh_frameskip_state skip_state = {0};
   int skip_next = 0;
@@ -2712,7 +2763,9 @@ static void run_loop(struct lh_host *h) {
       }
       const int skip = can_skip && skip_next;
       atomic_store(&h->skip_video, skip);
+      const uint64_t run_start = now_ns();
       if (h->core.run) h->core.run();
+      if (h->netplay) smooth(&h->np_run_ns, (double)(now_ns() - run_start));
       atomic_store(&h->skip_video, 0);
       atomic_fetch_add(&h->stat_frames, 1u);
       if (skip) atomic_fetch_add(&h->stat_skipped, 1u);
@@ -2738,8 +2791,31 @@ static void run_loop(struct lh_host *h) {
     if (now_ns() - h->last_sram_flush_ns > 30000000000ull) sram_flush(h);
 
     if (h->audio_paced) {
+      const double pace_seconds =
+          h->netplay ? LH_NP_AUDIO_SECONDS : solo_pace_seconds;
       double buffered = buffered_seconds(h);
-      if (buffered < pace_seconds * 0.5) {
+      if (h->netplay) {
+        // En réseau, courir pour remplir le son mangerait l'avance gardée
+        // contre les à-coups : chaque attente en préparerait une autre. La
+        // cadence reste régulière ; elle se corrige de quelques pour cent,
+        // d'après le son et d'après le décalage avec l'hôte.
+        double err = (buffered - pace_seconds) / pace_seconds;
+        const double most = atomic_load(&h->np_is_host) ? 0.02 : 0.01;
+        err *= 0.03;
+        if (err > most) err = most;
+        if (err < -most) err = -most;
+        const double drift = lh_np_drift(h->netplay);
+        double sync = -0.01 * drift;
+        if (sync > 0.05) sync = 0.05;
+        if (sync < -0.05) sync = -0.05;
+        next += (uint64_t)((double)frame_ns * (1.0 + err + sync));
+        uint64_t t = now_ns();
+        if (drift > 4 || next <= t) {
+          next = t;
+        } else {
+          sleep_ns(next - t);
+        }
+      } else if (buffered < pace_seconds * 0.5) {
         // Priming, underrun, or fast forward: refill without sleeping.
         next = now_ns();
       } else {
@@ -3589,6 +3665,19 @@ int lh_read_audio(lh_host *h, int16_t *dst, int frame_count) {
   mutex_lock(&h->audio_lock);
   int capacity = h->ring_capacity;
   int available = h->ring_stored / 2;
+  if (atomic_load(&h->np_active)) {
+    // Son vidé pendant une attente : une seule coupure, le temps de refaire
+    // une réserve, plutôt qu'un grésillement à chaque image.
+    if (available == 0) h->ring_priming = 1;
+    if (h->ring_priming &&
+        available < (int)(h->av.sample_rate * LH_NP_AUDIO_SECONDS)) {
+      available = 0;
+    } else {
+      h->ring_priming = 0;
+    }
+  } else {
+    h->ring_priming = 0;
+  }
   int to_copy = frame_count < available ? frame_count : available;
   for (int i = 0; i < to_copy; i++) {
     dst[i * 2] = h->ring[h->ring_read];
@@ -3785,7 +3874,8 @@ int lh_set_controller_type(lh_host *h, int port, unsigned device) {
 // ---------------------------------------------------------------------------
 
 static lh_np_ops np_ops_for(lh_host *h) {
-  lh_np_ops ops = {h, np_state_size, np_save_state, np_load_state};
+  lh_np_ops ops = {h, np_state_size, np_save_state, np_load_state,
+                   np_replay};
   return ops;
 }
 

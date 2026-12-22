@@ -20,6 +20,7 @@ const vjodReleases = <VjodRelease>[
     'Deux formules : élimination directe (2 à 16 joueurs), ou tout le monde se rencontre (3 à 8 joueurs).',
     'Un match se joue à deux sur le même appareil, ou en ligne chacun chez soi. À la fin, VJOD demande qui a gagné ; une erreur se corrige.',
     'Tes sauvegardes ne bougent pas : un match part toujours de zéro.',
+    'Jouer en ligne : l’image est bien plus fluide quand le Wi-Fi a des à-coups, surtout chez celui qui rejoint avec le code, et les boutons répondent plus vite. Mettez tous VJOD à jour.',
     'La chaîne Arena : regarde en images le match des autres, depuis Jeux ou Direct, sur télé, téléphone ou ordinateur.',
     'Pop commente les matchs, à voix haute sur la télé (se coupe dans les options du tournoi), et le palmarès garde les couronnes de chacun.',
   ]),
