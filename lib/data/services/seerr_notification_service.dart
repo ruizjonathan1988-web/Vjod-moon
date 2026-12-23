@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:get_it/get_it.dart';
 
+import '../../auth/repositories/user_repository.dart';
+import '../../preference/user_preferences.dart';
 import '../../ui/navigation/app_router.dart';
 import '../../ui/widgets/floating_notification.dart';
 import '../../util/platform_detection.dart';
@@ -122,8 +125,20 @@ class SeerrNotificationService {
     if (wait == Duration.zero) {
       _showBanner(title, body, route);
     } else {
-      Timer(wait, () => _showBanner(title, body, route));
+      // Une alerte en attente ne suit pas sur un autre profil.
+      final profile = _profile;
+      Timer(wait, () {
+        if (_profile == profile) _showBanner(title, body, route);
+      });
     }
+  }
+
+  static (String?, bool) get _profile {
+    final getIt = GetIt.instance;
+    return (
+      getIt.isRegistered<UserRepository>() ? getIt<UserRepository>().currentUser?.id : null,
+      getIt.isRegistered<UserPreferences>() && getIt<UserPreferences>().get(UserPreferences.kidsModeEnabled),
+    );
   }
 
   void _showBanner(String title, String body, String route) {
