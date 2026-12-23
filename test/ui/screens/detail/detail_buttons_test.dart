@@ -63,7 +63,7 @@ void main() {
       );
     });
 
-    test('the trailing Seerr buttons follow the one they were declared after',
+    test('the buttons after goToSeries follow the one they were declared after',
         () async {
       final prefs = await _prefs(order: 'goToSeries,admin');
       final ids = _arrangedIds(prefs);
@@ -75,6 +75,7 @@ void main() {
         'seerrWatchlist',
         'seerrReportIssue',
         'seerrManage',
+        'deleteFromServer',
         'admin',
       ]);
     });

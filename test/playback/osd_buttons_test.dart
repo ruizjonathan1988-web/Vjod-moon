@@ -36,6 +36,8 @@ void main() {
       OsdButton.quality.id,
       OsdButton.zoom.id,
       OsdButton.info.id,
+      OsdButton.sleep.id,
+      OsdButton.secondScreen.id,
     ]);
   });
 
@@ -66,8 +68,11 @@ void main() {
         OsdButton.chapters.id,
         OsdButton.episodes.id,
         OsdButton.info.id,
+        // Declared after info, so they come along with it.
+        OsdButton.sleep.id,
+        OsdButton.secondScreen.id,
         OsdButton.subtitles.id,
-        // These follow the button they were declared after.
+        // These follow subtitles the same way.
         OsdButton.audio.id,
         OsdButton.castAndCrew.id,
         OsdButton.quality.id,

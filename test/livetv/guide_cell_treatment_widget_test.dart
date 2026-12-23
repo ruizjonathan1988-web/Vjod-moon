@@ -307,7 +307,10 @@ void main() {
       );
       // Engages the Movies genre filter, which removes p2 and leaves a
       // filtered hole where it used to be.
-      _nodeLabelled(tester, 'GuideFilter:1').requestFocus();
+      _nodeLabelled(
+        tester,
+        'GuideFilter:${GuideFilter.movies.index}',
+      ).requestFocus();
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
