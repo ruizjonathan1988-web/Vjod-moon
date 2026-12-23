@@ -1937,10 +1937,11 @@ static bool hw_note_request(struct lh_host *h,
   h->hw_render = *cb;
   h->hw_request = req;
   h->hw_requested = 1;
-  host_log(h, "Hardware rendering requested: api %d %d.%d, target %dx%d, "
-              "depth %d stencil %d, bottom_left_origin %d",
-           (int)req.api, req.version_major, req.version_minor, req.max_width,
-           req.max_height, req.depth, req.stencil, req.bottom_left_origin);
+  diagnostic_log("Hardware rendering requested: api %d %d.%d, target %dx%d, "
+                 "depth %d stencil %d, bottom_left_origin %d",
+                 (int)req.api, req.version_major, req.version_minor,
+                 req.max_width, req.max_height, req.depth, req.stencil,
+                 req.bottom_left_origin);
   return true;
 }
 
@@ -1991,7 +1992,7 @@ static void hw_tear_down(struct lh_host *h) {
 // its old objects are already gone and it must not try to free them.
 static void hw_handle_context_lost(struct lh_host *h) {
   if (!h->hw_context_up) return;
-  host_log(h, "Hardware context lost; re-issuing context_reset");
+  diagnostic_log("Hardware context lost; re-issuing context_reset");
   if (h->hw_backend.make_current(h->hw_user) != 0) {
     host_log(h, "Could not make the hardware context current after a loss");
     return;
@@ -2539,10 +2540,11 @@ static void sram_load(struct lh_host *h) {
   fclose(f);
   sram_remember(h, mem, got);
   if (got < size) {
-    // A truncated .srm otherwise leaves the tail of SRAM at whatever
-    // retro_init put there, silently.
-    host_log(h, "sram_load: read %zu of %zu expected bytes from %s", got,
-             size, h->sram_path);
+    // Le reste garde ce que retro_init y a mis. Rien d'anormal le plus
+    // souvent : avant la première image, Genesis Plus GX et mGBA annoncent la
+    // plus grande pile possible. Pour le journal, pas pour le joueur.
+    diagnostic_log("sram_load: read %zu of %zu expected bytes from %s", got,
+                   size, h->sram_path);
   }
 }
 

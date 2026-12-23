@@ -1764,16 +1764,15 @@ static void test_option_value_outlives_set_option(const char *core_path,
 }
 
 // ---------------------------------------------------------------------------
-// Regression test for the truncated-SRAM-file fix: sram_load used to ignore
-// fread's return value, so a .srm shorter than the core's declared SAVE_RAM
-// size silently left the tail of the buffer at whatever retro_init put
-// there instead of reporting anything. It now logs a warning through
-// cb.log_message on a short read (and stays silent on a full one).
+// A .srm shorter than the SAVE_RAM size the core declares is ordinary:
+// Genesis Plus GX and mGBA announce the largest size they support until the
+// first frame runs. cb.message is what the player reads on screen, so a short
+// read belongs in the log only.
 // ---------------------------------------------------------------------------
 
 // The core's own load path (SET_ROTATION, etc.) logs unconditionally, so the
-// signal to look for is specifically the sram_load warning, not "was
-// log_message called at all".
+// signal to look for is specifically the sram_load line, not "was message
+// called at all".
 static int g_saw_sram_warning;
 
 static void on_log_message(void *user, const char *message) {
@@ -1783,10 +1782,10 @@ static void on_log_message(void *user, const char *message) {
   }
 }
 
-static void test_truncated_sram_warns(const char *core_path,
-                                      const char *rom_path,
-                                      const char *work_dir) {
-  printf("truncated SRAM file logs a warning:\n");
+static void test_short_sram_is_quiet(const char *core_path,
+                                     const char *rom_path,
+                                     const char *work_dir) {
+  printf("a short SRAM file does not bother the player:\n");
 
   // The stub core's SAVE_RAM is 64 bytes (see stub_core.c); write far fewer
   // so sram_load's fread comes back short.
@@ -1808,7 +1807,7 @@ static void test_truncated_sram_warns(const char *core_path,
   int rc = lh_load(host, core_path, rom_path, work_dir, work_dir,
                    "sramtruncgame", NULL, NULL, 0, &av);
   CHECK(rc == 0, "core loads with a truncated SRAM file present");
-  CHECK(g_saw_sram_warning, "a short SRAM read is logged");
+  CHECK(!g_saw_sram_warning, "a short SRAM read is not shown on screen");
   lh_destroy(host);
 
   // A full-length file must load quietly - no false positives on the
@@ -2100,6 +2099,8 @@ int main(int argc, char **argv) {
                   vals, 1, &av) == 0,
           "a core requesting a GLES3 context loads");
 
+    CHECK(strstr(g_last_message, "Hardware rendering") == NULL,
+          "the hardware request is not shown to the player");
     CHECK(atomic_load(&g_hw_creates) == 0,
           "no context is created before lh_start");
     CHECK(lh_hw_active(hw) == 0, "lh_hw_active is 0 before the loop starts");
@@ -2808,7 +2809,7 @@ int main(int argc, char **argv) {
   test_rejects_bad_frame(core_path, rom_path, work_dir, "stub_bad_pitch",
                         "badpitchgame", "undersized pitch frame rejected");
 
-  test_truncated_sram_warns(core_path, rom_path, work_dir);
+  test_short_sram_is_quiet(core_path, rom_path, work_dir);
 
   test_sram_is_kept(core_path, work_dir);
 
