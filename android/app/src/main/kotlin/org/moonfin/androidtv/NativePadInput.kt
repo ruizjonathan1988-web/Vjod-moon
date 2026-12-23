@@ -251,6 +251,9 @@ internal class NativePadInput(
         bridge.setControllerCount(playableCount(), navigationOnly = navigationOnly(), force = true)
     }
 
+    /** Ports played from a phone: the next pad to turn up takes another one. */
+    fun setReservedPorts(ports: Collection<Int>) = registry.setReservedPorts(ports)
+
     fun setControllerMappings(json: String) {
     customMappings = NativeControllerMappingParser.parse(json)
         for (index in 0 until padStates.size()) {

@@ -113,6 +113,40 @@ class NativeControllerPortRegistryTest {
     }
 
     @Test
+    fun `a pad turning up later leaves the ports played from phones alone`() {
+        val registry = NativeControllerPortRegistry()
+        registry.activate(emptyList())
+        registry.setReservedPorts(listOf(0, 1))
+
+        assertEquals(2, registry.addOrUpdate(candidate(1, "p1")).port)
+
+        registry.setReservedPorts(emptyList())
+        assertEquals(0, registry.addOrUpdate(candidate(2, "p2")).port)
+    }
+
+    @Test
+    fun `a pinned pad keeps its chosen port even when a phone plays on it`() {
+        val registry = NativeControllerPortRegistry()
+        registry.setPins(mapOf("p1" to 0))
+        registry.activate(emptyList())
+        registry.setReservedPorts(listOf(0))
+
+        assertEquals(0, registry.addOrUpdate(candidate(1, "p1")).port)
+    }
+
+    @Test
+    fun `editing an assignment does not push a pad onto a phone port`() {
+        val registry = NativeControllerPortRegistry()
+        registry.activate(listOf(candidate(1, "p1"), candidate(2, "p2")))
+        registry.remove(1)
+        registry.setReservedPorts(listOf(0))
+
+        val connections = registry.setPins(mapOf("p3" to 3))
+
+        assertEquals(1, connections.single { it.profileId == "p2" }.port)
+    }
+
+    @Test
     fun `identical profiles retain distinct runtime connections`() {
         val registry = NativeControllerPortRegistry()
         val connections = registry.activate(listOf(candidate(3, "shared"), candidate(4, "shared")))

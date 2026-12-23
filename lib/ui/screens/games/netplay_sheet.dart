@@ -90,10 +90,12 @@ class _NetplaySheetState extends State<NetplaySheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottom = MediaQuery.viewInsetsOf(context).bottom;
     return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + bottom),
+      minimum: MediaQuery.viewInsetsOf(context),
+      // Le clavier (celui de la télé surtout) prend la moitié de l'écran : le
+      // reste défile, et le champ où l'on tape reste visible.
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -181,6 +183,7 @@ class _JoinRoomsSheetState extends State<JoinRoomsSheet> {
   final TextEditingController _code = TextEditingController();
   List<NetplayRoom>? _rooms;
   bool _failed = false;
+  bool _searching = false;
   String? _error;
 
   @override
@@ -224,15 +227,29 @@ class _JoinRoomsSheetState extends State<JoinRoomsSheet> {
     router.push(route);
   }
 
-  void _openCode() {
+  Future<void> _openCode() async {
     final code = _code.text.trim();
     if (!isNetplayRoomCode(code)) {
       setState(() => _error = 'Le code a 4 chiffres. Exemple : 4827');
       return;
     }
-    final room = _rooms?.where((r) => r.code == code).firstOrNull;
+    if (_searching) return;
+    NetplayRoom? find() => _rooms?.where((r) => r.code == code).firstOrNull;
+    var room = find();
     if (room == null) {
-      setState(() => _error = 'Aucune partie avec ce code pour l\'instant.');
+      // L'ami vient peut-être de créer sa partie : la liste date d'avant.
+      _searching = true;
+      await _refresh();
+      _searching = false;
+      if (!mounted) return;
+      room = find();
+    }
+    if (room == null) {
+      setState(
+        () => _error = _failed
+            ? 'Ma TV ne répond pas. Réessaie dans un moment.'
+            : 'Aucune partie avec ce code pour l\'instant.',
+      );
       return;
     }
     _open(room);
@@ -240,11 +257,13 @@ class _JoinRoomsSheetState extends State<JoinRoomsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottom = MediaQuery.viewInsetsOf(context).bottom;
     final rooms = _rooms;
     return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + bottom),
+      minimum: MediaQuery.viewInsetsOf(context),
+      // Le clavier (celui de la télé surtout) prend la moitié de l'écran : le
+      // reste défile, et le champ où l'on tape reste visible.
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -22,6 +22,7 @@ import '../../../playback/arena/arena_native.dart';
 import '../../../playback/game_archive.dart';
 import '../../../auth/repositories/user_repository.dart';
 import '../../../playback/game_netplay.dart';
+import '../../../playback/game_pile_mark.dart';
 import '../../../playback/game_speed.dart';
 import '../../../playback/game_netplay_relay.dart';
 import '../../../playback/local_game_launch.dart';
@@ -246,6 +247,145 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       ? games.getSave(_stateKey)
       : loadGameStateWithMigration(games, widget.gameId, widget.core);
 
+  /// La sauvegarde rangée du joueur : lue au lancement, puis la dernière
+  /// enregistrée ici. Null s'il n'en a pas.
+  Uint8List? _storedSave;
+
+  /// Faux tant que la sauvegarde rangée n'a pas pu être lue : rien ne la
+  /// remplace, on ne sait pas ce qu'on effacerait.
+  bool _storedSaveKnown = false;
+
+  /// On a essayé de la lire, sans réponse : le joueur doit le savoir.
+  bool _storedSaveUnread = false;
+
+  /// La sauvegarde remplacée en dernier est gardée sur cet appareil.
+  bool _hasPreviousSave = false;
+
+  /// La sauvegarde du jeu lui-même, que reprendre celle de VJOD remplace.
+  GamePileMark? _pileMark;
+
+  /// Elle a changé depuis la dernière sauvegarde VJOD reprise ou enregistrée
+  /// ici : le joueur dit laquelle reprendre.
+  bool _savedInGame = false;
+
+  /// Lit la sauvegarde rangée et la retient. Lève une erreur si la source ne
+  /// répond pas.
+  Future<Uint8List?> _fetchStoredSave(GamesApi games) async {
+    final List<int>? save;
+    try {
+      save = await _readSavedState(games);
+    } catch (_) {
+      _storedSaveUnread = !_storedSaveKnown;
+      rethrow;
+    }
+    _storedSaveUnread = false;
+    if (save == null || save.isEmpty) {
+      _storedSave = null;
+    } else {
+      _storedSave = save is Uint8List ? save : Uint8List.fromList(save);
+    }
+    _storedSaveKnown = true;
+    return _storedSave;
+  }
+
+  /// Une seule sauvegarde d'avant par jeu et par compte, sur cet appareil :
+  /// pareil pour un jeu local, du serveur ou de RomM, sans rien y changer.
+  Future<LocalDeviceGamesApi> _previousSaves() async =>
+      LocalDeviceGamesApi(p.join((await GameStorage.saveDir()).path, 'avant'));
+
+  String get _previousSaveKey {
+    final user = _jellyfinId();
+    return user.isEmpty ? _stateKey : '$_stateKey--$user';
+  }
+
+  Future<void> _lookForPreviousSave() async {
+    try {
+      final saves = await _previousSaves();
+      _hasPreviousSave = await File(
+        localGameSaveFilePath(saves.saveDirPath, _previousSaveKey),
+      ).exists();
+    } catch (_) {
+      _hasPreviousSave = false;
+    }
+  }
+
+  /// Garde de côté la sauvegarde qui va être remplacée. Au mieux : un appareil
+  /// plein n'empêche pas d'enregistrer la nouvelle.
+  Future<void> _keepStoredSave() async {
+    final previous = _storedSave;
+    if (previous == null) return;
+    try {
+      await (await _previousSaves()).putSave(_previousSaveKey, previous);
+      _hasPreviousSave = true;
+    } catch (e) {
+      debugPrint('[NativeGamePlayerScreen] Previous save not kept: $e');
+    }
+  }
+
+  /// Reprend la partie là où le joueur l'a laissée. Une sauvegarde muette ou
+  /// refusée n'empêche pas de jouer, mais il le sait.
+  Future<void> _resumeFromSave(GamesApi games) async {
+    final Uint8List? save;
+    try {
+      save = await _fetchStoredSave(games);
+    } catch (e) {
+      debugPrint(
+        '[NativeGamePlayerScreen] Save state unreadable: ${e.runtimeType}',
+      );
+      _showTransientMessage(
+        'Ta sauvegarde est injoignable pour l\'instant : le jeu part du début. '
+        'Elle n\'est pas perdue.',
+        duration: const Duration(seconds: 8),
+      );
+      return;
+    }
+    // Le joueur a pu partir pendant la lecture : le moteur s'arrête déjà.
+    if (save == null || !mounted || _exiting) return;
+    if (_savedInGame) {
+      _askWhichSave();
+      return;
+    }
+    if (await _player.loadState(save)) {
+      _rememberPile();
+    } else {
+      _showTransientMessage(
+        'Ta sauvegarde n\'a pas pu être reprise : le jeu part du début. '
+        'Elle n\'est pas perdue.',
+        duration: const Duration(seconds: 8),
+      );
+    }
+  }
+
+  /// La sauvegarde du jeu et celle de VJOD vont ensemble. Elle est sur le
+  /// disque : le moteur la range à la pause et après chaque reprise.
+  void _rememberPile() {
+    final pile = _pileMark;
+    if (pile != null) unawaited(pile.remember());
+  }
+
+  /// Rien n'est repris tant que le joueur n'a pas choisi : le jeu est parti
+  /// avec sa propre sauvegarde.
+  void _askWhichSave() {
+    if (widget.netplay?.isHost ?? false) {
+      // L'ami attend cette partie : pas de menu en travers.
+      _showTransientMessage(
+        'La sauvegarde du jeu a changé depuis ta sauvegarde VJOD : rien n\'est '
+        'remplacé. « Charger la sauvegarde », dans le menu, reprend celle de '
+        'VJOD.',
+        duration: const Duration(seconds: 8),
+      );
+      return;
+    }
+    _choosingSave = true;
+    // Au lancement, [_launch] ouvre le menu une fois l'image là.
+    if (_textureId == null) return;
+    if (_overlayOpen) {
+      setState(() => _selected = 0);
+    } else {
+      _toggleOverlay();
+    }
+  }
+
   String? _error;
   String _status = '';
   double? _progress;
@@ -260,16 +400,31 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   // Le message de fin reste affiché quelques secondes, puis disparaît.
   bool _netplayEndShown = false;
   bool _netplayEndHidden = false;
+  Timer? _netplayEndTimer;
 
   /// L'invité joue la partie de l'hôte : sa propre sauvegarde n'est ni
-  /// chargée au départ ni remplacée en quittant.
+  /// chargée au départ, ni remplacée depuis le menu ou en quittant.
   bool get _isNetplayGuest =>
       widget.netplay != null && !widget.netplay!.isHost;
+
+  /// L'invité est entré chez son ami : ce qui se joue vient de l'hôte, même
+  /// une fois celui-ci parti.
+  bool _joinedFriend = false;
+
+  /// L'invité joue chez lui : il n'a pas pu entrer, ou il a recommencé le jeu
+  /// une fois la partie de son ami finie. Sa sauvegarde est de nouveau à lui.
+  bool _guestAlone = false;
+
+  /// La partie en ligne est ouverte : tous les appareils vont au même pas.
+  bool get _netplayLive {
+    final status = _netplayStatus;
+    return status != null && status.phase != NetplayPhase.ended;
+  }
 
   bool get _isArena => widget.arena != null;
 
   /// La sauvegarde du joueur reste comme elle était.
-  bool get _leavesSaveAlone => _isNetplayGuest || _isArena;
+  bool get _leavesSaveAlone => _isArena || (_isNetplayGuest && !_guestAlone);
   String? _inputNotice;
   Timer? _inputNoticeTimer;
   int? _textureId;
@@ -315,6 +470,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   bool _settingsOpen = false;
   bool _controllerMappingOpen = false;
   bool _confirmingExit = false;
+  bool _choosingSave = false;
   bool _confirmingControllerMappingExit = false;
   String _controllerMappingExitLeaveLabel = 'Quitter quand même';
   String _controllerMappingExitWarning = '';
@@ -326,6 +482,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// Petites box : saut d'images automatique et mesure de la vitesse.
   final GameSpeedChannel _speedChannel = GameSpeedChannel();
   Timer? _speedTimer;
+  GameSpeedMeter? _speedMeter;
   bool _speedRecorded = false;
   GamePlaybackOrientation _orientation = currentGamePlaybackOrientation();
   List<GameCoreOption> _options = const [];
@@ -476,7 +633,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   @override
-  Future<void> pauseForAudioClaim() => _player.pause();
+  Future<void> pauseForAudioClaim() => _pauseGame();
 
   @override
   void dispose() {
@@ -489,14 +646,14 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _startHoldTimer?.cancel();
     _coreMessageTimer?.cancel();
     _netplayTimer?.cancel();
+    _netplayEndTimer?.cancel();
     _arenaBroadcast?.stop();
     _arenaApi?.close();
     _phonePadCardTimer?.cancel();
     unawaited(_phonePads?.stop());
     _phonePads = null;
     _speedTimer?.cancel();
-    unawaited(_relayBridge?.close());
-    unawaited(_relayHost?.close());
+    _closeRelay();
     _inputNoticeTimer?.cancel();
     _overlayScroll.dispose();
     _settingsScroll.dispose();
@@ -536,7 +693,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         // losing the last one should not pause the game there.
         if (!usesKeyboardInput && !usesOnScreenControls) {
           if (_hasNoUsableInput) {
-            _player.pause();
+            _pauseGame();
           } else if (!_overlayOpen && !_inBackground) {
             // The overlay owns the visible pause, so a device connecting or
             // waking while it is open must not start the game moving
@@ -609,9 +766,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
   }
 
-  void _showTransientMessage(String message) {
+  void _showTransientMessage(
+    String message, {
+    Duration duration = const Duration(seconds: 3),
+  }) {
     if (!mounted) return;
-    showGamePlaybackMessage(context, message);
+    showGamePlaybackMessage(context, message, duration: duration);
   }
 
   // Cores warn about things like missing system files while they run, so show
@@ -771,6 +931,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _phonePadPorts = const [];
       });
     }
+    unawaited(AndroidGamepadChannel.setReservedPorts(const []));
     await server?.stop();
   }
 
@@ -783,7 +944,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (!mounted) return;
     final joined = ports.length > _phonePadPorts.length;
     setState(() => _phonePadPorts = ports);
+    // Une manette allumée après coup prendra une autre place.
+    unawaited(AndroidGamepadChannel.setReservedPorts(ports));
     if (joined) {
+      // Sur une box, rien d'autre ne demande au moteur quelles places lisent un
+      // vrai joystick : celui du téléphone ne ferait que la croix.
+      unawaited(_refreshAnalogPorts());
       // La carte reste le temps que les autres scannent, puis s'efface.
       _phonePadCardTimer?.cancel();
       _phonePadCardTimer = Timer(const Duration(seconds: 20), () {
@@ -1234,7 +1400,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           return;
         }
         corePath = await installedCorePath(coreId);
-        if (corePath == null) {
+        // Un fichier sans la marque « installé » est une installation coupée.
+        if (corePath == null || !_cores.isInstalled(coreId)) {
           // Petites box : le cœur se télécharge au premier jeu, comme pour
           // les jeux de l'appareil.
           corePath = await _downloadCoreForLocalGame(coreId);
@@ -1389,6 +1556,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     // Preserve stored values while filling missing options with app defaults.
     settingsJson = withCoreOptionDefaults(coreId, settingsJson);
+    // Avant que le moteur n'y touche : il la réécrit pendant le jeu.
+    final pile = GamePileMark(saveDir, widget.gameId);
+    _pileMark = pile;
+    _savedInGame = await pile.changed();
     // Last check before starting the one-per-process native session: if the
     // screen was unmounted while settings were loading, starting it now
     // would leave a session running with nothing left to tear it down.
@@ -1423,11 +1594,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
     await _player.start();
     unawaited(_startSpeedMeter());
-    if (!widget.startFresh && !_leavesSaveAlone) {
-      final save = await _readSavedState(games);
-      if (save != null && save.isNotEmpty) {
-        await _player.loadState(Uint8List.fromList(save));
-      }
+    if (!_leavesSaveAlone) {
+      unawaited(_lookForPreviousSave());
+      if (!widget.startFresh) await _resumeFromSave(games);
     }
     // Après la sauvegarde : c'est cette partie-là que l'hôte envoie à son ami.
     final netplay = widget.netplay;
@@ -1435,7 +1604,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (mounted) setState(() => _textureId = info.textureId);
     if (mounted) _startArenaBroadcast();
     // The app may have left the screen while the game was loading.
-    if (mounted && _inBackground) unawaited(_player.pause());
+    if (mounted && _inBackground) unawaited(_pauseGame());
+    if (mounted && _choosingSave && !_exiting) _toggleOverlay();
   }
 
   /// Petites box : saute des images quand l'appareil prend du retard, et
@@ -1449,6 +1619,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     await _speedChannel.setAutoFrameskip(autoFrameskipFor(tier));
     final meter = GameSpeedMeter(read: _speedChannel.read);
+    _speedMeter = meter;
     _speedTimer?.cancel();
     _speedTimer = Timer.periodic(const Duration(seconds: 15), (_) async {
       if (!mounted || _speedRecorded) return;
@@ -1461,6 +1632,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       }
     });
     await meter.tick(active: _speedActive);
+  }
+
+  /// Met le jeu en pause ; la mesure de vitesse ne compte pas ce moment.
+  Future<void> _pauseGame() {
+    _speedMeter?.interrupt();
+    return _player.pause();
   }
 
   /// Vrai jeu : ni pause, ni menu, ni avance rapide, ni partie à deux.
@@ -1488,6 +1665,16 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       final getIt = GetIt.instance;
       if (!getIt.isRegistered<UserRepository>()) return '';
       return getIt<UserRepository>().currentUser?.name ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  String _jellyfinId() {
+    try {
+      final getIt = GetIt.instance;
+      if (!getIt.isRegistered<UserRepository>()) return '';
+      return getIt<UserRepository>().currentUser?.id ?? '';
     } catch (_) {
       return '';
     }
@@ -1543,7 +1730,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             ),
         onCode: (code) {
           _shareArenaCode(code);
-          if (mounted) setState(() => _relayCode = code);
+          // Null en fermant : [_closeRelay] a déjà vidé [_relayHost], et l'écran
+          // est peut-être en train de partir.
+          if (mounted && _relayHost != null) setState(() => _relayCode = code);
         },
       );
       if (!await relayHost.start()) {
@@ -1558,6 +1747,19 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (bridge == null) return null;
     _relayBridge = bridge;
     return setup.localJoin(bridge.localPort);
+  }
+
+  /// La partie en ligne est finie, ou n'a pas pu s'ouvrir : le moteur n'écoute
+  /// plus. Sans ça, un salon resterait ouvert chez Ma TV, avec un code qui ne
+  /// mène nulle part.
+  void _closeRelay() {
+    final host = _relayHost;
+    final bridge = _relayBridge;
+    _relayHost = null;
+    _relayBridge = null;
+    _relayCode = null;
+    unawaited(host?.close());
+    unawaited(bridge?.close());
   }
 
   // VJOD Arena : les images du match pour la chaîne Arena.
@@ -1601,13 +1803,18 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   Future<void> _beginNetplay(NetplaySetup setup) async {
     if (setup.viaMaTv) {
       final relayed = await _relaySetup(setup);
-      if (!mounted) return;
+      if (!mounted) {
+        // Écran quitté pendant l'ouverture : [dispose] est déjà passé.
+        _closeRelay();
+        return;
+      }
       if (relayed == null) {
         _showTransientMessage(
           setup.isHost
               ? 'Ma TV ne répond pas : impossible d\'ouvrir la partie à deux, tu joues seul.'
               : 'Partie introuvable (code faux ou partie terminée) : tu joues seul.',
         );
+        await _playOwnGame();
         return;
       }
       setup = relayed;
@@ -1619,17 +1826,52 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     final ok = await _netplay.begin(setup);
     if (!mounted) return;
     if (!ok) {
+      _closeRelay();
       _showTransientMessage(
         setup.isHost
             ? 'Impossible d\'ouvrir la partie à deux : tu joues seul.'
             : 'Adresse de ton ami illisible : tu joues seul.',
       );
+      await _playOwnGame();
       return;
     }
     await _pollNetplay();
+    // Partie refusée d'entrée, ou écran déjà fermé : plus rien à relever.
+    if (!mounted || _netplayEndShown) return;
     _netplayTimer = Timer.periodic(
       const Duration(milliseconds: 500),
       (_) => unawaited(_pollNetplay()),
+    );
+  }
+
+  /// L'invité n'est jamais entré chez son ami : il joue seul, avec sa partie à
+  /// lui, comme s'il avait simplement ouvert le jeu.
+  Future<void> _playOwnGame() async {
+    final games = _gamesApi;
+    if (!_isNetplayGuest || _isArena || _guestAlone || games == null) return;
+    _guestAlone = true;
+    _menuRowsChanged();
+    unawaited(_lookForPreviousSave());
+    if (!widget.startFresh) await _resumeFromSave(games);
+  }
+
+  /// Recommencer relit la pile du joueur : une fois la partie de l'ami finie,
+  /// c'est de nouveau son jeu à lui.
+  void _ownGameAfterRestart() {
+    if (!_isNetplayGuest || _netplayLive || _guestAlone || !mounted) return;
+    setState(() => _guestAlone = true);
+    unawaited(_lookForPreviousSave());
+  }
+
+  /// Des lignes du menu, peut-être ouvert, viennent d'apparaître ou de partir :
+  /// la sélection revient sur la première, qui ne fait jamais de dégât.
+  void _menuRowsChanged() {
+    if (!mounted) return;
+    setState(() => _selected = 0);
+    ensureGamePlaybackMenuSelectionVisible(
+      _overlayScroll,
+      0,
+      rowExtent: _rowExtent,
     );
   }
 
@@ -1652,14 +1894,22 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     final status = await _netplay.status();
     if (!mounted || status == null) return;
-    if (status.phase == NetplayPhase.ended && !_netplayEndShown) {
-      _netplayEndShown = true;
-      _netplayTimer?.cancel();
-      Timer(const Duration(seconds: 8), () {
-        if (mounted) setState(() => _netplayEndHidden = true);
-      });
+    if (_isNetplayGuest &&
+        (status.phase == NetplayPhase.playing ||
+            status.frame > 0 ||
+            status.myPorts != 0)) {
+      _joinedFriend = true;
     }
     setState(() => _netplayStatus = status);
+    if (status.phase != NetplayPhase.ended || _netplayEndShown) return;
+    _netplayEndShown = true;
+    _netplayTimer?.cancel();
+    _netplayEndTimer = Timer(const Duration(seconds: 8), () {
+      if (mounted) setState(() => _netplayEndHidden = true);
+    });
+    _closeRelay();
+    _menuRowsChanged();
+    if (!_joinedFriend) await _playOwnGame();
   }
 
   Widget _buildNetplayBadge(Rect pictureRect) {
@@ -1668,6 +1918,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       status,
       invite: _netplayInvite,
       roomCode: _relayCode,
+      viaMaTv: _relayHost != null,
       slowLink: (_relayBridge?.slow ?? false) || (_relayHost?.slow ?? false),
     );
     final alert = status.phase != NetplayPhase.playing || status.stalled;
@@ -2153,11 +2404,15 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   // safe choice.
   List<_OverlayAction> _actions() {
     if (_confirmingExit) {
-      final l10n = AppLocalizations.of(context);
       return [
-        _OverlayAction(l10n.gameKeepPlaying, _cancelExitConfirmation),
-        if (!_isArena) _OverlayAction(l10n.gameSaveAndExit, _saveAndExit),
-        _OverlayAction(l10n.gameExitGame, _exit, danger: true),
+        _OverlayAction('Continuer à jouer', _closeOverlay),
+        if (!_leavesSaveAlone)
+          _OverlayAction('Sauvegarder et quitter', _saveAndExit),
+        _OverlayAction(
+          _leavesSaveAlone ? 'Quitter le jeu' : 'Quitter sans sauvegarder',
+          () => unawaited(_exit(discard: true)),
+          danger: true,
+        ),
       ];
     }
     if (_confirmingControllerMappingExit) {
@@ -2173,6 +2428,16 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         ),
       ];
     }
+    // La première est sans risque : celle de VJOD reste rangée.
+    if (_choosingSave) {
+      return [
+        _OverlayAction('Celle du jeu', _closeOverlay),
+        _OverlayAction(
+          'Celle de VJOD',
+          () => unawaited(_loadFrom(() async => _storedSave)),
+        ),
+      ];
+    }
     return _mainActions();
   }
 
@@ -2180,16 +2445,22 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _OverlayAction('Reprendre', _closeOverlay),
     _OverlayAction('Appuyer sur Start', () => _pressButton(3)),
     _OverlayAction('Appuyer sur Select', () => _pressButton(2)),
-    // Pendant un match d'Arena : ni sauvegarde à charger, ni avance rapide.
-    if (!_isArena) ...[
+    // Un match d'Arena ou la partie d'un ami : la sauvegarde du joueur n'a
+    // rien à y faire, ni dans un sens ni dans l'autre.
+    if (!_leavesSaveAlone) ...[
       _OverlayAction('Sauvegarder la partie', _saveState),
       _OverlayAction('Charger la sauvegarde', _loadState),
+      if (_hasPreviousSave)
+        _OverlayAction('Charger la sauvegarde d\'avant', _loadPreviousSave),
+    ],
+    if (!_isArena && !_netplayLive)
       _OverlayAction(
         _fastForward > 1 ? 'Avance rapide : activée' : 'Avance rapide : désactivée',
         _toggleFastForward,
       ),
-    ],
-    _OverlayAction('Recommencer', _restart),
+    // Chez l'invité, recommencer seul ne ferait que le décaler de l'hôte.
+    if (!(_isNetplayGuest && _netplayLive))
+      _OverlayAction('Recommencer', _restart),
     // Hidden when nothing was found to remap, which covers both the Apple
     // platforms (no remapping at all) and a desktop session with no controller
     // plugged in, where the panel would open onto an empty list.
@@ -2273,7 +2544,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
-        _player.pause();
+        _pauseGame();
     }
   }
 
@@ -2282,12 +2553,13 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (_overlayOpen) {
       _overlayBack();
     } else {
-      _player.pause();
+      _pauseGame();
       if (usesOnScreenControls) {
         // The pad leaves the tree while the menu is open, so its fingers never
         // get an up event. Release whatever it was holding.
         _onTouchMask(0);
         _onTouchSticks(Offset.zero, Offset.zero);
+        _onTouchPointer(false, 0, 0);
       }
       setState(() {
         _overlayOpen = true;
@@ -2303,6 +2575,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       _settingsOpen = false;
       _controllerMappingOpen = false;
       _confirmingExit = false;
+      _choosingSave = false;
       _confirmingControllerMappingExit = false;
       _controllerMappingExitWarning = '';
       _pickerOption = null;
@@ -2493,6 +2766,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     );
   }
 
+  /// Before a restart: a silent server must not hold it back for minutes. The
+  /// write goes on in the background and reports its own failure.
+  Future<void> _persistOptionsBriefly() =>
+      _persistOptions().timeout(const Duration(seconds: 4), onTimeout: () {});
+
   Future<void> _persistOptions() async {
     final games = _gamesApi;
     final coreId = libretroCoreId(widget.core);
@@ -2518,21 +2796,36 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
   /// True only when the state actually reached the server.
   Future<bool> _persistState() async {
+    // Dernier filet : rien d'ici ne remplace la sauvegarde d'un invité.
+    if (_leavesSaveAlone) return false;
     final games = _gamesApi;
     final bytes = await _player.saveState();
     if (bytes == null || bytes.isEmpty || games == null) return false;
+    // Jamais à l'aveugle : une sauvegarde pas encore lue (source muette au
+    // lancement, nouvelle partie) l'est d'abord. Si elle ne répond toujours
+    // pas, l'erreur remonte et rien n'est remplacé.
+    if (!_storedSaveKnown) await _fetchStoredSave(games);
+    await _keepStoredSave();
     await games.putSave(_stateKey, bytes);
+    _storedSave = bytes;
+    _rememberPile();
     return true;
   }
 
+  String get _saveFailedMessage => _storedSaveUnread
+      ? 'Ta sauvegarde d\'avant est injoignable : VJOD ne la remplace pas. '
+            'Réessaie dans un moment.'
+      : 'Impossible de sauvegarder la partie.';
+
   Future<void> _saveState() async {
+    var saved = false;
     try {
-      await _persistState();
+      saved = await _persistState();
     } catch (_) {
-      _showTransientMessage('Impossible de sauvegarder la partie.');
-    } finally {
-      if (mounted) _closeOverlay();
+      // Le joueur le sait juste après, comme pour un état vide.
     }
+    if (!saved) _showTransientMessage(_saveFailedMessage);
+    if (mounted) _closeOverlay();
   }
 
   /// Leaves only once the state is stored. Exiting on a failed save is the
@@ -2553,17 +2846,32 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     if (!mounted) return;
     setState(() => _savingForExit = false);
-    _showTransientMessage(
-      AppLocalizations.of(context).gameSaveFailedStillPlaying,
-    );
+    _showTransientMessage('$_saveFailedMessage Le jeu reste ouvert.');
   }
 
-  Future<void> _loadState() async {
+  Future<void> _loadState() => _loadFrom(() async {
+    final games = _gamesApi;
+    if (games == null) return null;
+    return _fetchStoredSave(games);
+  });
+
+  /// La sauvegarde remplacée en dernier. Rien n'est écrit : la sauvegarde
+  /// rangée ne change que si le joueur sauvegarde ensuite.
+  Future<void> _loadPreviousSave() => _loadFrom(
+    () async => (await _previousSaves()).getSave(_previousSaveKey),
+  );
+
+  Future<void> _loadFrom(Future<List<int>?> Function() read) async {
     try {
-      final games = _gamesApi;
-      final save = games == null ? null : await _readSavedState(games);
-      if (save != null && save.isNotEmpty) {
-        await _player.loadState(Uint8List.fromList(save));
+      final save = await read();
+      if (save == null || save.isEmpty) {
+        _showTransientMessage('Aucune sauvegarde pour ce jeu.');
+      } else if (!await _player.loadState(Uint8List.fromList(save))) {
+        _showTransientMessage(
+          'Cette sauvegarde ne marche pas avec cet émulateur.',
+        );
+      } else {
+        _rememberPile();
       }
     } catch (_) {
       _showTransientMessage('Impossible de charger la sauvegarde.');
@@ -2580,8 +2888,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       for (final option in _options) {
         await _player.setOption(option.id, option.current);
       }
-      await _persistOptions();
+      await _persistOptionsBriefly();
       await _player.restart();
+      _ownGameAfterRestart();
     } on PlatformException catch (e) {
       _showTransientMessage(
         e.code == 'restart_unavailable'
@@ -2617,8 +2926,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             )
             .toList(growable: false);
       });
-      await _persistOptions();
+      await _persistOptionsBriefly();
       await _player.restart();
+      _ownGameAfterRestart();
     } catch (_) {
       _showTransientMessage('Impossible de réinitialiser les réglages de l\'émulateur.');
     } finally {
@@ -2965,6 +3275,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _controllerDevices = devices;
         _controllerMappings = Map.unmodifiable(mappings);
       });
+      // Sauf si le joueur lui a réservé une place : le téléphone la lui laisse.
+      _phonePads?.giveWay();
       await _syncControllerMappings();
       if (_controllerTypesByPort.isNotEmpty) {
         await _syncControllerTypes();
@@ -3278,34 +3590,30 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     unawaited(_refreshInputDescriptors());
   }
 
-  Future<void> _exit({bool stateSaved = false}) async {
+  /// Quitte la partie. Ne sauvegarde jamais la progression de lui-même : le
+  /// joueur l'a déjà fait ([stateSaved]) ou a choisi de s'en passer
+  /// ([discard]).
+  Future<void> _exit({bool stateSaved = false, bool discard = false}) async {
     if (_exiting) return;
     _exiting = true;
     final games = _gamesApi;
-    // VJOD : true once this session's progress is safely on the server.
-    var progressOnServer = stateSaved;
+    // VJOD : plus rien de cette partie n'attend d'être envoyé.
+    final progressOnServer = stateSaved || discard;
     try {
       if (_textureId != null && games != null) {
         if (!_savingForExit) setState(() => _savingForExit = true);
-        // L'invité jouait la partie de son ami : sa sauvegarde reste la sienne.
-        if (!stateSaved && !_leavesSaveAlone) {
-          final state = await _player.saveState();
-          if (state != null && state.isNotEmpty) {
-            await games.putSave(_stateKey, state);
-            progressOnServer = true;
-          }
-        }
         final options = await _player.getCurrentOptions();
         final coreId = libretroCoreId(widget.core);
         if (options.isNotEmpty && coreId != null) {
           // One short retry only: the user is leaving, so a long ladder here
-          // would read as a hung exit.
+          // would read as a hung exit. Capped too: against a silent server
+          // each attempt waits up to 30 s behind a menu that no longer answers.
           await _writeOptions(
             games,
             coreId,
             options.entries,
             backoff: const [Duration(milliseconds: 250)],
-          );
+          ).timeout(const Duration(seconds: 4));
         }
       }
     } catch (_) {
@@ -3700,7 +4008,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                 const CircularProgressIndicator(),
                 const SizedBox(height: 20),
                 Text(
-                  AppLocalizations.of(context).gameSavingBeforeExit,
+                  _exiting ? 'Fermeture du jeu…' : 'Sauvegarde…',
                   style: const TextStyle(color: Colors.white, fontSize: 20),
                 ),
               ],
@@ -3840,6 +4148,19 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     );
   }
 
+  String get _exitQuestion {
+    if (_isArena) return 'Le match est fini ? VJOD te demandera qui a gagné.';
+    if (_leavesSaveAlone) {
+      return 'Tu joues la partie de ton ami : ta sauvegarde à toi ne change pas.';
+    }
+    if (_storedSaveUnread) {
+      return 'Ta sauvegarde d\'avant n\'a pas pu être lue. '
+          '« Quitter sans sauvegarder » la laisse comme elle est.';
+    }
+    return 'Quitter ce jeu ? Sans sauvegarder, la progression depuis la '
+        'dernière sauvegarde est perdue.';
+  }
+
   Widget _buildOverlayBody(AppLocalizations l10n) {
     if (_controllerMappingOpen && !_confirmingControllerMappingExit) {
       return NativeControllerMappingScreen(
@@ -3919,10 +4240,20 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
               child: Text(
-                _isArena
-                    ? 'Le match est fini ? VJOD te demandera qui a gagné.'
-                    : 'Quitter ce jeu ? La progression depuis la dernière sauvegarde sera perdue.',
+                _exitQuestion,
                 style: const TextStyle(color: Colors.white70, fontSize: 18),
+              ),
+            ),
+          if (_choosingSave &&
+              !_confirmingExit &&
+              !_confirmingControllerMappingExit)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: Text(
+                'Ce jeu a sa propre sauvegarde, et elle a changé depuis ta '
+                'sauvegarde VJOD. Laquelle veux-tu reprendre ? Celle de VJOD '
+                'remplace celle du jeu.',
+                style: TextStyle(color: Colors.white70, fontSize: 18),
               ),
             ),
           if (_confirmingControllerMappingExit)

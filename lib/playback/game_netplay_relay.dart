@@ -501,6 +501,10 @@ class NetplayRelayHost {
   bool _closed = false;
   int _guests = 0;
 
+  /// Le premier salon s'est ouvert : la partie est lancée.
+  bool _started = false;
+  Timer? _retry;
+
   /// Le code du salon qui attend un ami, s'il y en a un.
   String? get code => _openCode;
 
@@ -523,9 +527,12 @@ class NetplayRelayHost {
       return _openCode != null;
     }
     _opening = true;
+    var opened = false;
     try {
       final room = await openRoom();
-      if (room == null || _closed) return false;
+      if (room == null) return false;
+      // Fermé entre-temps : le pont s'ouvre quand même, pour rendre aussitôt
+      // le salon à Ma TV, qui le proposerait sinon encore trois minutes.
       var arrived = false;
       NetplayClosable? bridge;
       bridge = await openBridge(
@@ -540,13 +547,12 @@ class NetplayRelayHost {
           _bridges.remove(bridge);
           if (arrived) {
             _guests--;
-            // Une place s'est libérée : un nouveau salon.
-            unawaited(_openNext());
-            return;
+          } else if (_openCode == room.code) {
+            _setCode(null);
           }
-          if (_openCode == room.code) _setCode(null);
-          // Le salon a fermé sans ami (Ma TV l'a coupé) : un autre, sans
-          // s'acharner.
+          // Une place s'est libérée, ou Ma TV a coupé le salon : un autre, mais
+          // pas tout de suite. Si c'était le dernier ami, la partie est finie
+          // et l'écran de jeu ferme tout ([close]) avant.
           unawaited(
             Future<void>.delayed(retryDelay, () => _openNext()),
           );
@@ -558,12 +564,20 @@ class NetplayRelayHost {
       }
       _bridges.add(bridge);
       if (!arrived) _setCode(room.code);
+      _started = opened = true;
       return true;
     } finally {
       _opening = false;
       if (_again) {
         _again = false;
         unawaited(_openNext());
+      } else if (!opened && _started && !_closed) {
+        // Ma TV redémarre, ou le Wi-Fi a sauté : sans nouvel essai, plus
+        // personne ne pourrait rejoindre cette partie.
+        _retry ??= Timer(retryDelay, () {
+          _retry = null;
+          unawaited(_openNext());
+        });
       }
     }
   }
@@ -577,6 +591,7 @@ class NetplayRelayHost {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _retry?.cancel();
     _setCode(null);
     final bridges = List.of(_bridges);
     _bridges.clear();

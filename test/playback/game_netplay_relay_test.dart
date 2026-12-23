@@ -222,6 +222,8 @@ void main() {
       );
       expect(netplayLabel(waiting, roomCode: '4827'), contains('4827'));
       expect(netplayLabel(waiting, roomCode: '4827'), isNot(contains('Tailscale')));
+      // Entre deux salons, pas de code, mais toujours pas de Tailscale.
+      expect(netplayLabel(waiting, viaMaTv: true), contains('se rouvre'));
     });
   });
 
@@ -284,6 +286,81 @@ void main() {
       expect(host.code, isNull);
       expect(bridges.values.every((b) => b.closed), isTrue);
       expect(codes, ['1000', null, '1001', null, '1002', null, '1003', null]);
+    });
+
+    test('la partie finit au départ d\'un ami : aucun nouveau salon', () async {
+      var rooms = 0;
+      final bridges = <_FakeBridge>[];
+      final host = NetplayRelayHost(
+        openRoom: () async => NetplayRoom(code: '${1000 + rooms++}'),
+        openBridge: (code, {required onFriend, required onClosed}) async {
+          final b = _FakeBridge(onFriend, onClosed);
+          bridges.add(b);
+          return b;
+        },
+        maxGuests: 1,
+        retryDelay: Duration.zero,
+      );
+      expect(await host.start(), isTrue);
+      bridges.single.friendArrives();
+      await pumpEventQueue();
+      expect(rooms, 1);
+      // Le moteur s'arrête avec son dernier invité : l'écran ferme tout.
+      await bridges.single.close();
+      await host.close();
+      await pumpEventQueue();
+      expect(rooms, 1);
+      expect(host.code, isNull);
+    });
+
+    test('fermée pendant l\'ouverture d\'un salon : il est rendu à Ma TV', () async {
+      final room = Completer<NetplayRoom?>();
+      final bridges = <_FakeBridge>[];
+      final codes = <String?>[];
+      final host = NetplayRelayHost(
+        openRoom: () => room.future,
+        openBridge: (code, {required onFriend, required onClosed}) async {
+          final b = _FakeBridge(onFriend, onClosed);
+          bridges.add(b);
+          return b;
+        },
+        onCode: codes.add,
+        retryDelay: Duration.zero,
+      );
+      final started = host.start();
+      await host.close();
+      room.complete(const NetplayRoom(code: '1000'));
+      expect(await started, isFalse);
+      await pumpEventQueue();
+      expect(bridges.single.closed, isTrue);
+      expect(codes, isEmpty, reason: 'le code n\'a jamais été montré');
+    });
+
+    test('Ma TV redémarre pendant l\'attente : la partie se rouvre', () async {
+      var asked = 0;
+      final bridges = <_FakeBridge>[];
+      final host = NetplayRelayHost(
+        // Elle a répondu la première fois, puis se tait deux fois.
+        openRoom: () async {
+          asked++;
+          if (asked == 2 || asked == 3) return null;
+          return NetplayRoom(code: '${1000 + asked}');
+        },
+        openBridge: (code, {required onFriend, required onClosed}) async {
+          final b = _FakeBridge(onFriend, onClosed);
+          bridges.add(b);
+          return b;
+        },
+        retryDelay: Duration.zero,
+      );
+      expect(await host.start(), isTrue);
+      expect(host.code, '1001');
+      await bridges.single.close();
+      expect(host.code, isNull);
+      await pumpEventQueue();
+      expect(asked, 4);
+      expect(host.code, '1004');
+      await host.close();
     });
 
     test('Ma TV muette : pas de partie', () async {

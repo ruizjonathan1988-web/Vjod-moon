@@ -13,11 +13,14 @@ import 'package:go_router/go_router.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/playback/game_netplay.dart';
+import 'package:moonfin/playback/game_pile_mark.dart';
 import 'package:moonfin/playback/native_game_player.dart';
 import 'package:moonfin/ui/screens/playback/native_controller_mapping_screen.dart';
 import 'package:moonfin/ui/screens/playback/native_game_player_screen.dart';
 import 'package:moonfin/util/core_input_descriptors.dart';
 import 'package:moonfin/util/game_cores.dart';
+import 'package:moonfin/util/game_storage.dart';
 import 'package:moonfin/util/native_controller_mapping.dart';
 import 'package:moonfin/util/platform_detection.dart';
 // Transitive via path_provider; not worth promoting to a direct pubspec.yaml
@@ -138,9 +141,19 @@ class _FakeGamesApi extends GamesApi {
   /// then read back what this session wrote.
   final Map<String, List<int>> saves = <String, List<int>>{};
 
+  /// Serveur muet : lire la partie échoue (les réglages, eux, répondent).
+  bool statesUnreachable = false;
+
+  /// Serveur figé : enregistrer un réglage ne finit jamais.
+  bool settingsStall = false;
+
   @override
-  Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async =>
-      saves[gameId];
+  Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async {
+    if (statesUnreachable && kind == 'state') {
+      throw const SocketException('injoignable');
+    }
+    return saves[gameId];
+  }
 
   @override
   Future<void> putSave(
@@ -148,6 +161,7 @@ class _FakeGamesApi extends GamesApi {
     List<int> data, {
     String kind = 'state',
   }) async {
+    if (settingsStall && kind == 'settings') await Completer<void>().future;
     saves[gameId] = data;
   }
 }
@@ -260,15 +274,24 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
 
   /// Null captures nothing; a completer lets a test hold the save in flight.
   Completer<Uint8List?>? pendingSaveState;
+  Uint8List? capturedState;
   int saveStateCount = 0;
 
   @override
   Future<Uint8List?> saveState() {
     saveStateCount++;
-    return pendingSaveState?.future ?? Future.value(null);
+    return pendingSaveState?.future ?? Future.value(capturedState);
   }
+
+  /// Les sauvegardes données au moteur, dans l'ordre.
+  final List<List<int>> loadedStates = [];
+  bool loadStateResult = true;
+
   @override
-  Future<bool> loadState(Uint8List data) async => false;
+  Future<bool> loadState(Uint8List data) async {
+    loadedStates.add(data);
+    return loadStateResult;
+  }
   @override
   Future<void> setFastForward(int factor) async {}
   @override
@@ -343,6 +366,122 @@ void main() {
   late _FakeNativeGamePlayer player;
   late _FakeGamesApi gamesApi;
 
+  const nativeControl = MethodChannel('moonfin/native_game_control');
+
+  /// Fait répondre le moteur en réseau : la partie s'ouvre, puis [status] dit
+  /// où elle en est à chaque relève.
+  void mockNetplay(Map<String, Object?> Function() status) {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          nativeControl,
+          (call) async => switch (call.method) {
+            'netplayHost' || 'netplayJoin' => true,
+            'netplayStatus' => status(),
+            _ => null,
+          },
+        );
+  }
+
+  /// L'état de la partie vu par un invité ([phase] : LH_NP_*).
+  Map<String, Object?> guestStatus({
+    required int phase,
+    int end = 0,
+    int frame = 0,
+    int myPorts = 0,
+  }) => {
+    'active': phase != 3,
+    'state': phase,
+    'endReason': end,
+    'isHost': false,
+    'delay': 3,
+    'pingMs': 20,
+    'resyncs': 0,
+    'waitingMs': 0,
+    'frame': frame,
+    'devices': 2,
+    'myPorts': myPorts,
+    'usedPorts': 3,
+  };
+
+  /// Ouvre le jeu depuis l'accueil et attend son image.
+  Future<void> openGame(
+    WidgetTester tester, {
+    NetplaySetup? netplay,
+    bool startFresh = false,
+  }) async {
+    final router = GoRouter(
+      initialLocation: '/home',
+      routes: [
+        GoRoute(
+          path: '/home',
+          builder: (context, state) => const Scaffold(body: Text('home')),
+        ),
+        GoRoute(
+          path: '/game',
+          builder: (context, state) => NativeGamePlayerScreen(
+            libraryId: 'lib1',
+            gameId: 'game1',
+            core: 'snes',
+            startFresh: startFresh,
+            netplay: netplay,
+            player: player,
+          ),
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp.router(
+        routerConfig: router,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+      ),
+    );
+    await tester.pumpAndSettle();
+    router.push('/game');
+    await tester.pump();
+    // Un accès disque par tour : la pile du jeu, quand il y en a une, en
+    // ajoute une dizaine.
+    for (var i = 0; i < 120 && find.byType(Texture).evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.byType(Texture), findsOneWidget);
+  }
+
+  /// La pile de « game1 » sur cet appareil : [changed] quand le joueur a
+  /// sauvegardé dans le jeu depuis sa sauvegarde VJOD.
+  Future<GamePileMark> seedPile(
+    WidgetTester tester, {
+    required bool changed,
+  }) async {
+    final mark = await tester.runAsync(() async {
+      final dir = (await GameStorage.saveDir()).path;
+      final pile = File('$dir/game1.srm');
+      final mark = GamePileMark(dir, 'game1');
+      await pile.writeAsBytes([1, 2, 3]);
+      await mark.remember();
+      if (changed) await pile.writeAsBytes([4, 5, 6]);
+      return mark;
+    });
+    return mark!;
+  }
+
+  /// Menu › Quitter : les choix de sortie sont à l'écran.
+  Future<void> openExitChoices(WidgetTester tester) async {
+    player.emitMenuPressed();
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Quitter'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quitter'));
+    await tester.pumpAndSettle();
+  }
+
   setUp(() async {
     tempRoot = await Directory.systemTemp.createTemp('native_game_player_test');
     PathProviderPlatform.instance = _FakePathProviderPlatform(tempRoot);
@@ -379,6 +518,8 @@ void main() {
   });
 
   tearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(nativeControl, null);
     await GetIt.instance.reset();
     player.dispose();
     await tempRoot.delete(recursive: true);
@@ -769,12 +910,12 @@ void main() {
 
       await tester.tap(find.text('Quitter'));
       await tester.pumpAndSettle();
-      expect(find.text('Keep playing'), findsOneWidget);
-      expect(find.text('Save & exit'), findsOneWidget);
+      expect(find.text('Continuer à jouer'), findsOneWidget);
+      expect(find.text('Sauvegarder et quitter'), findsOneWidget);
 
       // The fake player's saveState() returns null, i.e. nothing was
       // captured, so the save cannot have landed.
-      await tester.tap(find.text('Save & exit'));
+      await tester.tap(find.text('Sauvegarder et quitter'));
       await tester.pumpAndSettle();
 
       expect(
@@ -847,10 +988,10 @@ void main() {
 
       final pending = Completer<Uint8List?>();
       player.pendingSaveState = pending;
-      await tester.tap(find.text('Save & exit'));
+      await tester.tap(find.text('Sauvegarder et quitter'));
       await tester.pump();
 
-      expect(find.text('Saving…'), findsOneWidget);
+      expect(find.text('Sauvegarde…'), findsOneWidget);
       expect(find.byType(NativeGamePlayerScreen), findsOneWidget);
 
       pending.complete(Uint8List.fromList([1, 2, 3]));
@@ -861,6 +1002,305 @@ void main() {
 
       expect(find.text('home'), findsOneWidget);
       expect(player.saveStateCount, 1);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('invité en ligne : le menu ne touche jamais à sa sauvegarde', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      mockNetplay(() => guestStatus(phase: 2, frame: 120, myPorts: 2));
+      await openGame(tester, netplay: const NetplaySetup.join('100.64.0.2'));
+      expect(player.loadedStates, isEmpty);
+
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Sauvegarder la partie'), findsNothing);
+      expect(find.text('Charger la sauvegarde'), findsNothing);
+      expect(find.textContaining('Avance rapide'), findsNothing);
+      expect(find.text('Recommencer'), findsNothing);
+      // Les lignes retirées ne sont pas seulement plus bas dans la liste.
+      expect(find.text('Réglages de l\'émulateur'), findsOneWidget);
+
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await openExitChoices(tester);
+      expect(find.text('Sauvegarder et quitter'), findsNothing);
+      expect(
+        find.textContaining('ta sauvegarde à toi ne change pas'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Quitter le jeu'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('home'), findsOneWidget);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+      expect(player.saveStateCount, 0);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('invité resté dehors : il retrouve sa partie et peut sauvegarder', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      // L'ami est injoignable : la partie finit sans avoir commencé.
+      mockNetplay(() => guestStatus(phase: 3, end: 2));
+      await openGame(tester, netplay: const NetplaySetup.join('100.64.0.2'));
+      expect(player.loadedStates, [
+        [9, 9, 9],
+      ]);
+
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Sauvegarder la partie'), findsOneWidget);
+      expect(find.text('Charger la sauvegarde'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('ami parti : rien de sa partie n\'est gardé, recommencer rend la '
+      'sienne à l\'invité', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      var phase = 2;
+      mockNetplay(
+        () => guestStatus(
+          phase: phase,
+          end: phase == 3 ? 1 : 0,
+          frame: 120,
+          myPorts: 2,
+        ),
+      );
+      await openGame(tester, netplay: const NetplaySetup.join('100.64.0.2'));
+
+      phase = 3;
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(player.loadedStates, isEmpty);
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Sauvegarder la partie'), findsNothing);
+
+      await tester.tap(find.text('Recommencer'));
+      await tester.pumpAndSettle();
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Sauvegarder la partie'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('« Quitter sans sauvegarder » laisse la sauvegarde intacte', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      expect(player.loadedStates, [
+        [9, 9, 9],
+      ]);
+
+      await openExitChoices(tester);
+      await tester.tap(find.text('Quitter sans sauvegarder'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('home'), findsOneWidget);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+      expect(player.saveStateCount, 0);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('serveur figé : quitter n\'attend pas plus de quelques secondes', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      player.currentOptions = const {'option': 'valeur'};
+      gamesApi.settingsStall = true;
+      await openGame(tester);
+      await openExitChoices(tester);
+      await tester.tap(find.text('Quitter sans sauvegarder'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Fermeture du jeu…'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.text('home'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('sauvegarder garde la sauvegarde d\'avant, qu\'on peut reprendre', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      await openExitChoices(tester);
+      await tester.tap(find.text('Sauvegarder et quitter'));
+      // La copie de côté est un vrai fichier : il faut du vrai temps.
+      Future<void> untilTrue(bool Function() done) async {
+        for (var i = 0; i < 60 && !done(); i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(done(), isTrue);
+      }
+
+      await untilTrue(() => find.text('home').evaluate().isNotEmpty);
+      expect(gamesApi.saves[key], [1, 2, 3]);
+      // Le ménage du fichier du jeu finit avant qu'on le relance.
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+
+      await openGame(tester);
+      expect(player.loadedStates.last, [1, 2, 3]);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      final loadPrevious = find.text('Charger la sauvegarde d\'avant');
+      await tester.scrollUntilVisible(
+        loadPrevious,
+        100,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(loadPrevious);
+      await untilTrue(() => player.loadedStates.length == 3);
+      expect(player.loadedStates.last, [9, 9, 9]);
+      // Reprendre l'ancienne ne range rien tout seul.
+      expect(gamesApi.saves[key], [1, 2, 3]);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('une sauvegarde illisible au lancement est dite, et jamais '
+      'remplacée à l\'aveugle', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      gamesApi.statesUnreachable = true;
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      expect(player.loadedStates, isEmpty);
+      expect(find.textContaining('le jeu part du début'), findsWidgets);
+
+      await openExitChoices(tester);
+      expect(find.textContaining('n\'a pas pu être lue'), findsOneWidget);
+      await tester.tap(find.text('Sauvegarder et quitter'));
+      await tester.pumpAndSettle();
+      expect(find.byType(NativeGamePlayerScreen), findsOneWidget);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+
+      await tester.tap(find.text('Quitter sans sauvegarder'));
+      await tester.pumpAndSettle();
+      expect(find.text('home'), findsOneWidget);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('sauvegarde faite dans le jeu depuis : VJOD demande, et ne remplace '
+      'rien sans accord', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      await seedPile(tester, changed: true);
+      await openGame(tester);
+      await tester.pumpAndSettle();
+      expect(player.loadedStates, isEmpty);
+      expect(find.textContaining('elle a changé depuis'), findsOneWidget);
+      expect(_highlightedOverlayRowLabel(tester), 'Celle du jeu');
+
+      await tester.tap(find.text('Celle du jeu'));
+      await tester.pumpAndSettle();
+      expect(find.text('Celle du jeu'), findsNothing);
+      expect(player.loadedStates, isEmpty);
+
+      // Celle de VJOD reste à portée dans le menu.
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Charger la sauvegarde'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('« Celle de VJOD » la reprend, et la question ne revient pas', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      final pile = await seedPile(tester, changed: true);
+      await openGame(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Celle de VJOD'));
+      await tester.pumpAndSettle();
+      expect(find.text('Celle de VJOD'), findsNothing);
+      expect(player.loadedStates, [
+        [9, 9, 9],
+      ]);
+
+      // La marque est un vrai fichier : il faut du vrai temps.
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(await tester.runAsync(pile.changed), isFalse);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('pile inchangée : la sauvegarde VJOD est reprise sans question', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      await seedPile(tester, changed: false);
+      await openGame(tester);
+      await tester.pumpAndSettle();
+      expect(player.loadedStates, [
+        [9, 9, 9],
+      ]);
+      expect(find.text('Celle du jeu'), findsNothing);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -1016,7 +1456,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Quitter'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Exit game'));
+        await tester.tap(find.text('Quitter sans sauvegarder'));
         await tester.pumpAndSettle();
 
         expect(
