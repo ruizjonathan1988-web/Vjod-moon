@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -82,6 +83,7 @@ void main() {
   late UserPreferences prefs;
   late _DataSource source;
   late List<String> loaded;
+  late Set<String> silent;
   Completer<void>? gate;
 
   setUpAll(() => registerFallbackValue(HomeSectionPluginSource.collections));
@@ -112,6 +114,7 @@ void main() {
     GetIt.instance.registerSingleton<SeerrPreferences>(_SeerrPrefs());
 
     loaded = [];
+    silent = {};
     gate = null;
     source = _DataSource();
     when(
@@ -128,7 +131,9 @@ void main() {
       final id = invocation.namedArguments[#rowId] as String;
       loaded.add(id);
       await gate?.future;
-      return populated(id);
+      return silent.contains(id)
+          ? HomeRow(id: id, title: id, rowType: HomeRowType.pluginDynamic)
+          : populated(id);
     });
   });
 
@@ -228,6 +233,33 @@ void main() {
     await first;
 
     expect(loaded.where((id) => id == idOf(0)), hasLength(2));
+  });
+
+  test('trente secondes après, seules les rangées revenues vides sont redemandées', () {
+    fakeAsync((async) {
+      // La cinquième n'a encore jamais rien montré.
+      silent.add(idOf(4));
+      final vm = model();
+      unawaited(vm.load());
+      async.flushMicrotasks();
+      expect(loaded, hasLength(8));
+
+      silent.add(idOf(2));
+      unawaited(vm.refresh());
+      async.flushMicrotasks();
+      List<String> filled() => [
+        for (final row in vm.rows)
+          if (row.items.isNotEmpty) row.id,
+      ];
+      expect(filled(), contains(idOf(2)), reason: 'elle reste affichée');
+      expect(filled(), isNot(contains(idOf(4))));
+
+      loaded.clear();
+      silent.clear();
+      async.elapse(const Duration(seconds: 31));
+      expect(loaded, [idOf(2), idOf(4)]);
+      expect(filled(), [for (var n = 0; n < 8; n++) idOf(n)]);
+    });
   });
 
   group('les rangées que personne ne voit', () {

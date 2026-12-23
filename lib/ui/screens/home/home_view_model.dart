@@ -650,9 +650,14 @@ class HomeViewModel extends ChangeNotifier {
   }) => hasVisibleRow && !_emptyIsMeaningful.contains(type);
 
   /// One quiet second try, half a minute after a row came back empty, at most
-  /// every two minutes so the seedbox isn't hammered.
+  /// every two minutes so the seedbox isn't hammered. It asks again for
+  /// [_gaveNothing] alone, not for the whole Home.
   Timer? _emptyRetry;
   DateTime? _lastEmptyRetry;
+
+  /// The sections whose source failed, or came back empty when that most
+  /// likely means it didn't answer, since the last full [load].
+  final Map<String, HomeSectionConfig> _gaveNothing = {};
   bool _disposedVjod = false;
 
   void _retryEmptySectionsSoon() {
@@ -664,7 +669,9 @@ class HomeViewModel extends ChangeNotifier {
     _emptyRetry = Timer(const Duration(seconds: 30), () {
       _emptyRetry = null;
       _lastEmptyRetry = DateTime.now();
-      if (!_disposedVjod) unawaited(load(preserveExisting: true));
+      final due = _gaveNothing.values.toList();
+      _gaveNothing.clear();
+      _loadDue(due, 2);
     });
   }
 
@@ -755,6 +762,7 @@ class HomeViewModel extends ChangeNotifier {
       _rowOffsets.clear();
       _multiServerRepo.clearOffsets();
       _rowsPagedThisLoad.clear();
+      _gaveNothing.clear();
     }
     notifyListeners();
     try {
@@ -974,8 +982,10 @@ class HomeViewModel extends ChangeNotifier {
         var failed = false;
         try {
           sectionRows = await _loadConfig(cfg, forceRefresh: forceRefresh);
+          _gaveNothing.remove(cfg.stableId);
         } catch (e) {
           failed = true;
+          _gaveNothing[cfg.stableId] = cfg;
           debugPrint('[Home] Failed to load section $cfg: $e');
           final hasVisibleRow = _rowsForConfig(
             _rows,
@@ -993,15 +1003,18 @@ class HomeViewModel extends ChangeNotifier {
         // An empty answer from a discovery row that was showing titles is
         // most likely a source that didn't answer: the row stays, and the
         // section is asked again shortly.
-        if (!failed &&
-            sectionRows.every((r) => r.items.isEmpty) &&
-            keepsRowsOnEmpty(
-              type: cfg.type,
-              hasVisibleRow: _rowsForConfig(_rows, cfg)
-                  .any((r) => !r.isLoading && r.items.isNotEmpty),
-            )) {
-          _retryEmptySectionsSoon();
-          return;
+        if (!failed && sectionRows.every((r) => r.items.isEmpty)) {
+          if (!_emptyIsMeaningful.contains(cfg.type)) {
+            _gaveNothing[cfg.stableId] = cfg;
+          }
+          if (keepsRowsOnEmpty(
+            type: cfg.type,
+            hasVisibleRow: _rowsForConfig(_rows, cfg)
+                .any((r) => !r.isLoading && r.items.isNotEmpty),
+          )) {
+            _retryEmptySectionsSoon();
+            return;
+          }
         }
         final currentConfigs = _prefs.activeHomeSectionConfigs;
         final isStillActive = currentConfigs.any((c) => c.stableId == cfg.stableId);
@@ -1055,6 +1068,13 @@ class HomeViewModel extends ChangeNotifier {
             } else if (pastSection) {
               anchorId = r.id;
               break;
+            }
+          }
+          // It came back empty earlier, which took its place off Home too.
+          if (!pastSection && placeholder != null) {
+            final place = _placeFor(cfg);
+            if (place != null && place < _rows.length) {
+              anchorId = _rows[place].id;
             }
           }
         }
@@ -1152,14 +1172,18 @@ class HomeViewModel extends ChangeNotifier {
   /// Loads the deferred sections behind [nearRows], the rows on or near the
   /// screen.
   void loadSectionsNear(Iterable<HomeRow> nearRows) {
-    final loadSection = _loadDeferredSection;
-    if (loadSection == null) return;
-    final due = [
+    if (_loadDeferredSection == null) return;
+    _loadDue([
       for (final row in nearRows) ?_deferredSections.remove(row.id),
-    ];
-    if (due.isEmpty) return;
+    ], 3);
+  }
+
+  /// Loads [due] alone, outside of a [load], [atOnce] at a time.
+  void _loadDue(List<HomeSectionConfig> due, int atOnce) {
+    final loadSection = _loadDeferredSection;
+    if (due.isEmpty || loadSection == null || _disposedVjod) return;
     unawaited(
-      mapBounded<HomeSectionConfig, void>(due, 3, loadSection)
+      mapBounded<HomeSectionConfig, void>(due, atOnce, loadSection)
           .then((_) => _saveRowCache()),
     );
   }
@@ -1273,9 +1297,12 @@ class HomeViewModel extends ChangeNotifier {
   /// once « Continuer » came back empty: above what is left of the section,
   /// or above the sections that follow it. Null when Home doesn't show the
   /// section, so nothing brings back a row the viewer turned off.
-  int? _placeForSection(HomeSectionType type) {
+  int? _placeForSection(HomeSectionType type) =>
+      _placeFor(HomeSectionConfig(type: type));
+
+  int? _placeFor(HomeSectionConfig section) {
     final at = _laidOutSections.indexWhere(
-      (c) => c.isBuiltin && c.type == type,
+      (c) => c.stableId == section.stableId,
     );
     if (at < 0) return null;
     // The media bar claims rows without ever building one.
