@@ -37,9 +37,9 @@ Future<void> main() async {
     switch (parts.first) {
       case 'lire':
         await _read(parts[1]);
-      case 'archives':
-        runApp(const _Message('archives'));
-        await _archives();
+      case 'archive':
+        runApp(_Message('archive ${parts[1]}'));
+        await _archive(parts[1]);
       case 'maj':
         runApp(_Message('maj ${parts[1]}'));
         await _update(parts[1]);
@@ -118,26 +118,26 @@ Future<void> _read(String file) async {
   );
 }
 
-Future<void> _archives() async {
+Future<void> _archive(String name) async {
   final temp = await getTemporaryDirectory();
-  final files = Directory(_dir).listSync().whereType<File>().where(
-        (f) => f.path.endsWith('.cbr') || f.path.endsWith('.rar'),
-      );
-  for (final file in files.toList()..sort((a, b) => a.path.compareTo(b.path))) {
-    final name = file.uri.pathSegments.last;
-    final out = await Directory('${temp.path}/a').createTemp('x');
-    final result = await Rar.extractRarFile(
-      rarFilePath: file.path,
-      destinationPath: out.path,
-    );
-    final entries = <String>[];
-    for (final f in out.listSync(recursive: true, followLinks: false).whereType<File>()) {
-      final hash = sha1.convert(f.readAsBytesSync()).toString().substring(0, 8);
-      entries.add('${f.path.substring(out.path.length + 1)}=$hash');
-    }
-    entries.sort();
-    note('archive $name ${result['success']} ${result['success'] == true ? '' : result['message']} | ${entries.join(' ; ')}');
+  final root = await (await Directory('${temp.path}/a').create()).createTemp('x');
+  final out = await Directory('${root.path}/pages').create();
+  final result = await Rar.extractRarFile(
+    rarFilePath: '$_dir/$name',
+    destinationPath: out.path,
+  );
+  final entries = <String>[];
+  for (final f in root.listSync(recursive: true, followLinks: false)) {
+    if (f is Directory) continue;
+    final path = f.path.substring(root.path.length + 1);
+    var hash = 'illisible';
+    try {
+      if (f is File) hash = sha1.convert(f.readAsBytesSync()).toString().substring(0, 8);
+    } catch (_) {}
+    entries.add('$path=$hash');
   }
+  entries.sort();
+  note('archive $name ${result['success']} ${result['success'] == true ? '' : result['message']} | ${entries.join(' ; ')}');
 }
 
 Future<void> _update(String apk) async {

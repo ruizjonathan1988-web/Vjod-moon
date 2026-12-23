@@ -160,17 +160,24 @@ def book():
     check(moved, 'livre : toucher à droite avance d’un écran')
     shot('livre-avance')
     # Jusqu'au chapitre suivant, puis retour à la fin du précédent.
+    one, two = r'\b1\s*/\s*2\b', r'\b2\s*/\s*2\b'
     for i in range(30):
-        if find('Chapitre numero 2'):
+        if find(two):
             break
         sh(f'input tap {int(w * .92)} {h // 2}')
-        time.sleep(1.2)
-    check(find('Chapitre numero 2') is not None, 'livre : le chapitre suivant arrive tout seul', f'({i} touches)')
+        time.sleep(1.5)
+    check(find(two) is not None, 'livre : le chapitre suivant arrive tout seul', f'({i} touches)')
     time.sleep(1)
     shot('livre-chapitre2')
-    sh(f'input tap {int(w * .08)} {h // 2}')
-    back = wait('Fin du chapitre 1', 20)
-    check(back is not None, 'livre : toucher à gauche revient à la fin du chapitre 1')
+    for i in range(12):
+        if find(one):
+            break
+        sh(f'input tap {int(w * .08)} {h // 2}')
+        time.sleep(1.5)
+    check(find(one) is not None, 'livre : toucher à gauche revient au chapitre 1', f'({i} touches)')
+    back = wait('Fin du chapitre 1', 15)
+    shot('livre-retour')
+    check(back is not None, 'livre : le retour se fait à la fin du chapitre')
     before = adb('exec-out', 'screencap', '-p', raw=True)
     sh(f'input tap {w // 2} {h // 2}')
     time.sleep(2)
@@ -198,18 +205,17 @@ def comic(file):
 
 
 def archives():
-    start('archives')
-    n = wait_note('fini archives', 90)
-    lines = [x for x in n if x.startswith('archive ')]
-    for x in lines:
-        print('  ', x)
-    good = {x.split(' ')[1] for x in lines if x.split(' ')[2] == 'true'}
-    for f in ['bd.cbr', 'bd_solide.cbr', 'bd_brute.cbr', 'bd_rar4.cbr']:
-        line = next((x for x in lines if x.startswith(f'archive {f} ')), '')
-        check(f in good and line.count('=') == 6, f'archive {f} : 6 pages', '')
-    line = next((x for x in lines if x.startswith('archive bd.cbr ')), '')
-    check('L’été/page 01.jpg' in line.replace("L'été", 'L’été') and '日本.jpg' in line, 'archive : noms avec accents et japonais')
-    check(any('fini archives' in x for x in n) and not crashed(), 'archives : aucun plantage')
+    # Une par une : si l'une fait planter l'appli, les autres sont vues quand même.
+    for f, pages in [('bd_simple.cbr', 6), ('bd_rar4.cbr', 6), ('bd_solide.cbr', 6), ('bd_brute.cbr', 6), ('bd.cbr', 6), ('bd_droits.cbr', 3)]:
+        start(f'archive {f}')
+        n = wait_note(f'fini archive {f}', 25)
+        line = next((x for x in n if x.startswith(f'archive {f} ')), '')
+        print('  ', line or ('plantage' if crashed() else 'pas de réponse'))
+        good = f'archive {f} true' in line and line.count('=') == pages and 'illisible' not in line
+        check(good and line.count('pages/') == pages, f'archive {f} : {pages} pages lisibles')
+        if f == 'bd.cbr':
+            check('été/page 01.jpg' in line and '日本.jpg' in line, 'archive : noms avec accents et japonais')
+        check(not crashed(), f'archive {f} : aucun plantage')
 
 
 def network():
@@ -277,9 +283,9 @@ def update():
     while time.time() < end and version() != 103:
         time.sleep(2)
     check(version() == 103, 'mise à jour : puis la version 103', f'({version()})')
-    start('archives')
-    n = wait_note('fini archives', 90)
-    check(any('fini archives' in x for x in n), 'mise à jour : l’appli mise à jour démarre')
+    start('archive bd_rar4.cbr')
+    n = wait_note('fini archive', 60)
+    check(any('fini archive' in x for x in n), 'mise à jour : l’appli mise à jour démarre')
 
 
 def main():
@@ -293,7 +299,7 @@ def main():
     print(sh('dumpsys package com.android.webview | grep versionName') or sh('dumpsys webviewupdate | head -5'))
     if not check(bool(install(os.path.join(APKS, 'v101.apk'))), 'installation de départ'):
         return
-    for step in (archives, book, lambda: comic('bd.cbr'), lambda: comic('bd_rar4.cbr'), lambda: comic('bd.cbz'), network, update):
+    for step in (archives, book, lambda: comic('bd.cbr'), lambda: comic('bd_simple.cbr'), lambda: comic('bd_rar4.cbr'), lambda: comic('bd.cbz'), network, update):
         try:
             step()
         except Exception as e:

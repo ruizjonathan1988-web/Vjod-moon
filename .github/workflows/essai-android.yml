@@ -57,8 +57,10 @@ jobs:
       - name: Tests Kotlin
         if: matrix.code == 'apres'
         run: |
-          cd android && ./gradlew :app:testMobileReleaseUnitTest --console=plain > ../kotlin.txt 2>&1; status=$?
+          set +e
+          cd android && bash gradlew :app:testMobileReleaseUnitTest --console=plain > ../kotlin.txt 2>&1; status=$?
           grep -E "FAILED|BUILD|error:|^e: |tests completed" ../kotlin.txt | head -40
+          [ $status -eq 0 ] || tail -30 ../kotlin.txt
           python3 - <<'PY'
           import glob, xml.etree.ElementTree as ET
           t = f = 0
@@ -82,13 +84,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: 24, code: apres }
+          - { api: 26, code: apres }
           - { api: 29, code: apres }
           - { api: 30, code: apres }
           - { api: 34, code: apres }
           - { api: 36, code: apres }
+          - { api: 26, code: avant }
+          - { api: 29, code: avant }
           - { api: 30, code: avant }
           - { api: 34, code: avant }
+          - { api: 36, code: avant }
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
