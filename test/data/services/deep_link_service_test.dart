@@ -91,6 +91,19 @@ void main() {
       );
     });
 
+    test('un identifiant inattendu reste un seul morceau du chemin', () {
+      for (final id in ['a/b', '../autre', 'a?b=c', 'a#b', 'a b', 'é%2F']) {
+        final route = Uri.parse(
+          DeepLinkService.routeForDeepLink(
+            Uri(scheme: 'moonfin', host: 'play', queryParameters: {'id': id}),
+          )!,
+        );
+        expect(route.pathSegments, ['item', id]);
+        expect(route.queryParameters, {'autoPlay': 'true'});
+        expect(route.hasFragment, isFalse);
+      }
+    });
+
     test('« Ok Google, mets Coco » : la recherche qui lance', () {
       expect(
         DeepLinkService.routeForDeepLink(
