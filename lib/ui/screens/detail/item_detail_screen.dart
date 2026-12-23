@@ -11352,7 +11352,6 @@ List<AggregatedItem> queueWithAdditionalParts(
 /// Whether Android TV playback of [queue] must stream a Dolby Vision
 /// transcode instead of direct playing the original. Public and annotated for
 /// the gate regression tests; every production caller lives in this file.
-@visibleForTesting
 Future<bool> shouldForceTranscodeForDolbyVisionQueue(
   BuildContext context,
   List<AggregatedItem> queue, {
