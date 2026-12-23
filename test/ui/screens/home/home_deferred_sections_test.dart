@@ -11,6 +11,7 @@ import 'package:moonfin/data/repositories/multi_server_repository.dart';
 import 'package:moonfin/data/services/home_row_cache_store.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/row_data_source.dart';
+import 'package:moonfin/data/services/vjod/ma_tv_reports.dart';
 import 'package:moonfin/data/viewmodels/media_bar_view_model.dart';
 import 'package:moonfin/preference/home_section_config.dart';
 import 'package:moonfin/preference/preference_constants.dart';
@@ -84,6 +85,7 @@ void main() {
   late _DataSource source;
   late List<String> loaded;
   late Set<String> silent;
+  late Set<String> broken;
   Completer<void>? gate;
 
   setUpAll(() => registerFallbackValue(HomeSectionPluginSource.collections));
@@ -115,6 +117,7 @@ void main() {
 
     loaded = [];
     silent = {};
+    broken = {};
     gate = null;
     source = _DataSource();
     when(
@@ -131,6 +134,7 @@ void main() {
       final id = invocation.namedArguments[#rowId] as String;
       loaded.add(id);
       await gate?.future;
+      if (broken.contains(id)) throw StateError('la source ne répond pas');
       return silent.contains(id)
           ? HomeRow(id: id, title: id, rowType: HomeRowType.pluginDynamic)
           : populated(id);
@@ -298,6 +302,103 @@ void main() {
       expect(loaded, [idOf(2), idOf(4)]);
       expect(filled(), [for (var n = 0; n < 8; n++) idOf(n)]);
     });
+  });
+
+  test('une rangée vide dès la première ouverture est redemandée, une seule fois', () {
+    fakeAsync((async) {
+      silent.add(idOf(4));
+      final vm = model();
+      unawaited(vm.load());
+      async.flushMicrotasks();
+
+      loaded.clear();
+      async.elapse(const Duration(seconds: 31));
+      expect(loaded, [idOf(4)]);
+
+      // Elle n'a peut-être rien à montrer.
+      async.elapse(const Duration(hours: 1));
+      expect(loaded, [idOf(4)]);
+    });
+  });
+
+  test('une rangée en panne est redemandée de moins en moins souvent, puis elle le dit', () {
+    fakeAsync((async) {
+      broken.add(idOf(2));
+      final vm = model(
+        cached: [for (var n = 0; n < 8; n++) populated(idOf(n))],
+      );
+      HomeRow row() => vm.rows.firstWhere((r) => r.id == idOf(2));
+      List<MaTvReport> reports() {
+        var found = const <MaTvReport>[];
+        unawaited(MaTvReports.instance.pending().then((r) => found = r));
+        async.flushMicrotasks();
+        return found;
+      }
+
+      unawaited(vm.load());
+      async.flushMicrotasks();
+      loaded.clear();
+
+      async.elapse(const Duration(seconds: 31));
+      expect(loaded, [idOf(2)]);
+      async.elapse(const Duration(minutes: 2));
+      expect(loaded, hasLength(2));
+      expect(vm.isOutdated(row()), isFalse);
+      expect(reports(), isEmpty);
+
+      async.elapse(const Duration(minutes: 10));
+      expect(loaded, hasLength(3));
+      expect(row().items, isNotEmpty, reason: 'ses titres restent');
+      expect(vm.isOutdated(row()), isTrue);
+      expect(reports().single.where, 'accueil');
+
+      broken.clear();
+      async.elapse(const Duration(minutes: 10));
+      expect(vm.isOutdated(row()), isFalse);
+      async.elapse(const Duration(hours: 1));
+      expect(loaded, hasLength(4));
+    });
+  });
+
+  test('rien n\'est redemandé tant que l\'Accueil est caché', () {
+    fakeAsync((async) {
+      broken.add(idOf(2));
+      final vm = model();
+      final owed = <void Function()>[];
+      vm.whenSeen = owed.add;
+      unawaited(vm.load());
+      async.flushMicrotasks();
+      loaded.clear();
+
+      async.elapse(const Duration(hours: 1));
+      expect(loaded, isEmpty);
+      owed.single();
+      async.flushMicrotasks();
+      expect(loaded, [idOf(2)]);
+    });
+  });
+
+  test('mode enfant allumé pendant un chargement : les rangées partent tout de suite', () async {
+    final vm = model();
+    await vm.load();
+    List<String> filled() => [
+      for (final row in vm.rows)
+        if (row.items.isNotEmpty) row.id,
+    ];
+    expect(filled(), isNotEmpty);
+
+    gate = Completer<void>();
+    unawaited(vm.refresh());
+    await pumpEventQueue();
+    await prefs.set(UserPreferences.kidsModeEnabled, true);
+    unawaited(vm.refresh(preserveExisting: false));
+    expect(filled(), isEmpty);
+
+    gate!.complete();
+    while (vm.isLoading) {
+      await pumpEventQueue();
+    }
+    expect(filled(), isEmpty);
   });
 
   group('les rangées que personne ne voit', () {

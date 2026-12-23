@@ -91,6 +91,29 @@ void main() {
     expect(rows?.map((r) => r.id), ['resume', 'vjod_tv_now']);
   });
 
+  test('une rangée que sa source ne remplit plus vieillit, même regravée à chaque ouverture', () async {
+    HomeRow since(Duration age) => _row(
+      'demandes-${age.inDays}',
+      HomeRowType.pluginDynamic,
+    ).copyWith(fetchedAt: DateTime.now().subtract(age));
+
+    await store.write('key', [
+      _row('resume', HomeRowType.resume),
+      since(const Duration(days: 1)),
+      since(const Duration(days: 4)),
+    ]);
+    final rows = await store.read('key');
+    expect(rows?.map((r) => r.id), ['resume', 'demandes-1']);
+
+    // La relire puis l'enregistrer ne la rajeunit pas.
+    await store.write('key', rows!);
+    final again = await store.read('key');
+    expect(
+      DateTime.now().difference(again!.last.fetchedAt!).inHours,
+      greaterThanOrEqualTo(24),
+    );
+  });
+
   // The home saves once its sections load and again when the resume row
   // refreshes behind them, and the bigger first save takes longer to encode.
   test('a newer save lands after an older one still encoding', () async {

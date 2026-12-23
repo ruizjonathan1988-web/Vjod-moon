@@ -267,6 +267,38 @@ void main() {
     expect(tv(vm), ['Un autre film', 'Un match']);
   });
 
+  test('sous la télécommande, une chaîne partie ne fige pas les autres', () async {
+    final vm = await withTvRow();
+    vm.rowInUse = () => HomeViewModel.tvNowRowId;
+
+    onNow = {'2': 'Le débat'};
+    await vm.refreshLiveRows();
+    expect(tv(vm), ['Le journal', 'Le débat']);
+  });
+
+  test('sans « Continuer », la rangée reste quand le module répond', () async {
+    await prefs.setHomeSectionsConfig([
+      for (final cfg in HomeSectionConfig.defaults())
+        cfg.copyWith(enabled: cfg.type == HomeSectionType.nextUp),
+    ]);
+    final vm = await withTvRow();
+
+    await vm.refresh(newSectionsOnly: true);
+    expect(ids(vm), [HomeViewModel.tvNowRowId, 'nextUp']);
+  });
+
+  test('Ma TV muette au premier appel est redemandée au retour', () async {
+    down = true;
+    final vm = model();
+    await vm.load();
+    await vm.refreshLiveRows();
+    expect(tv(vm), isNull);
+
+    down = false;
+    await vm.refreshLiveRows(olderThan: const Duration(minutes: 2));
+    expect(tv(vm), ['Le journal', 'Un film']);
+  });
+
   test('la place gardée se remplit même si la télécommande y est', () async {
     final vm = model(cached: [populated('resume', HomeRowType.resume), place]);
     vm.rowInUse = () => HomeViewModel.tvNowRowId;
