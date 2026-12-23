@@ -482,6 +482,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// Petites box : saut d'images automatique et mesure de la vitesse.
   final GameSpeedChannel _speedChannel = GameSpeedChannel();
   Timer? _speedTimer;
+  GameSpeedMeter? _speedMeter;
   bool _speedRecorded = false;
   GamePlaybackOrientation _orientation = currentGamePlaybackOrientation();
   List<GameCoreOption> _options = const [];
@@ -632,7 +633,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   @override
-  Future<void> pauseForAudioClaim() => _player.pause();
+  Future<void> pauseForAudioClaim() => _pauseGame();
 
   @override
   void dispose() {
@@ -692,7 +693,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         // losing the last one should not pause the game there.
         if (!usesKeyboardInput && !usesOnScreenControls) {
           if (_hasNoUsableInput) {
-            _player.pause();
+            _pauseGame();
           } else if (!_overlayOpen && !_inBackground) {
             // The overlay owns the visible pause, so a device connecting or
             // waking while it is open must not start the game moving
@@ -1603,7 +1604,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (mounted) setState(() => _textureId = info.textureId);
     if (mounted) _startArenaBroadcast();
     // The app may have left the screen while the game was loading.
-    if (mounted && _inBackground) unawaited(_player.pause());
+    if (mounted && _inBackground) unawaited(_pauseGame());
     if (mounted && _choosingSave && !_exiting) _toggleOverlay();
   }
 
@@ -1618,6 +1619,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     await _speedChannel.setAutoFrameskip(autoFrameskipFor(tier));
     final meter = GameSpeedMeter(read: _speedChannel.read);
+    _speedMeter = meter;
     _speedTimer?.cancel();
     _speedTimer = Timer.periodic(const Duration(seconds: 15), (_) async {
       if (!mounted || _speedRecorded) return;
@@ -1630,6 +1632,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       }
     });
     await meter.tick(active: _speedActive);
+  }
+
+  /// Met le jeu en pause ; la mesure de vitesse ne compte pas ce moment.
+  Future<void> _pauseGame() {
+    _speedMeter?.interrupt();
+    return _player.pause();
   }
 
   /// Vrai jeu : ni pause, ni menu, ni avance rapide, ni partie à deux.
@@ -2535,7 +2543,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
-        _player.pause();
+        _pauseGame();
     }
   }
 
@@ -2544,12 +2552,13 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (_overlayOpen) {
       _overlayBack();
     } else {
-      _player.pause();
+      _pauseGame();
       if (usesOnScreenControls) {
         // The pad leaves the tree while the menu is open, so its fingers never
         // get an up event. Release whatever it was holding.
         _onTouchMask(0);
         _onTouchSticks(Offset.zero, Offset.zero);
+        _onTouchPointer(false, 0, 0);
       }
       setState(() {
         _overlayOpen = true;
