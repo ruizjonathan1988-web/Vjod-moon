@@ -9,13 +9,17 @@ import android.os.Build
 import android.provider.Settings
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.UUID
 import kotlin.concurrent.thread
 
 /// Installs an update APK the app downloaded itself, through the system
 /// installer, so a TV with no browser can update without Downloader.
 object PersoApkInstaller {
     const val CHANNEL = "org.moonfin.androidtv/perso_update"
-    private const val ACTION_STATUS = "org.moonfin.androidtv.PERSO_APK_STATUS"
+
+    // Drawn on each run and handed to the installer alone, so [handle] answers
+    // to nobody else.
+    private val ACTION_STATUS = "org.moonfin.androidtv.PERSO_APK_STATUS." + UUID.randomUUID()
 
     fun install(activity: Activity, path: String, result: MethodChannel.Result) {
         thread(name = "moonfin-apk-install") {
