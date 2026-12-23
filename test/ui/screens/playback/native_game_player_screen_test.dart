@@ -139,9 +139,16 @@ class _FakeGamesApi extends GamesApi {
   /// then read back what this session wrote.
   final Map<String, List<int>> saves = <String, List<int>>{};
 
+  /// Serveur muet : lire la partie échoue (les réglages, eux, répondent).
+  bool statesUnreachable = false;
+
   @override
-  Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async =>
-      saves[gameId];
+  Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async {
+    if (statesUnreachable && kind == 'state') {
+      throw const SocketException('injoignable');
+    }
+    return saves[gameId];
+  }
 
   @override
   Future<void> putSave(
@@ -877,12 +884,12 @@ void main() {
 
       await tester.tap(find.text('Quitter'));
       await tester.pumpAndSettle();
-      expect(find.text('Keep playing'), findsOneWidget);
-      expect(find.text('Save & exit'), findsOneWidget);
+      expect(find.text('Continuer à jouer'), findsOneWidget);
+      expect(find.text('Sauvegarder et quitter'), findsOneWidget);
 
       // The fake player's saveState() returns null, i.e. nothing was
       // captured, so the save cannot have landed.
-      await tester.tap(find.text('Save & exit'));
+      await tester.tap(find.text('Sauvegarder et quitter'));
       await tester.pumpAndSettle();
 
       expect(
@@ -955,10 +962,10 @@ void main() {
 
       final pending = Completer<Uint8List?>();
       player.pendingSaveState = pending;
-      await tester.tap(find.text('Save & exit'));
+      await tester.tap(find.text('Sauvegarder et quitter'));
       await tester.pump();
 
-      expect(find.text('Saving…'), findsOneWidget);
+      expect(find.text('Sauvegarde…'), findsOneWidget);
       expect(find.byType(NativeGamePlayerScreen), findsOneWidget);
 
       pending.complete(Uint8List.fromList([1, 2, 3]));
@@ -998,17 +1005,130 @@ void main() {
       player.emitMenuPressed();
       await tester.pumpAndSettle();
       await openExitChoices(tester);
-      expect(find.text('Save & exit'), findsNothing);
+      expect(find.text('Sauvegarder et quitter'), findsNothing);
       expect(
         find.textContaining('ta sauvegarde à toi ne change pas'),
         findsOneWidget,
       );
-      await tester.tap(find.text('Exit game'));
+      await tester.tap(find.text('Quitter le jeu'));
       await tester.pumpAndSettle();
 
       expect(find.text('home'), findsOneWidget);
       expect(gamesApi.saves[key], [9, 9, 9]);
       expect(player.saveStateCount, 0);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('« Quitter sans sauvegarder » laisse la sauvegarde intacte', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      expect(player.loadedStates, [
+        [9, 9, 9],
+      ]);
+
+      await openExitChoices(tester);
+      await tester.tap(find.text('Quitter sans sauvegarder'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('home'), findsOneWidget);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+      expect(player.saveStateCount, 0);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('sauvegarder garde la sauvegarde d\'avant, qu\'on peut reprendre', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      await openExitChoices(tester);
+      await tester.tap(find.text('Sauvegarder et quitter'));
+      // La copie de côté est un vrai fichier : il faut du vrai temps.
+      Future<void> untilTrue(bool Function() done) async {
+        for (var i = 0; i < 60 && !done(); i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(done(), isTrue);
+      }
+
+      await untilTrue(() => find.text('home').evaluate().isNotEmpty);
+      expect(gamesApi.saves[key], [1, 2, 3]);
+      // Le ménage du fichier du jeu finit avant qu'on le relance.
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+
+      await openGame(tester);
+      expect(player.loadedStates.last, [1, 2, 3]);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      final loadPrevious = find.text('Charger la sauvegarde d\'avant');
+      await tester.scrollUntilVisible(
+        loadPrevious,
+        100,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(loadPrevious);
+      await untilTrue(() => player.loadedStates.length == 3);
+      expect(player.loadedStates.last, [9, 9, 9]);
+      // Reprendre l'ancienne ne range rien tout seul.
+      expect(gamesApi.saves[key], [1, 2, 3]);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('une sauvegarde illisible au lancement est dite, et jamais '
+      'remplacée à l\'aveugle', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      gamesApi.statesUnreachable = true;
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      expect(player.loadedStates, isEmpty);
+      expect(find.textContaining('le jeu part du début'), findsWidgets);
+
+      await openExitChoices(tester);
+      expect(
+        find.textContaining('n\'a pas pu être lue au lancement'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Sauvegarder et quitter'));
+      await tester.pumpAndSettle();
+      expect(find.byType(NativeGamePlayerScreen), findsOneWidget);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+
+      await tester.tap(find.text('Quitter sans sauvegarder'));
+      await tester.pumpAndSettle();
+      expect(find.text('home'), findsOneWidget);
+      expect(gamesApi.saves[key], [9, 9, 9]);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -1164,7 +1284,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Quitter'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Exit game'));
+        await tester.tap(find.text('Quitter sans sauvegarder'));
         await tester.pumpAndSettle();
 
         expect(

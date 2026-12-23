@@ -246,6 +246,90 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       ? games.getSave(_stateKey)
       : loadGameStateWithMigration(games, widget.gameId, widget.core);
 
+  /// La sauvegarde rangée du joueur : lue au lancement, puis la dernière
+  /// enregistrée ici. Null s'il n'en a pas.
+  Uint8List? _storedSave;
+
+  /// Faux tant que la sauvegarde rangée n'a pas pu être lue : rien ne la
+  /// remplace, on ne sait pas ce qu'on effacerait.
+  bool _storedSaveKnown = false;
+
+  /// La sauvegarde remplacée en dernier est gardée sur cet appareil.
+  bool _hasPreviousSave = false;
+
+  /// Lit la sauvegarde rangée et la retient. Lève une erreur si la source ne
+  /// répond pas.
+  Future<Uint8List?> _fetchStoredSave(GamesApi games) async {
+    final save = await _readSavedState(games);
+    if (save == null || save.isEmpty) {
+      _storedSave = null;
+    } else {
+      _storedSave = save is Uint8List ? save : Uint8List.fromList(save);
+    }
+    _storedSaveKnown = true;
+    return _storedSave;
+  }
+
+  /// Une seule sauvegarde d'avant par jeu et par compte, sur cet appareil :
+  /// pareil pour un jeu local, du serveur ou de RomM, sans rien y changer.
+  Future<LocalDeviceGamesApi> _previousSaves() async =>
+      LocalDeviceGamesApi(p.join((await GameStorage.saveDir()).path, 'avant'));
+
+  String get _previousSaveKey {
+    final user = _jellyfinId();
+    return user.isEmpty ? _stateKey : '$_stateKey--$user';
+  }
+
+  Future<void> _lookForPreviousSave() async {
+    try {
+      final saves = await _previousSaves();
+      _hasPreviousSave = await File(
+        localGameSaveFilePath(saves.saveDirPath, _previousSaveKey),
+      ).exists();
+    } catch (_) {
+      _hasPreviousSave = false;
+    }
+  }
+
+  /// Garde de côté la sauvegarde qui va être remplacée. Au mieux : un appareil
+  /// plein n'empêche pas d'enregistrer la nouvelle.
+  Future<void> _keepStoredSave() async {
+    final previous = _storedSave;
+    if (previous == null) return;
+    try {
+      await (await _previousSaves()).putSave(_previousSaveKey, previous);
+      _hasPreviousSave = true;
+    } catch (e) {
+      debugPrint('[NativeGamePlayerScreen] Previous save not kept: $e');
+    }
+  }
+
+  /// Reprend la partie là où le joueur l'a laissée. Une sauvegarde muette ou
+  /// refusée n'empêche pas de jouer, mais il le sait.
+  Future<void> _resumeFromSave(GamesApi games) async {
+    final Uint8List? save;
+    try {
+      save = await _fetchStoredSave(games);
+    } catch (e) {
+      debugPrint(
+        '[NativeGamePlayerScreen] Save state unreadable: ${e.runtimeType}',
+      );
+      _showTransientMessage(
+        'Ta sauvegarde est injoignable pour l\'instant : le jeu part du début. '
+        'Elle n\'est pas perdue.',
+        duration: const Duration(seconds: 8),
+      );
+      return;
+    }
+    if (save != null && !await _player.loadState(save)) {
+      _showTransientMessage(
+        'Ta sauvegarde n\'a pas pu être reprise : le jeu part du début. '
+        'Elle n\'est pas perdue.',
+        duration: const Duration(seconds: 8),
+      );
+    }
+  }
+
   String? _error;
   String _status = '';
   double? _progress;
@@ -615,9 +699,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
   }
 
-  void _showTransientMessage(String message) {
+  void _showTransientMessage(
+    String message, {
+    Duration duration = const Duration(seconds: 3),
+  }) {
     if (!mounted) return;
-    showGamePlaybackMessage(context, message);
+    showGamePlaybackMessage(context, message, duration: duration);
   }
 
   // Cores warn about things like missing system files while they run, so show
@@ -1429,11 +1516,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
     await _player.start();
     unawaited(_startSpeedMeter());
-    if (!widget.startFresh && !_leavesSaveAlone) {
-      final save = await _readSavedState(games);
-      if (save != null && save.isNotEmpty) {
-        await _player.loadState(Uint8List.fromList(save));
-      }
+    if (!_leavesSaveAlone) {
+      unawaited(_lookForPreviousSave());
+      if (!widget.startFresh) await _resumeFromSave(games);
     }
     // Après la sauvegarde : c'est cette partie-là que l'hôte envoie à son ami.
     final netplay = widget.netplay;
@@ -1494,6 +1579,16 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       final getIt = GetIt.instance;
       if (!getIt.isRegistered<UserRepository>()) return '';
       return getIt<UserRepository>().currentUser?.name ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  String _jellyfinId() {
+    try {
+      final getIt = GetIt.instance;
+      if (!getIt.isRegistered<UserRepository>()) return '';
+      return getIt<UserRepository>().currentUser?.id ?? '';
     } catch (_) {
       return '';
     }
@@ -2159,12 +2254,15 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   // safe choice.
   List<_OverlayAction> _actions() {
     if (_confirmingExit) {
-      final l10n = AppLocalizations.of(context);
       return [
-        _OverlayAction(l10n.gameKeepPlaying, _cancelExitConfirmation),
+        _OverlayAction('Continuer à jouer', _closeOverlay),
         if (!_leavesSaveAlone)
-          _OverlayAction(l10n.gameSaveAndExit, _saveAndExit),
-        _OverlayAction(l10n.gameExitGame, _exit, danger: true),
+          _OverlayAction('Sauvegarder et quitter', _saveAndExit),
+        _OverlayAction(
+          _leavesSaveAlone ? 'Quitter le jeu' : 'Quitter sans sauvegarder',
+          () => unawaited(_exit(discard: true)),
+          danger: true,
+        ),
       ];
     }
     if (_confirmingControllerMappingExit) {
@@ -2192,6 +2290,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (!_leavesSaveAlone) ...[
       _OverlayAction('Sauvegarder la partie', _saveState),
       _OverlayAction('Charger la sauvegarde', _loadState),
+      if (_hasPreviousSave)
+        _OverlayAction('Charger la sauvegarde d\'avant', _loadPreviousSave),
     ],
     if (!_isArena && !_netplayLive)
       _OverlayAction(
@@ -2534,18 +2634,30 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     final games = _gamesApi;
     final bytes = await _player.saveState();
     if (bytes == null || bytes.isEmpty || games == null) return false;
+    // Jamais à l'aveugle : une sauvegarde pas encore lue (source muette au
+    // lancement, nouvelle partie) l'est d'abord. Si elle ne répond toujours
+    // pas, l'erreur remonte et rien n'est remplacé.
+    if (!_storedSaveKnown) await _fetchStoredSave(games);
+    await _keepStoredSave();
     await games.putSave(_stateKey, bytes);
+    _storedSave = bytes;
     return true;
   }
 
+  String get _saveFailedMessage => _storedSaveKnown
+      ? 'Impossible de sauvegarder la partie.'
+      : 'Ta sauvegarde d\'avant est injoignable : VJOD ne la remplace pas. '
+            'Réessaie dans un moment.';
+
   Future<void> _saveState() async {
+    var saved = false;
     try {
-      await _persistState();
+      saved = await _persistState();
     } catch (_) {
-      _showTransientMessage('Impossible de sauvegarder la partie.');
-    } finally {
-      if (mounted) _closeOverlay();
+      // Le joueur le sait juste après, comme pour un état vide.
     }
+    if (!saved) _showTransientMessage(_saveFailedMessage);
+    if (mounted) _closeOverlay();
   }
 
   /// Leaves only once the state is stored. Exiting on a failed save is the
@@ -2566,17 +2678,30 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     if (!mounted) return;
     setState(() => _savingForExit = false);
-    _showTransientMessage(
-      AppLocalizations.of(context).gameSaveFailedStillPlaying,
-    );
+    _showTransientMessage('$_saveFailedMessage Le jeu reste ouvert.');
   }
 
-  Future<void> _loadState() async {
+  Future<void> _loadState() => _loadFrom(() async {
+    final games = _gamesApi;
+    if (games == null) return null;
+    return _fetchStoredSave(games);
+  });
+
+  /// La sauvegarde remplacée en dernier. Rien n'est écrit : la sauvegarde
+  /// rangée ne change que si le joueur sauvegarde ensuite.
+  Future<void> _loadPreviousSave() => _loadFrom(
+    () async => (await _previousSaves()).getSave(_previousSaveKey),
+  );
+
+  Future<void> _loadFrom(Future<List<int>?> Function() read) async {
     try {
-      final games = _gamesApi;
-      final save = games == null ? null : await _readSavedState(games);
-      if (save != null && save.isNotEmpty) {
-        await _player.loadState(Uint8List.fromList(save));
+      final save = await read();
+      if (save == null || save.isEmpty) {
+        _showTransientMessage('Aucune sauvegarde pour ce jeu.');
+      } else if (!await _player.loadState(Uint8List.fromList(save))) {
+        _showTransientMessage(
+          'Cette sauvegarde ne marche pas avec cet émulateur.',
+        );
       }
     } catch (_) {
       _showTransientMessage('Impossible de charger la sauvegarde.');
@@ -3291,23 +3416,18 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     unawaited(_refreshInputDescriptors());
   }
 
-  Future<void> _exit({bool stateSaved = false}) async {
+  /// Quitte la partie. Ne sauvegarde jamais la progression de lui-même : le
+  /// joueur l'a déjà fait ([stateSaved]) ou a choisi de s'en passer
+  /// ([discard]).
+  Future<void> _exit({bool stateSaved = false, bool discard = false}) async {
     if (_exiting) return;
     _exiting = true;
     final games = _gamesApi;
-    // VJOD : true once this session's progress is safely on the server.
-    var progressOnServer = stateSaved;
+    // VJOD : plus rien de cette partie n'attend d'être envoyé.
+    final progressOnServer = stateSaved || discard;
     try {
       if (_textureId != null && games != null) {
         if (!_savingForExit) setState(() => _savingForExit = true);
-        // L'invité jouait la partie de son ami : sa sauvegarde reste la sienne.
-        if (!stateSaved && !_leavesSaveAlone) {
-          final state = await _player.saveState();
-          if (state != null && state.isNotEmpty) {
-            await games.putSave(_stateKey, state);
-            progressOnServer = true;
-          }
-        }
         final options = await _player.getCurrentOptions();
         final coreId = libretroCoreId(widget.core);
         if (options.isNotEmpty && coreId != null) {
@@ -3713,7 +3833,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                 const CircularProgressIndicator(),
                 const SizedBox(height: 20),
                 Text(
-                  AppLocalizations.of(context).gameSavingBeforeExit,
+                  _exiting ? 'Fermeture du jeu…' : 'Sauvegarde…',
                   style: const TextStyle(color: Colors.white, fontSize: 20),
                 ),
               ],
@@ -3853,6 +3973,19 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     );
   }
 
+  String get _exitQuestion {
+    if (_isArena) return 'Le match est fini ? VJOD te demandera qui a gagné.';
+    if (_leavesSaveAlone) {
+      return 'Tu joues la partie de ton ami : ta sauvegarde à toi ne change pas.';
+    }
+    if (!_storedSaveKnown && !widget.startFresh) {
+      return 'Ta sauvegarde n\'a pas pu être lue au lancement. '
+          '« Quitter sans sauvegarder » la laisse comme elle est.';
+    }
+    return 'Quitter ce jeu ? Sans sauvegarder, la progression depuis la '
+        'dernière sauvegarde est perdue.';
+  }
+
   Widget _buildOverlayBody(AppLocalizations l10n) {
     if (_controllerMappingOpen && !_confirmingControllerMappingExit) {
       return NativeControllerMappingScreen(
@@ -3932,11 +4065,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
               child: Text(
-                _isArena
-                    ? 'Le match est fini ? VJOD te demandera qui a gagné.'
-                    : _leavesSaveAlone
-                    ? 'Tu joues la partie de ton ami : ta sauvegarde à toi ne change pas.'
-                    : 'Quitter ce jeu ? La progression depuis la dernière sauvegarde sera perdue.',
+                _exitQuestion,
                 style: const TextStyle(color: Colors.white70, fontSize: 18),
               ),
             ),

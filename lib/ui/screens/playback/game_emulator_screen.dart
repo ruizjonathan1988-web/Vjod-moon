@@ -106,6 +106,10 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
   ScreensaverController? _screensaverController;
   bool _hasSave = false;
 
+  /// La sauvegarde n'a pas pu être lue au lancement (serveur muet) : rien ne
+  /// la remplace sans que le joueur le demande.
+  bool _saveUnread = false;
+
   // EmulatorJS settings (control remaps + options) sync per user, not per game, so they use a
   // fixed sentinel id + the "settings" save kind. Restored into localStorage at document start
   // (before EmulatorJS reads it) and saved back on exit.
@@ -308,7 +312,15 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
         forceEmulatorJs: true,
       );
       hasSave = existing != null && existing.isNotEmpty;
-    } catch (_) {}
+    } catch (_) {
+      _saveUnread = true;
+      if (!widget.startFresh) {
+        _showTransientMessage(
+          'Ta sauvegarde est injoignable pour l\'instant : le jeu part du '
+          'début. Elle n\'est pas perdue.',
+        );
+      }
+    }
     _hasSave = hasSave;
 
     // Restore synced EmulatorJS settings into localStorage before the emulator initializes.
@@ -734,7 +746,13 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
         // Not localized yet: adding an .arb key regenerates every locale file,
         // so this matches the native player's untranslated exit actions.
         _OverlayItem(Icons.save_outlined, 'Sauvegarder et quitter', null, _saveAndExit),
-        _OverlayItem(Icons.close, l?.exit ?? 'Exit', null, _exit, danger: true),
+        _OverlayItem(
+          Icons.close,
+          'Quitter sans sauvegarder',
+          null,
+          () => unawaited(_exit(saveState: false)),
+          danger: true,
+        ),
       ];
     }
     return [
@@ -750,7 +768,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
         null,
         _saveAction,
       ),
-      if (_hasSave)
+      if (_hasSave || _saveUnread)
         _OverlayItem(
           Icons.download_outlined,
           l?.gameLoadState ?? 'Load state',
@@ -1136,11 +1154,13 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
   }
 
   Future<void> _saveAction() async {
+    var saved = false;
     try {
-      await _saveState();
+      saved = await _saveState();
     } catch (_) {
-      _showTransientMessage('Impossible de sauvegarder la partie.');
+      // Le joueur le sait juste après, comme pour un état vide.
     }
+    if (!saved) _showTransientMessage('Impossible de sauvegarder la partie.');
     _closeOverlay();
   }
 
@@ -1155,7 +1175,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       saved = false;
     }
     if (saved) {
-      await _exit(stateAlreadySaved: true);
+      await _exit(saveState: false);
       return;
     }
     if (mounted) _showTransientMessage('Impossible de sauvegarder la partie. Le jeu continue.');
@@ -1190,7 +1210,9 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
           widget.core,
           forceEmulatorJs: true,
         );
+        _saveUnread = false;
         if (bytes != null && bytes.isNotEmpty) {
+          _hasSave = true;
           final b64 = base64.encode(bytes);
           await _invokePlayer(
             'moonfinLoadState',
@@ -1294,6 +1316,8 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       gameStateKey(widget.gameId, widget.core, forceEmulatorJs: true),
       bytes,
     );
+    _hasSave = true;
+    _saveUnread = false;
     debugPrint('[GameEmulatorScreen] Save state persisted: ${bytes.length} B');
     return true;
   }
@@ -1328,7 +1352,9 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     setState(() => _error = message);
   }
 
-  Future<void> _exit({bool stateAlreadySaved = false}) async {
+  /// [saveState] : faux quand le joueur a déjà sauvegardé, ou a choisi de
+  /// partir sans le faire. Vrai pour une sortie sans menu (erreur).
+  Future<void> _exit({bool saveState = true}) async {
     if (_exiting) return;
     _exiting = true;
     // The save reads state back out of the WebView, and on Windows and web that
@@ -1336,7 +1362,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     // anyway, otherwise the WebView stays on screen and swallows every input.
     try {
       await _persistOnExit(
-        saveState: !stateAlreadySaved,
+        saveState: saveState && !_saveUnread,
       ).timeout(const Duration(seconds: 3));
     } catch (_) {}
     await _restoreSystemUi();

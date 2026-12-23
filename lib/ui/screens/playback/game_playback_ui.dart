@@ -67,10 +67,14 @@ void centerGamePlaybackMenuSelection(
 }
 
 /// Displays a short non-blocking playback failure message.
-void showGamePlaybackMessage(BuildContext context, String message) {
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(message), duration: const Duration(seconds: 3)),
-  );
+void showGamePlaybackMessage(
+  BuildContext context,
+  String message, {
+  Duration duration = const Duration(seconds: 3),
+}) {
+  ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(message), duration: duration));
 }
 
 /// The orientations a game screen allows for a [GamePlaybackOrientation].
