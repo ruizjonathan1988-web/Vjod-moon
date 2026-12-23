@@ -71,6 +71,9 @@ class _SportScreenState extends State<SportScreen> {
   SportFilter _filter = SportFilter.all;
 
   List<tv.SportEvent> _live = const [];
+
+  /// Tout ce que Ma TV donne, matchs terminés compris.
+  List<tv.SportEvent> _day = const [];
   MaTvRecordings? _recs = MaTvRecorder.last;
   List<arr.SportEvent> _upcoming = const [];
   List<_Replay> _replays = const [];
@@ -88,6 +91,7 @@ class _SportScreenState extends State<SportScreen> {
   bool _searching = false;
   bool _searchBusy = false;
   String? _searchedFor;
+  String? _searchError;
   List<arr.SportLeague> _results = const [];
   final _searchCtl = TextEditingController();
   final _searchFocus = FocusNode();
@@ -143,6 +147,7 @@ class _SportScreenState extends State<SportScreen> {
       if (!mounted || data == null) return;
       setState(() {
         _choices = c;
+        _day = data.events;
         _live = sportLiveRow(data.events, DateTime.now());
       });
       final want = _pendingWatch;
@@ -163,8 +168,13 @@ class _SportScreenState extends State<SportScreen> {
     if (mounted && r != null) setState(() => _recs = r);
   }
 
-  bool _recorded(tv.SportEvent e) =>
-      e.channels.isNotEmpty && _recs?.of(e.channels.first.id, e.start) != null;
+  MaTvRecording? _recordingOf(tv.SportEvent e) => sportRecordingOf(e, _recs, day: _day);
+
+  bool _recorded(tv.SportEvent e) => _recordingOf(e) != null;
+
+  /// « prévu », ou « en cours » quand la seedbox a commencé.
+  String _recordedText(tv.SportEvent e) =>
+      _recordingOf(e)?.recording ?? false ? 'Enregistrement en cours' : 'Enregistrement prévu';
 
   Future<void> _loadArr() async {
     final client = _arr;
@@ -175,6 +185,8 @@ class _SportScreenState extends State<SportScreen> {
       setState(() {
         _leagues = results[0] as List<arr.SportLeague>;
         _upcoming = sportUpcomingRow(results[1] as List<arr.SportEvent>, DateTime.now());
+        // Sportarr répond : la panne affichée avant n'est plus vraie.
+        _error = null;
       });
     } on arr.SportException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -281,17 +293,22 @@ class _SportScreenState extends State<SportScreen> {
   Future<void> _recordMatch(tv.SportEvent e) async {
     if (e.channels.isEmpty) return;
     final recorder = MaTvRecorder();
-    final known = _recs?.of(e.channels.first.id, e.start);
-    final title = e.away.isEmpty ? e.home : '${e.home} – ${e.away}';
+    final known = _recordingOf(e);
+    final title = sportRecordTitle(e);
     String msg;
     if (known != null) {
+      // Déjà commencé, ou pas demandé depuis Sport : on dit ce qui s'arrête.
+      // La liste a jusqu'à une minute de retard : l'heure compte aussi.
+      final running = known.recording || !known.start.isAfter(DateTime.now());
+      if ((running || known.title != title) && !await _confirmStop(known, running: running)) return;
       msg = await recorder.remove(known.id) ? 'Enregistrement annulé.' : 'Ma TV ne répond pas pour le moment.';
     } else {
-      final start = e.live ? DateTime.now() : e.start.subtract(const Duration(minutes: 5));
+      final now = DateTime.now();
+      final start = e.live ? now : e.start.subtract(const Duration(minutes: 5));
       final err = await recorder.add(
         channelId: e.channels.first.id,
         start: start,
-        end: e.start.add(sportRecordLength(e.sport)),
+        end: sportRecordEnd(e, now),
         title: title,
         subtitle: e.competition,
       );
@@ -302,6 +319,23 @@ class _SportScreenState extends State<SportScreen> {
     if (!mounted) return;
     _say(msg);
     await _loadRecordings();
+  }
+
+  Future<bool> _confirmStop(MaTvRecording r, {required bool running}) async {
+    final choice = await showVjodActionSheet(
+      context,
+      title: running ? 'Arrêter l’enregistrement ?' : 'Annuler l’enregistrement ?',
+      subtitle: [
+        r.title,
+        r.channelName,
+        if (running) 'ce qui est déjà enregistré sera perdu',
+      ].where((x) => x.isNotEmpty).join(' · '),
+      actions: [
+        const VjodSheetAction('keep', Icons.fiber_manual_record_rounded, 'Continuer l’enregistrement', accent: true),
+        VjodSheetAction('stop', Icons.close_rounded, running ? 'Arrêter et effacer' : 'Annuler'),
+      ],
+    );
+    return mounted && choice == 'stop';
   }
 
   /// VJOD 5.38 : la fiche d'un match, la même que partout dans VJOD :
@@ -386,7 +420,7 @@ class _SportScreenState extends State<SportScreen> {
   /// « Me prévenir » de la Une : au coup d'envoi, une alerte.
   Future<void> _remind(tv.SportEvent e) async {
     final was = _choices.reminders.contains(e.id);
-    await tv.SportsChoices.toggleReminder(e.id);
+    await tv.SportsChoices.toggleReminder(e.id, event: e);
     if (!mounted) return;
     setState(() => _choices = tv.SportsChoices.read());
     _say(was ? 'Tu ne seras plus prévenu.' : 'Tu seras prévenu au coup d’envoi de ${e.home} – ${e.away}.');
@@ -473,7 +507,9 @@ class _SportScreenState extends State<SportScreen> {
       _searchCtl.clear();
       setState(() {
         _searching = false;
+        _searchBusy = false;
         _searchedFor = null;
+        _searchError = null;
         _results = const [];
       });
       return;
@@ -492,15 +528,19 @@ class _SportScreenState extends State<SportScreen> {
     if (client == null || q.length < 2) return;
     setState(() {
       _searchBusy = true;
+      _searchError = null;
+      // Les résultats d'avant ne passent pas sous un autre mot.
+      if (q != _searchedFor) _results = const [];
       _searchedFor = q;
     });
     try {
       final found = await client.search(q, library: _leagues);
-      if (mounted) setState(() => _results = found);
+      // Une réponse lente n'écrase pas une recherche plus récente.
+      if (mounted && q == _searchedFor) setState(() => _results = found);
     } on arr.SportException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted && q == _searchedFor) setState(() => _searchError = e.message);
     } finally {
-      if (mounted) setState(() => _searchBusy = false);
+      if (mounted && q == _searchedFor) setState(() => _searchBusy = false);
     }
   }
 
@@ -693,11 +733,13 @@ class _SportScreenState extends State<SportScreen> {
     if (_searchBusy) {
       return [Padding(padding: EdgeInsets.only(top: 24 * s), child: const Align(alignment: Alignment.centerLeft, child: CircularProgressIndicator()))];
     }
-    if (q == null) return [_note('Tape le nom d’une compétition, puis valide.', s)];
-    if (_results.isEmpty) return [_note('Rien trouvé pour « $q ».', s)];
+    final note = sportSearchNote(query: q, error: _searchError, found: _results.isNotEmpty);
     return [
-      _section('Compétitions', s),
-      _cards([for (final l in _results) _leagueCard(l, s, autofocus: false)], 0, s, row: false),
+      if (note != null) _note(note, s),
+      if (_results.isNotEmpty) ...[
+        _section('Compétitions', s),
+        _cards([for (final l in _results) _leagueCard(l, s, autofocus: false)], 0, s, row: false),
+      ],
     ];
   }
 
@@ -740,7 +782,7 @@ class _SportScreenState extends State<SportScreen> {
             scale: s,
             autofocus: takeFocus(),
             dot: e.live || _recorded(e) ? _liveRed : AppColorScheme.statusRequested,
-            status: _recorded(e) ? '⏺ Enregistrement prévu · ${sportLiveLine(e, now)}' : sportLiveLine(e, now),
+            status: _recorded(e) ? '⏺ ${_recordedText(e)} · ${sportLiveLine(e, now)}' : sportLiveLine(e, now),
             title: '${e.home} – ${e.away}',
             art: _MatchArt(event: e, scale: s),
             onTap: () => unawaited(_matchSheet(e)),
@@ -987,7 +1029,7 @@ class _SportScreenState extends State<SportScreen> {
                           VjodFocusable(
                             onTap: () => unawaited(_recordMatch(e)),
                             builder: (context, focused) => VjodButton(
-                              label: _recorded(e) ? 'Enregistrement prévu' : 'Enregistrer',
+                              label: _recorded(e) ? _recordedText(e) : 'Enregistrer',
                               icon: Icons.fiber_manual_record_rounded,
                               light: focused,
                               scale: s,

@@ -4,12 +4,14 @@ import 'dart:math' as math;
 import '../seerr/for_you_ranker.dart';
 import '../seerr/seerr_api_models.dart';
 import '../seerr/taste_profile.dart';
+import '../vjod/xtream_catalog.dart' show XtreamTitle;
 import 'evening_journal.dart';
 import 'habit_model.dart';
 import 'tonight_models.dart';
 
-/// Whether a title can be played now, or first needs a request.
-enum TonightAvailability { inLibrary, requested, requestable }
+/// Whether a title can be played now, from the server or the IPTV, or first
+/// needs a request.
+enum TonightAvailability { inLibrary, iptv, requested, requestable }
 
 /// A title Tonight may suggest, from the library or from TMDB through Seerr.
 /// Both are scored the same way: a request lands within minutes.
@@ -25,6 +27,9 @@ class TonightCandidate {
 
   /// A movie's length, or one episode's.
   final int? runtimeMinutes;
+
+  /// How far into the movie or the next episode the viewer already is.
+  final int watchedMinutes;
   final int? year;
 
   /// Out of 10.
@@ -51,6 +56,9 @@ class TonightCandidate {
 
   /// What to play: the next episode, or the movie.
   final String? playItemId;
+
+  /// The IPTV's copy of a film, when that is what plays.
+  final XtreamTitle? iptv;
   final String? posterUrl;
   final String? backdropUrl;
   final String? overview;
@@ -68,6 +76,7 @@ class TonightCandidate {
     this.tmdbId,
     this.genres = const {},
     this.runtimeMinutes,
+    this.watchedMinutes = 0,
     this.year,
     this.rating,
     this.voteCount,
@@ -80,6 +89,7 @@ class TonightCandidate {
     this.freshlyAdded = false,
     this.libraryItemId,
     this.playItemId,
+    this.iptv,
     this.posterUrl,
     this.backdropUrl,
     this.overview,
@@ -91,11 +101,26 @@ class TonightCandidate {
 
   String? get tmdbKey => tmdbId == null ? null : '$mediaType:$tmdbId';
 
+  /// Whether a press is enough to watch it.
+  bool get startsNow => switch (availability) {
+    TonightAvailability.inLibrary => playItemId != null,
+    TonightAvailability.iptv => iptv != null,
+    _ => false,
+  };
+
+  /// Minutes still to watch, or null when the length isn't known.
+  int? get minutesLeft {
+    final runtime = runtimeMinutes;
+    if (runtime == null || runtime <= 0) return null;
+    return math.max(runtime - watchedMinutes, 1);
+  }
+
   TonightCandidate copyWith({
     int? runtimeMinutes,
     TonightAvailability? availability,
     String? libraryItemId,
     String? playItemId,
+    XtreamTitle? iptv,
     String? overview,
     String? backdropUrl,
   }) => TonightCandidate(
@@ -105,6 +130,7 @@ class TonightCandidate {
     tmdbId: tmdbId,
     genres: genres,
     runtimeMinutes: runtimeMinutes ?? this.runtimeMinutes,
+    watchedMinutes: watchedMinutes,
     year: year,
     rating: rating,
     voteCount: voteCount,
@@ -117,6 +143,7 @@ class TonightCandidate {
     freshlyAdded: freshlyAdded,
     libraryItemId: libraryItemId ?? this.libraryItemId,
     playItemId: playItemId ?? this.playItemId,
+    iptv: iptv ?? this.iptv,
     posterUrl: posterUrl,
     backdropUrl: backdropUrl ?? this.backdropUrl,
     overview: overview ?? this.overview,
@@ -132,6 +159,9 @@ class TonightCandidate {
     tmdbId: tmdbId ?? other.tmdbId,
     genres: genres.isNotEmpty ? genres : other.genres,
     runtimeMinutes: runtimeMinutes ?? other.runtimeMinutes,
+    watchedMinutes: runtimeMinutes == null
+        ? other.watchedMinutes
+        : watchedMinutes,
     year: year ?? other.year,
     rating: other.voteCount != null ? other.rating : (rating ?? other.rating),
     voteCount: voteCount ?? other.voteCount,
@@ -146,6 +176,7 @@ class TonightCandidate {
     freshlyAdded: freshlyAdded || other.freshlyAdded,
     libraryItemId: libraryItemId ?? other.libraryItemId,
     playItemId: playItemId ?? other.playItemId,
+    iptv: iptv ?? other.iptv,
     posterUrl: posterUrl ?? other.posterUrl,
     backdropUrl: backdropUrl ?? other.backdropUrl,
     overview: (overview?.isNotEmpty ?? false) ? overview : other.overview,
@@ -452,6 +483,29 @@ abstract final class TonightEngine {
   };
 
   static TonightResult rank(TonightInput input) {
+    final (:scored, :relaxed) = _ranked(input);
+    if (scored.isEmpty) return TonightResult.empty;
+    final picks = _select(scored, input);
+    return TonightResult(
+      picks: picks,
+      poolSize: scored.length,
+      relaxedMood: relaxed,
+    );
+  }
+
+  /// Every title that can start right now, best first, by the same
+  /// rules and scores as [rank]: what a chained evening is made of.
+  static List<TonightPick> playable(TonightInput input) {
+    final weights = _effectiveWeights(input, neutralMood: false);
+    final slot = TonightSlot.of(input.now);
+    return [
+      for (final row in _ranked(input).scored)
+        if (row.candidate.startsNow)
+          _pick(row, weights, slot, input.profile),
+    ];
+  }
+
+  static ({List<_Scored> scored, bool relaxed}) _ranked(TonightInput input) {
     var scored = _score(input, strictMood: true);
     var relaxed = false;
     if (strictMoods.contains(input.answers.mood) &&
@@ -462,13 +516,7 @@ abstract final class TonightEngine {
         relaxed = true;
       }
     }
-    if (scored.isEmpty) return TonightResult.empty;
-    final picks = _select(scored, input);
-    return TonightResult(
-      picks: picks,
-      poolSize: scored.length,
-      relaxedMood: relaxed,
-    );
+    return (scored: scored, relaxed: relaxed);
   }
 
   /// Share of past sittings the engine would have put in its six picks, out
@@ -551,7 +599,7 @@ abstract final class TonightEngine {
       device: input.device,
     );
     final confidence = input.habits.global.confidence(prior: 10);
-    final budget = answers.time.budgetMinutes;
+    final budget = answers.budgetAt(input.now);
     final declared = switch (input.profile.movieLength) {
       TasteMovieLength.short => 95.0,
       TasteMovieLength.medium => 120.0,
@@ -589,7 +637,11 @@ abstract final class TonightEngine {
         continue;
       }
       final runtime = c.runtimeMinutes;
-      if (budget != null && runtime != null) {
+      if (budget != null && answers.isExact) {
+        // Said to the minute, so held to the minute, on what is left to see.
+        final left = c.minutesLeft;
+        if (left != null && left > budget) continue;
+      } else if (budget != null && runtime != null) {
         if (c.isMovie && runtime > budget + 5) continue;
         if (!c.isMovie && runtime > budget) continue;
       }
@@ -898,17 +950,31 @@ abstract final class TonightEngine {
     final slot = TonightSlot.of(input.now);
     return [
       for (final row in picks)
-        TonightPick(
-          candidate: row.candidate,
-          score: row.score,
-          features: Map.unmodifiable(row.z),
-          reason: identical(row, jokerRow)
-              ? const TonightReason(TonightReasonKind.joker)
-              : _reason(row, weights, slot, input.profile),
+        _pick(
+          row,
+          weights,
+          slot,
+          input.profile,
           isJoker: identical(row, jokerRow),
         ),
     ];
   }
+
+  static TonightPick _pick(
+    _Scored row,
+    Map<String, double> weights,
+    TonightSlot slot,
+    TasteProfile profile, {
+    bool isJoker = false,
+  }) => TonightPick(
+    candidate: row.candidate,
+    score: row.score,
+    features: Map.unmodifiable(row.z),
+    reason: isJoker
+        ? const TonightReason(TonightReasonKind.joker)
+        : _reason(row, weights, slot, profile),
+    isJoker: isJoker,
+  );
 
   /// How much [row] repeats what [picks] already offer.
   static double _redundancy(_Scored row, List<_Scored> picks) {

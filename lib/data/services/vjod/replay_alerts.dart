@@ -8,6 +8,7 @@ import 'package:get_it/get_it.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../util/platform_detection.dart';
+import '../../../util/vjod_reminders.dart';
 import '../seerr_notification_service.dart';
 import 'ma_tv_replay.dart';
 
@@ -21,7 +22,7 @@ import 'ma_tv_replay.dart';
   final shows = {for (final e in fresh) e.show}.toList();
   return (
     title: '${fresh.length} nouveaux épisodes',
-    body: shows.length <= 3 ? shows.join(', ') : '${shows.take(3).join(', ')} et ${shows.length - 3} autre${shows.length - 3 > 1 ? 's' : ''}',
+    body: alertList(shows),
   );
 }
 

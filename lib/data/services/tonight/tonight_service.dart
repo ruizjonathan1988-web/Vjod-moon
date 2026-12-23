@@ -10,6 +10,7 @@ import '../../../preference/seerr_preferences.dart';
 import '../../../util/platform_detection.dart';
 import '../../models/aggregated_item.dart';
 import '../../repositories/seerr_repository.dart';
+import '../../utils/blocked_ratings.dart';
 import '../media_server_client_factory.dart';
 import '../row_data_source.dart';
 import '../seerr/for_you_ranker.dart';
@@ -19,9 +20,13 @@ import '../seerr/seerr_error.dart';
 import '../seerr/taste_extras.dart';
 import '../seerr/seed_recommendations.dart';
 import '../seerr/taste_profile.dart';
+import '../vjod/provider_catalog_access.dart';
+import '../vjod/xtream_catalog.dart';
 import 'evening_journal.dart';
+import 'evening_planner.dart';
 import 'habit_model.dart';
 import 'tonight_engine.dart';
+import 'tonight_iptv.dart';
 import 'tonight_models.dart';
 
 const _tmdbPoster = 'https://image.tmdb.org/t/p/w500';
@@ -39,11 +44,16 @@ class TonightView {
   /// A request made from Tonight that hasn't landed after a good while.
   final TonightPending? stalled;
 
+  /// Two titles in a row that fill the time there is, best first. Empty
+  /// without a time limit, or when nothing on the server fits.
+  final List<TonightPlan> plans;
+
   const TonightView({
     required this.result,
     required this.answers,
     this.precision,
     this.stalled,
+    this.plans = const [],
   });
 }
 
@@ -116,6 +126,11 @@ class TonightService {
   final Map<String, ({DateTime at, List<TonightCandidate> items})> _discover =
       {};
   final Map<int, int> _movieRuntimes = {};
+
+  /// Films already looked up in the IPTV catalogue in use, not to be waited
+  /// for again.
+  final Set<String> _iptvAsked = {};
+  XtreamCatalog? _iptvCatalog;
   final Map<String, _Live> _live = {};
 
   /// The last evening's picks and the one launched, to learn from.
@@ -311,6 +326,19 @@ class TonightService {
       device: device,
     );
     await _saveJournal(journal.record(entry));
+
+    // A film launched from Tonight gets its verdict, as from the server.
+    final session = _session ?? _Session.decode(_prefs.tonightSessionJson);
+    final launched = session?.launched;
+    if (launched != null &&
+        tmdbId != null &&
+        launched.tmdbKey == '$mediaType:$tmdbId' &&
+        startedAt.difference(launched.at) < launchWindow) {
+      final reward = finished ? 1.0 : (entry.abandoned ? -1.0 : 0.2);
+      await _learn(launched.features, reward: reward);
+      _session = session!.withLaunched(null);
+      await _prefs.setTonightSessionJson(_session!.encode());
+    }
   }
 
   static String? _tmdbKeyOf(AggregatedItem item) {
@@ -328,7 +356,13 @@ class TonightService {
     final at = now ?? DateTime.now();
     final last = TonightAnswers.decode(_prefs.tonightAnswersJson);
     if (last != null && at.difference(last.at) < answersLifetime) {
-      return last.copyWith(at: at);
+      final kept = last.copyWith(at: at);
+      // A bedtime that is here, or past, says nothing of the time left.
+      final bed = last.bedtime;
+      return bed != null &&
+              bed.difference(at).inMinutes < TonightAnswers.minExactMinutes
+          ? kept.broad
+          : kept;
     }
     final slot = TonightSlot.of(at);
     final habits = HabitModel.build(journal.entries, now: at);
@@ -363,14 +397,16 @@ class TonightService {
   /// [libraryOnly] ranks only what the server can play now, and
   /// [requestableOnly] only what it can't, for the home banner. Their picks
   /// aren't remembered as shown: the Tonight sheet's are what the engine
-  /// learns from.
+  /// learns from. The banner only knows the three broad times, so an exact
+  /// limit given in the sheet leaves it as it was.
   Future<TonightView> load(
-    TonightAnswers answers, {
+    TonightAnswers asked, {
     Set<String> exclude = const {},
     bool forceRefresh = false,
     bool libraryOnly = false,
     bool requestableOnly = false,
   }) async {
+    final answers = libraryOnly || requestableOnly ? asked.broad : asked;
     final client = GetIt.instance<MediaServerClient>();
     final serverId = client.baseUrl;
     final source = RowDataSource(client);
@@ -511,10 +547,14 @@ class TonightService {
                 candidate.availability == TonightAvailability.requestable))
           _withKnownRuntime(candidate),
     ];
-    var result = TonightEngine.rank(input(candidates));
     if (libraryOnly || requestableOnly) {
-      return TonightView(result: result, answers: answers);
+      return TonightView(
+        result: TonightEngine.rank(input(candidates)),
+        answers: answers,
+      );
     }
+    candidates = await _withIptv(candidates);
+    var result = TonightEngine.rank(input(candidates));
 
     // Seerr doesn't say how long a film runs until asked about it. Ask for
     // the ones in the running, then rank again with their real length.
@@ -528,6 +568,24 @@ class TonightService {
         result = TonightEngine.rank(input(candidates));
       }
     }
+
+    // With an exact limit, a film of unknown length can't be promised to fit.
+    if (answers.isExact &&
+        candidates.any((c) => c.isMovie && c.runtimeMinutes == null)) {
+      candidates = [
+        for (final c in candidates)
+          if (!c.isMovie || c.runtimeMinutes != null) c,
+      ];
+      result = TonightEngine.rank(input(candidates));
+    }
+
+    final budget = answers.budgetAt(now);
+    final plans = budget == null
+        ? const <TonightPlan>[]
+        : EveningPlanner.plan(
+            TonightEngine.playable(input(candidates)),
+            budgetMinutes: budget,
+          );
 
     double? precision;
     try {
@@ -557,6 +615,7 @@ class TonightService {
       result: result,
       answers: answers,
       precision: precision,
+      plans: plans,
       stalled: await _stalledRequest(source, serverId),
     );
   }
@@ -564,6 +623,36 @@ class TonightService {
   static bool _isPlayed(AggregatedItem item) {
     final raw = item.rawData['UserData'];
     return raw is Map && raw['Played'] == true;
+  }
+
+  /// [candidates] with the films the IPTV has marked. Left as they are
+  /// without an IPTV, in kids mode, and on a profile with ratings blocked:
+  /// the IPTV doesn't say how a film is rated.
+  Future<List<TonightCandidate>> _withIptv(
+    List<TonightCandidate> candidates,
+  ) async {
+    final catalog = currentProviderCatalog();
+    if (catalog == null || activeParentalFilter.isActive) return candidates;
+    if (!identical(catalog, _iptvCatalog)) {
+      _iptvCatalog = catalog;
+      _iptvAsked.clear();
+    }
+    var fresh = false;
+    for (final c in candidates) {
+      if (TonightIptv.wants(c) && _iptvAsked.add('${c.tmdbId}')) fresh = true;
+    }
+    try {
+      return await TonightIptv.mark(
+        candidates,
+        copiesOf: (id) => catalog.copiesNow(XtreamKind.movie, id),
+        loaded: XtreamCatalog.loaded,
+        languages: currentProviderLanguages(),
+        wait: fresh,
+      );
+    } catch (e) {
+      debugPrint('[Tonight] IPTV failed: ${e.runtimeType}');
+      return candidates;
+    }
   }
 
   /// Seerr movies near the top whose length isn't known yet.
@@ -588,7 +677,11 @@ class TonightService {
             pick.candidate.tmdbId != null &&
             seen.add(pick.candidate.key))
           pick.candidate,
-      for (final c in candidates)
+      // Films the IPTV can start now come first: they may fill an evening.
+      for (final c in [
+        ...candidates.where((c) => c.iptv != null),
+        ...candidates.where((c) => c.iptv == null),
+      ])
         if (c.isMovie &&
             c.runtimeMinutes == null &&
             c.tmdbId != null &&
@@ -691,7 +784,12 @@ class TonightService {
     bool forceRefresh,
   ) async {
     final family = answers.company == TonightCompany.family;
-    final budget = answers.time.budgetMinutes;
+    // A bedtime gets closer by the minute: rounded up, so the lists already
+    // fetched still serve. The engine holds to the exact time.
+    final exact = answers.budgetAt(DateTime.now());
+    final budget = exact == null || !answers.isExact
+        ? exact
+        : (exact / 10).ceil() * 10;
     final cacheKey = '${answers.mood.name}|$budget|$family';
     final cached = _discover[cacheKey];
     if (!forceRefresh &&
@@ -785,6 +883,9 @@ class TonightService {
       title: item.name,
       genres: TasteGenre.fromNames(item.genres),
       runtimeMinutes: (episode?.runtime ?? item.runtime)?.inMinutes,
+      watchedMinutes: rewatch
+          ? 0
+          : (episode ?? item).playbackPosition?.inMinutes ?? 0,
       year: item.productionYear,
       rating: item.communityRating,
       ratingAge: ratingAge(item.officialRating),
@@ -948,6 +1049,52 @@ class TonightService {
     await _prefs.setTonightSessionJson(_session!.encode());
   }
 
+  /// The titles of [plan] the server plays, ready for its player's queue.
+  /// Null when it no longer has one of them.
+  Future<List<AggregatedItem>?> planItems(TonightPlan plan) async {
+    final client = GetIt.instance<MediaServerClient>();
+    try {
+      return await Future.wait([
+        for (final step in plan.steps)
+          if (step.candidate.iptv == null)
+            client.itemsApi
+                .getItem(step.candidate.playItemId!)
+                .timeout(const Duration(seconds: 12))
+                .then(
+                  (raw) => AggregatedItem(
+                    id: step.candidate.playItemId!,
+                    serverId: client.baseUrl,
+                    rawData: Map<String, dynamic>.from(raw),
+                  ),
+                ),
+      ]);
+    } catch (e) {
+      debugPrint('[Tonight] Plan could not be fetched: $e');
+      return null;
+    }
+  }
+
+  /// Whether the server counts [itemId] as watched, just after its player
+  /// closed: the word may take a moment to reach it.
+  Future<bool> watchedToTheEnd(String itemId) async {
+    final client = GetIt.instance<MediaServerClient>();
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+      }
+      try {
+        final raw = await client.itemsApi
+            .getItem(itemId)
+            .timeout(const Duration(seconds: 8));
+        final data = raw['UserData'];
+        if (data is Map && data['Played'] == true) return true;
+      } catch (e) {
+        debugPrint('[Tonight] Watched state unknown: $e');
+      }
+    }
+    return false;
+  }
+
   // ---------------------------------------------------------------------
   // Requests
 
@@ -1057,6 +1204,8 @@ class TonightService {
     _library.clear();
     _discover.clear();
     _movieRuntimes.clear();
+    _iptvAsked.clear();
+    _iptvCatalog = null;
     _live.clear();
     _session = null;
   }
