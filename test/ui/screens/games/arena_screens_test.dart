@@ -28,6 +28,13 @@ class _MaTv {
   /// Combien d'images le match envoie (0 : il est fini).
   int images = 0;
 
+  /// Combien de tournois à l'accueil, et si un match y passe en direct.
+  int tournois = 1;
+  bool direct = false;
+
+  /// Les matchs, à la place des trois d'origine.
+  List<Map<String, Object?>>? matchs;
+
   Map<String, Object?> get cup => {
     'id': 'ab12',
     'titre': 'Tournoi Street Fighter II Turbo Hyper Fighting',
@@ -39,7 +46,7 @@ class _MaTv {
     'joueurs': joueurs,
     'matchs': etat == 'inscription'
         ? []
-        : [
+        : matchs ?? [
             demi,
             {'id': '1-2', 'tour': 1, 'nom': 'Demi-finale', 'etat': 'encours', 'j1': 'Juan', 'j2': 'Phil', 'direct': true},
             {'id': '2-1', 'tour': 2, 'nom': 'Finale', 'etat': 'attente', 'j1': null, 'j2': null},
@@ -70,11 +77,17 @@ class _MaTv {
         return http.Response.bytes(_point, 200, headers: {'x-arena-n': '$n'});
       } else {
         body = {
-          'tournois': [cup],
+          'tournois': [
+            cup,
+            for (var i = 2; i <= tournois; i++) {...cup, 'id': 'cd$i', 'titre': 'Tournoi $i'},
+          ],
           'palmares': [
             {'nom': 'Jon', 'couronnes': 2, 'tournois': 3, 'gagnes': 5, 'joues': 7},
           ],
-          'directs': [],
+          'directs': [
+            if (direct)
+              {'tournoi': 'ab12', 'match': '1-2', 'titre': 'Soirée', 'nom': 'Demi-finale', 'j1': 'Juan', 'j2': 'Phil'},
+          ],
         };
       }
       return http.Response.bytes(utf8.encode(jsonEncode(body)), 200);
@@ -89,6 +102,15 @@ Future<void> _show(WidgetTester tester, Size size, Widget screen) async {
   await tester.pumpWidget(MaterialApp(home: screen));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 100));
+}
+
+/// [times] fois Bas à la télécommande.
+Future<void> _down(WidgetTester tester, int times) async {
+  for (var i = 0; i < times; i++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+  }
 }
 
 /// Quitte l'écran : ses minuteries doivent s'arrêter avec lui.
@@ -178,6 +200,54 @@ void main() {
     await tester.tap(find.text('Lancer'));
     await tester.pumpAndSettle();
     expect(tv.gestes.single, containsPair('action', 'lancer'));
+    await _leave(tester);
+  });
+
+  // Z5-46 : rien à y choisir, donc jamais à l'écran sur la télé.
+  testWidgets('à la télécommande : le palmarès se voit, sous une longue liste', (tester) async {
+    await _show(tester, const Size(960, 540), ArenaHomeScreen(libraryId: 'romm', api: (_MaTv()..tournois = 9).api()));
+    expect(find.text('5 victoires sur 7').hitTestable(), findsNothing);
+    await _down(tester, 10);
+    expect(find.text('5 victoires sur 7').hitTestable(), findsOneWidget);
+    await _leave(tester);
+  });
+
+  testWidgets('à la télécommande : un grand tableau s’ouvre sur son match, et défile', (tester) async {
+    final tv = _MaTv()
+      ..matchs = [
+        for (var i = 1; i <= 8; i++)
+          {'id': '1-$i', 'tour': 1, 'nom': 'Huitième', 'etat': 'pret', 'j1': 'A$i', 'j2': 'B$i'},
+      ];
+    await _show(tester, const Size(960, 540), ArenaCupScreen(cupId: 'ab12', me: 'A8', api: tv.api()));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('A8').hitTestable(), findsOneWidget);
+    await _leave(tester);
+
+    // Zoé regarde : elle n'a rien à faire nulle part.
+    await _show(tester, const Size(960, 540), ArenaCupScreen(cupId: 'ab12', me: 'Zoé', api: tv.api()));
+    expect(find.text('A8').hitTestable(), findsNothing);
+    await _down(tester, 12);
+    expect(find.text('A8').hitTestable(), findsOneWidget);
+    await _leave(tester);
+  });
+
+  testWidgets('à la télécommande : un match qui passe en direct ne déplace pas la sélection', (tester) async {
+    final tv = _MaTv()..tournois = 2;
+    await _show(tester, const Size(960, 540), ArenaHomeScreen(libraryId: 'romm', api: tv.api()));
+    await _down(tester, 1);
+    tv.direct = true;
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    expect(find.text('Juan contre Phil'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byWidget(FocusManager.instance.primaryFocus!.context!.widget),
+        matching: find.textContaining('Tournoi Street Fighter'),
+      ),
+      findsOneWidget,
+    );
     await _leave(tester);
   });
 
