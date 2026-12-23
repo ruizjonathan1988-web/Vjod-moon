@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart';
+import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 import 'package:server_core/server_core.dart';
 
 import '../../../data/repositories/user_views_repository.dart';
@@ -16,6 +17,7 @@ import '../../../data/services/sport/sport_hub.dart';
 import '../../../data/services/sport/sportarr_client.dart' as arr;
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_sports.dart' as tv;
+import '../../../data/services/vjod/vjod_alerts.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
@@ -143,7 +145,7 @@ class _SportScreenState extends State<SportScreen> {
   Future<void> _loadLive() async {
     final c = tv.SportsChoices.read();
     try {
-      final data = await _tv.sports(kinds: c.kinds, teams: tv.sportServerTeams(c.teams), limit: 120);
+      final data = await _tv.sports(kinds: c.kinds, teams: tv.sportServerTeams(c.teams, c.reminders), limit: 120);
       if (!mounted || data == null) return;
       setState(() {
         _choices = c;
@@ -423,7 +425,22 @@ class _SportScreenState extends State<SportScreen> {
     await tv.SportsChoices.toggleReminder(e.id, event: e);
     if (!mounted) return;
     setState(() => _choices = tv.SportsChoices.read());
+    if (!was && await _phoneSilent()) return;
     _say(was ? 'Tu ne seras plus prévenu.' : 'Tu seras prévenu au coup d’envoi de ${e.home} – ${e.away}.');
+  }
+
+  /// Vrai, et dit pourquoi, quand le téléphone refuse les alertes de VJOD :
+  /// ne pas promettre une alerte qui ne sonnera pas.
+  Future<bool> _phoneSilent() async {
+    if (await VjodAlerts.phoneRings(ask: true) || !mounted) return !mounted;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: const Text(VjodAlerts.phoneSilentText),
+        duration: const Duration(seconds: 8),
+        action: SnackBarAction(label: 'Réglages', onPressed: () => unawaited(openAppSettings())),
+      ));
+    return true;
   }
 
   Future<void> _watchChannel(tv.SportEvent e, {bool fromKickOff = false}) async {
@@ -954,6 +971,7 @@ class _SportScreenState extends State<SportScreen> {
     await tv.SportsChoices.toggleTeam(team);
     if (!mounted) return;
     setState(() => _choices = tv.SportsChoices.read());
+    if (!was && await _phoneSilent()) return;
     final name = tv.sportFollowLabel(team);
     _say(was ? 'Tu ne suis plus $name.' : 'Tu suis $name : ses matchs passent en premier.');
   }

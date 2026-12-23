@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -7,9 +8,13 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../data/services/app_update_service.dart';
+import '../../data/services/update_install.dart';
+import '../../data/services/vjod/ma_tv_reports.dart';
 import '../../l10n/app_localizations.dart';
 import '../../util/platform_detection.dart';
 import '../../util/vjod_text.dart';
+import '../navigation/app_router.dart' show PlayerRouteObserver, appRouter;
+import '../screensaver/screensaver_controller.dart';
 import 'track_selector_dialog.dart';
 
 /// Checks for an update and shows the dialog or an appropriate snackbar.
@@ -241,12 +246,9 @@ Future<void> _downloadAndInstallWindowsUpdate(
   DesktopUpdateInfo update,
 ) async {
   final l10n = AppLocalizations.of(context);
-  final valueNotifier = ValueNotifier<double>(0.0);
-  final errorNotifier = ValueNotifier<String?>(null);
-
   final builtAt = update.builtAt;
   final vjod = update.vjodVersion;
-  showStyledPlayerDialog<void>(
+  await showUpdateProgress(
     context,
     title: vjod != null
         ? vjodText(
@@ -265,52 +267,234 @@ Future<void> _downloadAndInstallWindowsUpdate(
             zh: '正在更新 VJOD（${vjodBuildDate(context, builtAt)}）…',
           )
         : l10n.updating,
+    failed: l10n.updateDownloadFailed,
+    work: (job) async {
+      final tempDir = await getTemporaryDirectory();
+      final apk = _installsApkInApp(update);
+      final file = File(
+        '${tempDir.path}${Platform.pathSeparator}'
+        '${apk ? 'vjod_update.apk' : 'moonfin_updater.exe'}',
+      );
+      await job.download.run(update.downloadUri, file, onProgress: job.advance);
+      if (job.closed) return deleteQuietly(file);
+
+      if (!apk) {
+        await Process.start(file.path, [], mode: ProcessStartMode.detached);
+        exit(0);
+      }
+      // The window may be gone, and a film started since: installing closes VJOD.
+      while (updateWouldInterrupt()) {
+        job.say('La mise à jour s’installera à la fin de la lecture.');
+        await Future<void>.delayed(const Duration(seconds: 5));
+      }
+      job.say('Installation en cours…');
+      await _installApk(job, file);
+    },
+  );
+}
+
+/// Whether a film or a channel is being watched, paused or not.
+bool updateWouldInterrupt() {
+  // A paused film is no longer « playing », but its screen is still there.
+  if (PlayerRouteObserver.instance.isPlayerActive.value) return true;
+  final getIt = GetIt.instance;
+  return getIt.isRegistered<ScreensaverController>() && getIt<ScreensaverController>().playbackActive;
+}
+
+/// Hands [file] to Android, which shows its own screen over the app or
+/// installs without asking. Its refusal, now or later, comes back to [job].
+Future<void> _installApk(UpdateJob job, File file) async {
+  _apkChannel.setMethodCallHandler((call) async {
+    if (call.method != 'installFailed') return;
+    final a = call.arguments as Map;
+    // The same installer also serves the emulators.
+    if (a['path'] != file.path) return;
+    final refused = ApkInstallRefused((a['status'] as num?)?.toInt() ?? 1, '${a['message'] ?? ''}');
+    _reportUpdateFailure(refused);
+    job.fail(updateFailureText(refused)!);
+  });
+  try {
+    await _apkChannel.invokeMethod<bool>('installApk', {'path': file.path});
+  } on PlatformException catch (e) {
+    // The copy to the installer failed: the file would keep its room.
+    await deleteQuietly(file);
+    throw ApkInstallRefused(1, e.message ?? '');
+  }
+  job.say('Installation lancée. Suivez l’écran d’Android s’il s’affiche.');
+}
+
+void _reportUpdateFailure(Object error) {
+  debugPrint('[Mise à jour] $error');
+  if (error is ApkInstallRefused && error.byUser) return;
+  MaTvReports.instance.report(MaTvReport(kind: 'error', where: 'maj', message: 'Mise à jour : $error'));
+}
+
+/// What the update window shows while [showUpdateProgress] works.
+class UpdateJob extends ChangeNotifier {
+  UpdateJob(this.title, [UpdateDownload? download]) : download = download ?? UpdateDownload();
+
+  final String title;
+  final UpdateDownload download;
+  double progress = 0;
+
+  /// The window, while it is open.
+  Future<void>? window;
+
+  final _done = Completer<void>();
+
+  /// Replaces the bar once the download is over.
+  String? message;
+  bool failed = false;
+
+  /// The person gave up during the download: what still runs stops there. A
+  /// window taken away by a change of screen is not that, the work goes on.
+  bool closed = false;
+
+  /// Tells a failure when the window is no longer there to show it.
+  void Function(String text)? unseen;
+
+  void advance(double value) {
+    progress = value;
+    notifyListeners();
+  }
+
+  void say(String text) {
+    // A refusal can come before the end of the call that asked.
+    if (failed) return;
+    message = text;
+    notifyListeners();
+  }
+
+  void fail(String text) {
+    failed = true;
+    message = text;
+    notifyListeners();
+    unseen?.call(text);
+  }
+
+  /// « Plus tard » or the Back key. Past the download, Android is already at
+  /// work: only the window goes.
+  void leave() {
+    if (message != null) return;
+    closed = true;
+    download.cancel();
+  }
+}
+
+Future<void> _showUpdateFailure(BuildContext context, String title, String text) => showStyledPlayerDialog<void>(
+  context,
+  title: title,
+  builder: (ctx) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(text, style: const TextStyle(color: Colors.redAccent, fontSize: 14)),
+        const SizedBox(height: 16),
+        Align(
+          alignment: Alignment.bottomRight,
+          child: TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(AppLocalizations.of(ctx).close, style: const TextStyle(color: Colors.white)),
+          ),
+        ),
+      ],
+    ),
+  ),
+);
+
+/// Runs [work] behind a window that can always be left: « Plus tard » and the
+/// Back key stop the download. Returns once the window is closed. One update
+/// at a time: a second call shows the one under way.
+Future<void> showUpdateProgress(
+  BuildContext context, {
+  required String title,
+  required String failed,
+  required Future<void> Function(UpdateJob job) work,
+  UpdateDownload? download,
+}) async {
+  final current = _currentJob;
+  if (current != null && !current.closed) return _openUpdateWindow(context, current);
+  // Given up a moment ago: it still has its file to erase.
+  if (current != null) await current._done.future;
+  if (!context.mounted) return;
+
+  final job = _currentJob = UpdateJob(title, download);
+  final window = _openUpdateWindow(context, job);
+  try {
+    await work(job);
+  } catch (e) {
+    // Giving up breaks the download: that is not a failure.
+    if (!job.closed) {
+      _reportUpdateFailure(e);
+      job.fail(updateFailureText(e) ?? failed);
+    }
+  } finally {
+    _currentJob = null;
+    job._done.complete();
+  }
+  await window;
+}
+
+UpdateJob? _currentJob;
+
+Future<void> _openUpdateWindow(BuildContext context, UpdateJob job) {
+  job.unseen = null;
+  return job.window ??= showStyledPlayerDialog<void>(
+    context,
+    title: job.title,
     barrierDismissible: false,
     builder: (dialogContext) => PopScope(
-      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) job.leave();
+      },
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-        child: AnimatedBuilder(
-          animation: Listenable.merge([valueNotifier, errorNotifier]),
-          builder: (context, child) {
-            final error = errorNotifier.value;
-            if (error != null) {
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    error,
-                    style: const TextStyle(color: Colors.redAccent, fontSize: 14),
-                  ),
-                  const SizedBox(height: 16),
-                  Align(
-                    alignment: Alignment.bottomRight,
-                    child: TextButton(
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      child: Text(
-                        l10n.close,
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            }
-
-            final progress = valueNotifier.value;
+        child: ListenableBuilder(
+          listenable: job,
+          builder: (context, _) {
+            final message = job.message;
             return Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                LinearProgressIndicator(
-                  value: progress,
-                  backgroundColor: Colors.white24,
-                  valueColor: const AlwaysStoppedAnimation<Color>(Colors.blueAccent),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '${(progress * 100).toStringAsFixed(0)}%',
-                  style: const TextStyle(color: Colors.white70, fontSize: 14),
+                if (message != null)
+                  Text(
+                    message,
+                    style: TextStyle(
+                      color: job.failed ? Colors.redAccent : Colors.white70,
+                      fontSize: 14,
+                    ),
+                  )
+                else ...[
+                  LinearProgressIndicator(
+                    value: job.progress,
+                    backgroundColor: Colors.white24,
+                    valueColor: const AlwaysStoppedAnimation<Color>(Colors.blueAccent),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '${(job.progress * 100).toStringAsFixed(0)}%',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white70, fontSize: 14),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Align(
+                  alignment: Alignment.bottomRight,
+                  child: TextButton(
+                    key: appUpdateLeaveKey,
+                    autofocus: true,
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: Text(
+                      message == null
+                          ? vjodText(context, fr: 'Plus tard', en: 'Later', ru: 'Позже', zh: '稍后')
+                          : AppLocalizations.of(context).close,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  ),
                 ),
               ],
             );
@@ -318,68 +502,14 @@ Future<void> _downloadAndInstallWindowsUpdate(
         ),
       ),
     ),
-  );
-
-  try {
-    final tempDir = await getTemporaryDirectory();
-    final apk = _installsApkInApp(update);
-    final file = File(
-      '${tempDir.path}${Platform.pathSeparator}'
-      '${apk ? 'vjod_update.apk' : 'moonfin_updater.exe'}',
-    );
-    if (await file.exists()) {
-      await file.delete();
-    }
-
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 15);
-
-    try {
-      final request = await client.getUrl(update.downloadUri);
-      final response = await request.close();
-
-      if (response.statusCode != 200) {
-        throw Exception('Server returned status code ${response.statusCode}');
-      }
-
-      final contentLength = response.contentLength;
-      var downloaded = 0;
-      final sink = file.openWrite();
-
-      await for (final chunk in response) {
-        sink.add(chunk);
-        downloaded += chunk.length;
-        if (contentLength > 0) {
-          valueNotifier.value = downloaded / contentLength;
-        }
-      }
-      await sink.flush();
-      await sink.close();
-    } finally {
-      client.close();
-    }
-
-    if (apk) {
-      // Android shows its own install screen over the app; this dialog stays
-      // behind it with a way out if the install is refused.
-      await _apkChannel.invokeMethod<bool>('installApk', {'path': file.path});
-      errorNotifier.value =
-          'Installation lancée. Si rien ne s’affiche, autorisez VJOD à '
-          'installer des applis inconnues dans les réglages Android, '
-          'puis recommencez.';
-      return;
-    }
-
-    await Process.start(
-      file.path,
-      [],
-      mode: ProcessStartMode.detached,
-    );
-    exit(0);
-  } catch (e) {
-    debugPrint('Windows in-app update failed: $e');
-    errorNotifier.value = l10n.updateDownloadFailed;
-  }
+  ).whenComplete(() {
+    job.window = null;
+    job.unseen = (text) {
+      // The screen that asked may be gone too.
+      final shown = context.mounted ? context : appRouter.routerDelegate.navigatorKey.currentContext;
+      if (shown != null && shown.mounted) unawaited(_showUpdateFailure(shown, job.title, text));
+    };
+  });
 }
 
 const _apkChannel = MethodChannel('org.moonfin.androidtv/perso_update');
@@ -396,6 +526,9 @@ bool _installsApkInApp(DesktopUpdateInfo update) =>
 /// found by the tests.
 const appUpdateChangesKey = Key('app-update-changes');
 const appUpdateDownloadKey = Key('app-update-download');
+
+/// The way out of the progress window: « Plus tard », then « Fermer ».
+const appUpdateLeaveKey = Key('app-update-leave');
 
 class _UpdateOption extends StatelessWidget {
   final IconData icon;

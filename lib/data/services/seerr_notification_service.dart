@@ -7,6 +7,7 @@ import 'package:get_it/get_it.dart';
 import '../../auth/repositories/user_repository.dart';
 import '../../preference/user_preferences.dart';
 import '../../ui/navigation/app_router.dart';
+import '../../ui/navigation/deep_link_navigator.dart';
 import '../../ui/widgets/floating_notification.dart';
 import '../../util/platform_detection.dart';
 import 'local_notification_bootstrap.dart';
@@ -36,13 +37,15 @@ class SeerrNotificationService {
     String? requestId,
     bool isRequest = false,
     String? key,
+    bool phone = true,
   }) {
     final target = route.trim();
     final asRequest = isRequest && requestId != null && requestId.isNotEmpty;
 
     // Mobile shows the OS notification alongside the in-app banner; other
     // platforms only get the banner.
-    if (PlatformDetection.isMobile) {
+    // [phone] false: the person cut this kind of alert on the phone.
+    if (PlatformDetection.isMobile && phone) {
       _showLocal(title, body, target, requestId: asRequest ? requestId : null, key: key);
     }
     _queueBanner(title, body, target);
@@ -155,6 +158,6 @@ class SeerrNotificationService {
   Future<void> handleColdStart() async {
     final route = await LocalNotificationBootstrap.instance.getLaunchRoute();
     if (route == null) return;
-    appRouter.go(route);
+    navigateWhenReady(route);
   }
 }

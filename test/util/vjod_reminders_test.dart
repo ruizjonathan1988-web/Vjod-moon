@@ -62,11 +62,37 @@ void main() {
         ep('2', 'b', 1, 1, '2026-12-17T13:00:00.0000000Z'),
         ep('3', 'a', 2, 4, '2026-12-17T11:00:00.0000000Z'),
         ep('4', 'a', 2, 6, '2026-12-17T14:00:00.0000000Z', played: true),
-      ], {'a'}, since);
+      ], {'a'}, since, known: {'3'});
       expect(alerts, hasLength(1));
       expect(alerts.single.title, 'Nouvel épisode : Ici tout commence');
       expect(alerts.single.body, 'S02E05 · Épisode 5');
       expect(alerts.single.episodeId, '1');
+    });
+
+    test('un épisode apparu après sa date d’ajout (début du téléchargement) n’est pas perdu', () {
+      final tard = ep('9', 'a', 2, 7, '2026-12-17T11:50:00Z');
+      expect(newEpisodeAlerts([tard], {'a'}, since).single.episodeId, '9');
+      // Au passage suivant, il est connu ; sa meilleure version aussi.
+      final known = rememberEpisodes(const [], [tard]).toSet();
+      expect(newEpisodeAlerts([tard], {'a'}, since, known: known), isEmpty);
+      expect(newEpisodeAlerts([ep('10', 'a', 2, 7, '2026-12-17T20:00:00Z')], {'a'}, since, known: known), isEmpty);
+    });
+
+    test('au-delà de cinq séries, les autres sont nommées dans une seule alerte', () {
+      final all = [
+        for (var i = 0; i < 7; i++)
+          NewEpisodeAlert(seriesId: '$i', seriesName: 'Série $i', episodeId: '$i', count: 1, label: ''),
+      ];
+      final split = splitEpisodeAlerts(all);
+      expect(split.shown, hasLength(5));
+      expect(split.others, 'Série 5, Série 6');
+      expect(splitEpisodeAlerts(all.take(5).toList()).others, isNull);
+    });
+
+    test('la mémoire des épisodes reste courte et garde les plus récents', () {
+      final known = rememberEpisodes([for (var i = 0; i < 400; i++) 'x$i'], [ep('9', 'a', 2, 7, '')]);
+      expect(known, hasLength(400));
+      expect(known, containsAll(['9', 'a:2x7', 'x399']));
     });
 
     test('plusieurs épisodes d’une série = une seule alerte, le plus ancien d’abord', () {
