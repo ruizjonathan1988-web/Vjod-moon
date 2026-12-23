@@ -346,6 +346,8 @@ void main() {
   testWidgets('un jeu RomM montre le nom de sa console, pas son numéro', (
     tester,
   ) async {
+    // La rangée « Plus de jeux » lit les réglages, toujours là dans l'appli.
+    await _registerInstalledCores(const []);
     when(() => gamesApi.getGame('library', 'game')).thenAnswer(
       (_) async => const GameDetail(
         id: 'game',
