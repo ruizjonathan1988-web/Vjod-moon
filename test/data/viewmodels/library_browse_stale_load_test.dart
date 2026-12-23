@@ -1,0 +1,223 @@
+// Changer le tri ou un filtre pendant qu'une page arrive : la liste montrée
+// est toujours celle du dernier choix, et la page gardée sur l'appareil aussi.
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jellyfin_preference/jellyfin_preference.dart';
+import 'package:moonfin/data/repositories/mdblist_repository.dart';
+import 'package:moonfin/data/services/vjod/vjod_snapshots.dart';
+import 'package:moonfin/data/viewmodels/library_browse_view_model.dart';
+import 'package:moonfin/preference/preference_constants.dart';
+import 'package:moonfin/preference/user_preferences.dart';
+import 'package:server_core/server_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Un serveur dont chaque réponse attend qu'on la laisse partir.
+class _FakeItemsApi implements ItemsApi {
+  final asked = <({String sort, int start, List<String>? genres, Completer<Map<String, dynamic>> answer})>[];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    final named = invocation.namedArguments;
+    if (invocation.memberName == #getItem) {
+      return Future<Map<String, dynamic>>.value({'Name': 'Films', 'CollectionType': 'movies'});
+    }
+    if (invocation.memberName == #getItems) {
+      final answer = Completer<Map<String, dynamic>>();
+      asked.add((
+        sort: named[#sortBy] as String,
+        start: named[#startIndex] as int? ?? 0,
+        genres: named[#genres] as List<String>?,
+        answer: answer,
+      ));
+      return answer.future;
+    }
+    return super.noSuchMethod(invocation);
+  }
+
+  void reply(int index, List<String> ids, {int? total}) => asked[index].answer.complete({
+    'TotalRecordCount': total ?? ids.length,
+    'Items': [
+      for (final id in ids) {'Id': id, 'Name': id, 'Type': 'Movie'},
+    ],
+  });
+}
+
+class _FakeClient implements MediaServerClient {
+  _FakeClient(this.itemsApi);
+
+  @override
+  final ItemsApi itemsApi;
+
+  @override
+  String get baseUrl => 'http://server';
+
+  @override
+  String? get userId => 'user';
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeMdbListRepository implements MdbListRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  late _FakeItemsApi api;
+  late PreferenceStore store;
+  late Directory saved;
+
+  LibraryBrowseViewModel open() {
+    final vm = LibraryBrowseViewModel(
+      libraryId: 'films',
+      client: _FakeClient(api),
+      prefs: UserPreferences(store),
+      mdbListRepository: _FakeMdbListRepository(),
+    );
+    addTearDown(vm.dispose);
+    return vm;
+  }
+
+  /// Laisse passer ce qui est en route (réglages, fichiers) jusqu'à [count]
+  /// demandes de liste.
+  Future<void> asked(int count) async {
+    for (var i = 0; i < 100 && api.asked.length < count; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(api.asked, hasLength(count));
+  }
+
+  List<String> ids(LibraryBrowseViewModel vm) => [for (final i in vm.items) i.id];
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    store = PreferenceStore();
+    await store.init();
+    api = _FakeItemsApi();
+    saved = Directory.systemTemp.createTempSync('vjod_lists');
+    VjodSnapshots.directoryForTests = saved;
+  });
+
+  tearDown(() {
+    VjodSnapshots.directoryForTests = null;
+    saved.deleteSync(recursive: true);
+  });
+
+  test('la réponse de l’ancien tri arrive en dernier : elle est laissée', () async {
+    final vm = open();
+    final first = vm.load();
+    await asked(1);
+    final second = vm.setSortBy(LibrarySortBy.dateAdded);
+    await asked(2);
+    expect(api.asked[1].sort, isNot(api.asked[0].sort));
+
+    api.reply(1, ['neuf', 'vieux']);
+    await second;
+    expect(ids(vm), ['neuf', 'vieux']);
+    api.reply(0, ['a', 'b', 'c']);
+    await first;
+    expect(ids(vm), ['neuf', 'vieux']);
+    expect(vm.totalCount, 2);
+  });
+
+  test('la réponse de l’ancien tri arrive en premier : rien ne manque', () async {
+    final vm = open();
+    final first = vm.load();
+    await asked(1);
+    final second = vm.setSortBy(LibrarySortBy.dateAdded);
+    await asked(2);
+
+    api.reply(0, ['a', 'b']);
+    await first;
+    expect(vm.items, isEmpty);
+    expect(vm.state, LibraryBrowseState.loading);
+    api.reply(1, ['b', 'a']);
+    await second;
+    expect(ids(vm), ['b', 'a']);
+  });
+
+  test('une erreur de l’ancien tri ne remplace pas la liste', () async {
+    final vm = open();
+    final first = vm.load();
+    await asked(1);
+    final second = vm.setSortBy(LibrarySortBy.dateAdded);
+    await asked(2);
+    api.reply(1, ['neuf']);
+    await second;
+    api.asked[0].answer.completeError(const SocketException('coupure'));
+    await first;
+    expect(vm.state, LibraryBrowseState.ready);
+    expect(ids(vm), ['neuf']);
+  });
+
+  test('la suite de l’ancienne liste ne s’ajoute pas à la nouvelle', () async {
+    final vm = open();
+    final first = vm.load();
+    await asked(1);
+    api.reply(0, ['a', 'b'], total: 4);
+    await first;
+    final more = vm.loadMore();
+    await asked(2);
+    final second = vm.setSortBy(LibrarySortBy.dateAdded);
+    await asked(3);
+    api.reply(2, ['d', 'c'], total: 4);
+    await second;
+    api.reply(1, ['c', 'd'], total: 4);
+    await more;
+    expect(ids(vm), ['d', 'c']);
+    expect(vm.hasMore, isTrue);
+  });
+
+  test('la page gardée est celle du bon tri', () async {
+    final vm = open();
+    final first = vm.load();
+    await asked(1);
+    // Le tri vient d'être choisi, la réponse du précédent arrive aussitôt.
+    final second = vm.setSortBy(LibrarySortBy.dateAdded);
+    api.reply(0, ['a', 'b']);
+    await first;
+    await asked(2);
+    expect(vm.items, isEmpty, reason: 'rien de gardé pour ce tri');
+    api.reply(1, ['neuf']);
+    await second;
+  });
+
+  test('la page gardée tient compte du genre choisi', () async {
+    final vm = open();
+    final first = vm.load();
+    await asked(1);
+    api.reply(0, ['a', 'b']);
+    await first;
+    final filtered = vm.toggleGenreFilter('Drame');
+    await asked(2);
+    expect(vm.items, isEmpty);
+    api.reply(1, ['a']);
+    await filtered;
+    final cleared = vm.toggleGenreFilter('Drame');
+    await asked(3);
+    expect(ids(vm), ['a', 'b'], reason: 'la page entière, gardée avant le filtre');
+    api.reply(2, ['a', 'b']);
+    await cleared;
+  });
+
+  test('descendre pendant que la page fraîche arrive ne vide pas la liste', () async {
+    var vm = open();
+    var load = vm.load();
+    await asked(1);
+    api.reply(0, ['a', 'b'], total: 4);
+    await load;
+
+    vm = open();
+    load = vm.load();
+    await asked(2);
+    expect(ids(vm), ['a', 'b'], reason: 'la page gardée');
+    await vm.loadMore();
+    expect(api.asked, hasLength(2));
+    api.reply(1, ['a', 'b'], total: 4);
+    await load;
+    expect(ids(vm), ['a', 'b']);
+  });
+}
