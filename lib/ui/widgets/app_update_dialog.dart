@@ -13,6 +13,8 @@ import '../../data/services/vjod/ma_tv_reports.dart';
 import '../../l10n/app_localizations.dart';
 import '../../util/platform_detection.dart';
 import '../../util/vjod_text.dart';
+import '../navigation/app_router.dart' show appRouter;
+import '../screensaver/screensaver_controller.dart';
 import 'track_selector_dialog.dart';
 
 /// Checks for an update and shows the dialog or an appropriate snackbar.
@@ -280,10 +282,21 @@ Future<void> _downloadAndInstallWindowsUpdate(
         await Process.start(file.path, [], mode: ProcessStartMode.detached);
         exit(0);
       }
+      // The window may be gone, and a film started since: installing closes VJOD.
+      while (updateWouldInterrupt()) {
+        job.say('La mise à jour s’installera à la fin de la lecture.');
+        await Future<void>.delayed(const Duration(seconds: 5));
+      }
       job.say('Installation en cours…');
       await _installApk(job, file);
     },
   );
+}
+
+/// Whether a film or a channel is being watched.
+bool updateWouldInterrupt() {
+  final getIt = GetIt.instance;
+  return getIt.isRegistered<ScreensaverController>() && getIt<ScreensaverController>().playbackActive;
 }
 
 /// Hands [file] to Android, which shows its own screen over the app or
@@ -316,10 +329,16 @@ void _reportUpdateFailure(Object error) {
 
 /// What the update window shows while [showUpdateProgress] works.
 class UpdateJob extends ChangeNotifier {
-  UpdateJob([UpdateDownload? download]) : download = download ?? UpdateDownload();
+  UpdateJob(this.title, [UpdateDownload? download]) : download = download ?? UpdateDownload();
 
+  final String title;
   final UpdateDownload download;
   double progress = 0;
+
+  /// The window, while it is open.
+  Future<void>? window;
+
+  final _done = Completer<void>();
 
   /// Replaces the bar once the download is over.
   String? message;
@@ -385,7 +404,8 @@ Future<void> _showUpdateFailure(BuildContext context, String title, String text)
 );
 
 /// Runs [work] behind a window that can always be left: « Plus tard » and the
-/// Back key stop the download. Returns once the window is closed.
+/// Back key stop the download. Returns once the window is closed. One update
+/// at a time: a second call shows the one under way.
 Future<void> showUpdateProgress(
   BuildContext context, {
   required String title,
@@ -393,10 +413,36 @@ Future<void> showUpdateProgress(
   required Future<void> Function(UpdateJob job) work,
   UpdateDownload? download,
 }) async {
-  final job = UpdateJob(download);
-  final window = showStyledPlayerDialog<void>(
+  final current = _currentJob;
+  if (current != null && !current.closed) return _openUpdateWindow(context, current);
+  // Given up a moment ago: it still has its file to erase.
+  if (current != null) await current._done.future;
+  if (!context.mounted) return;
+
+  final job = _currentJob = UpdateJob(title, download);
+  final window = _openUpdateWindow(context, job);
+  try {
+    await work(job);
+  } catch (e) {
+    // Giving up breaks the download: that is not a failure.
+    if (!job.closed) {
+      _reportUpdateFailure(e);
+      job.fail(updateFailureText(e) ?? failed);
+    }
+  } finally {
+    _currentJob = null;
+    job._done.complete();
+  }
+  await window;
+}
+
+UpdateJob? _currentJob;
+
+Future<void> _openUpdateWindow(BuildContext context, UpdateJob job) {
+  job.unseen = null;
+  return job.window ??= showStyledPlayerDialog<void>(
     context,
-    title: title,
+    title: job.title,
     barrierDismissible: false,
     builder: (dialogContext) => PopScope(
       onPopInvokedWithResult: (didPop, _) {
@@ -454,20 +500,14 @@ Future<void> showUpdateProgress(
         ),
       ),
     ),
-  ).whenComplete(() => job.unseen = (text) {
-    if (context.mounted) unawaited(_showUpdateFailure(context, title, text));
+  ).whenComplete(() {
+    job.window = null;
+    job.unseen = (text) {
+      // The screen that asked may be gone too.
+      final shown = context.mounted ? context : appRouter.routerDelegate.navigatorKey.currentContext;
+      if (shown != null && shown.mounted) unawaited(_showUpdateFailure(shown, job.title, text));
+    };
   });
-
-  try {
-    await work(job);
-  } catch (e) {
-    // Giving up breaks the download: that is not a failure.
-    if (!job.closed) {
-      _reportUpdateFailure(e);
-      job.fail(updateFailureText(e) ?? failed);
-    }
-  }
-  await window;
 }
 
 const _apkChannel = MethodChannel('org.moonfin.androidtv/perso_update');

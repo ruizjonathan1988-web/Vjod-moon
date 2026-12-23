@@ -114,13 +114,16 @@ void main() {
 
   testWidgets('pendant le téléchargement, on peut toujours partir', (tester) async {
     final jobs = <UpdateJob>[];
+    final ends = <Completer<void>>[];
     Future<void> show(BuildContext c) => showUpdateProgress(
       c,
       title: 'Mise à jour',
       failed: 'raté',
       work: (job) {
         jobs.add(job);
-        return Completer<void>().future; // le réseau ne répond plus jamais
+        final cut = Completer<void>();
+        ends.add(cut);
+        return cut.future; // le réseau ne répond plus
       },
     );
     const size = Size(960, 540);
@@ -136,11 +139,17 @@ void main() {
     expect(jobs.last.closed, isTrue);
     expect(jobs.last.download.cancelled, isTrue);
 
+    ends.last.completeError('connexion fermée');
+    await tester.pump();
+
     // Et la touche Retour aussi.
     await tester.tap(find.text('ouvrir'));
     await tester.pumpAndSettle();
+    expect(jobs, hasLength(2));
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    ends.last.completeError('connexion fermée');
+    await tester.pump();
     expect(find.byKey(appUpdateLeaveKey), findsNothing);
     expect(jobs.last.closed, isTrue);
   });
@@ -181,6 +190,16 @@ void main() {
     expect(find.byKey(appUpdateLeaveKey), findsNothing);
     expect(job.closed, isFalse);
     expect(job.download.cancelled, isFalse);
+    // Relancer montre la même mise à jour, sans en commencer une deuxième.
+    router.go('/');
+    await tester.pumpAndSettle();
+    final first = job;
+    await tester.tap(find.text('ouvrir'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(appUpdateLeaveKey), findsOneWidget);
+    expect(job, same(first));
+    router.go('/accueil');
+    await tester.pumpAndSettle();
     end.completeError(const ApkInstallRefused(6, ''));
     await tester.pumpAndSettle();
     expect(find.textContaining('Plus assez de place'), findsOneWidget);
