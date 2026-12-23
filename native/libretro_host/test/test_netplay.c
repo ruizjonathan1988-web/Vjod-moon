@@ -68,7 +68,7 @@ static void fe_run(fake_emu *e, const lh_np_pad pads[LH_NP_MAX_PLAYERS]) {
 }
 
 static lh_np_ops ops_for(fake_emu *e) {
-  lh_np_ops ops = {e, fe_size, fe_save, fe_load, NULL};
+  lh_np_ops ops = {e, fe_size, fe_save, fe_load, NULL, NULL};
   return ops;
 }
 
@@ -699,8 +699,8 @@ static void guess_pair(guesser *h, guesser *g, lh_np_status *hst,
   slow_link link = {hs[1], gs[1], 10, 0};
   pthread_t pump, a, b;
   pthread_create(&pump, NULL, slow_pump, &link);
-  lh_np_ops ho = {h, fe_size, fe_save, fe_load, guess_replay};
-  lh_np_ops go = {g, fe_size, fe_save, fe_load, guess_replay};
+  lh_np_ops ho = {h, fe_size, fe_save, fe_load, guess_replay, NULL};
+  lh_np_ops go = {g, fe_size, fe_save, fe_load, guess_replay, NULL};
   h->np = lh_np_from_socket(hs[0], 1, "jeu", 3, ho);
   g->np = lh_np_from_socket(gs[0], 0, "jeu", 3, go);
   g->side = 1;
@@ -758,6 +758,59 @@ static void test_guessing(void) {
         "ensuite, les deux parties restent identiques");
 }
 
+// Comme le cœur PlayStation : la sauvegarde d'état contient un compteur propre
+// à l'appareil, et n'est jamais deux fois la même.
+typedef struct {
+  fake_emu emu;  // en premier, comme pour le faux émulateur
+  uint32_t saves;
+} salted_emu;
+
+static size_t salted_size(void *user) {
+  return fe_size(user) + sizeof(uint32_t);
+}
+static int salted_save(void *user, void *dst, size_t size) {
+  salted_emu *e = (salted_emu *)user;
+  if (size < salted_size(user) || fe_save(user, dst, size) != 0) return -1;
+  e->saves++;
+  memcpy((uint8_t *)dst + sizeof(fake_state), &e->saves, sizeof(e->saves));
+  return 0;
+}
+static int salted_load(void *user, const void *src, size_t size) {
+  return size == salted_size(user) ? fe_load(user, src, sizeof(fake_state)) : -1;
+}
+static uint32_t salted_print(void *user) {
+  return ((fake_emu *)user)->s.acc | 1u;
+}
+
+static int salted_resyncs(int with_print, uint32_t corrupt_at) {
+  int fds[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) return -1;
+  salted_emu he = {{{0, 0}, 0}, 0}, ge = {{{0, 0}, 0}, 100};
+  uint32_t (*print)(void *) = with_print ? salted_print : NULL;
+  lh_np_ops ho = {&he, salted_size, salted_save, salted_load, NULL, print};
+  lh_np_ops go = {&ge, salted_size, salted_save, salted_load, NULL, print};
+  lh_np *h = lh_np_from_socket(fds[0], 1, "jeu", 3, ho);
+  lh_np *g = lh_np_from_socket(fds[1], 0, "jeu", 3, go);
+  player hp = {.np = h, .emu = &he.emu, .until = 2000};
+  player gp = {.np = g, .emu = &ge.emu, .until = 2000, .side = 1,
+               .corrupt_at = corrupt_at};
+  run_pair(&hp, &gp);
+  lh_np_status st;
+  lh_np_get_status(h, &st);
+  lh_np_destroy(g);
+  lh_np_destroy(h);
+  return hp.result == 1 && gp.result == 1 && he.emu.s.acc == ge.emu.s.acc
+             ? st.resyncs
+             : -1;
+}
+
+static void test_unstable_state(void) {
+  printf("Un état jamais deux fois le même (PlayStation)\n");
+  CHECK(salted_resyncs(0, 0) > 0, "sans empreinte du jeu : recalages inutiles");
+  CHECK(salted_resyncs(1, 0) == 0, "avec elle : aucun");
+  CHECK(salted_resyncs(1, 700) == 1, "une vraie différence est toujours vue");
+}
+
 static void test_content_id(const char *dir) {
   printf("Empreinte du fichier de jeu\n");
   char path[1024];
@@ -804,6 +857,7 @@ int main(int argc, char **argv) {
   RUN("en_route", test_late_join());
   RUN("lente", test_slow_link());
   RUN("devine", test_guessing());
+  RUN("etat_instable", test_unstable_state());
   printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);
   return g_failures ? 1 : 0;
 }

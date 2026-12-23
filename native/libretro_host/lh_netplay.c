@@ -200,6 +200,7 @@ typedef struct {
   uint8_t *data;
   size_t size, cap;
   int used;
+  uint32_t crc;  // empreinte, pour les images à comparer
 } snapshot;
 
 // Étapes d'une liaison.
@@ -588,9 +589,12 @@ static int is_check_frame(const lh_np *np, uint32_t frame) {
   return frame != 0 && frame % LH_NP_CHECK_EVERY == 0;
 }
 
-static void publish_check(lh_np *np, uint32_t frame, const uint8_t *state,
-                          size_t size) {
-  uint32_t crc = lh_np_crc32(0, state, size);
+// Empreinte du jeu tel qu'il est maintenant.
+static uint32_t game_print(const lh_np *np) {
+  return np->ops.fingerprint ? np->ops.fingerprint(np->ops.user) : 0;
+}
+
+static void publish_check(lh_np *np, uint32_t frame, uint32_t crc) {
   if (np->is_host) {
     remember_check(np->mine, frame, crc);
     for (int i = 0; i < LINKS; i++) {
@@ -606,11 +610,15 @@ static void publish_check(lh_np *np, uint32_t frame, const uint8_t *state,
 
 static void take_check(lh_np *np) {
   if (!is_check_frame(np, np->frame)) return;
-  size_t size = 0;
-  uint8_t *state = save_now(np, &size);
-  if (!state) return;
-  publish_check(np, np->frame, state, size);
-  free(state);
+  uint32_t crc = game_print(np);
+  if (crc == 0) {
+    size_t size = 0;
+    uint8_t *state = save_now(np, &size);
+    if (!state) return;
+    crc = lh_np_crc32(0, state, size);
+    free(state);
+  }
+  publish_check(np, np->frame, crc);
 }
 
 // --- Prédiction ----------------------------------------------------------------
@@ -649,6 +657,11 @@ static int take_snap(lh_np *np, uint32_t frame) {
   }
   if (np->ops.save_state(np->ops.user, s->data, size) != 0) return -1;
   s->size = size;
+  s->crc = 0;
+  if (is_check_frame(np, frame)) {
+    s->crc = game_print(np);
+    if (s->crc == 0) s->crc = lh_np_crc32(0, s->data, size);
+  }
   s->frame = frame;
   s->used = 1;
   return 0;
@@ -670,7 +683,7 @@ static void confirm(lh_np *np) {
       snapshot *s = find_snap(np, f);
       if (s && s->used == 1) {
         s->used = 2;  // empreinte faite
-        publish_check(np, f, s->data, s->size);
+        publish_check(np, f, s->crc);
       }
     }
     if (!all_pads(np, f)) return;
