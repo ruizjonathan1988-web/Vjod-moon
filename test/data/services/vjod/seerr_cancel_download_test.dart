@@ -59,12 +59,18 @@ void main() {
       return http.Response.bytes(utf8.encode('{"downloads":1,"removed":["Dune retiré de Radarr"],"kept":[]}'), 200,
           headers: {'content-type': 'application/json; charset=utf-8'});
     });
-    expect(await SeerrCancelDownload.stop({'type': 'movie', 'tmdb': 42}), isTrue,
+    expect(await SeerrCancelDownload.stop({'type': 'movie', 'tmdb': 42}), SeerrDownloadStop.stopped,
         reason: '${SeerrCancelDownload.lastError}');
     expect(sent, {'type': 'movie', 'tmdb': 42});
     SeerrCancelDownload.httpClient = MockClient((r) async => http.Response('not found', 404));
-    expect(await SeerrCancelDownload.stop({'type': 'movie', 'tmdb': 42}), isFalse);
+    expect(await SeerrCancelDownload.stop({'type': 'movie', 'tmdb': 42}), SeerrDownloadStop.nothing);
     SeerrCancelDownload.serverOf = () => null;
-    expect(await SeerrCancelDownload.stop({'type': 'movie', 'tmdb': 42}), isFalse);
+    expect(await SeerrCancelDownload.stop({'type': 'movie', 'tmdb': 42}), SeerrDownloadStop.nothing);
+    // Une vraie panne n'est pas « rien à arrêter ».
+    SeerrCancelDownload.serverOf = () => TvSourcesServer.fromJson({'url': 'https://seedbox.example.com/iptv', 'key': 'K'});
+    SeerrCancelDownload.httpClient = MockClient((r) async => http.Response('erreur', 500));
+    expect(await SeerrCancelDownload.stop({'type': 'movie', 'tmdb': 42}), SeerrDownloadStop.failed);
+    SeerrCancelDownload.httpClient = MockClient((r) async => throw http.ClientException('coupure'));
+    expect(await SeerrCancelDownload.stop({'type': 'movie', 'tmdb': 42}), SeerrDownloadStop.failed);
   });
 }

@@ -209,16 +209,8 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
   }
 
   /// La demande suivie pour ce jeu sur cette console, s'il y en a une.
-  GameRequest? _requestFor(CatalogGame game, GameSystem? system) {
-    for (final request in _requests) {
-      if (!request.status.isOpen &&
-          request.status != GameRequestStatus.available) {
-        continue;
-      }
-      if (request.matches(game, system)) return request;
-    }
-    return null;
-  }
+  GameRequest? _requestFor(CatalogGame game, GameSystem? system) =>
+      followedRequestFor(_requests, game, system);
 
   // ── Actions ──────────────────────────────────────────────────────────
 
@@ -499,10 +491,8 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     }
     final tv = PlatformDetection.isTV;
     final shown = [
-      for (final r in _requests)
-        if ((r.status.isOpen || r.status == GameRequestStatus.available) &&
-            (r.catalogId ?? 0) > 0)
-          r,
+      for (final r in followedRequests(_requests))
+        if ((r.catalogId ?? 0) > 0) r,
     ];
     final popular =
         _popular[_system?.slug ?? _everywhere] ?? const <CatalogGame>[];

@@ -10,9 +10,22 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../../../util/vjod_log.dart';
 import '../seerr/seerr_api_models.dart';
 import 'ma_tv.dart';
 import 'tv_sources.dart';
+
+/// What became of the download once its request was cancelled.
+enum SeerrDownloadStop {
+  /// Ma TV stopped it.
+  stopped,
+
+  /// There was nothing to stop, or no Ma TV able to do it in the house.
+  nothing,
+
+  /// Ma TV should have stopped it and couldn't: it may go on.
+  failed,
+}
 
 class SeerrCancelDownload {
   SeerrCancelDownload._();
@@ -74,10 +87,10 @@ class SeerrCancelDownload {
     return payload(isMovie: false, tmdbId: tmdbId, tvdbId: tvdbId, seasons: seasons);
   }
 
-  /// True when Ma TV stopped something.
-  static Future<bool> stop(Map<String, Object?> body) async {
+  static Future<SeerrDownloadStop> stop(Map<String, Object?> body) async {
+    lastError = null;
     final server = serverOf();
-    if (server == null) return false;
+    if (server == null) return SeerrDownloadStop.nothing;
     try {
       final uri = server.endpoint('/tv/api/seerr/cancel');
       final client = httpClient;
@@ -89,14 +102,19 @@ class SeerrCancelDownload {
           .timeout(const Duration(seconds: 30));
       if (r.statusCode != 200) {
         lastError = 'HTTP ${r.statusCode}';
-        return false;
+        // Ma TV before 3.91 doesn't know how: as without it.
+        if (r.statusCode == 404) return SeerrDownloadStop.nothing;
+        vjodLogError('Annulation : arrêt du téléchargement', lastError!);
+        return SeerrDownloadStop.failed;
       }
       final j = jsonDecode(utf8.decode(r.bodyBytes, allowMalformed: true));
-      return j is Map &&
+      final stopped = j is Map &&
           (((j['downloads'] as num?) ?? 0) > 0 || ((j['removed'] as List?)?.isNotEmpty ?? false));
+      return stopped ? SeerrDownloadStop.stopped : SeerrDownloadStop.nothing;
     } catch (e) {
       lastError = e;
-      return false;
+      vjodLogError('Annulation : arrêt du téléchargement', e);
+      return SeerrDownloadStop.failed;
     }
   }
 }
