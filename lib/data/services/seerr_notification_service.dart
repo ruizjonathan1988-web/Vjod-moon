@@ -7,6 +7,7 @@ import 'package:get_it/get_it.dart';
 import '../../auth/repositories/user_repository.dart';
 import '../../preference/user_preferences.dart';
 import '../../ui/navigation/app_router.dart';
+import '../../ui/navigation/deep_link_navigator.dart';
 import '../../ui/widgets/floating_notification.dart';
 import '../../util/platform_detection.dart';
 import 'local_notification_bootstrap.dart';
@@ -155,6 +156,6 @@ class SeerrNotificationService {
   Future<void> handleColdStart() async {
     final route = await LocalNotificationBootstrap.instance.getLaunchRoute();
     if (route == null) return;
-    appRouter.go(route);
+    navigateWhenReady(route);
   }
 }
