@@ -1,0 +1,44 @@
+# Branche d'essai seulement, jamais fusionnée : les tests Kotlin de l'appli.
+name: Essai Kotlin
+
+on:
+  push:
+    branches: ['claude/project-thread-mzdky0-essais-kotlin']
+
+permissions:
+  contents: read
+
+jobs:
+  kotlin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: '3.47.2'
+
+      - name: Tests Kotlin
+        run: |
+          set +e
+          flutter pub get > /dev/null
+          flutter build apk --config-only --debug --flavor mobile > config.txt 2>&1 || tail -20 config.txt
+          cd android
+          bash gradlew :app:testMobileDebugUnitTest --console=plain > ../kotlin.txt 2>&1; status=$?
+          grep -E "FAILED|BUILD|error:|^e: |tests completed" ../kotlin.txt | head -40
+          [ $status -eq 0 ] || tail -40 ../kotlin.txt
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          t = f = 0
+          for p in sorted(set(glob.glob('../build/**/test-results/**/*.xml', recursive=True) + glob.glob('app/build/test-results/**/*.xml', recursive=True))):
+              r = ET.parse(p).getroot(); t += int(r.get('tests')); f += int(r.get('failures')) + int(r.get('errors')); print(r.get('name').split('.')[-1], r.get('tests'), r.get('failures'))
+          print('Tests Kotlin :', t, 'échecs :', f)
+          PY
+          exit $status
