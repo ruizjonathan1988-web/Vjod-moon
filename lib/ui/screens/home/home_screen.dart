@@ -1379,6 +1379,11 @@ class _ContentRowsState extends State<_ContentRows>
   FocusNode? _lastGlobalPrimaryFocus;
   final _v2Expansion = ModernCardExpansion();
   final Set<String> _v2FocusPrefetchedUrls = <String>{};
+  Timer? _neighborPrefetchTimer;
+  static const _neighborPrefetchDelay = Duration(milliseconds: 100);
+
+  /// The Modern card focused last, to know which way the remote is heading.
+  (String rowId, int index)? _lastModernFocus;
 
   // Warming the next rows' posters. Debounced like the backdrop, because a
   // held D-pad passes rows the user never settles on. Capped in flight so the
@@ -1928,6 +1933,7 @@ class _ContentRowsState extends State<_ContentRows>
     }
     HardwareKeyboard.instance.removeHandler(_handleGlobalHardwareKey);
     _rowPrefetchDebounce?.cancel();
+    _neighborPrefetchTimer?.cancel();
     _v2Expansion.dispose();
     _audioArbiter.unregister(this);
     appRouter.routerDelegate.removeListener(_onRouteChanged);
@@ -2727,7 +2733,6 @@ class _ContentRowsState extends State<_ContentRows>
     required double v2ImageHeight,
     required double v2FocusedWidth,
     required bool useSeriesThumbs,
-    ImageFetchPriority priority = ImageFetchPriority.normal,
   }) {
     if (!mounted || PlatformDetection.useMobileUi) return;
 
@@ -2753,7 +2758,8 @@ class _ContentRowsState extends State<_ContentRows>
         url,
         layoutWidth: v2FocusedWidth,
         maxWidth: MediaCard.decodeMaxWidthFor(v2FocusedWidth / v2ImageHeight),
-        priority: priority,
+        // Never ahead of the posters on screen, still loading.
+        priority: ImageFetchPriority.low,
       ).catchError((_) {
         _v2FocusPrefetchedUrls.remove(url);
       }),
@@ -2767,16 +2773,32 @@ class _ContentRowsState extends State<_ContentRows>
     required double v2FocusedWidth,
     required bool useSeriesThumbs,
   }) {
-    final items = row.items;
-    for (final offset in const [1, -1]) {
-      final i = focusedIndex + offset;
-      if (i < 0 || i >= items.length) continue;
-      _prefetchV2FocusedImage(
-        items[i],
-        v2ImageHeight: v2ImageHeight,
-        v2FocusedWidth: v2FocusedWidth,
-        useSeriesThumbs: useSeriesThumbs,
-      );
+    final last = _lastModernFocus;
+    _lastModernFocus = (row.id, focusedIndex);
+    final light = VjodLight.on;
+    final neighbors = neighborsToPrefetch(
+      focused: focusedIndex,
+      previous: last != null && last.$1 == row.id ? last.$2 : null,
+      itemCount: row.items.length,
+      light: light,
+    );
+    void prefetch() {
+      for (final i in neighbors) {
+        _prefetchV2FocusedImage(
+          row.items[i],
+          v2ImageHeight: v2ImageHeight,
+          v2FocusedWidth: v2FocusedWidth,
+          useSeriesThumbs: useSeriesThumbs,
+        );
+      }
+    }
+
+    _neighborPrefetchTimer?.cancel();
+    if (light) {
+      // A held arrow passes cards nobody stops on.
+      _neighborPrefetchTimer = Timer(_neighborPrefetchDelay, prefetch);
+    } else {
+      prefetch();
     }
   }
 
@@ -2800,7 +2822,6 @@ class _ContentRowsState extends State<_ContentRows>
       v2ImageHeight: v2ImageHeight,
       v2FocusedWidth: v2FocusedWidth,
       useSeriesThumbs: useSeriesThumbs,
-      priority: ImageFetchPriority.low,
     );
   }
 
