@@ -106,7 +106,7 @@ class VjodAlerts {
         await _syncKickOffs(const [], full: true);
         return;
       }
-      final data = await client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams), limit: 120);
+      final data = await client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams, c.reminders), limit: _eventsAsked);
       if (data == null) return;
       // Le premier passage ne fait que noter l'état : rien n'a « commencé ».
       final started = _primed
@@ -117,9 +117,11 @@ class VjodAlerts {
       }
       _primed = true;
       await _syncKickOffs(data.events, full: true);
+      final rang = started.isNotEmpty && await phoneRings();
       for (final e in started) {
-        // Déjà programmée sur le téléphone : elle a sonné toute seule.
-        if (_posted.containsKey(e.id)) continue;
+        // Déjà programmée sur le téléphone : elle a sonné toute seule, sauf si
+        // le téléphone refuse les alertes de VJOD.
+        if (rang && _posted.containsKey(e.id)) continue;
         final chan = e.channels.isEmpty ? '' : ' sur ${e.channels.first.name}';
         notify.show('C’est parti : ${e.away.isEmpty ? e.home : '${e.home} – ${e.away}'}', '${e.competition}$chan',
             e.channels.isEmpty ? Destinations.sport : '${Destinations.sport}?watch=${Uri.encodeQueryComponent(e.id)}',
@@ -129,6 +131,42 @@ class VjodAlerts {
       // Le prochain passage réessaie.
     }
   }
+
+  /// Le plus que Ma TV accepte : un samedi, les matchs en cours du monde
+  /// entier prennent plus de 120 places.
+  static const _eventsAsked = 300;
+
+  static const _kickOffChannel = 'vjod_kickoffs';
+
+  /// Si les coups d'envoi peuvent vraiment sonner sur ce téléphone. [ask] :
+  /// demander le droit s'il manque. Vrai là où rien n'est programmé (TV, web) :
+  /// le bandeau de VJOD s'en charge.
+  static Future<bool> phoneRings({bool ask = false}) async {
+    if (!PlatformDetection.isMobile) return true;
+    try {
+      final plugin = LocalNotificationBootstrap.instance.plugin;
+      final android = plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      if (android != null) {
+        var on = await android.areNotificationsEnabled() ?? true;
+        if (!on && ask) on = await android.requestNotificationsPermission() ?? false;
+        if (!on) return false;
+        final channels = await android.getNotificationChannels() ?? const [];
+        return !channels.any((c) => c.id == _kickOffChannel && c.importance == Importance.none);
+      }
+      final ios = plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+      if (ios != null) {
+        if ((await ios.checkPermissions())?.isEnabled ?? true) return true;
+        return ask && (await ios.requestPermissions(alert: true, badge: true, sound: true) ?? false);
+      }
+    } catch (e) {
+      debugPrint('[Alertes] droit de notifier : $e');
+    }
+    return true;
+  }
+
+  /// Ce qu'on dit quand le téléphone ne sonnera pas.
+  static const phoneSilentText =
+      'C’est noté, mais ce téléphone bloque les alertes de VJOD : autorise ses notifications dans les réglages.';
 
   static bool _followsSomething(SportsChoices c) => c.on && (c.teams.isNotEmpty || c.reminders.isNotEmpty);
 
@@ -160,7 +198,7 @@ class VjodAlerts {
       if (!_followsSomething(c)) return;
       final client = MaTvClient();
       if (!client.isConfigured) return;
-      final data = await client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams), limit: 120);
+      final data = await client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams, c.reminders), limit: _eventsAsked);
       if (data != null) await _syncKickOffs(data.events, full: true);
     } catch (e) {
       // Le prochain passage réessaie.
@@ -259,7 +297,7 @@ class VjodAlerts {
       scheduledDate: tz.TZDateTime.from(e.start.toUtc(), tz.UTC),
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
-          'vjod_kickoffs',
+          _kickOffChannel,
           'Coups d’envoi',
           channelDescription: 'Les matchs de tes équipes et ligues suivies qui commencent',
           importance: Importance.high,
@@ -387,6 +425,7 @@ class VjodAlerts {
   // (ses favoris ♥ et les séries qu'il regarde), sur son propre compte.
 
   static const _episodesSinceKey = 'vjod_alerts_episodes_since';
+  static const _episodesKnownKey = 'vjod_alerts_episodes_known';
   static DateTime? _episodesCheckedAt;
 
   static Future<void> _checkNewEpisodes(SeerrNotificationService notify) async {
@@ -398,8 +437,12 @@ class VjodAlerts {
     _episodesCheckedAt = now;
     final userId = getIt.isRegistered<UserRepository>() ? getIt<UserRepository>().currentUser?.id ?? '' : '';
     final alerts = await newEpisodesSinceLastTime(getIt<MediaServerClient>(), userId);
-    for (final a in alerts.take(5)) {
+    final split = splitEpisodeAlerts(alerts);
+    for (final a in split.shown) {
       notify.show(a.title, a.body, a.episodeId.isEmpty ? Destinations.item(a.seriesId) : Destinations.item(a.episodeId));
+    }
+    if (split.others case final others?) {
+      notify.show(otherEpisodesTitle, others, Destinations.home, key: 'ep:autres');
     }
     // VJOD 5.55 : la même vérification tourne VJOD fermé (Android).
     if (PlatformDetection.isAndroid && !PlatformDetection.isTV) {
@@ -408,9 +451,9 @@ class VjodAlerts {
   }
 
   /// Les nouveaux épisodes des séries suivies par [userId] depuis la dernière
-  /// fois (premier passage : rien, on note juste l'heure). Sert dans
+  /// fois (premier passage : rien, on note juste ce qui est déjà là). Sert dans
   /// l'appli et dans la tâche de fond d'Android (VJOD fermé), avec la même
-  /// heure gardée : une alerte ne sonne qu'une fois.
+  /// mémoire : une alerte ne sonne qu'une fois.
   static Future<List<NewEpisodeAlert>> newEpisodesSinceLastTime(MediaServerClient client, String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -418,10 +461,8 @@ class VjodAlerts {
       final key = '$_episodesSinceKey:$userId';
       final since = DateTime.tryParse(prefs.getString(key) ?? '');
       final stamp = DateTime.now().toUtc().toIso8601String();
-      if (since == null) {
-        await prefs.setString(key, stamp);
-        return const [];
-      }
+      final knownKey = '$_episodesKnownKey:$userId';
+      final saved = prefs.getStringList(knownKey);
       final api = client.itemsApi;
       final latest = await api.getItems(
         includeItemTypes: const ['Episode'],
@@ -437,6 +478,15 @@ class VjodAlerts {
         await prefs.setString(key, stamp);
         return const [];
       }
+      Future<void> remember() async {
+        await prefs.setStringList(knownKey, rememberEpisodes(saved ?? const [], episodes));
+        await prefs.setString(key, stamp);
+      }
+
+      if (since == null) {
+        await remember();
+        return const [];
+      }
       final favs = await api.getItems(
         includeItemTypes: const ['Series'],
         recursive: true,
@@ -449,11 +499,19 @@ class VjodAlerts {
         for (final s in (favs['Items'] as List? ?? const [])) if (s is Map) s['Id']?.toString() ?? '',
         for (final e in (next['Items'] as List? ?? const [])) if (e is Map) e['SeriesId']?.toString() ?? '',
       }..remove('');
-      final alerts = newEpisodeAlerts(episodes, followed, since);
-      await prefs.setString(key, stamp);
+      // En venant de la 5.95 ou d'avant, seule l'heure était gardée : ce qui la
+      // précède a déjà eu sa chance, on ne le ressort pas d'un coup.
+      final known = saved?.toSet() ??
+          {
+            for (final e in episodes)
+              if (e is Map && !(DateTime.tryParse('${e['DateCreated']}')?.isAfter(since) ?? false)) ...episodeKeys(e),
+          };
+      final alerts = newEpisodeAlerts(episodes, followed, since, known: known);
+      await remember();
       return alerts;
-    } catch (_) {
+    } catch (e) {
       // Le prochain passage réessaie.
+      debugPrint('[Alertes] nouveaux épisodes : $e');
       return const [];
     }
   }

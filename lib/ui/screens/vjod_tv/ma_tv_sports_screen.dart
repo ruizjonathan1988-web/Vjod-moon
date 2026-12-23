@@ -11,6 +11,7 @@ import '../../../data/services/sport/score_guard.dart';
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_sports.dart';
+import '../../../data/services/vjod/vjod_alerts.dart';
 import '../../../util/vjod_log.dart';
 import 'ma_tv_search_screen.dart';
 import 'ma_tv_widgets.dart';
@@ -52,7 +53,7 @@ class _MaTvSportsScreenState extends State<MaTvSportsScreen> {
 
   Future<void> _load() async {
     final c = SportsChoices.read();
-    final data = await _client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams), limit: 120);
+    final data = await _client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams, c.reminders), limit: 120);
     // Les enregistrements disent quels scores cacher (« Zéro spoiler »).
     await MaTvRecorder().list();
     if (!mounted) return;
@@ -108,7 +109,9 @@ class _MaTvSportsScreenState extends State<MaTvSportsScreen> {
     if (!mounted || pick == null || pick == 'none') return;
     if (pick == 'remind') {
       await SportsChoices.toggleReminder(e.id, event: e);
-      _say(reminded ? 'Rappel retiré' : 'Tu seras prévenu au coup d’envoi (sur cet écran ou dans le lecteur)');
+      final silent = !reminded && !await VjodAlerts.phoneRings(ask: true);
+      if (!mounted) return;
+      _say(reminded ? 'Rappel retiré' : silent ? VjodAlerts.phoneSilentText : 'Tu seras prévenu au coup d’envoi (sur cet écran ou dans le lecteur)');
     } else if (pick.startsWith('team:')) {
       await SportsChoices.toggleTeam(pick.substring(5));
       _say('Équipes suivies mises à jour');
@@ -143,7 +146,9 @@ class _MaTvSportsScreenState extends State<MaTvSportsScreen> {
       await SportsChoices.toggleReminder(e.id, event: e);
       if (!mounted) return;
       setState(() => _choices = SportsChoices.read());
-      _say('Tu seras prévenu au coup d\u2019envoi (sur cet écran ou dans le lecteur)');
+      final silent = !await VjodAlerts.phoneRings(ask: true);
+      if (!mounted) return;
+      _say(silent ? VjodAlerts.phoneSilentText : 'Tu seras prévenu au coup d\u2019envoi (sur cet écran ou dans le lecteur)');
       return;
     }
     await _search(e);

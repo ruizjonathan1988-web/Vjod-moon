@@ -9,6 +9,7 @@ import 'package:moonfin/data/services/vjod/ma_tv_recordings.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_sports.dart';
 import 'package:moonfin/data/services/vjod/vjod_alerts.dart';
 import 'package:moonfin/preference/user_preferences.dart';
+import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 
@@ -111,4 +112,90 @@ void main() {
     expect(cancelled.first, 5, reason: 'l’alerte d’un vieux match, laissée par l’ancienne version');
     expect((await SharedPreferences.getInstance()).containsKey('vjod_alerts_kickoffs_scheduled'), isFalse);
   });
+
+  test('un épisode téléchargé pendant un passage sonne au suivant, une seule fois', () async {
+    final now = DateTime.now().toUtc();
+    SharedPreferences.setMockInitialValues({
+      'vjod_alerts_episodes_since:jon': now.subtract(const Duration(minutes: 5)).toIso8601String(),
+      'vjod_alerts_episodes_known:jon': ['vieux'],
+    });
+    final client = _Client([_episode('e7', 7, now.subtract(const Duration(minutes: 8)))]);
+    Future<List<String>> pass() async =>
+        [for (final a in await VjodAlerts.newEpisodesSinceLastTime(client, 'jon')) a.episodeId];
+    expect(await pass(), ['e7']);
+    expect(await pass(), isEmpty);
+  });
+
+  test('premier passage, ou venu de la 5.95 : ce qui est déjà là ne sonne pas', () async {
+    final now = DateTime.now().toUtc();
+    final client = _Client([_episode('e1', 1, now.subtract(const Duration(hours: 2)))]);
+    SharedPreferences.setMockInitialValues({});
+    expect(await VjodAlerts.newEpisodesSinceLastTime(client, 'jon'), isEmpty);
+    expect(await VjodAlerts.newEpisodesSinceLastTime(client, 'jon'), isEmpty);
+    SharedPreferences.setMockInitialValues({
+      'vjod_alerts_episodes_since:jon': now.subtract(const Duration(hours: 1)).toIso8601String(),
+    });
+    client.items.add(_episode('e2', 2, now.subtract(const Duration(minutes: 1))));
+    final fresh = await VjodAlerts.newEpisodesSinceLastTime(client, 'jon');
+    expect([for (final a in fresh) a.episodeId], ['e2']);
+  });
+
+  test('le téléphone dit s’il peut vraiment sonner', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    AndroidFlutterLocalNotificationsPlugin.registerWith();
+    const channel = MethodChannel('dexterous.com/flutter/local_notifications');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var allowed = false, grants = false, importance = 4;
+    messenger.setMockMethodCallHandler(channel, (call) async => switch (call.method) {
+      'areNotificationsEnabled' => allowed,
+      'requestNotificationsPermission' => grants,
+      'getNotificationChannels' => [
+        {
+          'id': 'vjod_kickoffs', 'name': 'Coups d’envoi', 'description': '', 'groupId': null, 'showBadge': true,
+          'importance': importance, 'bypassDnd': false, 'playSound': true, 'enableLights': false,
+          'enableVibration': true, 'vibrationPattern': null, 'ledColor': 0, 'audioAttributesUsage': 5,
+        },
+      ],
+      _ => null,
+    });
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    expect(await VjodAlerts.phoneRings(), isFalse);
+    expect(await VjodAlerts.phoneRings(ask: true), isFalse, reason: 'refusé');
+    grants = true;
+    expect(await VjodAlerts.phoneRings(ask: true), isTrue);
+    allowed = true;
+    expect(await VjodAlerts.phoneRings(), isTrue);
+    importance = 0;
+    expect(await VjodAlerts.phoneRings(), isFalse, reason: 'seuls les coups d’envoi sont coupés');
+  });
+}
+
+Map<String, dynamic> _episode(String id, int number, DateTime created) => {
+  'Id': id, 'SeriesId': 's', 'SeriesName': 'Série', 'ParentIndexNumber': 1, 'IndexNumber': number,
+  'Name': 'Épisode', 'DateCreated': created.toIso8601String(), 'UserData': {'Played': false},
+};
+
+class _Client extends Fake implements MediaServerClient {
+  _Client(this.items);
+  final List<Map<String, dynamic>> items;
+  @override
+  late final ItemsApi itemsApi = _Items(items);
+}
+
+class _Items extends Fake implements ItemsApi {
+  _Items(this.items);
+  final List<Map<String, dynamic>> items;
+
+  @override
+  dynamic noSuchMethod(Invocation i) => switch (i.memberName) {
+    #getItems => Future.value(<String, dynamic>{
+      'Items': (i.namedArguments[#includeItemTypes] as List).contains('Episode') ? items : [{'Id': 's'}],
+    }),
+    #getNextUp => Future.value(<String, dynamic>{'Items': []}),
+    _ => super.noSuchMethod(i),
+  };
 }

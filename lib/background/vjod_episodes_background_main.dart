@@ -7,6 +7,7 @@ import '../data/services/local_notification_bootstrap.dart';
 import '../data/services/vjod/vjod_alerts.dart';
 import '../di/injection.dart';
 import '../di/modules/server_module.dart';
+import '../util/vjod_reminders.dart';
 import '../playback/headless_session_bootstrap.dart';
 import '../ui/navigation/destinations.dart';
 
@@ -30,10 +31,20 @@ Future<void> vjodEpisodesBackgroundMain() async {
       final alerts = await VjodAlerts.newEpisodesSinceLastTime(client, client.userId ?? '');
       if (alerts.isNotEmpty) {
         await LocalNotificationBootstrap.instance.initialize();
-        for (final a in alerts.take(5)) {
-          final route = a.episodeId.isEmpty ? Destinations.item(a.seriesId) : Destinations.item(a.episodeId);
+        final split = splitEpisodeAlerts(alerts);
+        for (final a in [
+          for (final a in split.shown)
+            (
+              key: 'ep:${a.seriesId}',
+              title: a.title,
+              body: a.body,
+              route: Destinations.item(a.episodeId.isEmpty ? a.seriesId : a.episodeId),
+            ),
+          if (split.others case final others?)
+            (key: 'ep:autres', title: otherEpisodesTitle, body: others, route: Destinations.home),
+        ]) {
           await LocalNotificationBootstrap.instance.plugin.show(
-            id: ('ep:${a.seriesId}').hashCode & 0x7fffffff,
+            id: a.key.hashCode & 0x7fffffff,
             title: a.title,
             body: a.body,
             notificationDetails: const NotificationDetails(
@@ -46,7 +57,7 @@ Future<void> vjodEpisodesBackgroundMain() async {
                 autoCancel: true,
               ),
             ),
-            payload: route,
+            payload: a.route,
           );
         }
       }
