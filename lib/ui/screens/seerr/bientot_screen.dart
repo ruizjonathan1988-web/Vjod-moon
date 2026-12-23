@@ -18,6 +18,7 @@ import '../../../util/vjod_text.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
+import '../../widgets/vjod/vjod_card_lines.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../../navigation/tab_scroll_memory.dart';
 
@@ -164,12 +165,12 @@ class _BientotScreenState extends State<BientotScreen> {
       backgroundColor: AppColorScheme.background,
       body: NavigationLayout(
         activeRoute: Destinations.bientot,
-        child: _buildBody(context),
+        child: LayoutBuilder(builder: _buildBody),
       ),
     );
   }
 
-  Widget _buildBody(BuildContext context) {
+  Widget _buildBody(BuildContext context, BoxConstraints box) {
     final l10n = AppLocalizations.of(context);
     final locale = Localizations.localeOf(context).toString();
     final prefs = GetIt.instance<UserPreferences>();
@@ -239,10 +240,10 @@ class _BientotScreenState extends State<BientotScreen> {
           : const Center(child: CircularProgressIndicator());
     } else {
       final cardW = 165 * s * (isMobile ? 1.0 : 1);
-      content = ListView(
+      content = VjodCardPage(
         controller: _tabScroll,
-        padding: EdgeInsets.fromLTRB(left, 0, left, 40),
-        children: [
+        margin: left,
+        parts: [
           for (final (m, entry) in months.entries.indexed) ...[
             Padding(
               padding: EdgeInsets.only(top: m == 0 ? 0 : 24 * s, bottom: 10 * s),
@@ -257,22 +258,25 @@ class _BientotScreenState extends State<BientotScreen> {
                 ),
               ),
             ),
-            Wrap(
+            VjodCardLines(
+              width: box.maxWidth - 2 * left,
+              cardWidth: cardW,
               spacing: 15 * s,
               runSpacing: 18 * s,
-              children: [
-                for (final (i, c) in entry.value.indexed)
-                  _ComingCard(
-                    coming: c,
-                    width: cardW,
-                    scale: s,
-                    autofocus: m == 0 && i == 0 && PlatformDetection.isTV,
-                    dateLabel: DateFormat.MMMd(locale)
-                        .format(c.date)
-                        .toUpperCase(),
-                    onTap: () => _open(c),
-                  ),
-              ],
+              count: entry.value.length,
+              card: (i) {
+                final c = entry.value[i];
+                return _ComingCard(
+                  coming: c,
+                  width: cardW,
+                  scale: s,
+                  autofocus: m == 0 && i == 0 && PlatformDetection.isTV,
+                  dateLabel: DateFormat.MMMd(locale)
+                      .format(c.date)
+                      .toUpperCase(),
+                  onTap: () => _open(c),
+                );
+              },
             ),
           ],
         ],
