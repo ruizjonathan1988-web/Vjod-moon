@@ -40,11 +40,16 @@ class _Cache extends Fake implements HomeRowCacheStore {
 
   final List<HomeRow>? cached;
 
+  /// Combien de fois l'Accueil a été enregistré.
+  int saves = 0;
+
   @override
   Future<List<HomeRow>?> read(String cacheKey) async => cached;
 
   @override
-  Future<void> write(String cacheKey, List<HomeRow> rows) async {}
+  Future<void> write(String cacheKey, List<HomeRow> rows) async {
+    saves++;
+  }
 }
 
 HomeRow populated(String id, HomeRowType type, {int totalCount = 0}) => HomeRow(
@@ -117,7 +122,11 @@ void main() {
 
   tearDown(() => GetIt.instance.reset());
 
-  HomeViewModel model({List<HomeRow>? cached}) {
+  HomeViewModel model({
+    List<HomeRow>? cached,
+    _Cache? store,
+    bool disposeAfter = true,
+  }) {
     final client = _Client();
     when(() => client.userId).thenReturn('user');
     when(() => client.baseUrl).thenReturn('http://server');
@@ -130,9 +139,9 @@ void main() {
       client: client,
       mediaBarViewModel: mediaBar,
       multiServerRepo: _MultiServer(),
-      cacheStore: _Cache(cached),
+      cacheStore: store ?? _Cache(cached),
     );
-    addTearDown(vm.dispose);
+    if (disposeAfter) addTearDown(vm.dispose);
     return vm;
   }
 
@@ -298,6 +307,25 @@ void main() {
 
     resume.complete(emptyResume);
     await refreshing;
+  });
+
+  test('un profil quitté pendant le chargement de l\'Accueil n\'enregistre plus rien', () async {
+    final store = _Cache(null);
+    final vm = model(store: store, disposeAfter: false);
+    final loading = vm.load();
+    await resumeStarted.future;
+    var told = 0;
+    vm.addListener(() => told++);
+
+    vm.dispose();
+    resume.complete(populated('resume', HomeRowType.resume));
+    await loading;
+    await vm.load();
+
+    expect(told, 0);
+    // L'emplacement est unique : ce serait celui du profil suivant.
+    expect(store.saves, 0);
+    verify(() => source.loadResume('http://server')).called(1);
   });
 
   test('a cold start hides sections the cache had nothing for', () async {

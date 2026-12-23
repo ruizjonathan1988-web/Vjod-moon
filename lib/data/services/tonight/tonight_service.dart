@@ -127,6 +127,10 @@ class TonightService {
   /// The last evening's picks and the one launched, to learn from.
   _Session? _session;
 
+  /// Counts the profile changes, so what was asked for the last profile isn't
+  /// kept, or written down, for the next one.
+  int _profile = 0;
+
   TonightDevice get device =>
       PlatformDetection.isTV ? TonightDevice.tv : TonightDevice.phone;
 
@@ -142,8 +146,10 @@ class TonightService {
   /// habits don't start from nothing.
   Future<void> ensureBackfilled(RowDataSource source, String serverId) async {
     if (_prefs.tonightBackfilled) return;
+    final profile = _profile;
     try {
       final history = await source.loadTasteHistory(serverId);
+      if (profile != _profile) return;
       final past = <JournalEntry>[];
       for (final item in history.recent) {
         final played = _lastPlayed(item);
@@ -385,6 +391,7 @@ class TonightService {
     bool requestableOnly = false,
   }) async {
     final answers = libraryOnly || requestableOnly ? asked.broad : asked;
+    final asker = _profile;
     final client = GetIt.instance<MediaServerClient>();
     final serverId = client.baseUrl;
     final source = RowDataSource(client);
@@ -574,16 +581,18 @@ class TonightService {
       debugPrint('[Tonight] Self check failed: $e');
     }
 
-    _session = _Session(
-      at: now,
-      shown: [
-        for (final pick in result.picks)
-          _Shown(key: pick.candidate.key, features: pick.features),
-      ],
-      launched: (_session ?? _Session.decode(_prefs.tonightSessionJson))
-          ?.launched,
-    );
-    unawaited(_prefs.setTonightSessionJson(_session!.encode()));
+    if (asker == _profile) {
+      _session = _Session(
+        at: now,
+        shown: [
+          for (final pick in result.picks)
+            _Shown(key: pick.candidate.key, features: pick.features),
+        ],
+        launched: (_session ?? _Session.decode(_prefs.tonightSessionJson))
+            ?.launched,
+      );
+      unawaited(_prefs.setTonightSessionJson(_session!.encode()));
+    }
 
     return TonightView(
       result: result,
@@ -675,6 +684,7 @@ class TonightService {
         DateTime.now().difference(cached.at) < _libraryLifetime) {
       return cached.items;
     }
+    final profile = _profile;
     final lib = await source.loadTonightLibrary(serverId);
     final items = <TonightCandidate>[
       for (final next in lib.nextUp)
@@ -684,7 +694,9 @@ class TonightService {
       for (final favorite in lib.favorites)
         if (_isPlayed(favorite)) _fromLibrary(favorite, images, rewatch: true),
     ];
-    _library[serverId] = (at: DateTime.now(), items: items);
+    if (profile == _profile) {
+      _library[serverId] = (at: DateTime.now(), items: items);
+    }
     return items;
   }
 
@@ -737,6 +749,7 @@ class TonightService {
         DateTime.now().difference(cached.at) < _discoverLifetime) {
       return cached.items;
     }
+    final profile = _profile;
 
     var (movieGenres, tvGenres) = _moodQueries[answers.mood]!;
     if (family) {
@@ -795,7 +808,9 @@ class TonightService {
       ),
     ]);
     final items = [for (final list in lists) ...list];
-    _discover[cacheKey] = (at: DateTime.now(), items: items);
+    if (profile == _profile) {
+      _discover[cacheKey] = (at: DateTime.now(), items: items);
+    }
     return items;
   }
 
@@ -1117,8 +1132,10 @@ class TonightService {
     return stalled;
   }
 
-  @visibleForTesting
+  /// Forgets everything kept in memory, for a change of profile: the next
+  /// one has its own library, its own evening and its own habits.
   void reset() {
+    _profile++;
     _library.clear();
     _discover.clear();
     _movieRuntimes.clear();

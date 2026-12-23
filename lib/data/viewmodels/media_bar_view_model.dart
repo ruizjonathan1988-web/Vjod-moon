@@ -187,8 +187,19 @@ class MediaBarViewModel extends ChangeNotifier {
     }
   }
 
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
+    // A load still out belongs to the profile that is leaving: it must not be
+    // saved, since the client already answers for the next one.
+    _loadGeneration++;
     _prefs.removeListener(_onPrefsChanged);
     _tonightRetry?.cancel();
     TonightService.instance.answersChanged.removeListener(_onTonightChanged);

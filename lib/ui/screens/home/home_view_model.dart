@@ -399,7 +399,11 @@ class HomeViewModel extends ChangeNotifier {
   /// Called again when the resume and next up rows refresh on their own, or
   /// the next cold start paints the ones from before the last episode
   /// finished.
-  void _saveRowCache() => unawaited(_cacheStore.write(_homeCacheKey(), _rows));
+  void _saveRowCache() {
+    // The store keeps one Home: the next profile's, once this one has left.
+    if (_disposedVjod) return;
+    unawaited(_cacheStore.write(_homeCacheKey(), _rows));
+  }
 
   static bool _isFavoriteSectionType(HomeSectionType type) {
     return switch (type) {
@@ -571,11 +575,20 @@ class HomeViewModel extends ChangeNotifier {
     }());
   }
 
+  /// A profile change lets go of this model while a load may still be out, so
+  /// what comes back then has nobody left to tell.
+  @override
+  void notifyListeners() {
+    if (!_disposedVjod) super.notifyListeners();
+  }
+
   @override
   void dispose() {
     _disposedVjod = true;
     _emptyRetry?.cancel();
     _rowBatchTimer?.cancel();
+    _vjodShownFlush?.cancel();
+    _watchNext.cancelPending();
     ForYouService.instance.requestedChanges.removeListener(notifyListeners);
     _ageGate?.removeListener(notifyListeners);
     TonightService.instance.answersChanged.removeListener(_onTonightAnswers);
@@ -712,6 +725,7 @@ class HomeViewModel extends ChangeNotifier {
     bool forceRefresh = false,
     bool newSectionsOnly = false,
   }) async {
+    if (_disposedVjod) return;
     _checkAndTriggerDailyExternalRowsRefresh();
     if (_isLoading) {
       _reloadRequestedWhileLoading = true;
@@ -768,6 +782,7 @@ class HomeViewModel extends ChangeNotifier {
             ]
           : activeConfigs;
       _otherServerRows = await _findOtherServerRows(configs);
+      if (_disposedVjod) return;
       final showFavoritesRows = _prefs.get(
         UserPreferences.displayFavoritesRows,
       );
@@ -944,6 +959,7 @@ class HomeViewModel extends ChangeNotifier {
       }
 
       Future<void> loadConfigItem(HomeSectionConfig cfg) async {
+        if (_disposedVjod) return;
         List<HomeRow> sectionRows;
         var failed = false;
         try {
@@ -1083,6 +1099,7 @@ class HomeViewModel extends ChangeNotifier {
         3,
         (cfg) => loadConfigItem(cfg),
       );
+      if (_disposedVjod) return;
 
       _saveRowCache();
       // The Replay row comes with « Continuer », whatever its form; without
@@ -1517,6 +1534,7 @@ class HomeViewModel extends ChangeNotifier {
     } finally {
       _bgResumeRefreshInFlight = false;
     }
+    if (_disposedVjod) return;
     _saveRowCache();
     _topShelf.update(_rows);
     _watchNext.update(_rows);
@@ -3562,6 +3580,7 @@ class HomeViewModel extends ChangeNotifier {
   /// Merges a fresh first page of Continue Watching and Next Up into the
   /// resume row. Resume items win the dedupe.
   void _applyMergedResumeRows(HomeRow? resumeRow, HomeRow? nextUpRow) {
+    if (_disposedVjod) return;
     if (resumeRow == null && nextUpRow == null) return;
     final merged = <String, AggregatedItem>{};
     for (final item in _prefs.filterContinueWatching(
@@ -3987,7 +4006,7 @@ class HomeViewModel extends ChangeNotifier {
   /// Remembers which source showed which titles, written once the rows of a
   /// refresh are all in.
   void _noteVjodShown(Map<String, String> bySource) {
-    if (bySource.isEmpty) return;
+    if (_disposedVjod || bySource.isEmpty) return;
     _vjodShown.addAll(bySource);
     _vjodShownFlush?.cancel();
     _vjodShownFlush = Timer(const Duration(seconds: 3), () {
