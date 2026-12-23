@@ -31,6 +31,7 @@ import '../viewmodels/live_tv_guide_view_model.dart';
 import 'custom_external_lists_service.dart';
 import 'plugin_sync_service.dart';
 import 'home_highlights.dart';
+import 'user_data_sync.dart';
 import 'seerr/abandoned.dart';
 import 'seerr/for_you_service.dart' show TasteHistory;
 import '../../util/genre_fr.dart';
@@ -112,7 +113,20 @@ class RowDataSource {
   static void clearRecommendationCache() {
     _recommendationCache.clear();
     _scoredRecommendationsCache.clear();
+    _tasteHistory = null;
   }
+
+  /// The last history read, for one viewer and the ratings they may see. At
+  /// launch the banner, « Ce soir ? » and For You all ask for it within
+  /// seconds, five heavy requests each time.
+  static ({
+    String viewer,
+    ParentalFilter filter,
+    int revision,
+    DateTime at,
+    Future<TasteHistory> history,
+  })?
+  _tasteHistory;
 
   static void _cacheRecommendations(String key, List<Map<String, dynamic>> items) {
     _recommendationCache.remove(key);
@@ -2748,7 +2762,50 @@ class RowDataSource {
   /// series.
   ///
   /// Also returns what the viewer abandoned, as [Abandoned] judges it.
-  Future<TasteHistory> loadTasteHistory(String serverId) async {
+  ///
+  /// The answer serves everyone who asks within five minutes, unless a title
+  /// was watched or favourited since.
+  Future<TasteHistory> loadTasteHistory(String serverId) {
+    final viewer = '$serverId|${_client.userId}';
+    final filter = activeParentalFilter;
+    final revision = userDataSync.revision;
+    final kept = _tasteHistory;
+    if (kept != null &&
+        kept.viewer == viewer &&
+        kept.filter == filter &&
+        kept.revision == revision &&
+        DateTime.now().difference(kept.at) < const Duration(minutes: 5)) {
+      return kept.history;
+    }
+    var missing = false;
+    final history = _readTasteHistory(serverId, () => missing = true);
+    _tasteHistory = (
+      viewer: viewer,
+      filter: filter,
+      revision: revision,
+      at: DateTime.now(),
+      history: history,
+    );
+    // Short of a list, it serves those already waiting, not the next ones.
+    void settle({required bool whole}) {
+      if (!whole && identical(_tasteHistory?.history, history)) {
+        _tasteHistory = null;
+      }
+    }
+
+    unawaited(
+      history.then(
+        (_) => settle(whole: !missing),
+        onError: (_) => settle(whole: false),
+      ),
+    );
+    return history;
+  }
+
+  Future<TasteHistory> _readTasteHistory(
+    String serverId,
+    void Function() onMissing,
+  ) async {
     const seedFields = '$_fields,ProviderIds';
     const recentTypes = ['Movie', 'Episode'];
     const favoriteTypes = ['Movie', 'Series'];
@@ -2771,6 +2828,7 @@ class RowDataSource {
         merge: _byLastPlayed,
       );
     } catch (e) {
+      onMissing();
       debugPrint('[RowDataSource] For You history failed: $e');
     }
 
@@ -2809,6 +2867,7 @@ class RowDataSource {
           series[s.id] = s;
         }
       } catch (e) {
+        onMissing();
         debugPrint('[RowDataSource] For You series lookup failed: $e');
       }
     }
@@ -2835,10 +2894,16 @@ class RowDataSource {
         ),
       );
     } catch (e) {
+      onMissing();
       debugPrint('[RowDataSource] For You favourites failed: $e');
     }
 
-    final abandoned = await _loadAbandoned(serverId, seedFields, lastEpisode);
+    final abandoned = await _loadAbandoned(
+      serverId,
+      seedFields,
+      lastEpisode,
+      onMissing,
+    );
     final dropped = {for (final item in abandoned) item.id};
     return (
       recent: [
@@ -2856,6 +2921,7 @@ class RowDataSource {
     String serverId,
     String fields,
     Map<String, DateTime> lastEpisode,
+    void Function() onMissing,
   ) async {
     Future<List<AggregatedItem>> started(
       List<String> types, {
@@ -2879,6 +2945,7 @@ class RowDataSource {
           merge: _byLastPlayed,
         );
       } catch (e) {
+        onMissing();
         debugPrint('[RowDataSource] Abandoned $types failed: $e');
         return const [];
       }

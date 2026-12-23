@@ -122,6 +122,10 @@ class TonightService {
       {};
   final Map<String, ({DateTime at, List<TonightCandidate> items})> _discover =
       {};
+
+  /// What is being asked right now. The banner ranks twice at once, for the
+  /// library and for what it could add, from the same lists.
+  final Map<String, Future<List<TonightCandidate>>> _asking = {};
   final Map<int, int> _movieRuntimes = {};
   final Map<String, _Live> _live = {};
 
@@ -680,6 +684,22 @@ class TonightService {
     return runtime == null ? c : c.copyWith(runtimeMinutes: runtime);
   }
 
+  /// The answer to [ask], shared with whoever asked for the same [what] and
+  /// is still waiting.
+  Future<List<TonightCandidate>> _askOnce(
+    String what,
+    Future<List<TonightCandidate>> Function() ask,
+  ) {
+    final asked = _asking[what];
+    if (asked != null) return asked;
+    late final Future<List<TonightCandidate>> mine;
+    mine = ask().whenComplete(() {
+      // The next profile may be asking for the same by now.
+      if (identical(_asking[what], mine)) _asking.remove(what);
+    });
+    return _asking[what] = mine;
+  }
+
   Future<List<TonightCandidate>> _libraryCandidates(
     RowDataSource source,
     String serverId,
@@ -692,6 +712,17 @@ class TonightService {
         DateTime.now().difference(cached.at) < _libraryLifetime) {
       return cached.items;
     }
+    return _askOnce(
+      'library|$serverId',
+      () => _drawLibrary(source, serverId, images),
+    );
+  }
+
+  Future<List<TonightCandidate>> _drawLibrary(
+    RowDataSource source,
+    String serverId,
+    ImageApi images,
+  ) async {
     final profile = _profile;
     final lib = await source.loadTonightLibrary(serverId);
     final items = <TonightCandidate>[
@@ -702,7 +733,8 @@ class TonightService {
       for (final favorite in lib.favorites)
         if (_isPlayed(favorite)) _fromLibrary(favorite, images, rewatch: true),
     ];
-    if (profile == _profile) {
+    // Nothing at all is most likely a server that didn't answer.
+    if (profile == _profile && items.isNotEmpty) {
       _library[serverId] = (at: DateTime.now(), items: items);
     }
     return items;
@@ -757,6 +789,19 @@ class TonightService {
         DateTime.now().difference(cached.at) < _discoverLifetime) {
       return cached.items;
     }
+    return _askOnce(
+      'discover|$cacheKey',
+      () => _askSeerr(repo, answers, budget, family, cacheKey),
+    );
+  }
+
+  Future<List<TonightCandidate>> _askSeerr(
+    SeerrRepository repo,
+    TonightAnswers answers,
+    int? budget,
+    bool family,
+    String cacheKey,
+  ) async {
     final profile = _profile;
 
     var (movieGenres, tvGenres) = _moodQueries[answers.mood]!;
@@ -816,7 +861,7 @@ class TonightService {
       ),
     ]);
     final items = [for (final list in lists) ...list];
-    if (profile == _profile) {
+    if (profile == _profile && items.isNotEmpty) {
       _discover[cacheKey] = (at: DateTime.now(), items: items);
     }
     return items;
@@ -1146,6 +1191,7 @@ class TonightService {
     _profile++;
     _library.clear();
     _discover.clear();
+    _asking.clear();
     _movieRuntimes.clear();
     _live.clear();
     _session = null;
