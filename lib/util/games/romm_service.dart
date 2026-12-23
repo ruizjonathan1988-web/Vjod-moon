@@ -760,6 +760,10 @@ class RommGamesApi extends GamesApi {
   static String? takeResumeNotice(String gameId) =>
       _resumeNotices.remove(int.tryParse(gameId));
 
+  @visibleForTesting
+  static void setResumeNotice(int romId, String message) =>
+      _resumeNotices[romId] = message;
+
   /// Range la partie sur l'appareil, puis dans RomM. Quand RomM ne l'a pas
   /// eue, elle est enregistrée quand même : elle attend ici et partira toute
   /// seule (voir [sendPendingSaves], [lastSaveKeptHere]). Sans copie ici non

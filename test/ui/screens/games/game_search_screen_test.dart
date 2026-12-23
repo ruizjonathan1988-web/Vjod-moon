@@ -152,22 +152,22 @@ void main() {
     expect(dansLeChamp(), isFalse);
 
     // Un nouvel échec : rien ne bouge.
-    essai = Completer<List<GameSummary>>();
+    final deuxieme = essai = Completer<List<GameSummary>>();
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pump();
     expect(bouton().hasFocus, isTrue);
     expect(find.text('Zelda III'), findsWidgets);
-    essai.completeError(StateError('encore coupé'));
+    deuxieme.completeError(StateError('encore coupé'));
     await tester.pump();
     await tester.pump();
     expect(find.text('Certaines consoles n\'ont pas répondu.'), findsOneWidget);
     expect(bouton().hasFocus, isTrue);
 
     // La réponse arrive : le bouton part, le clavier ne s'ouvre pas.
-    essai = Completer<List<GameSummary>>();
+    final troisieme = essai = Completer<List<GameSummary>>();
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pump();
-    essai.complete([_game('2', 'Zelda II', 'nes')]);
+    troisieme.complete([_game('2', 'Zelda II', 'nes')]);
     for (var i = 0; i < 3; i++) {
       await tester.pump();
     }
