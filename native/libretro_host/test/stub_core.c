@@ -44,6 +44,10 @@ static uint32_t netplay_acc_120;
 // cœurs.
 static int sram_mode;
 static int sram_held;
+// Quand le nom du jeu contient « cadence » : à la dixième image, le jeu passe
+// de 60 à 15 images par seconde, comme un choix « 50/60 Hz » en plus marqué.
+static int timing_mode;
+static int timing_runs;
 static int32_t speed_fast;
 static int32_t pattern_mode;
 static enum retro_pixel_format pixel_fmt;
@@ -620,6 +624,8 @@ bool retro_load_game(const struct retro_game_info *game) {
   netplay_mode = game && game->path && strstr(game->path, "netplay") != NULL;
   sram_mode = game && game->path && strstr(game->path, "pile") != NULL;
   sram_held = 0;
+  timing_mode = game && game->path && strstr(game->path, "cadence") != NULL;
+  timing_runs = 0;
   // Le cœur reste chargé d'un jeu à l'autre : une cartouche neuve est vide.
   if (sram_mode) memset(sram, 0, sizeof(sram));
   netplay_acc = 0;
@@ -869,6 +875,12 @@ void retro_run(void) {
     const int pressed = (mask & (1 << RETRO_DEVICE_ID_JOYPAD_START)) != 0;
     if (pressed && !sram_held) sram[0]++;
     sram_held = pressed;
+  }
+  if (timing_mode && ++timing_runs == 10) {
+    struct retro_system_av_info info;
+    retro_get_system_av_info(&info);
+    info.timing.fps = 15.0;
+    env_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info);
   }
   if (analog_check_mode) probe_analog();
   if (analog_query_mode) probe_analog_query();

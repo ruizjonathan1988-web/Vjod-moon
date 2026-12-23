@@ -1559,6 +1559,9 @@ static bool RETRO_CALLCONV environment_cb(unsigned cmd, void *data) {
           (const struct retro_system_av_info *)data;
       notify_geometry(h, av->geometry.base_width, av->geometry.base_height,
                       av->geometry.aspect_ratio);
+      // Un jeu peut passer de 50 à 60 images par seconde en route (choix
+      // « 50/60 Hz » des jeux Dreamcast et GameCube) : la boucle suit.
+      if (av->timing.fps > 0) h->av.fps = av->timing.fps;
       return true;
     }
     case RETRO_ENVIRONMENT_SET_GEOMETRY: {
@@ -2836,8 +2839,6 @@ static int np_step(struct lh_host *h) {
 
 static void run_loop(struct lh_host *h) {
   wait_for_start(h);
-  const uint64_t frame_ns =
-      (uint64_t)(1000000000.0 / (h->av.fps > 0 ? h->av.fps : 60.0));
   // Seconds of audio to keep queued.
   const double solo_pace_seconds = 0.05;
   uint64_t next = now_ns();
@@ -2890,6 +2891,9 @@ static void run_loop(struct lh_host *h) {
       continue;
     }
     pause_flushed = 0;
+    // Relu à chaque tour : un redémarrage ou le jeu lui-même peut la changer.
+    const uint64_t frame_ns =
+        (uint64_t)(1000000000.0 / (h->av.fps > 0 ? h->av.fps : 60.0));
     int iterations = speed_factor(h);
     int np_waiting = 0;
     // Le saut d'images ne sert qu'au jeu seul, à vitesse normale : à deux,

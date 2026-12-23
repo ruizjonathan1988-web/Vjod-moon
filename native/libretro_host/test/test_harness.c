@@ -1870,6 +1870,32 @@ static void close_menu(lh_host *host) {
   msleep(50);
 }
 
+// Le jeu annonce une nouvelle cadence en route : sans la suivre, il tournerait
+// trop vite ou trop lentement jusqu'à la fin de la partie.
+static void test_timing_change_is_followed(const char *core_path,
+                                           const char *work_dir) {
+  printf("un changement de cadence en plein jeu est suivi:\n");
+  char rom[1024];
+  snprintf(rom, sizeof(rom), "%s/jeu_cadence.rom", work_dir);
+  write_rom(rom, "cadence");
+  lh_host *host = lh_create(LH_FORMAT_RGBA8888, make_callbacks());
+  lh_av_info av;
+  CHECK(lh_load(host, core_path, rom, work_dir, work_dir, "cadencegame", NULL,
+                NULL, 0, &av) == 0,
+        "le jeu se charge");
+  CHECK(av.fps > 59.0, "il annonce 60 images par seconde");
+  lh_start(host);
+  msleep(500);
+  g_frames_ready = 0;
+  msleep(1000);
+  const int frames = g_frames_ready;
+  CHECK(frames > 5 && frames < 30, "puis tourne à la cadence demandée ensuite");
+  lh_speed_info speed;
+  CHECK(lh_speed_stats(host, &speed) == 0 && speed.fps == 15.0,
+        "la mesure de vitesse juge sur cette cadence");
+  lh_destroy(host);
+}
+
 static void test_sram_is_kept(const char *core_path, const char *work_dir) {
   printf("la pile du jeu est rangée sans jamais risquer l'ancienne:\n");
   char rom[1024];
@@ -2825,6 +2851,8 @@ int main(int argc, char **argv) {
   test_short_sram_is_quiet(core_path, rom_path, work_dir);
 
   test_sram_is_kept(core_path, work_dir);
+
+  test_timing_change_is_followed(core_path, work_dir);
 
   // Regression test for the SRAM path traversal fix: game_id flows straight
   // into sram_path (save_dir/game_id.srm), and ultimately originates from a
