@@ -159,9 +159,10 @@ class _GamePcScreenState extends State<GamePcScreen> {
       ),
     );
     if (result == null || !mounted) return;
+    final Future<String?> sent;
     if (result.remove) {
       await GamePcStore.remove(base.id);
-      unawaited(GamePcShare.remove(base.id));
+      sent = GamePcShare.remove(base.id);
     } else {
       final pc = result.config.copyWith(at: DateTime.now().millisecondsSinceEpoch);
       if (!pc.isSet) {
@@ -169,8 +170,12 @@ class _GamePcScreenState extends State<GamePcScreen> {
         return;
       }
       await GamePcStore.save(pc);
-      unawaited(GamePcShare.push(pc));
+      sent = GamePcShare.push(pc);
     }
+    // Sans attendre Ma TV : le PC est déjà réglé sur cet appareil.
+    unawaited(sent.then((notice) {
+      if (notice != null) _toast(notice);
+    }));
     final pcs = await GamePcStore.loadVisible();
     final config = await GamePcStore.load();
     if (!mounted) return;
