@@ -113,6 +113,7 @@ class _TestBackend extends Fake implements PlayerBackend {
 class _TestResolver extends MediaStreamResolver {
   int calls = 0;
   bool fail = false;
+  StreamPlayMethod playMethod = StreamPlayMethod.directStream;
   Completer<void>? gate;
 
   @override
@@ -135,7 +136,7 @@ class _TestResolver extends MediaStreamResolver {
       streamUrl: 'https://example.test/session-$calls',
       mediaSourceId: 'source-$calls',
       playSessionId: 'session-$calls',
-      playMethod: StreamPlayMethod.directStream,
+      playMethod: playMethod,
     );
   }
 }
@@ -325,6 +326,17 @@ void main() {
       expect(manager.bringupState.phase, PlaybackBringupPhase.failed);
     });
 
+    test('is reported when closing the last one fails', () async {
+      const runtime = Duration(minutes: 30);
+      await manager.playItems([_Item('e1', runtime: runtime), _Item('e2')]);
+      backend.stopGate = Completer<void>()..future.ignore();
+      backend.stopGate!.completeError(StateError('moteur'));
+      reachEnd(runtime);
+      await _settle();
+
+      expect(manager.bringupState.phase, PlaybackBringupPhase.failed);
+    });
+
     test('says nothing once the viewer has left', () async {
       resolver
         ..gate = Completer<void>()
@@ -349,6 +361,18 @@ void main() {
       await _settle();
 
       expect(backend.playedUrls, hasLength(2));
+    });
+
+    test('a conversion that stops short is not taken for the end', () async {
+      resolver.playMethod = StreamPlayMethod.transcode;
+      await manager.playItems([
+        _Item('film', runtime: const Duration(minutes: 31)),
+        _Item('e2'),
+      ]);
+      reachEnd(const Duration(minutes: 30));
+      await _settle();
+
+      expect(backend.playedUrls, hasLength(1));
     });
 
     test('does not skip half a film', () async {

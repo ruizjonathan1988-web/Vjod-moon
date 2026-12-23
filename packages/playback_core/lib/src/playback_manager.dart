@@ -1445,7 +1445,10 @@ class PlaybackManager implements AudioOwnable {
       // calls finished is finished: carry on to the next item rather than hold
       // the last frame. Further back, a stream whose length grows as it
       // arrives looks just the same, and moving on would skip half a film.
+      // A conversion can stop short at any point, so it is never taken at its
+      // word.
       final spent =
+          _currentResolution?.playMethod != StreamPlayMethod.transcode &&
           backendDuration > Duration.zero &&
           remaining * 10 <= effectiveDuration;
       if (!spent) {
@@ -1458,9 +1461,15 @@ class PlaybackManager implements AudioOwnable {
     _isAutoNexting = true;
     _autoNext()
         .catchError((Object error) {
-          // The failed bring-up already told the screen.
-          _diagnosticLogger?.call(
-            'Auto-next failed: ${error.runtimeType}',
+          _diagnosticLogger?.call('Auto-next failed: ${error.runtimeType}');
+          if (_bringupFailedFor(_playbackSessionToken)) return;
+          _setBringupState(
+            PlaybackBringupState(
+              phase: PlaybackBringupPhase.failed,
+              sessionToken: _playbackSessionToken,
+              backend: _traceBackendName(_backend),
+              error: error.runtimeType.toString(),
+            ),
           );
         })
         .whenComplete(() => _isAutoNexting = false);
@@ -1901,6 +1910,8 @@ class PlaybackManager implements AudioOwnable {
     final resolution = _currentResolution ?? _lastPlaybackResolution;
 
     void emitFailedBringupState(String fallbackMessage) {
+      // A re-resolve that failed has already said why, more precisely.
+      if (_bringupFailedFor(_playbackSessionToken)) return;
       final message = event['message']?.toString().trim();
       _setBringupState(
         PlaybackBringupState(
@@ -2100,6 +2111,11 @@ class PlaybackManager implements AudioOwnable {
       await recoverViaTranscode();
     }
   }
+
+  /// Whether the session [token] has already been reported as failed.
+  bool _bringupFailedFor(int token) =>
+      _bringupState.phase == PlaybackBringupPhase.failed &&
+      _bringupState.sessionToken == token;
 
   Future<void> _autoNext() async {
     if (await _maybeIntercept(TransportAction.next)) return;
