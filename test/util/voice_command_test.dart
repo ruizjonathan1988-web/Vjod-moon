@@ -54,6 +54,7 @@ void main() {
         final c = p(s, force: true)!;
         expect((c.query, c.play, c.searchOnly), ('Coco', false, true), reason: s);
       }
+      expect(p('cherche Joue-la comme Beckham')!.query, 'Joue-la comme Beckham');
       expect(p('Recherche Susan désespérément')!.query, 'Recherche Susan désespérément');
     });
 
@@ -149,6 +150,12 @@ void main() {
       expect(pick('mets la chaîne météo', ch: more), (VoiceKind.channel, 9));
       expect(pick('mets sur la chaîne météo', ch: more), (VoiceKind.channel, 9));
       expect(pick('allume TF1'), (VoiceKind.channel, 1));
+    });
+
+    test('« Nous » et « Moi » peuvent être le début du titre', () {
+      expect(pick('mets Nous finirons ensemble', videos: ['Ensemble', 'Nous finirons ensemble']), (VoiceKind.video, 1));
+      expect(pick('mets Moi, moche et méchant', videos: ['Méchant', 'Moi, moche et méchant']), (VoiceKind.video, 1));
+      expect(pick('mets-nous Titanic', videos: ['Titanic', 'Titanic 2']), (VoiceKind.video, 0));
     });
 
     test('un titre qui commence par « Sur » reste un titre', () {

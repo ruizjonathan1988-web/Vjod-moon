@@ -45,12 +45,17 @@ class VoiceCommand {
   /// Vrai quand la phrase demande seulement de chercher (« cherche Coco »).
   final bool searchOnly;
 
+  /// Le même titre avec le « moi » ou le « nous » qu'on a pris pour la
+  /// commande : « mets Nous finirons ensemble ». Null sinon.
+  final String? longerQuery;
+
   const VoiceCommand(
     this.query, {
     required this.play,
     this.kind = VoiceKind.any,
     this.console,
     this.searchOnly = false,
+    this.longerQuery,
   });
 
   /// Ce que VJOD lance directement : films, séries (prochain épisode) et
@@ -244,9 +249,12 @@ class VoiceCommand {
     }
 
     var kind = VoiceKind.any;
-    final verb = _matchPrefix(lower(), const [..._verbs, ..._gameVerbs, ..._channelVerbs]);
+    // « cherche Joue-la comme Beckham » : après « cherche », tout est le titre.
+    final verb = search != null
+        ? null
+        : _matchPrefix(lower(), const [..._verbs, ..._gameVerbs, ..._channelVerbs]);
     if (verb != null) {
-      play = search == null;
+      play = true;
       words = _dropWords(words, verb.split(' ').length);
       if (_gameVerbs.contains(verb)) {
         kind = VoiceKind.game;
@@ -310,7 +318,12 @@ class VoiceCommand {
         words = words.replaceFirst(RegExp(r'^canal plus(?= )', caseSensitive: false), 'Canal+');
       }
     }
-    return VoiceCommand(words, play: play, kind: kind, console: console, searchOnly: search != null);
+    return VoiceCommand(words, play: play, kind: kind, console: console,
+        searchOnly: search != null,
+        longerQuery: switch (verb?.split(' ').last) {
+          final said? when said == 'moi' || said == 'nous' => '$said $words',
+          _ => null,
+        });
   }
 
   /// Décide quoi lancer. Une liste null n'a pas encore répondu ; avec
@@ -331,7 +344,8 @@ class VoiceCommand {
 
     if (wantsVideo) {
       if (videos == null && !lastCall) return const VoiceDecision.waiting();
-      final exact = _exactTitles(query, videos ?? const []);
+      var exact = _exactTitles(query, videos ?? const []);
+      if (exact.isEmpty && longerQuery != null) exact = _exactTitles(longerQuery!, videos ?? const []);
       if (exact.length > 1) return const VoiceDecision.letChoose();
       if (exact.length == 1) return VoiceDecision.launch(VoiceKind.video, exact.first);
     }
