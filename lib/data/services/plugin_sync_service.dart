@@ -62,6 +62,12 @@ class PluginSyncService extends ChangeNotifier {
   bool _pluginAvailable = false;
   bool get pluginAvailable => _pluginAvailable;
 
+  /// When the server last said what it has. Null until it does: right after
+  /// a sign-in, [pluginAvailable] and [seerrAvailable] are false only for want
+  /// of an answer.
+  DateTime? _answeredAt;
+  DateTime? get answeredAt => _answeredAt;
+
   String? _pluginVersion;
   String? get pluginVersion => _pluginVersion;
 
@@ -217,6 +223,7 @@ class PluginSyncService extends ChangeNotifier {
     // A snapshot describes the server state of the session being torn down, so
     // keeping it could wrongly suppress the next user's first push.
     _lastSyncedProfileJson.clear();
+    _answeredAt = null;
     _pluginAvailable = false;
     _pluginVersion = null;
     _seerrUrl = null;
@@ -265,6 +272,7 @@ class PluginSyncService extends ChangeNotifier {
       if (installed != null && !installed) {
         _stopSettingsStream();
         _setLocalSeerrEnabled(false);
+        _answeredAt = DateTime.now();
         notifyListeners();
         return _PluginAvailabilityStatus.unavailable;
       }
@@ -273,6 +281,7 @@ class PluginSyncService extends ChangeNotifier {
       if (syncEnabled != null && !syncEnabled) {
         _stopSettingsStream();
         _setLocalSeerrEnabled(false);
+        _answeredAt = DateTime.now();
         notifyListeners();
         return _PluginAvailabilityStatus.unavailable;
       }
@@ -319,6 +328,7 @@ class PluginSyncService extends ChangeNotifier {
         _setLocalSeerrEnabled(_seerrEnabled);
       }
 
+      _answeredAt = DateTime.now();
       notifyListeners();
       return _PluginAvailabilityStatus.available;
     } catch (_) {

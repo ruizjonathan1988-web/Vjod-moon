@@ -11,10 +11,12 @@ import 'package:moonfin/auth/repositories/session_repository.dart';
 import 'package:moonfin/auth/repositories/user_repository.dart';
 import 'package:moonfin/data/models/aggregated_library.dart';
 import 'package:moonfin/data/repositories/search_repository.dart';
+import 'package:moonfin/data/repositories/seerr_repository.dart';
 import 'package:moonfin/data/repositories/user_views_repository.dart';
 import 'package:moonfin/data/services/media_server_client_factory.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/recent_searches_store.dart';
+import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/data/services/server_messages_service.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/seerr_preferences.dart';
@@ -106,6 +108,32 @@ class _FakeItemsApi extends Fake implements ItemsApi {
       {'Id': 'f1', 'Name': 'Folder One', 'Type': 'Folder'},
     ],
   });
+}
+
+/// Trouve toujours un titre que le serveur n'a pas.
+class _FakeSeerr extends Fake implements SeerrRepository {
+  int asked = 0;
+
+  @override
+  bool get isAvailable => true;
+
+  @override
+  Future<void> ensureInitialized({bool force = false}) async {}
+
+  @override
+  Future<SeerrDiscoverPage> search(
+    String query, {
+    String? mediaType,
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    asked++;
+    return const SeerrDiscoverPage(
+      results: [
+        SeerrDiscoverItem(id: 603, mediaType: 'movie', title: 'One à demander'),
+      ],
+    );
+  }
 }
 
 void main() {
@@ -210,6 +238,38 @@ void main() {
       FocusManager.instance.primaryFocus,
       Focus.of(tester.element(find.text('Folder One').first)),
     );
+  });
+
+  group('les titres à demander', () {
+    late _FakeSeerr seerr;
+
+    setUp(() {
+      seerr = _FakeSeerr();
+      GetIt.instance.registerLazySingletonAsync<SeerrRepository>(
+        () async => seerr,
+      );
+    });
+
+    testWidgets('sont parmi les résultats', (tester) async {
+      await searchWithPeoplePending(tester);
+      await peopleAnswer(tester);
+
+      expect(find.text('One à demander'), findsOneWidget);
+    });
+
+    testWidgets('ne paraissent pas en mode enfant', (tester) async {
+      await GetIt.instance<UserPreferences>().set(
+        UserPreferences.kidsModeEnabled,
+        true,
+      );
+      await searchWithPeoplePending(tester);
+      await peopleAnswer(tester);
+
+      expect(find.text('Movie One'), findsOneWidget);
+      expect(find.text('One à demander'), findsNothing);
+      // La question n'est même pas posée.
+      expect(seerr.asked, 0);
+    });
   });
 
   // The mic is the trailing icon in the pill, so right reaches it and left

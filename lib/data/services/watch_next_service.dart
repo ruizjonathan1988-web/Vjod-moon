@@ -28,6 +28,10 @@ class WatchNextService {
     _debounce = Timer(_debounceDelay, () => unawaited(_publish(rows)));
   }
 
+  /// Drops the publish still waiting, whose rows belong to a profile that is
+  /// leaving.
+  void cancelPending() => _debounce?.cancel();
+
   void clear() {
     if (!_enabled) return;
     _debounce?.cancel();

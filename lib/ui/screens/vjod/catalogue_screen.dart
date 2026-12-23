@@ -29,6 +29,8 @@ import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
 import '../../widgets/vjod/provider_play.dart';
+import '../../widgets/vjod/vjod_card_lines.dart';
+import '../../widgets/vjod/vjod_retry.dart';
 import '../../widgets/vjod/vjod_wide_card.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../vjod_tv/ma_tv_player_screen.dart';
@@ -82,9 +84,13 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   Map<String, String> _tvReplayNames = const {};
   bool _tvLoading = false;
 
+  /// Ma TV left something unanswered, asked again as the filter is picked.
+  bool _tvFailed = false;
+
   // « Bientôt »: what comes out, the Bientôt tab's calendar for this kind.
   List<SeerrDiscoverItem>? _upcoming;
   bool _upcomingLoading = false;
+  bool _upcomingFailed = false;
 
   // A weak device (old Fire TV) loads one page at a time: fewer posters to
   // fetch and decode at once.
@@ -118,13 +124,14 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   DirectKind get _kind => widget.isTv ? DirectKind.series : DirectKind.film;
 
   Future<void> _loadTv() async {
-    if (_tvLoading || _tvReplay != null) return;
+    if (_tvLoading || (_tvReplay != null && !_tvFailed)) return;
     final client = MaTvClient();
     if (!client.isConfigured) {
       setState(() => _tvReplay = const []);
       return;
     }
     _tvLoading = true;
+    if (_tvFailed) setState(() => _tvFailed = false);
     try {
       final kids = GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled);
       final page = await MaTvReplay().page(kids: kids);
@@ -148,39 +155,54 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       ];
       if (!mounted) return;
       setState(() {
-        _tvReplay = replay.take(30).toList();
-        _tvReplayNames = {if (page != null) for (final c in page.channels) c.chan: c.name};
-        _tvNow = live.take(12).toList();
-        _tvNext = next.take(12).toList();
+        // Null is Ma TV not answering, not an evening with nothing on.
+        _tvFailed = page == null || cats == null || (themes.isNotEmpty && chans == null);
+        if (page != null) {
+          _tvReplay = replay.take(30).toList();
+          _tvReplayNames = {for (final c in page.channels) c.chan: c.name};
+        }
+        if (chans != null) {
+          _tvNow = live.take(12).toList();
+          _tvNext = next.take(12).toList();
+        }
       });
     } catch (e) {
       debugPrint('[Catalogue] Télé et replay : $e');
-      if (mounted) setState(() => _tvReplay = const []);
+      if (mounted) setState(() => _tvFailed = true);
     } finally {
       _tvLoading = false;
     }
   }
 
   Future<void> _loadUpcoming() async {
-    if (_upcomingLoading || _upcoming != null) return;
+    if (_upcomingLoading || (_upcoming != null && !_upcomingFailed)) return;
     _upcomingLoading = true;
+    if (_upcomingFailed) setState(() => _upcomingFailed = false);
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
       if (!repo.isAvailable) throw StateError('Seerr unavailable');
       final pages = await Future.wait([
-        for (var p = 1; p <= 2; p++) widget.isTv ? repo.getUpcomingTv(page: p) : repo.getUpcomingMovies(page: p),
+        for (var p = 1; p <= 2; p++)
+          (widget.isTv ? repo.getUpcomingTv(page: p) : repo.getUpcomingMovies(page: p))
+              .then<SeerrDiscoverPage?>((page) => page, onError: (Object _) => null),
       ]);
+      if (pages.every((page) => page == null)) throw StateError('Seerr unavailable');
       final seen = <int>{};
       final list = [
         for (final page in pages)
-          for (final item in page.results)
+          for (final item in page?.results ?? const <SeerrDiscoverItem>[])
             if (!item.adult && seen.add(item.id)) item,
       ];
-      if (mounted) setState(() => _upcoming = list);
+      if (mounted) {
+        setState(() {
+          _upcoming = list;
+          _upcomingFailed = pages.contains(null);
+        });
+      }
     } catch (e) {
       debugPrint('[Catalogue] Bientôt : $e');
-      if (mounted) setState(() => _upcoming = const []);
+      if (mounted) setState(() => _upcomingFailed = true);
     } finally {
       _upcomingLoading = false;
     }
@@ -188,8 +210,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
 
   void _pickFilter(int i) {
     setState(() => _filter = i);
-    if (i == _tvFilter) unawaited(_loadTv());
+    if (i == _tvFilter || i == 0) unawaited(_loadTv());
     if (i == _soonFilter) unawaited(_loadUpcoming());
+    if (_failed) _retry();
   }
 
   Future<void> _playChannel(List<MaTvChannel> list, int index) async {
@@ -334,12 +357,12 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       backgroundColor: AppColorScheme.background,
       body: NavigationLayout(
         activeRoute: Destinations.catalogue,
-        child: Builder(builder: _buildBody),
+        child: LayoutBuilder(builder: _buildBody),
       ),
     );
   }
 
-  Widget _buildBody(BuildContext context) {
+  Widget _buildBody(BuildContext context, BoxConstraints box) {
     final l10n = AppLocalizations.of(context);
     final prefs = GetIt.instance<UserPreferences>();
     final isMobile = PlatformDetection.useMobileUi;
@@ -433,24 +456,11 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       // de réessayer au lieu de laisser la page vide.
       content = _failed
           ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(l10n.enRouteFailed, style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 16 * s)),
-                  SizedBox(height: 14 * s),
-                  VjodFocusable(
-                    autofocus: PlatformDetection.isTV,
-                    onTap: _retry,
-                    builder: (context, focused) => VjodButton(
-                      label: l10n.retry,
-                      icon: Icons.refresh_rounded,
-                      compact: true,
-                      ringed: focused,
-                      scale: s,
-                      onTap: _retry,
-                    ),
-                  ),
-                ],
+              child: VjodRetry(
+                message: l10n.enRouteFailed,
+                onRetry: _retry,
+                scale: s,
+                autofocus: PlatformDetection.isTV,
               ),
             )
           : const Center(child: CircularProgressIndicator());
@@ -458,24 +468,33 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       final cardW = 165 * s;
       final tagged = [for (final item in _items) (item, _availabilityOf(item))];
       final shown = [for (final t in tagged) if (catalogueFilterKeeps(_logicFilter, t.$2)) t];
-      Widget grid(List<(SeerrDiscoverItem, CatalogueAvailability)> list, {bool first = false}) => Wrap(
+      final room = box.maxWidth - 2 * left;
+      Widget grid(List<(SeerrDiscoverItem, CatalogueAvailability)> list, {bool first = false}) => VjodCardLines(
+        width: room,
+        cardWidth: cardW,
         spacing: 15 * s,
         runSpacing: 18 * s,
-        children: [
-          for (final (i, (item, a)) in list.indexed)
-            _CatalogueCard(
-              item: item,
-              availability: a,
-              width: cardW,
-              scale: s,
-              autofocus: first && i == 0 && PlatformDetection.isTV,
-              onTap: () => _tap(item, a),
-            ),
-        ],
+        count: list.length,
+        card: (i) {
+          final (item, a) = list[i];
+          return _CatalogueCard(
+            item: item,
+            availability: a,
+            width: cardW,
+            scale: s,
+            autofocus: first && i == 0 && PlatformDetection.isTV,
+            onTap: () => _tap(item, a),
+          );
+        },
       );
       Widget section(String title) => Padding(
         padding: EdgeInsets.only(top: 24 * s, bottom: 10 * s),
         child: Text(title, style: TextStyle(color: vjodInk, fontSize: 22 * s, fontWeight: FontWeight.w700)),
+      );
+      // A short word in place of the cards, at the start of the line.
+      Widget note(Widget child) => Padding(
+        padding: EdgeInsets.only(top: 24 * s),
+        child: Align(alignment: Alignment.centerLeft, child: child),
       );
       // « Tout »: what the server has first, then the rest.
       final children = <Widget>[];
@@ -496,11 +515,24 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         // VJOD 5.39 : sur téléphone, des vignettes deux par ligne comme les
         // affiches de Films et Séries, plus de grandes cartes pleine largeur.
         final gap = isMobile ? 12 * s : 16 * s;
-        final cards = _tvCards(s, isMobile ? ((width - 2 * left - gap) / 2).floorToDouble() : 300 * s);
-        if (cards.isEmpty) {
-          children.add(Padding(
-            padding: EdgeInsets.only(top: 24 * s),
-            child: _tvReplay == null
+        final tvW = isMobile ? ((width - 2 * left - gap) / 2).floorToDouble() : 300 * s;
+        final cards = _tvCards(s, tvW);
+        if (cards.isEmpty && _tvFailed) {
+          children.add(note(VjodRetry(
+            message: vjodText(
+              context,
+              fr: 'Ma TV ne répond pas pour le moment.',
+              en: 'Ma TV can\'t be reached right now.',
+              ru: 'Ma TV сейчас недоступен.',
+              zh: '暂时无法连接 Ma TV。',
+            ),
+            onRetry: () => unawaited(_loadTv()),
+            scale: s,
+            alignment: CrossAxisAlignment.start,
+          )));
+        } else if (cards.isEmpty) {
+          children.add(note(
+            _tvLoading || _tvReplay == null
                 ? const CircularProgressIndicator()
                 : Text(
                     vjodText(
@@ -514,12 +546,26 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
                   ),
           ));
         } else {
-          children.add(Wrap(spacing: gap, runSpacing: 18 * s, children: cards));
+          children.add(VjodCardLines(
+            width: room,
+            cardWidth: tvW,
+            spacing: gap,
+            runSpacing: 18 * s,
+            count: cards.length,
+            card: (i) => cards[i],
+          ));
         }
       } else if (_filter == _soonFilter) {
         final soon = _upcoming;
-        if (soon == null) {
-          children.add(Padding(padding: EdgeInsets.only(top: 24 * s), child: const CircularProgressIndicator()));
+        if (_upcomingFailed && (soon == null || soon.isEmpty)) {
+          children.add(note(VjodRetry(
+            message: l10n.enRouteFailed,
+            onRetry: () => unawaited(_loadUpcoming()),
+            scale: s,
+            alignment: CrossAxisAlignment.start,
+          )));
+        } else if (soon == null) {
+          children.add(note(const CircularProgressIndicator()));
         } else {
           children.add(grid([for (final item in soon) (item, _availabilityOf(item))], first: true));
           children.add(Padding(
@@ -605,10 +651,10 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       }
       // VJOD 5.42 : sur téléphone, le titre et les filtres défilent avec la
       // liste : fixes, ils prenaient la moitié de l'écran du Fold fermé.
-      content = ListView(
+      content = VjodCardPage(
         controller: _tabScroll,
-        padding: EdgeInsets.fromLTRB(left, 0, left, 40),
-        children: [
+        margin: left,
+        parts: [
           if (isMobile) Padding(padding: EdgeInsets.fromLTRB(0, top, 0, 16 * s), child: header.child),
           ...children,
         ],

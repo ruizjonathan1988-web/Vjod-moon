@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -12,8 +13,10 @@ import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/row_data_source.dart';
 import 'package:moonfin/data/viewmodels/media_bar_view_model.dart';
 import 'package:moonfin/preference/home_section_config.dart';
+import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/preference/seerr_preferences.dart';
 import 'package:moonfin/preference/user_preferences.dart';
+import 'package:moonfin/ui/screens/home/home_arrange.dart';
 import 'package:moonfin/ui/screens/home/home_view_model.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -80,6 +83,7 @@ void main() {
   late UserPreferences prefs;
   late _DataSource source;
   late List<String> loaded;
+  late Set<String> silent;
   Completer<void>? gate;
 
   setUpAll(() => registerFallbackValue(HomeSectionPluginSource.collections));
@@ -110,6 +114,7 @@ void main() {
     GetIt.instance.registerSingleton<SeerrPreferences>(_SeerrPrefs());
 
     loaded = [];
+    silent = {};
     gate = null;
     source = _DataSource();
     when(
@@ -126,7 +131,9 @@ void main() {
       final id = invocation.namedArguments[#rowId] as String;
       loaded.add(id);
       await gate?.future;
-      return populated(id);
+      return silent.contains(id)
+          ? HomeRow(id: id, title: id, rowType: HomeRowType.pluginDynamic)
+          : populated(id);
     });
   });
 
@@ -226,6 +233,196 @@ void main() {
     await first;
 
     expect(loaded.where((id) => id == idOf(0)), hasLength(2));
+  });
+
+  group('à l\'ouverture de l\'écran', () {
+    Future<HomeViewModel> prewarmed({List<HomeRow>? cached}) async {
+      final vm = model(cached: cached)..prewarm();
+      while (vm.isLoading) {
+        await pumpEventQueue();
+      }
+      loaded.clear();
+      return vm;
+    }
+
+    test('chaque rangée n\'est demandée qu\'une fois, même si un rechargement attendait', () async {
+      final vm = model();
+      await vm.loadForScreen(asked: (newSectionsOnly: false));
+      expect(loaded, [for (var n = 0; n < 8; n++) idOf(n)]);
+
+      // Au retour par un onglet, dans le navigateur.
+      loaded.clear();
+      await vm.loadForScreen(asked: (newSectionsOnly: false));
+      expect(loaded, [for (var n = 0; n < 8; n++) idOf(n)]);
+    });
+
+    test('un Accueil préparé pendant l\'intro n\'est pas redemandé', () async {
+      final vm = await prewarmed();
+      await vm.loadForScreen();
+      expect(loaded, isEmpty);
+    });
+
+    test('Seerr connecté pendant l\'intro : seules les rangées qui n\'ont rien donné sont redemandées', () async {
+      silent = {idOf(2)};
+      final vm = await prewarmed(
+        cached: [for (var n = 0; n < sectionCount; n++) populated(idOf(n))],
+      );
+      silent = {};
+      await vm.loadForScreen(asked: (newSectionsOnly: true));
+      expect(loaded, [idOf(2)]);
+    });
+  });
+
+  test('trente secondes après, seules les rangées revenues vides sont redemandées', () {
+    fakeAsync((async) {
+      // La cinquième n'a encore jamais rien montré.
+      silent.add(idOf(4));
+      final vm = model();
+      unawaited(vm.load());
+      async.flushMicrotasks();
+      expect(loaded, hasLength(8));
+
+      silent.add(idOf(2));
+      unawaited(vm.refresh());
+      async.flushMicrotasks();
+      List<String> filled() => [
+        for (final row in vm.rows)
+          if (row.items.isNotEmpty) row.id,
+      ];
+      expect(filled(), contains(idOf(2)), reason: 'elle reste affichée');
+      expect(filled(), isNot(contains(idOf(4))));
+
+      loaded.clear();
+      silent.clear();
+      async.elapse(const Duration(seconds: 31));
+      expect(loaded, [idOf(2), idOf(4)]);
+      expect(filled(), [for (var n = 0; n < 8; n++) idOf(n)]);
+    });
+  });
+
+  group('les rangées que personne ne voit', () {
+    /// Dix rangées, puis deux sections d'origine : l'Accueil n'en montre que
+    /// huit, le reste attend derrière « Plus d'idées ».
+    setUp(() async {
+      await prefs.setHomeSectionsConfig([
+        for (final cfg in HomeSectionConfig.defaults())
+          cfg.type == HomeSectionType.playlists
+              ? cfg.copyWith(enabled: true, order: 50)
+              : cfg.copyWith(enabled: false),
+        const HomeSectionConfig(type: HomeSectionType.audioAlbums, order: 51),
+        for (var n = 0; n < 10; n++) collection(n),
+      ]);
+      await prefs.set(UserPreferences.displayPlaylistsRows, true);
+      await prefs.set(UserPreferences.displayAudioRows, true);
+      Future<HomeRow> answer(String id, HomeRowType type) async {
+        loaded.add(id);
+        return HomeRow(
+          id: id,
+          title: id,
+          rowType: type,
+          items: [
+            AggregatedItem(id: 'neuf', serverId: 'server', rawData: {'Name': id}),
+          ],
+        );
+      }
+
+      when(
+        () => source.loadPlaylists(
+          any(),
+          sortBy: any(named: 'sortBy'),
+          sortOrder: any(named: 'sortOrder'),
+        ),
+      ).thenAnswer((_) => answer('playlists', HomeRowType.playlists));
+      when(
+        () => source.loadAudioAlbums(
+          any(),
+          sortBy: any(named: 'sortBy'),
+          sortOrder: any(named: 'sortOrder'),
+        ),
+      ).thenAnswer((_) => answer('audioAlbums', HomeRowType.audioAlbums));
+    });
+
+    HomeRow old(String id, HomeRowType type) => HomeRow(
+      id: id,
+      title: id,
+      rowType: type,
+      items: [
+        AggregatedItem(id: 'ancien', serverId: 'server', rawData: {'Name': id}),
+      ],
+    );
+
+    /// L'Accueil tel qu'il était la dernière fois.
+    List<HomeRow> lastTime() => [
+      for (var n = 0; n < 10; n++) populated(idOf(n)),
+      old('playlists', HomeRowType.playlists),
+      old('audioAlbums', HomeRowType.audioAlbums),
+    ];
+
+    String itemOf(HomeViewModel vm, String id) =>
+        vm.rows.singleWhere((row) => row.id == id).items.single.id;
+
+    test('derrière « Plus d\'idées », elles attendent d\'approcher de l\'écran', () async {
+      final vm = model(cached: lastTime());
+      await vm.load();
+
+      expect(loaded, [for (var n = 0; n < 8; n++) idOf(n)]);
+      // Rien ne change pour la personne : ni le compte, ni les rangées.
+      expect(vm.homeRows, hasLength(homeIdeasShown + 1));
+      expect(
+        vm.homeRows.last.items.first.rawData['VjodWhy'],
+        '4 rangées de plus',
+      );
+      expect(itemOf(vm, 'playlists'), 'ancien');
+
+      vm.loadSectionsNear(vm.homeRows);
+      await pumpEventQueue();
+      expect(loaded, isNot(contains('playlists')));
+
+      vm.showAllIdeas();
+      vm.loadSectionsNear(vm.homeRows);
+      await pumpEventQueue();
+      expect(loaded, containsAll(['playlists', 'audioAlbums']));
+      expect(itemOf(vm, 'playlists'), 'neuf');
+    });
+
+    test('une rangée masquée n\'est demandée que si la personne la rend', () async {
+      await prefs.set(UserPreferences.vjodHomeHidden, '${idOf(0)}|playlists');
+      final vm = model(
+        cached: [populated(idOf(0)), old('playlists', HomeRowType.playlists)],
+      );
+      await vm.load();
+      expect(loaded, isNot(contains(idOf(0))));
+      expect(loaded, isNot(contains('playlists')));
+
+      await vm.showHomeRow('playlists');
+      vm.showAllIdeas();
+      vm.loadSectionsNear(vm.homeRows);
+      await pumpEventQueue();
+      expect(itemOf(vm, 'playlists'), 'neuf');
+      expect(loaded, isNot(contains(idOf(0))));
+    });
+
+    test('sans rien en mémoire, elles se chargent toutes', () async {
+      await prefs.set(UserPreferences.vjodHomeHidden, 'playlists');
+      final vm = model();
+      await vm.load();
+
+      expect(loaded, containsAll([idOf(0), 'playlists', 'audioAlbums']));
+    });
+
+    test('un changement de réglage redemande tout, un simple retour non', () async {
+      final vm = model();
+      await vm.load();
+
+      loaded.clear();
+      await vm.refresh(lazily: true);
+      expect(loaded, contains(idOf(0)));
+      expect(loaded, isNot(contains('playlists')));
+
+      loaded.clear();
+      await vm.refresh();
+      expect(loaded, containsAll([idOf(0), 'playlists', 'audioAlbums']));
+    });
   });
 
   test('the parsed layout follows the saved one and stays read only', () async {

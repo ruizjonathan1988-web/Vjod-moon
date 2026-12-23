@@ -72,6 +72,7 @@ import '../../../preference/user_preferences.dart';
 import '../../../preference/home_section_config.dart';
 import '../../../preference/seerr_preferences.dart';
 import '../../../preference/seerr_row_config.dart';
+import '../../navigation/app_router.dart' show appRouter;
 import '../../navigation/destinations.dart';
 import '../admin/admin_nav.dart';
 import '../setup/setup_wizard_gate.dart';

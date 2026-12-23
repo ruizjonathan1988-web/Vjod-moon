@@ -12,6 +12,9 @@ import '../services/seerr/seerr_discover_sliders.dart';
 import '../services/seerr/seerr_http_client.dart';
 import '../services/seerr/seerr_models.dart';
 
+/// What one answer about a film or a series tells.
+typedef _Title<T> = ({T details, List<FilmRelease> releases, AgeInfo age});
+
 class SeerrRepository {
   final PreferenceStore _store;
   final SessionRepository _session;
@@ -645,14 +648,38 @@ class SeerrRepository {
   /// Oublie les fiches gardées (après une demande, son état change).
   void forgetDetails() => _detailsCache.clear();
 
-  Future<SeerrMovieDetails> getMovieDetails(int tmdbId) => _cachedDetails(
+  Future<SeerrMovieDetails> getMovieDetails(int tmdbId) async =>
+      (await _movie(tmdbId)).details;
+
+  Future<SeerrTvDetails> getTvDetails(int tmdbId) async =>
+      (await _show(tmdbId)).details;
+
+  // La même réponse dit aussi quand le film est sorti et pour quel âge :
+  // l'Accueil la demandait une deuxième fois pour les dates et une troisième
+  // pour l'âge. On garde ce qu'on en lit, pas la réponse entière, trop lourde
+  // pour une box.
+  Future<_Title<SeerrMovieDetails>> _movie(int tmdbId) => _cachedDetails(
     'movie:$tmdbId',
-    () => _withClient((c) async => SeerrMovieDetails.fromJson(await c.getMovieDetails(tmdbId))),
+    () => _withClient((c) async {
+      final json = await c.getMovieDetails(tmdbId);
+      return (
+        details: SeerrMovieDetails.fromJson(json),
+        releases: firstOfEachKind(parseFilmReleases(json)),
+        age: parseAgeInfo(json),
+      );
+    }),
   );
 
-  Future<SeerrTvDetails> getTvDetails(int tmdbId) => _cachedDetails(
+  Future<_Title<SeerrTvDetails>> _show(int tmdbId) => _cachedDetails(
     'tv:$tmdbId',
-    () => _withClient((c) async => SeerrTvDetails.fromJson(await c.getTvDetails(tmdbId))),
+    () => _withClient((c) async {
+      final json = await c.getTvDetails(tmdbId);
+      return (
+        details: SeerrTvDetails.fromJson(json),
+        releases: const <FilmRelease>[],
+        age: parseAgeInfo(json),
+      );
+    }),
   );
 
   /// The card a discovery row draws for [mediaType] (`movie` or `tv`) title
@@ -690,20 +717,16 @@ class SeerrRepository {
     );
   }
 
-  /// Every date the film [tmdbId] came out on, with how, as TMDB lists them
-  /// in its details.
-  Future<List<FilmRelease>> getMovieReleases(int tmdbId) => _withClient(
-    (c) async => parseFilmReleases(await c.getMovieDetails(tmdbId)),
-  );
+  /// The first date the film [tmdbId] came out on in each way (cinemas,
+  /// digital, disc…), whatever the country, as TMDB lists them in its details.
+  Future<List<FilmRelease>> getMovieReleases(int tmdbId) async =>
+      (await _movie(tmdbId)).releases;
 
   /// The rating and genres of [mediaType] (`movie` or `tv`) title [tmdbId].
-  Future<AgeInfo> getAgeInfo(String mediaType, int tmdbId) => _withClient(
-    (c) async => parseAgeInfo(
+  Future<AgeInfo> getAgeInfo(String mediaType, int tmdbId) async =>
       mediaType == 'tv'
-          ? await c.getTvDetails(tmdbId)
-          : await c.getMovieDetails(tmdbId),
-    ),
-  );
+      ? (await _show(tmdbId)).age
+      : (await _movie(tmdbId)).age;
 
   Future<SeerrTvDetails> getTvDetailsByTvdb(int tvdbId) => _withClient(
     (c) async => SeerrTvDetails.fromJson(await c.getTvDetailsByTvdb(tvdbId)),

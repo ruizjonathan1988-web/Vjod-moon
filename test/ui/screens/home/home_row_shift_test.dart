@@ -111,4 +111,42 @@ void main() {
       greaterThan(0),
     );
   });
+
+  group('une rangée arrive ou part au-dessus de celle qui a le focus', () {
+    double? follow({
+      double offset = 900,
+      double moved = 300,
+      double rowBottom = 1500,
+      bool remote = true,
+    }) => homeOffsetKeepingRow(
+      offset: offset,
+      moved: moved,
+      rowBottom: rowBottom,
+      viewportHeight: 1080,
+      remote: remote,
+    );
+
+    test('la vue suit, la rangée ne bouge pas à l\'écran', () {
+      expect(follow(), 1200);
+      expect(follow(moved: -300), 600);
+      expect(follow(remote: false), 1200);
+    });
+
+    test('rien ne bouge quand la rangée est restée à sa place', () {
+      expect(follow(moved: 0), isNull);
+    });
+
+    test('tout en haut, la nouvelle rangée se montre', () {
+      expect(follow(offset: 0, rowBottom: 900), isNull);
+      expect(follow(offset: 0, remote: false), isNull);
+    });
+
+    test('tout en haut, la vue suit si le focus sortirait de l\'écran', () {
+      expect(follow(offset: 0, moved: 1080, rowBottom: 2160), 1080);
+    });
+
+    test('la vue ne remonte jamais au-dessus du début', () {
+      expect(follow(offset: 200, moved: -300), 0);
+    });
+  });
 }

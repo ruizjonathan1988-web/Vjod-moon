@@ -59,6 +59,7 @@ import 'ui/screensaver/screensaver_controller.dart';
 import 'ui/screensaver/screensaver_host.dart';
 import 'util/achievement_icons.dart';
 import 'util/app_exit.dart';
+import 'util/focus/arrow_focus.dart';
 import 'util/focus/dpad_keys.dart';
 import 'util/focus/siri_remote_glide.dart';
 import 'util/fullscreen_helper.dart';
@@ -571,7 +572,7 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
       return true;
     }
 
-    if (_leaveAdminArea()) return true;
+    if (_backToHome()) return true;
 
     if (!_exitDialogShowing) {
       _exitDialogShowing = true;
@@ -582,12 +583,12 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
     return false;
   }
 
-  /// The admin area's group tabs replace the router's stack, so its top level
-  /// pages have nothing under them. Back there leaves the area for home
+  /// A page opened by a notification, a link or the admin area's tabs replaces
+  /// the router's stack, so it has nothing under it. Back there goes home
   /// instead of offering to close the app.
-  bool _leaveAdminArea() {
+  bool _backToHome() {
     final path = appRouter.routerDelegate.currentConfiguration.uri.path;
-    if (!path.startsWith(Destinations.admin)) return false;
+    if (Destinations.backMayQuit(path)) return false;
     appRouter.go(Destinations.home);
     return true;
   }
@@ -665,7 +666,7 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
       return true;
     }
     if (!appRouter.canPop()) {
-      if (!_leaveAdminArea() && !_exitDialogShowing) {
+      if (!_backToHome() && !_exitDialogShowing) {
         _exitDialogShowing = true;
         unawaited(_showExitConfirmation());
       }
@@ -821,7 +822,7 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
         if (PlatformDetection.isAndroid && key == LogicalKeyboardKey.goBack) {
           return true;
         }
-        if (_leaveAdminArea()) return true;
+        if (_backToHome()) return true;
         _exitDialogShowing = true;
         unawaited(_showExitConfirmation());
       }
@@ -1039,6 +1040,10 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
     if ((key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.select) && !altPressed) {
       return activateFocusedTarget(context);
     }
+
+    // Everywhere else Flutter does this itself. The players read the arrows
+    // their own way.
+    if (kIsWeb && !_isPlayerRoute()) return moveFocusWithArrow(event);
 
     return KeyEventResult.ignored;
   }

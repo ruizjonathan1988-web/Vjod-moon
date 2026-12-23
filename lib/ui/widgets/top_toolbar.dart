@@ -76,6 +76,7 @@ import 'adaptive/sf_symbol.dart';
 import 'vjod/vjod_widgets.dart';
 import 'vjod/vjod_phone_tabs.dart';
 import '../../util/vjod_light.dart';
+import '../../util/while_seen.dart';
 
 const _kToolbarHeightTV = 95.0;
 const _kToolbarHeightDesktop = 80.0;
@@ -183,6 +184,10 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
   bool _toolbarHadFocus = false;
   bool _friendsAvailable = FriendsNavSlot.isAvailable();
   List<AggregatedLibrary> _libraries = [];
+
+  /// The multi-server switch as [_libraries] were read, null until they are.
+  bool? _librariesMultiServer;
+
   /// The server answers with live TV channels even though no Live TV library
   /// shows among the user's views (hidden from My media, or a library scope).
   bool _serverHasChannels = false;
@@ -200,11 +205,11 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     _currentTime = ValueNotifier<String>('');
     TopToolbar.vjodEnRouteCount.addListener(_onEnRouteCount);
     unawaited(_refreshEnRouteCount());
-    _enRouteTimer = Timer.periodic(
+    _whileSeen.every(
       // VJOD 5.9: every 45 s (was 2 min), so the badge keeps up; every 5 min
       // on a small device (5.11).
       VjodLight.enRouteBadgeInterval(VjodLight.on),
-      (_) => unawaited(_refreshEnRouteCount()),
+      _refreshEnRouteCount,
     );
     // Guarded so a stale registration from a torn-down toolbar is a safe
     // no-op instead of focusing a disposed node.
@@ -254,9 +259,15 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
 
   ModalRoute<dynamic>? _observedRoute;
 
+  /// What this bar reads again by itself. Every tab visited keeps its own bar
+  /// alive under the next ones, and under the film played from there: only
+  /// the one on screen has any reason to ask.
+  final _whileSeen = WhileSeen();
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _whileSeen.follow(context);
     final route = ModalRoute.of(context);
     if (route == null || route == _observedRoute) return;
     if (_observedRoute != null) {
@@ -281,8 +292,6 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
   static _TopToolbarState? _bottomTabsPublisher;
 
   bool get _isCurrentRoute => ModalRoute.of(context)?.isCurrent ?? true;
-
-  Timer? _enRouteTimer;
 
   void _onEnRouteCount() {
     if (mounted) setState(() {});
@@ -352,7 +361,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
   void dispose() {
     if (identical(_bottomTabsPublisher, this)) _bottomTabsPublisher = null;
     LocalGamesStore.instance.removeListener(_onLocalGamesChanged);
-    _enRouteTimer?.cancel();
+    _whileSeen.dispose();
     TopToolbar.vjodEnRouteCount.removeListener(_onEnRouteCount);
     if (_observedRoute != null) {
       routeLifecycleObserver.unsubscribe(this);
@@ -428,7 +437,11 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
   void _onPrefsChanged() {
     if (!mounted) return;
     _updateClock();
-    _scheduleLibrariesReload();
+    // Only the multi-server switch changes where the libraries come from.
+    if (_prefs.get(UserPreferences.enableMultiServerLibraries) !=
+        _librariesMultiServer) {
+      _scheduleLibrariesReload();
+    }
     setState(() {});
   }
 
@@ -450,7 +463,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
   void _scheduleLibrariesReload() {
     _librariesReloadDebounce?.cancel();
     _librariesReloadDebounce = Timer(const Duration(milliseconds: 300), () {
-      if (mounted) _loadLibraries();
+      if (mounted) _whileSeen.run(_loadLibraries);
     });
   }
 
@@ -492,6 +505,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           ? await GetIt.instance<MultiServerRepository>()
                 .getAggregatedLibraries()
           : await _viewsRepo.getUserViews();
+      _librariesMultiServer = useMultiServer;
 
       unawaited(GetIt.instance<GameLibraryRegistry>().refresh());
 
@@ -952,7 +966,9 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
                   }
                 }
               }
-              if ((PlatformDetection.isTV || PlatformDetection.isDesktop) &&
+              if ((PlatformDetection.isTV ||
+                      PlatformDetection.isDesktop ||
+                      PlatformDetection.isWeb) &&
                   event is KeyDownEvent &&
                   (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
                       event.logicalKey == LogicalKeyboardKey.arrowRight)) {

@@ -16,6 +16,7 @@ import '../../../l10n/app_localizations.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
+import '../../../util/while_seen.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
@@ -56,7 +57,9 @@ class EnRouteScreen extends StatefulWidget {
 class _EnRouteScreenState extends State<EnRouteScreen> {
   List<_EnRouteEntry>? _entries;
   bool _failed = false;
-  Timer? _refresh;
+
+  /// La fiche d'un titre ou un film posé par-dessus : la liste attend.
+  final _whileSeen = WhileSeen();
 
   @override
   void initState() {
@@ -66,12 +69,18 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
     // opening En route asks it to look now (an administrator's VJOD only).
     unawaited(_freshen());
     // Downloads move every few seconds, so the bars keep up while open.
-    _refresh = Timer.periodic(const Duration(seconds: 8), (_) => _load());
+    _whileSeen.every(const Duration(seconds: 8), _load);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _whileSeen.follow(context);
   }
 
   @override
   void dispose() {
-    _refresh?.cancel();
+    _whileSeen.dispose();
     super.dispose();
   }
 

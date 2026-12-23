@@ -283,6 +283,7 @@ class HomeViewModel extends ChangeNotifier {
   bool _pendingReloadPreserveExisting = true;
   bool _pendingReloadForceRefresh = false;
   bool _pendingReloadNewSectionsOnly = true;
+  bool _pendingReloadLazily = true;
 
   /// How many sections from the top load with Home. The single row sections
   /// below them, such as collections, genres and playlists, wait in
@@ -393,13 +394,19 @@ class HomeViewModel extends ChangeNotifier {
     // an offline home (and vice versa).
     final offline = _isOffline;
     final shape = RowDataSource.fieldShapeToken;
-    return '$_serverId|$userId|$sections|$multiServer|$merge|$blocked|offline:$offline|fields:$shape';
+    // The rows saved before Kids Mode was turned on must not be painted in it.
+    final kids = _prefs.get(UserPreferences.kidsModeEnabled) ? '|kids' : '';
+    return '$_serverId|$userId|$sections|$multiServer|$merge|$blocked|offline:$offline|fields:$shape$kids';
   }
 
   /// Called again when the resume and next up rows refresh on their own, or
   /// the next cold start paints the ones from before the last episode
   /// finished.
-  void _saveRowCache() => unawaited(_cacheStore.write(_homeCacheKey(), _rows));
+  void _saveRowCache() {
+    // The store keeps one Home: the next profile's, once this one has left.
+    if (_disposedVjod) return;
+    unawaited(_cacheStore.write(_homeCacheKey(), _rows));
+  }
 
   static bool _isFavoriteSectionType(HomeSectionType type) {
     return switch (type) {
@@ -486,6 +493,27 @@ class HomeViewModel extends ChangeNotifier {
         type == HomeSectionType.seerrNetworks;
   }
 
+  /// Sections drawn from Seerr, so only shown by a server that has it.
+  static bool _drawsFromSeerr(HomeSectionConfig c) =>
+      _isSeerrSectionType(c.type) ||
+      isSeerrSliderSection(c) ||
+      // The VJOD rows drawn from Seerr; the two "ready tonight" ones read the
+      // library alone.
+      (c.type.isVjodRow && !c.type.isVjodLibraryRow) ||
+      const {
+        HomeSectionType.seerrForYou,
+        HomeSectionType.seerrMyRequests,
+        HomeSectionType.seerrSagas,
+        HomeSectionType.seerrGems,
+        HomeSectionType.seerrUpcoming,
+        HomeSectionType.seerrBecause,
+        HomeSectionType.top10Movies,
+        HomeSectionType.top10Series,
+        HomeSectionType.frenchMovies,
+        HomeSectionType.frenchSeries,
+        HomeSectionType.frenchClassics,
+      }.contains(c.type);
+
   static bool _isTmdbSectionType(HomeSectionType type) =>
       UserPreferences.isTmdbSectionType(type);
 
@@ -555,6 +583,7 @@ class HomeViewModel extends ChangeNotifier {
        _ownerUserId = client.userId ?? '' {
     ForYouService.instance.requestedChanges.addListener(notifyListeners);
     _ageGate?.addListener(notifyListeners);
+    _plugin?.addListener(_followPlugin);
     TonightService.instance.answersChanged.addListener(_onTonightAnswers);
   }
 
@@ -571,13 +600,23 @@ class HomeViewModel extends ChangeNotifier {
     }());
   }
 
+  /// A profile change lets go of this model while a load may still be out, so
+  /// what comes back then has nobody left to tell.
+  @override
+  void notifyListeners() {
+    if (!_disposedVjod) super.notifyListeners();
+  }
+
   @override
   void dispose() {
     _disposedVjod = true;
     _emptyRetry?.cancel();
     _rowBatchTimer?.cancel();
+    _vjodShownFlush?.cancel();
+    _watchNext.cancelPending();
     ForYouService.instance.requestedChanges.removeListener(notifyListeners);
     _ageGate?.removeListener(notifyListeners);
+    _plugin?.removeListener(_followPlugin);
     TonightService.instance.answersChanged.removeListener(_onTonightAnswers);
     super.dispose();
   }
@@ -586,6 +625,35 @@ class HomeViewModel extends ChangeNotifier {
   final SeerrAgeGate? _ageGate = GetIt.instance.isRegistered<SeerrAgeGate>()
       ? GetIt.instance<SeerrAgeGate>()
       : null;
+
+  final PluginSyncService? _plugin =
+      GetIt.instance.isRegistered<PluginSyncService>()
+      ? GetIt.instance<PluginSyncService>()
+      : null;
+
+  /// What the server's plugin let the last [load] show; null before the first.
+  ({bool seasonal, bool seerr})? _offerAtLoad;
+
+  /// The sections that [load] left as they were, because the server hadn't
+  /// said yet what it has.
+  Set<String> _awaitingPlugin = const {};
+
+  ({bool seasonal, bool seerr}) _pluginOffer(PluginSyncService plugin) => (
+    seasonal:
+        plugin.pluginAvailable && _prefs.get(UserPreferences.seasonalRowEnabled),
+    seerr: plugin.seerrAvailable,
+  );
+
+  /// On a slow connection the server only says what it has once Home is
+  /// loading, or loaded, even before its screen is there. The rows left out,
+  /// or left as they were, catch up then.
+  void _followPlugin() {
+    final plugin = _plugin;
+    final atLoad = _offerAtLoad;
+    if (plugin == null || plugin.answeredAt == null || atLoad == null) return;
+    if (_pluginOffer(plugin) == atLoad && _awaitingPlugin.isEmpty) return;
+    unawaited(refresh(newSectionsOnly: true));
+  }
 
   /// Whether a section whose load threw keeps what is already on screen.
   ///
@@ -634,9 +702,17 @@ class HomeViewModel extends ChangeNotifier {
   }) => hasVisibleRow && !_emptyIsMeaningful.contains(type);
 
   /// One quiet second try, half a minute after a row came back empty, at most
-  /// every two minutes so the seedbox isn't hammered.
+  /// every two minutes so the seedbox isn't hammered. It asks again for
+  /// [_gaveNothing] alone, not for the whole Home.
   Timer? _emptyRetry;
   DateTime? _lastEmptyRetry;
+
+  /// The sections whose source failed, or came back empty when that most
+  /// likely means it didn't answer, since the last full [load].
+  final Map<String, HomeSectionConfig> _gaveNothing = {};
+
+  /// Whether one of the two sources of « Continuer » didn't answer last time.
+  bool _continueIncomplete = false;
   bool _disposedVjod = false;
 
   void _retryEmptySectionsSoon() {
@@ -648,7 +724,10 @@ class HomeViewModel extends ChangeNotifier {
     _emptyRetry = Timer(const Duration(seconds: 30), () {
       _emptyRetry = null;
       _lastEmptyRetry = DateTime.now();
-      if (!_disposedVjod) unawaited(load(preserveExisting: true));
+      final due = _gaveNothing.values.toList();
+      _gaveNothing.clear();
+      _loadDue(due, 2);
+      if (_continueIncomplete) unawaited(_loadResumeAndNextUpInBackground());
     });
   }
 
@@ -707,11 +786,27 @@ class HomeViewModel extends ChangeNotifier {
         DateTime.now().difference(at) < const Duration(minutes: 1);
   }
 
+  /// Loads Home once as its screen opens. [asked] is what was asked for while
+  /// the screen wasn't there: a [prewarm] already did the rest.
+  Future<void> loadForScreen({({bool newSectionsOnly})? asked}) async {
+    final prewarmed = consumePrewarm();
+    if (prewarmed && asked == null) return;
+    await load(
+      preserveExisting: rows.isNotEmpty,
+      newSectionsOnly: prewarmed && (asked?.newSectionsOnly ?? false),
+    );
+  }
+
+  /// [lazily] leaves for later the sections whose row Home holds without
+  /// showing it, as a Home painted from the disk always does
+  /// ([_leaveUnseenForLater]).
   Future<void> load({
     bool preserveExisting = false,
     bool forceRefresh = false,
     bool newSectionsOnly = false,
+    bool lazily = false,
   }) async {
+    if (_disposedVjod) return;
     _checkAndTriggerDailyExternalRowsRefresh();
     if (_isLoading) {
       _reloadRequestedWhileLoading = true;
@@ -721,6 +816,8 @@ class HomeViewModel extends ChangeNotifier {
           _pendingReloadForceRefresh || forceRefresh;
       _pendingReloadNewSectionsOnly =
           _pendingReloadNewSectionsOnly && newSectionsOnly;
+      _pendingReloadLazily =
+          _pendingReloadLazily && (lazily || newSectionsOnly);
       return;
     }
     newSectionsOnly = newSectionsOnly && _rows.isNotEmpty;
@@ -732,6 +829,7 @@ class HomeViewModel extends ChangeNotifier {
       _rowOffsets.clear();
       _multiServerRepo.clearOffsets();
       _rowsPagedThisLoad.clear();
+      _gaveNothing.clear();
     }
     notifyListeners();
     try {
@@ -739,7 +837,14 @@ class HomeViewModel extends ChangeNotifier {
       if (_rows.isEmpty) {
         final cached = await _cacheStore.read(_homeCacheKey());
         if (cached != null && _rows.isEmpty) {
-          _rows = cached;
+          // Nothing tells the age of what is on television: it never shows
+          // under a filter, so no place waits for it there.
+          _rows = activeParentalFilter.isActive
+              ? [
+                  for (final row in cached)
+                    if (row.id != tvNowRowId) row,
+                ]
+              : cached;
           hydratedFromCache = true;
           StartupTimeline.mark('Rangées affichées (mémoire) : ${cached.length}');
           notifyListeners();
@@ -768,6 +873,7 @@ class HomeViewModel extends ChangeNotifier {
             ]
           : activeConfigs;
       _otherServerRows = await _findOtherServerRows(configs);
+      if (_disposedVjod) return;
       final showFavoritesRows = _prefs.get(
         UserPreferences.displayFavoritesRows,
       );
@@ -779,7 +885,21 @@ class HomeViewModel extends ChangeNotifier {
         UserPreferences.displayPlaylistsRows,
       );
       final showAudioRows = _prefs.get(UserPreferences.displayAudioRows);
-      final showSeerrRows = GetIt.instance<PluginSyncService>().seerrAvailable;
+      final plugin = GetIt.instance<PluginSyncService>();
+      final offer = _pluginOffer(plugin);
+      // Right after a sign-in the server may not have said yet what it has.
+      // What its plugin drew last time stays until it does: those rows used to
+      // leave Home on a slow connection, and stay away until a full reload.
+      final unanswered =
+          plugin.answeredAt == null && (preserveExisting || hydratedFromCache);
+      bool held(HomeSectionConfig c) =>
+          unanswered &&
+          (_drawsFromSeerr(c)
+              ? !offer.seerr
+              : c.type == HomeSectionType.seasonal &&
+                    !offer.seasonal &&
+                    _prefs.get(UserPreferences.seasonalRowEnabled)) &&
+          _rowsForConfig(_rows, c).any((r) => r.items.isNotEmpty);
       final seerrPrefs = GetIt.instance<SeerrPreferences>();
       final showImdbRows = _isAnyImdbSectionEnabled();
       final showTmdbRows = _isAnyTmdbSectionEnabled();
@@ -787,8 +907,6 @@ class HomeViewModel extends ChangeNotifier {
       final sinceYouWatchedNum = _prefs.get(UserPreferences.sinceYouWatchedNumRows).value;
       final showRewatch = _prefs.get(UserPreferences.displayRewatchRow);
       final showStudiosRows = _prefs.get(UserPreferences.displayStudiosRows);
-      final showSeasonal = GetIt.instance<PluginSyncService>().pluginAvailable &&
-          _prefs.get(UserPreferences.seasonalRowEnabled);
 
       final offline = _isOffline;
       final visibleConfigsRaw = configs
@@ -816,30 +934,15 @@ class HomeViewModel extends ChangeNotifier {
                             c.pluginSource ==
                                 HomeSectionPluginSource.playlists))) &&
                 (showAudioRows || !_isAudioSectionType(c.type)) &&
-                (!_isSeerrSectionType(c.type) || (showSeerrRows && seerrPrefs.isSeerrHomeRowEnabled(c.type))) &&
-                (showSeerrRows || !isSeerrSliderSection(c)) &&
-                ((c.type != HomeSectionType.seerrForYou &&
-                        c.type != HomeSectionType.seerrMyRequests &&
-                        c.type != HomeSectionType.seerrSagas &&
-                        c.type != HomeSectionType.seerrGems &&
-                        c.type != HomeSectionType.seerrUpcoming &&
-                        c.type != HomeSectionType.seerrBecause &&
-                        c.type != HomeSectionType.top10Movies &&
-                        c.type != HomeSectionType.top10Series &&
-                        c.type != HomeSectionType.frenchMovies &&
-                        c.type != HomeSectionType.frenchSeries &&
-                        c.type != HomeSectionType.frenchClassics &&
-                        // The VJOD rows drawn from Seerr; the two "ready
-                        // tonight" ones read the library alone.
-                        !(c.type.isVjodRow && !c.type.isVjodLibraryRow)) ||
-                    showSeerrRows) &&
+                (offer.seerr || !_drawsFromSeerr(c) || held(c)) &&
+                (!_isSeerrSectionType(c.type) || seerrPrefs.isSeerrHomeRowEnabled(c.type)) &&
                 (!_isImdbSectionType(c.type) || (showImdbRows && _isImdbSectionEnabled(c.type))) &&
                 (!_isTmdbSectionType(c.type) || (showTmdbRows && _isTmdbSectionEnabled(c.type))) &&
                 (c.type != HomeSectionType.radarrCalendar || _prefs.get(UserPreferences.enableRadarrCalendar)) &&
                 (c.type != HomeSectionType.sonarrCalendar || _prefs.get(UserPreferences.enableSonarrCalendar)) &&
                 (c.type.sinceYouWatchedRow == 0 || (showSinceYouWatched && c.type.sinceYouWatchedRow <= sinceYouWatchedNum)) &&
                 (c.type != HomeSectionType.rewatch || showRewatch) &&
-                (c.type != HomeSectionType.seasonal || showSeasonal),
+                (c.type != HomeSectionType.seasonal || offer.seasonal || held(c)),
           )
           .toList(growable: false);
 
@@ -903,16 +1006,30 @@ class HomeViewModel extends ChangeNotifier {
           effectiveConfigs.any(
             (c) => c.isBuiltin && c.type == HomeSectionType.resume,
           );
+      _laidOutSections = effectiveConfigs;
+      _offerAtLoad = offer;
+      final waited = _awaitingPlugin;
+      _awaitingPlugin = {
+        for (final c in effectiveConfigs)
+          if (held(c)) c.stableId,
+      };
 
       final List<HomeSectionConfig> sectionsToLoad;
       if (newSectionsOnly) {
         sectionsToLoad = nonResumeEffectiveConfigs
-            .where((c) => !_rows.any((r) => _rowBelongsToConfig(r, c)))
+            .where(
+              (c) =>
+                  !_awaitingPlugin.contains(c.stableId) &&
+                  (waited.contains(c.stableId) ||
+                      _gaveNothing.containsKey(c.stableId) ||
+                      !_rows.any((r) => _rowBelongsToConfig(r, c))),
+            )
             .toList();
       } else {
         _deferredSections.clear();
         sectionsToLoad = [];
         for (final (index, cfg) in nonResumeEffectiveConfigs.indexed) {
+          if (_awaitingPlugin.contains(cfg.stableId)) continue;
           if (index >= _eagerSectionCount && _isDeferrable(cfg)) {
             _deferredSections[_deferKey(cfg)] = cfg;
           } else {
@@ -940,15 +1057,28 @@ class HomeViewModel extends ChangeNotifier {
           _rows = reconciledRows;
           notifyListeners();
         }
+        if (lazily || hydratedFromCache || newSectionsOnly) {
+          _leaveUnseenForLater(sectionsToLoad);
+        }
       }
+      // What was on when Home was saved is over: asked first, not after every
+      // other row.
+      unawaited(
+        refreshLiveRows(
+          olderThan: newSectionsOnly ? const Duration(minutes: 2) : null,
+        ),
+      );
 
       Future<void> loadConfigItem(HomeSectionConfig cfg) async {
+        if (_disposedVjod) return;
         List<HomeRow> sectionRows;
         var failed = false;
         try {
           sectionRows = await _loadConfig(cfg, forceRefresh: forceRefresh);
+          _gaveNothing.remove(cfg.stableId);
         } catch (e) {
           failed = true;
+          _gaveNothing[cfg.stableId] = cfg;
           debugPrint('[Home] Failed to load section $cfg: $e');
           final hasVisibleRow = _rowsForConfig(
             _rows,
@@ -966,15 +1096,18 @@ class HomeViewModel extends ChangeNotifier {
         // An empty answer from a discovery row that was showing titles is
         // most likely a source that didn't answer: the row stays, and the
         // section is asked again shortly.
-        if (!failed &&
-            sectionRows.every((r) => r.items.isEmpty) &&
-            keepsRowsOnEmpty(
-              type: cfg.type,
-              hasVisibleRow: _rowsForConfig(_rows, cfg)
-                  .any((r) => !r.isLoading && r.items.isNotEmpty),
-            )) {
-          _retryEmptySectionsSoon();
-          return;
+        if (!failed && sectionRows.every((r) => r.items.isEmpty)) {
+          if (!_emptyIsMeaningful.contains(cfg.type)) {
+            _gaveNothing[cfg.stableId] = cfg;
+          }
+          if (keepsRowsOnEmpty(
+            type: cfg.type,
+            hasVisibleRow: _rowsForConfig(_rows, cfg)
+                .any((r) => !r.isLoading && r.items.isNotEmpty),
+          )) {
+            _retryEmptySectionsSoon();
+            return;
+          }
         }
         final currentConfigs = _prefs.activeHomeSectionConfigs;
         final isStillActive = currentConfigs.any((c) => c.stableId == cfg.stableId);
@@ -1022,12 +1155,19 @@ class HomeViewModel extends ChangeNotifier {
             final willRemove =
                 (placeholder != null && r.id == placeholder.id) ||
                 loadedIds.contains(r.id) ||
-                _rowBelongsToConfig(r, cfg);
+                (_rowBelongsToConfig(r, cfg) && !_liveRowIds.contains(r.id));
             if (willRemove) {
               pastSection = true;
             } else if (pastSection) {
               anchorId = r.id;
               break;
+            }
+          }
+          // It came back empty earlier, which took its place off Home too.
+          if (!pastSection && placeholder != null) {
+            final place = _placeFor(cfg);
+            if (place != null && place < _rows.length) {
+              anchorId = _rows[place].id;
             }
           }
         }
@@ -1049,7 +1189,8 @@ class HomeViewModel extends ChangeNotifier {
               // prior load but were not included in the fresh result. This
               // prevents phantom rows when the section's row-set changes
               // (e.g. library added/removed, latestItemsExcludes updated).
-              _rowBelongsToConfig(r, cfg),
+              // The live rows come and go on their own.
+              (_rowBelongsToConfig(r, cfg) && !_liveRowIds.contains(r.id)),
         );
 
         if (loadedRows.isNotEmpty) {
@@ -1082,6 +1223,7 @@ class HomeViewModel extends ChangeNotifier {
         3,
         (cfg) => loadConfigItem(cfg),
       );
+      if (_disposedVjod) return;
 
       _saveRowCache();
       // The Replay row comes with « Continuer », whatever its form; without
@@ -1089,7 +1231,7 @@ class HomeViewModel extends ChangeNotifier {
       if (!showMergedResume && !_rows.any((r) => r.id == replayRowId)) {
         unawaited(refreshReplay());
       }
-      unawaited(refreshLiveRows());
+      unawaited(refreshLiveRows(olderThan: const Duration(minutes: 2)));
       unawaited(StartupTimeline.finish('Toutes les rangées chargées'));
       _topShelf.update(_rows);
       _watchNext.update(_rows);
@@ -1103,14 +1245,17 @@ class HomeViewModel extends ChangeNotifier {
         final nextPreserveExisting = _pendingReloadPreserveExisting;
         final nextForceRefresh = _pendingReloadForceRefresh;
         final nextNewSectionsOnly = _pendingReloadNewSectionsOnly;
+        final nextLazily = _pendingReloadLazily;
         _reloadRequestedWhileLoading = false;
         _pendingReloadPreserveExisting = true;
         _pendingReloadForceRefresh = false;
         _pendingReloadNewSectionsOnly = true;
+        _pendingReloadLazily = true;
         await load(
           preserveExisting: nextPreserveExisting,
           forceRefresh: nextForceRefresh,
           newSectionsOnly: nextNewSectionsOnly,
+          lazily: nextLazily,
         );
       }
     }
@@ -1121,17 +1266,57 @@ class HomeViewModel extends ChangeNotifier {
   /// Loads the deferred sections behind [nearRows], the rows on or near the
   /// screen.
   void loadSectionsNear(Iterable<HomeRow> nearRows) {
-    final loadSection = _loadDeferredSection;
-    if (loadSection == null) return;
-    final due = [
+    if (_loadDeferredSection == null) return;
+    _loadDue([
       for (final row in nearRows) ?_deferredSections.remove(row.id),
-    ];
-    if (due.isEmpty) return;
+    ], 3);
+  }
+
+  /// Loads [due] alone, outside of a [load], [atOnce] at a time.
+  void _loadDue(List<HomeSectionConfig> due, int atOnce) {
+    final loadSection = _loadDeferredSection;
+    if (due.isEmpty || loadSection == null || _disposedVjod) return;
     unawaited(
-      mapBounded<HomeSectionConfig, void>(due, 3, loadSection)
+      mapBounded<HomeSectionConfig, void>(due, atOnce, loadSection)
           .then((_) => _saveRowCache()),
     );
   }
+
+  /// Puts off the sections of [due] whose row nobody sees: hidden by the
+  /// viewer, or behind « Plus d'idées ». The row keeps what it held, so
+  /// neither the count on that card nor « Ranger l'Accueil » changes, and it
+  /// loads once it comes near the screen.
+  void _leaveUnseenForLater(List<HomeSectionConfig> due) {
+    final shown = {for (final row in homeRows) row.id};
+    final unseen = {
+      for (final row in rows)
+        if (row.items.isNotEmpty && !shown.contains(row.id)) row.id,
+    };
+    if (unseen.isEmpty) return;
+    due.removeWhere((cfg) {
+      if (_loadsUnseen.contains(cfg.type) ||
+          _emptyIsMeaningful.contains(cfg.type)) {
+        return false;
+      }
+      final held = _rowsForConfig(_rows, cfg);
+      if (held.length != 1 || !unseen.contains(held.single.id)) return false;
+      _deferredSections[held.single.id] = cfg;
+      return true;
+    });
+  }
+
+  /// Sections that load whether or not their rows show. Some draw a row per
+  /// library or per title, and one of those could be new; the others do more
+  /// than fill their row, like « Pour toi » and its questionnaire.
+  static const _loadsUnseen = {
+    HomeSectionType.latestMedia,
+    HomeSectionType.recentlyReleased,
+    HomeSectionType.seerrBecause,
+    HomeSectionType.seerrForYou,
+    HomeSectionType.mediaBar,
+    HomeSectionType.libraryTilesSmall,
+    HomeSectionType.libraryButtons,
+  };
 
   /// Single row sections, which a layout can hold hundreds of, and whose row
   /// takes the section's id. Only those: a section with no placeholder row
@@ -1197,6 +1382,36 @@ class HomeViewModel extends ChangeNotifier {
     return rows
         .where((row) => _rowBelongsToConfig(row, cfg))
         .toList(growable: false);
+  }
+
+  /// The sections the last [load] laid Home out with, in the viewer's order.
+  List<HomeSectionConfig> _laidOutSections = const [];
+
+  /// Where the main row of the section [type] goes when Home has none, as
+  /// once « Continuer » came back empty: above what is left of the section,
+  /// or above the sections that follow it. Null when Home doesn't show the
+  /// section, so nothing brings back a row the viewer turned off.
+  int? _placeForSection(HomeSectionType type) =>
+      _placeFor(HomeSectionConfig(type: type));
+
+  int? _placeFor(HomeSectionConfig section) {
+    final at = _laidOutSections.indexWhere(
+      (c) => c.stableId == section.stableId,
+    );
+    if (at < 0) return null;
+    // The media bar claims rows without ever building one.
+    final below = _laidOutSections
+        .skip(at + 1)
+        .where((c) => c.type != HomeSectionType.mediaBar);
+    var place = _rows.indexWhere(
+      (row) => below.any((c) => _rowBelongsToConfig(row, c)),
+    );
+    if (place < 0) place = _rows.length;
+    while (place > 0 &&
+        _rowBelongsToConfig(_rows[place - 1], _laidOutSections[at])) {
+      place--;
+    }
+    return place;
   }
 
   List<AggregatedItem> _filterEmptyElements(List<AggregatedItem> items) {
@@ -1437,11 +1652,13 @@ class HomeViewModel extends ChangeNotifier {
     bool preserveExisting = true,
     bool newMediaBar = false,
     bool newSectionsOnly = false,
+    bool lazily = false,
   }) async {
     if (newMediaBar) unawaited(_mediaBarViewModel.load(force: true));
     await load(
       preserveExisting: preserveExisting,
       newSectionsOnly: newSectionsOnly,
+      lazily: lazily,
     );
   }
 
@@ -1465,21 +1682,21 @@ class HomeViewModel extends ChangeNotifier {
     try {
       await Future.wait([
         _refreshRowInPlace(
-          'resume',
+          HomeSectionType.resume,
           () => _multiServerEnabled
               ? _multiServerRepo.getAggregatedResume()
               : _dataSource.loadResume(_serverId),
           _prefs.filterContinueWatching,
         ),
         _refreshRowInPlace(
-          'nextUp',
+          HomeSectionType.nextUp,
           () => _multiServerEnabled
               ? _multiServerRepo.getAggregatedNextUp()
               : _dataSource.loadNextUp(_serverId),
           _prefs.filterNextUp,
         ),
         _refreshRowInPlace(
-          'resumeAudio',
+          HomeSectionType.resumeAudio,
           () => _multiServerEnabled
               ? _multiServerRepo.getAggregatedResumeAudio()
               : _dataSource.loadResumeAudio(_serverId),
@@ -1489,6 +1706,7 @@ class HomeViewModel extends ChangeNotifier {
     } finally {
       _bgResumeRefreshInFlight = false;
     }
+    if (_disposedVjod) return;
     _saveRowCache();
     _topShelf.update(_rows);
     _watchNext.update(_rows);
@@ -1501,15 +1719,43 @@ class HomeViewModel extends ChangeNotifier {
   /// `poster`, `tmdb`, `ext`).
   static const iptvResumeKey = 'IptvResume';
 
+  /// What Kids Mode lets a child carry on with. The provider's catalogue has
+  /// no ratings, so none of its films or series; of the replays, only those
+  /// on the children's page, since any other may be the parent's.
+  static Future<List<IptvProgress>> _fitForKids(List<IptvProgress> list) async {
+    final replays = [
+      for (final p in list)
+        if (p.kind == 'replay') p,
+    ];
+    if (replays.isEmpty) return const [];
+    final page = await MaTvReplay().pageSaved(kids: true);
+    if (page == null) return const [];
+    final ids = {
+      for (final item in [
+        ...page.hero,
+        ...page.selection,
+        for (final row in page.rows) ...row.items,
+      ])
+        item.id,
+    };
+    return [
+      for (final p in replays)
+        if (ids.contains(p.id)) p,
+    ];
+  }
+
   /// The IPTV films and series this profile has under way (Ma TV keeps them
   /// on the seedbox), as cards; a press picks up where it was left.
   Future<HomeRow?> _loadIptvResumeRow() async {
     final List<IptvProgress> list;
     try {
-      list = await IptvProgressStore.list().timeout(
+      final all = await IptvProgressStore.list().timeout(
         const Duration(seconds: 6),
         onTimeout: () => const <IptvProgress>[],
       );
+      list = _prefs.get(UserPreferences.kidsModeEnabled)
+          ? await _fitForKids(all)
+          : all;
     } catch (_) {
       return null;
     }
@@ -1622,19 +1868,26 @@ class HomeViewModel extends ChangeNotifier {
     try {
       final ids = <String>{...MaTvMemory.favorites, ...MaTvMemory.recent}.toList();
       List<MaTvChannel>? chans;
-      if (ids.isNotEmpty) chans = await client.channelsByIds(ids).timeout(const Duration(seconds: 8), onTimeout: () => null);
+      var answered = true;
+      if (ids.isNotEmpty) {
+        chans = await client.channelsByIds(ids).timeout(const Duration(seconds: 8), onTimeout: () => null);
+        answered = chans != null;
+      }
       final now = DateTime.now();
       // Tes chaînes d'abord ; s'il y en a peu, le premier thème complète.
       if (directNowRow(chans ?? const [], now).length < 6) {
         final cats = await client.categories().timeout(const Duration(seconds: 8), onTimeout: () => null);
+        answered = answered && cats != null;
         final themes = directThemes(cats ?? const [], hasFavorites: false, hasRecent: false);
         if (themes.isNotEmpty) {
           final more = await client.channels(themes.first.id).timeout(const Duration(seconds: 8), onTimeout: () => null);
+          answered = answered && more != null;
           final seen = {for (final c in chans ?? const <MaTvChannel>[]) c.id};
           chans = [...?chans, for (final c in more ?? const <MaTvChannel>[]) if (seen.add(c.id)) c];
         }
       }
       final row = directNowRow(chans ?? const [], now, limit: 12);
+      if (row.isEmpty && !answered) throw StateError('Ma TV ne répond pas');
       if (row.isEmpty) return null;
       final rowIds = [for (final c in row) c.id];
       final cards = [
@@ -1660,7 +1913,7 @@ class HomeViewModel extends ChangeNotifier {
       return _seerrRow(tvNowRowId, 'En ce moment à la télé', cards, totalCount: cards.length);
     } catch (e) {
       debugPrint('[Home] En ce moment : $e');
-      return null;
+      rethrow;
     }
   }
 
@@ -1672,7 +1925,7 @@ class HomeViewModel extends ChangeNotifier {
       final data = await MaTvClient()
           .sports(kinds: choices.kinds, teams: tv.sportServerTeams(choices.teams), limit: 60)
           .timeout(const Duration(seconds: 8), onTimeout: () => null);
-      if (data == null) return null;
+      if (data == null) throw StateError('Ma TV ne répond pas');
       final now = DateTime.now();
       // VJOD 5.77 : le score d'un match enregistré reste caché tant qu'il n'est pas vu.
       if (MaTvRecorder.last == null) await MaTvRecorder().list();
@@ -1701,7 +1954,7 @@ class HomeViewModel extends ChangeNotifier {
       return _seerrRow(sportLiveRowId, 'Sport en direct', cards, totalCount: cards.length);
     } catch (e) {
       debugPrint('[Home] Sport en direct : $e');
-      return null;
+      rethrow;
     }
   }
 
@@ -1709,6 +1962,13 @@ class HomeViewModel extends ChangeNotifier {
   /// (or first), or takes it away when there is nothing on.
   void _placeLiveRow(String id, HomeRow? row) {
     final index = _rows.indexWhere((r) => r.id == id);
+    if (index >= 0 &&
+        _rows[index].items.isNotEmpty &&
+        rowInUse?.call() == id &&
+        !_prefs.get(UserPreferences.kidsModeEnabled) &&
+        !sameCards(_rows[index], row)) {
+      return;
+    }
     if (row == null) {
       if (index >= 0) {
         _rows = List.of(_rows)..removeAt(index);
@@ -1733,13 +1993,77 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Both live rows, brought up to date (after the rows load, and every few
-  /// minutes while the Home is open).
-  Future<void> refreshLiveRows() async {
-    final rows = await Future.wait([_loadSportLiveRow(), _loadTvNowRow(), _loadRecordingsRow()]);
-    _placeLiveRow(sportLiveRowId, rows[0]);
-    _placeLiveRow(tvNowRowId, rows[1]);
-    _placeLiveRow(recordingsRowId, rows[2]);
+  /// The row the remote or the pointer is on, as the screen knows it. A live
+  /// row in use may tell what is on now, but its cards don't become others,
+  /// and it doesn't go, until the viewer has left it.
+  String? Function()? rowInUse;
+
+  /// Whether [after] holds the cards of [before], in the same places.
+  static bool sameCards(HomeRow before, HomeRow? after) =>
+      after != null &&
+      listEquals(
+        [for (final item in before.items) item.id],
+        [for (final item in after.items) item.id],
+      );
+
+  static const _liveRowIds = {sportLiveRowId, tvNowRowId, recordingsRowId};
+  DateTime? _liveAskedAt;
+  final Map<String, DateTime> _liveAnsweredAt = {};
+
+  /// The live rows, brought up to date: as the rows load, then every few
+  /// minutes while Home is on screen, and when it is come back to. Nothing is
+  /// asked if that was done less than [olderThan] ago.
+  Future<void> refreshLiveRows({Duration? olderThan}) async {
+    final asked = _liveAskedAt;
+    final now = DateTime.now();
+    if (olderThan != null && asked != null && now.difference(asked) < olderThan) {
+      return;
+    }
+    // Its address may still be on its way, right after a sign-in: the next
+    // call asks then, however soon.
+    _liveAskedAt = MaTvClient().isConfigured ? now : null;
+    Future<(HomeRow?, bool)> ask(Future<HomeRow?> Function() load) async {
+      try {
+        return (await load(), true);
+      } catch (_) {
+        return (null, false);
+      }
+    }
+
+    // The place kept from last time doesn't wait long for its cards: when it
+    // comes first, the remote's focus waits with it.
+    bool placeWaits() =>
+        _rows.any((r) => r.id == tvNowRowId && r.items.isEmpty);
+    final giveUp = placeWaits()
+        ? Timer(const Duration(seconds: 4), () {
+            if (placeWaits()) _placeLiveRow(tvNowRowId, null);
+          })
+        : null;
+    final answers = await Future.wait([
+      ask(_loadSportLiveRow),
+      ask(_loadTvNowRow),
+      ask(_loadRecordingsRow),
+    ]);
+    giveUp?.cancel();
+    for (final (i, id) in const [sportLiveRowId, tvNowRowId, recordingsRowId].indexed) {
+      final (row, answered) = answers[i];
+      if (answered) {
+        _liveAnsweredAt[id] = DateTime.now();
+      } else if (_liveRowStillHolds(id)) {
+        continue;
+      }
+      _placeLiveRow(id, row);
+    }
+  }
+
+  /// Whether the row [id] can stay when Ma TV didn't answer: a slow moment
+  /// shouldn't take it away, nor should it tell of programmes long over.
+  bool _liveRowStillHolds(String id) {
+    if (!_rows.any((r) => r.id == id && r.items.isNotEmpty)) return false;
+    if (id == recordingsRowId) return true;
+    final at = _liveAnsweredAt[id];
+    return at != null &&
+        DateTime.now().difference(at) < const Duration(minutes: 10);
   }
 
   /// VJOD 5.37 : « Mes enregistrements », ce que la seedbox a enregistré
@@ -1754,7 +2078,8 @@ class HomeViewModel extends ChangeNotifier {
     try {
       final recorder = MaTvRecorder(client: client);
       final recs = await recorder.list().timeout(const Duration(seconds: 8), onTimeout: () => null);
-      final ready = [for (final r in recs?.items ?? const <MaTvRecording>[]) if (r.playable) r]
+      if (recs == null) throw StateError('Ma TV ne répond pas');
+      final ready = [for (final r in recs.items) if (r.playable) r]
         ..sort((a, b) => b.start.compareTo(a.start));
       if (ready.isEmpty) return null;
       final cards = [
@@ -1780,7 +2105,7 @@ class HomeViewModel extends ChangeNotifier {
       return _seerrRow(recordingsRowId, 'Mes enregistrements', cards, totalCount: cards.length);
     } catch (e) {
       debugPrint('[Home] Enregistrements : $e');
-      return null;
+      rethrow;
     }
   }
 
@@ -1957,21 +2282,30 @@ class HomeViewModel extends ChangeNotifier {
       _rows[index] = row;
     } else {
       final after = _rows.indexWhere((r) => r.rowType == HomeRowType.resume);
-      if (after < 0) return;
-      _rows = List.of(_rows)..insert(after + 1, row);
+      // Nothing under way in the library: the row stands in for « Continuer ».
+      final place = after >= 0
+          ? after + 1
+          : _placeForSection(HomeSectionType.resume);
+      if (place == null) return;
+      _rows = List.of(_rows)..insert(place, row);
     }
     notifyListeners();
   }
 
-  /// Refetches the row with [rowId] and replaces it in place, or removes it when
-  /// it becomes empty. Does nothing when the row isn't currently present (e.g.
-  /// the section is disabled), so it never disturbs the rest of the list.
+  /// Refetches the row of [section] and replaces it in place, removes it when
+  /// it becomes empty, or brings it back when it was. Does nothing when Home
+  /// doesn't show the section, so it never disturbs the rest of the list.
   Future<void> _refreshRowInPlace(
-    String rowId,
+    HomeSectionType section,
     Future<HomeRow> Function() fetch,
     List<AggregatedItem> Function(List<AggregatedItem>) filter,
   ) async {
-    if (!_rows.any((r) => r.id == rowId)) return;
+    final blank = _placeholderForSection(section);
+    if (blank == null) return;
+    final rowId = blank.id;
+    if (!_rows.any((r) => r.id == rowId) && _placeForSection(section) == null) {
+      return;
+    }
     final HomeRow fresh;
     try {
       fresh = await fetch();
@@ -1979,9 +2313,17 @@ class HomeViewModel extends ChangeNotifier {
       // Transient failure: keep the existing row rather than wiping it.
       return;
     }
-    final index = _rows.indexWhere((r) => r.id == rowId);
-    if (index < 0) return;
     final items = _filterEmptyElements(filter(fresh.items));
+    final index = _rows.indexWhere((r) => r.id == rowId);
+    if (index < 0) {
+      final place = items.isEmpty ? null : _placeForSection(section);
+      if (place == null) return;
+      _emptySectionIds.remove(rowId);
+      _rows = List.of(_rows)
+        ..insert(place, fresh.copyWith(items: items, isLoading: false));
+      notifyListeners();
+      return;
+    }
     _rows = List.of(_rows);
     if (items.isEmpty) {
       _emptySectionIds.add(rowId);
@@ -1993,12 +2335,11 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> loadMoreForRow(int rowIndex) async {
-    final displayedRows = rows;
-    if (rowIndex < 0 || rowIndex >= displayedRows.length) return;
-    // Placeholders of sections expected to be empty are hidden, so the index
-    // on screen can differ from the one the paging loaders use.
-    rowIndex = _rows.indexWhere((row) => row.id == displayedRows[rowIndex].id);
+  /// Loads the next page of the row called [rowId]. By id rather than by
+  /// position: hidden rows, placeholders and the order the viewer chose make a
+  /// position on screen differ from the one the paging loaders use.
+  Future<void> loadMoreForRow(String rowId) async {
+    final rowIndex = _rows.indexWhere((row) => row.id == rowId);
     if (rowIndex < 0) return;
     final row = _rows[rowIndex];
     if (!row.hasMore || _inFlightPagingRowIds.contains(row.id)) return;
@@ -2527,11 +2868,9 @@ class HomeViewModel extends ChangeNotifier {
           ),
         ];
       case HomeSectionType.liveTv:
-        try {
-          if (!await _dataSource.hasLiveTvChannels()) return [];
-        } catch (_) {
-          return [];
-        }
+        // A server that didn't answer is not a server without channels: the
+        // error goes up, and the row already on Home stays.
+        if (!await _dataSource.hasLiveTvChannels()) return [];
         final rows = <HomeRow>[
           HomeRow(
             id: 'liveTv',
@@ -3490,18 +3829,37 @@ class HomeViewModel extends ChangeNotifier {
   /// Merges a fresh first page of Continue Watching and Next Up into the
   /// resume row. Resume items win the dedupe.
   void _applyMergedResumeRows(HomeRow? resumeRow, HomeRow? nextUpRow) {
-    if (resumeRow == null && nextUpRow == null) return;
+    if (_disposedVjod) return;
+    final existing = _rows.firstWhereOrNull((r) => r.id == 'resume');
+    _continueIncomplete = resumeRow == null || nextUpRow == null;
+    if (_continueIncomplete) _retryEmptySectionsSoon();
+    if (resumeRow == null && nextUpRow == null) {
+      // A place that never had a title in it would spin until the next visit.
+      if (existing != null && existing.items.isEmpty) {
+        _rows = List.of(_rows)..remove(existing);
+        notifyListeners();
+      }
+      return;
+    }
+    // A source that didn't answer keeps what it has on screen: the titles
+    // under way are Continue Watching's, the others Next Up's.
+    List<AggregatedItem> onScreen({required bool underWay}) => [
+      for (final item in existing?.items ?? const <AggregatedItem>[])
+        if ((item.playbackPositionTicks ?? 0) > 0
+            ? underWay
+            : !underWay && !item.isPlayed)
+          item,
+    ];
+    final resumeItems = resumeRow?.items ?? onScreen(underWay: true);
+    final nextUpItems = nextUpRow?.items ?? onScreen(underWay: false);
     final merged = <String, AggregatedItem>{};
-    for (final item in _prefs.filterContinueWatching(
-      resumeRow?.items ?? const [],
-    )) {
+    for (final item in _prefs.filterContinueWatching(resumeItems)) {
       merged[item.id] = item;
     }
-    for (final item in _prefs.filterNextUp(nextUpRow?.items ?? const [])) {
+    for (final item in _prefs.filterNextUp(nextUpItems)) {
       merged.putIfAbsent(item.id, () => item);
     }
     final sorted = merged.values.toList()..sort(_byLastPlayedDate);
-    final existing = _rows.firstWhereOrNull((r) => r.id == 'resume');
     if (existing != null &&
         keepsPagedRow(
           pagedDuringLoad: _rowsPagedThisLoad.contains('resume'),
@@ -3516,7 +3874,9 @@ class HomeViewModel extends ChangeNotifier {
     _rowOffsets['resume'] = _rowPageSize;
     _applyMergedResumeResult(
       sorted,
-      totalCount: (resumeRow?.totalCount ?? 0) + (nextUpRow?.totalCount ?? 0),
+      totalCount:
+          (resumeRow?.totalCount ?? resumeItems.length) +
+          (nextUpRow?.totalCount ?? nextUpItems.length),
     );
   }
 
@@ -3524,8 +3884,18 @@ class HomeViewModel extends ChangeNotifier {
     List<AggregatedItem> mergedItems, {
     int? totalCount,
   }) {
-    final resumeIndex = _rows.indexWhere((r) => r.id == 'resume');
-    if (resumeIndex < 0) return;
+    var resumeIndex = _rows.indexWhere((r) => r.id == 'resume');
+    if (resumeIndex < 0) {
+      // It came back empty earlier, which took it off Home: a film started
+      // since brings it back.
+      final place = mergedItems.isEmpty
+          ? null
+          : _placeForSection(HomeSectionType.resume);
+      final blank = _placeholderForSection(HomeSectionType.resume);
+      if (place == null || blank == null) return;
+      _rows = List.of(_rows)..insert(place, blank);
+      resumeIndex = place;
+    }
     _rows = List.of(_rows);
     if (mergedItems.isEmpty) {
       _emptySectionIds.add('resume');
@@ -3657,9 +4027,7 @@ class HomeViewModel extends ChangeNotifier {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       final seerrPrefs = GetIt.instance<SeerrPreferences>();
       await repo.ensureInitialized();
-      if (!repo.isAvailable) {
-        return [];
-      }
+      if (!repo.isAvailable) throw StateError('Seerr did not sign in');
 
       final blockNsfw = seerrPrefs.blockNsfw;
       final limit = seerrPrefs.fetchLimit.limit;
@@ -3785,6 +4153,12 @@ class HomeViewModel extends ChangeNotifier {
       ];
     } catch (e) {
       debugPrint('[SeerrHomeRow] Failed to load Seerr row $type: $e');
+      // An empty answer takes these two off Home ([_emptyIsMeaningful]), so a
+      // failure must not pass for one.
+      if (type == SeerrRowType.recentRequests ||
+          type == SeerrRowType.yourWatchlist) {
+        rethrow;
+      }
       return [];
     }
   }
@@ -3905,7 +4279,7 @@ class HomeViewModel extends ChangeNotifier {
   /// Remembers which source showed which titles, written once the rows of a
   /// refresh are all in.
   void _noteVjodShown(Map<String, String> bySource) {
-    if (bySource.isEmpty) return;
+    if (_disposedVjod || bySource.isEmpty) return;
     _vjodShown.addAll(bySource);
     _vjodShownFlush?.cancel();
     _vjodShownFlush = Timer(const Duration(seconds: 3), () {
@@ -4453,7 +4827,7 @@ class HomeViewModel extends ChangeNotifier {
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
-      if (!repo.isAvailable) return [];
+      if (!repo.isAvailable) throw StateError('Seerr did not sign in');
       final seerrPrefs = GetIt.instance<SeerrPreferences>();
 
       final user = await repo.getCurrentUser();
@@ -4543,7 +4917,9 @@ class HomeViewModel extends ChangeNotifier {
       ];
     } catch (e) {
       debugPrint('[SeerrHomeRow] Failed to load My Requests row: $e');
-      return [];
+      // No request left takes the row off Home ([_emptyIsMeaningful]), so a
+      // failure must not pass for it.
+      rethrow;
     }
   }
 
@@ -6699,7 +7075,7 @@ class HomeViewModel extends ChangeNotifier {
         if (futures.isNotEmpty) {
           await Future.wait(futures);
           debugPrint('[DailyRefresh] Background cache refresh complete. Reloading HomeViewModel rows...');
-          await load(preserveExisting: true);
+          await load(preserveExisting: true, lazily: true);
         }
       } catch (e) {
         debugPrint('[DailyRefresh] Error during background refresh: $e');

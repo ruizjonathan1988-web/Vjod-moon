@@ -20,7 +20,6 @@ import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart' hide ImageType;
 import 'package:window_manager/window_manager.dart';
 
-import '../../../data/services/vjod/ma_tv.dart' show MaTvClient;
 import '../../../data/services/vjod/ma_tv_alerts.dart';
 import '../../../data/services/vjod/vjod_alerts.dart';
 import '../../../data/services/vjod/item_prefetch.dart';
@@ -118,10 +117,11 @@ import '../../../data/services/vjod/provider_catalog_access.dart' show currentPr
 import '../../widgets/vjod/vjod_whats_new.dart';
 import '../vjod/vjod_year_screen.dart' show maybeShowVjodYear;
 import '../vjod_tv/ma_tv_replay_screen.dart' show openReplayCard, resumeReplay;
-import '../vjod_tv/ma_tv_player_screen.dart' show MaTvPlayerScreen;
-import '../vjod_tv/ma_tv_widgets.dart' show MaTvColors, maTvRoute;
+import '../vjod_tv/ma_tv_open.dart';
+import '../vjod_tv/ma_tv_widgets.dart' show MaTvColors;
 import '../../../data/services/vjod/ma_tv_replay.dart' show ReplayOrder;
 import '../../../util/vjod_light.dart';
+import '../../../util/while_seen.dart';
 import 'home_arrange.dart';
 
 Color get _homeBackground => AppColorScheme.background;
@@ -216,13 +216,13 @@ class _HomeShellState extends State<_HomeShell>
   String _lastHiddenCW = '{}';
   String _lastHiddenNU = '{}';
   String _lastBlockedParentalRatings = '';
-  bool _lastSeerrAvailable = false;
   bool _themeMusicRegistered = false;
   String? _lastObservedPath;
   ModalRoute<dynamic>? _observedRoute;
 
   bool _lastEnableRadarrCalendar = false;
   bool _lastEnableSonarrCalendar = false;
+  bool _lastKidsMode = false;
   bool _lastMergeRadarrSonarrCalendars = false;
   bool _lastRadarrCalendarShowCinema = true;
   bool _lastRadarrCalendarShowDigital = true;
@@ -234,11 +234,20 @@ class _HomeShellState extends State<_HomeShell>
   static const _selectionDelay = Duration(milliseconds: 150);
   static const _backdropDelay = Duration(milliseconds: 200);
 
+  final _whileSeen = WhileSeen();
+
+  /// What is on television and the match under way change while Home stays
+  /// open, or while the viewer is elsewhere.
+  void _refreshLiveRows() => unawaited(
+    _viewModel.refreshLiveRows(olderThan: const Duration(minutes: 2)),
+  );
+
   @override
   void initState() {
     super.initState();
     InlineBackInterceptor.push(_backToTabs);
     _viewModel = GetIt.instance<HomeViewModel>();
+    _whileSeen.every(const Duration(minutes: 4), _refreshLiveRows);
     // The IPTV provider's catalogue loads only once home and its artwork are
     // up, then refreshes daily.
     ProviderCatalogRefresher.start(homeReady: () => !_viewModel.isLoading);
@@ -266,9 +275,6 @@ class _HomeShellState extends State<_HomeShell>
     _lastObservedPath = appRouter.routerDelegate.currentConfiguration.uri.path;
     homeRefreshBus.addListener(_onHomeRefreshRequested);
     userDataSync.addListener(_onUserDataChanged);
-    if (homeRefreshBus.consumePending()) {
-      _viewModel.refresh(preserveExisting: true);
-    }
     _backgroundSub = _backgroundService.backgroundStream.listen((url) {
       if (mounted) _backdropUrlNotifier.value = url;
     });
@@ -286,7 +292,7 @@ class _HomeShellState extends State<_HomeShell>
     _lastBlockedParentalRatings = _userPrefs.get(
       UserPreferences.blockedParentalRatings,
     );
-    _lastSeerrAvailable = _pluginSyncService.seerrAvailable;
+    _lastKidsMode = _userPrefs.get(UserPreferences.kidsModeEnabled);
     _lastEnableRadarrCalendar = _userPrefs.get(UserPreferences.enableRadarrCalendar);
     _lastEnableSonarrCalendar = _userPrefs.get(UserPreferences.enableSonarrCalendar);
     _lastMergeRadarrSonarrCalendars = _userPrefs.get(UserPreferences.mergeRadarrSonarrCalendars);
@@ -297,7 +303,6 @@ class _HomeShellState extends State<_HomeShell>
     _lastSonarrCalendarShowEpisodeInfo = _userPrefs.get(UserPreferences.sonarrCalendarShowEpisodeInfo);
     _lastSonarrCalendarShowDate = _userPrefs.get(UserPreferences.sonarrCalendarShowDate);
 
-    _pluginSyncService.addListener(_onPluginSyncChanged);
     _userPrefs.addListener(_onPrefsChanged);
     _lastCanReachServer = _connectivity?.canReachServer ?? true;
     _connectivity?.addListener(_onServerReachabilityChanged);
@@ -308,9 +313,9 @@ class _HomeShellState extends State<_HomeShell>
         "Accueil dessiné (${_viewModel.rows.where((r) => r.items.isNotEmpty).length} rangées pleines)",
       ),
     );
-    if (!_viewModel.consumePrewarm()) {
-      _viewModel.load(preserveExisting: _viewModel.rows.isNotEmpty);
-    }
+    unawaited(
+      _viewModel.loadForScreen(asked: homeRefreshBus.consumePending()),
+    );
   }
 
   /// The rows on screen were built before the watched state changed, so patch
@@ -323,6 +328,7 @@ class _HomeShellState extends State<_HomeShell>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _whileSeen.follow(context);
     final route = ModalRoute.of(context);
     if (route == null || route == _observedRoute) return;
     if (_observedRoute != null) {
@@ -355,6 +361,7 @@ class _HomeShellState extends State<_HomeShell>
 
   @override
   void dispose() {
+    _whileSeen.dispose();
     InlineBackInterceptor.remove(_backToTabs);
     ProviderCatalogRefresher.webMaTvAddress.removeListener(_onWebMaTvAddress);
     if (_observedRoute != null) {
@@ -373,7 +380,6 @@ class _HomeShellState extends State<_HomeShell>
     _backdropUrlNotifier.dispose();
     _isHoverPausedNotifier.dispose();
     _isScrolledToTopNotifier.dispose();
-    _pluginSyncService.removeListener(_onPluginSyncChanged);
     _userPrefs.removeListener(_onPrefsChanged);
     _connectivity?.removeListener(_onServerReachabilityChanged);
     if (_themeMusicRegistered) {
@@ -384,14 +390,6 @@ class _HomeShellState extends State<_HomeShell>
   }
 
 
-  void _onPluginSyncChanged() {
-    if (!mounted) return;
-    final seerrAvailable = _pluginSyncService.seerrAvailable;
-    if (seerrAvailable == _lastSeerrAvailable) return;
-    _lastSeerrAvailable = seerrAvailable;
-    _viewModel.refresh(newSectionsOnly: true);
-  }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
@@ -399,9 +397,10 @@ class _HomeShellState extends State<_HomeShell>
         lastFullLoad: _viewModel.lastFullLoadAt,
         now: DateTime.now(),
       )) {
-        _viewModel.refresh(preserveExisting: true);
+        _viewModel.refresh(preserveExisting: true, lazily: true);
       } else {
         unawaited(_viewModel.refreshResumeAndNextUp());
+        _refreshLiveRows();
       }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
@@ -427,8 +426,17 @@ class _HomeShellState extends State<_HomeShell>
       couldReachServer: _lastCanReachServer,
     );
     _lastCanReachServer = canReach;
+    // The app itself asks Home to reload, either way the server goes.
     if (!reloads || !mounted) return;
-    _viewModel.refresh(preserveExisting: true);
+    // The few tries made at sign-in all missed: without another one, nothing
+    // of Seerr shows until the next launch.
+    if (_pluginSyncService.answeredAt == null) {
+      unawaited(
+        _pluginSyncService.refreshAvailability(
+          GetIt.instance<MediaServerClient>(),
+        ),
+      );
+    }
   }
 
   void _onPrefsChanged() {
@@ -488,8 +496,20 @@ class _HomeShellState extends State<_HomeShell>
 
       _viewModel.refresh();
     }
+    final kidsMode = _userPrefs.get(UserPreferences.kidsModeEnabled);
+    if (kidsMode != _lastKidsMode) {
+      _lastKidsMode = kidsMode;
+      // Kids Mode lets few rows through: none of the others may stay on screen
+      // while the new ones load.
+      _viewModel.refresh(preserveExisting: false);
+    }
     _maybeRegisterThemeMusic();
-    setState(() {});
+    // Under another page, one redraw on the way back does for them all.
+    _whileSeen.run(_redraw);
+  }
+
+  void _redraw() {
+    if (mounted) setState(() {});
   }
 
   void onItemSelected(
@@ -605,6 +625,7 @@ class _HomeShellState extends State<_HomeShell>
     // empty, so once it lands, re-assert focus in case it held the focused row.
     Future.delayed(const Duration(milliseconds: 300), () async {
       if (!mounted) return;
+      _refreshLiveRows();
       await _viewModel.refreshResumeAndNextUp();
       if (!mounted) return;
       _contentRowsKey.currentState?.ensureFocusAfterReturnRefresh();
@@ -874,21 +895,10 @@ class _ContentRowsState extends State<_ContentRows>
       unawaited(context.push(Destinations.providerPlayer(url: rec, title: '${r['title'] ?? item.name}')));
       return;
     }
-    final ids = [for (final x in (r['ids'] as List? ?? const [])) '$x'];
-    if (ids.isEmpty) return;
-    final chans = await MaTvClient().channelsByIds(ids);
-    if (chans == null || chans.isEmpty || !context.mounted) return;
-    final wanted = ids[((r['index'] as num?)?.toInt() ?? 0).clamp(0, ids.length - 1)];
-    final at = chans.indexWhere((c) => c.id == wanted);
-    await Navigator.of(context, rootNavigator: true).push(
-      maTvRoute<void>(
-        (_) => MaTvPlayerScreen(
-          channels: chans,
-          startIndex: at < 0 ? 0 : at,
-          categoryId: 'all',
-          categoryLabel: '',
-        ),
-      ),
+    await openMaTvChannels(
+      context,
+      [for (final x in (r['ids'] as List? ?? const [])) '$x'],
+      index: (r['index'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -906,8 +916,12 @@ class _ContentRowsState extends State<_ContentRows>
       unawaited(resumeReplay(context, '${r['id']}'));
       return;
     }
+    if (r is! Map) return;
     final catalog = currentProviderCatalog();
-    if (r is! Map || catalog == null) return;
+    if (catalog == null) {
+      sayMaTvSilent(context);
+      return;
+    }
     String v(String k) => '${r[k] ?? ''}';
     // Comme les titres du serveur : la fiche, où « Reprendre » attend.
     if (openProviderFiche(context, series: v('kind') == 'series', tmdbId: v('tmdb'), title: v('name'))) {
@@ -1034,7 +1048,9 @@ class _ContentRowsState extends State<_ContentRows>
 
   /// The mock-up closes Home with a band that leads to Explorer.
   bool get _showVjodExploreBand =>
-      _vjodTheme && GetIt.instance<PluginSyncService>().seerrAvailable;
+      _vjodTheme &&
+      GetIt.instance<PluginSyncService>().seerrAvailable &&
+      !GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled);
 
   /// Down from the last row: scroll to the band and focus its first chip.
   Future<void> _focusVjodExploreBand() async {
@@ -1363,6 +1379,11 @@ class _ContentRowsState extends State<_ContentRows>
   FocusNode? _lastGlobalPrimaryFocus;
   final _v2Expansion = ModernCardExpansion();
   final Set<String> _v2FocusPrefetchedUrls = <String>{};
+  Timer? _neighborPrefetchTimer;
+  static const _neighborPrefetchDelay = Duration(milliseconds: 100);
+
+  /// The Modern card focused last, to know which way the remote is heading.
+  (String rowId, int index)? _lastModernFocus;
 
   // Warming the next rows' posters. Debounced like the backdrop, because a
   // held D-pad passes rows the user never settles on. Capped in flight so the
@@ -1379,6 +1400,9 @@ class _ContentRowsState extends State<_ContentRows>
   final Map<String, Future<void>> _v2RatingsRequests = {};
   late bool _lastMedia3PreviewPreference;
   List<double> _rowTopOffsets = [];
+
+  /// The ids of the rows [_rowTopOffsets] was worked out for.
+  List<String> _rowOffsetIds = const [];
   List<double> _rowExtents = [];
   List<double> _cachedRowTargetOffsets = [];
   double _cachedRowTargetMaxScrollExtent = -1.0;
@@ -1415,6 +1439,10 @@ class _ContentRowsState extends State<_ContentRows>
         oldWidget.viewModel.onTastePrompt = null;
       }
       widget.viewModel.onTastePrompt = _promptTaste;
+      if (oldWidget.viewModel.rowInUse == _rowInUse) {
+        oldWidget.viewModel.rowInUse = null;
+      }
+      widget.viewModel.rowInUse = _rowInUse;
     }
     final rowsChanged = !listEquals(oldWidget.viewModel.rows, widget.viewModel.homeRows);
     if (rowsChanged || oldWidget.prefs != widget.prefs) {
@@ -1665,6 +1693,7 @@ class _ContentRowsState extends State<_ContentRows>
     super.initState();
     widget.viewModel.onRequestsReady = _announceReadyRequests;
     widget.viewModel.onTastePrompt = _promptTaste;
+    widget.viewModel.rowInUse = _rowInUse;
     HardwareKeyboard.instance.addHandler(_handleGlobalHardwareKey);
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addObserver(this);
@@ -1721,8 +1750,14 @@ class _ContentRowsState extends State<_ContentRows>
   }
 
   void _onViewModelChanged() {
+    final held = _activeFocusedRowIndex;
+    final heldId = held != null && held >= 0 && held < _rowOffsetIds.length
+        ? _rowOffsetIds[held]
+        : null;
+    final heldTop = heldId == null ? 0.0 : _rowTopOffsets[held!];
     _invalidateStaticRowHeightCache();
     _updateOffsets();
+    if (heldId != null) _followRow(heldId, heldTop);
     _clearSelectionOnceEmpty();
     if (mounted) setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1730,6 +1765,50 @@ class _ContentRowsState extends State<_ContentRows>
       _checkAllRowsFillViewport();
       _scheduleRowPrefetch();
     });
+  }
+
+  /// The id of the row in use. A finger doesn't rest on any.
+  String? _rowInUse() {
+    if (PlatformDetection.useMobileUi) return null;
+    final at = _activeFocusedRowIndex;
+    return at != null && at >= 0 && at < _rowOffsetIds.length
+        ? _rowOffsetIds[at]
+        : null;
+  }
+
+  /// Rows land one after another, and one landing or leaving above the row in
+  /// use slid it away with the remote's focus still on it. Its index and the
+  /// view follow, so nothing moves under the viewer. [topBefore] is where the
+  /// row stood in the list until now.
+  void _followRow(String rowId, double topBefore) {
+    if (!mounted) return;
+    final index = _rowOffsetIds.indexOf(rowId);
+    if (index < 0) return;
+    // Its fade, its spacing and the next step all go by this index.
+    _activeFocusedRowIndex = index;
+    if (PlatformDetection.useMobileUi || !_isHomeRouteActive()) return;
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    if (!position.hasContentDimensions) return;
+    // A recent wheel tick means the viewer is moving the list themselves.
+    final lastWheel = _lastMouseWheelTime;
+    if (lastWheel != null &&
+        DateTime.now().difference(lastWheel).inMilliseconds < 250) {
+      return;
+    }
+    final target = homeOffsetKeepingRow(
+      offset: position.pixels,
+      moved: _rowTopOffsets[index] - topBefore,
+      rowBottom: _rowTopOffsets[index] + _rowExtents[index],
+      viewportHeight: position.viewportDimension,
+      remote: PlatformDetection.isTV,
+    );
+    if (target == null) return;
+    // Before the frame that draws the change, so the row never flickers. A
+    // step under way was heading for where the row used to be.
+    _scrollController.jumpTo(
+      _verticalNavInFlight ? _restingOffsetForRow(index) ?? target : target,
+    );
   }
 
   void _onMediaBarStateChanged() {
@@ -1819,6 +1898,7 @@ class _ContentRowsState extends State<_ContentRows>
 
     _invalidateRowTargetOffsetCache();
     _rowTopOffsets = rowTopOffsets;
+    _rowOffsetIds = [for (final row in rows) row.id];
     _rowExtents = rowExtents;
     _overlayBottom = overlayBottom;
   }
@@ -1848,8 +1928,12 @@ class _ContentRowsState extends State<_ContentRows>
     if (widget.viewModel.onTastePrompt == _promptTaste) {
       widget.viewModel.onTastePrompt = null;
     }
+    if (widget.viewModel.rowInUse == _rowInUse) {
+      widget.viewModel.rowInUse = null;
+    }
     HardwareKeyboard.instance.removeHandler(_handleGlobalHardwareKey);
     _rowPrefetchDebounce?.cancel();
+    _neighborPrefetchTimer?.cancel();
     _v2Expansion.dispose();
     _audioArbiter.unregister(this);
     appRouter.routerDelegate.removeListener(_onRouteChanged);
@@ -2649,7 +2733,6 @@ class _ContentRowsState extends State<_ContentRows>
     required double v2ImageHeight,
     required double v2FocusedWidth,
     required bool useSeriesThumbs,
-    ImageFetchPriority priority = ImageFetchPriority.normal,
   }) {
     if (!mounted || PlatformDetection.useMobileUi) return;
 
@@ -2675,7 +2758,8 @@ class _ContentRowsState extends State<_ContentRows>
         url,
         layoutWidth: v2FocusedWidth,
         maxWidth: MediaCard.decodeMaxWidthFor(v2FocusedWidth / v2ImageHeight),
-        priority: priority,
+        // Never ahead of the posters on screen, still loading.
+        priority: ImageFetchPriority.low,
       ).catchError((_) {
         _v2FocusPrefetchedUrls.remove(url);
       }),
@@ -2689,16 +2773,32 @@ class _ContentRowsState extends State<_ContentRows>
     required double v2FocusedWidth,
     required bool useSeriesThumbs,
   }) {
-    final items = row.items;
-    for (final offset in const [1, -1]) {
-      final i = focusedIndex + offset;
-      if (i < 0 || i >= items.length) continue;
-      _prefetchV2FocusedImage(
-        items[i],
-        v2ImageHeight: v2ImageHeight,
-        v2FocusedWidth: v2FocusedWidth,
-        useSeriesThumbs: useSeriesThumbs,
-      );
+    final last = _lastModernFocus;
+    _lastModernFocus = (row.id, focusedIndex);
+    final light = VjodLight.on;
+    final neighbors = neighborsToPrefetch(
+      focused: focusedIndex,
+      previous: last != null && last.$1 == row.id ? last.$2 : null,
+      itemCount: row.items.length,
+      light: light,
+    );
+    void prefetch() {
+      for (final i in neighbors) {
+        _prefetchV2FocusedImage(
+          row.items[i],
+          v2ImageHeight: v2ImageHeight,
+          v2FocusedWidth: v2FocusedWidth,
+          useSeriesThumbs: useSeriesThumbs,
+        );
+      }
+    }
+
+    _neighborPrefetchTimer?.cancel();
+    if (light) {
+      // A held arrow passes cards nobody stops on.
+      _neighborPrefetchTimer = Timer(_neighborPrefetchDelay, prefetch);
+    } else {
+      prefetch();
     }
   }
 
@@ -2722,7 +2822,6 @@ class _ContentRowsState extends State<_ContentRows>
       v2ImageHeight: v2ImageHeight,
       v2FocusedWidth: v2FocusedWidth,
       useSeriesThumbs: useSeriesThumbs,
-      priority: ImageFetchPriority.low,
     );
   }
 
@@ -3195,7 +3294,7 @@ class _ContentRowsState extends State<_ContentRows>
     if (!widget.viewModel.homeRows[rowIndex].hasMore) return;
     final remaining = controller.position.maxScrollExtent - controller.offset;
     if (remaining <= _loadMoreTriggerDistance) {
-      widget.viewModel.loadMoreForRow(rowIndex);
+      widget.viewModel.loadMoreForRow(rowId);
     }
   }
 
@@ -3658,8 +3757,20 @@ class _ContentRowsState extends State<_ContentRows>
     final mediaBarEnabled = _isMediaBarEnabledByMode();
     final mediaBarState = widget.mediaBarViewModel.state;
     final firstRowIndex = rows.indexWhere(_rowHasFocusableItems);
+    final bannerReady =
+        mediaBarEnabled &&
+        mediaBarState is MediaBarReady &&
+        mediaBarState.items.isNotEmpty;
 
-    if (firstRowIndex > 0 && rows.take(firstRowIndex).any((r) => r.isLoading)) {
+    if (firstRowIndex > 0 &&
+        rows
+            .take(firstRowIndex)
+            .any(
+              // The banner has no reason to wait for what is on television.
+              (r) =>
+                  r.isLoading &&
+                  !(bannerReady && r.id == HomeViewModel.tvNowRowId),
+            )) {
       return;
     }
 
@@ -6279,7 +6390,7 @@ class _ContentRowsState extends State<_ContentRows>
             _finishSharedPreview();
           }
           if (index >= row.items.length - 8) {
-            widget.viewModel.loadMoreForRow(rowIndex);
+            widget.viewModel.loadMoreForRow(row.id);
           }
         },
         onLongPress: (_, item) => _onItemLongPress(item),

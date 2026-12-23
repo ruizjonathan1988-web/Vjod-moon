@@ -525,6 +525,36 @@ class Destinations {
       path.startsWith('/game-player/') ||
       path.startsWith('/local-game-player/');
 
+  /// The screens Back may close the app from: home, and those that come before
+  /// it. Any other page with nothing under it was opened by a notification, a
+  /// link or a set of tabs, and Back goes home from there.
+  static bool backMayQuit(String path) => switch (path) {
+    '' ||
+    startup ||
+    serverSelect ||
+    embyConnect ||
+    webDiagnostics ||
+    server ||
+    login ||
+    setup ||
+    home => true,
+    _ => false,
+  };
+
+  /// The pages Kids Mode closes: administration, live TV, and all that draws
+  /// on Seerr or the channels, where no parental rating reaches.
+  static bool closedInKidsMode(String path) => const [
+    admin,
+    '/seerr',
+    liveTv,
+    direct,
+    sport,
+    catalogue,
+    explorer,
+    bientot,
+    enRoute,
+  ].any(path.startsWith);
+
   /// The video player turns Escape into leaving fullscreen and the game player
   /// turns it into its own overlay, so both need the global handlers to stand
   /// aside. Every other playback screen relies on being popped from there, so

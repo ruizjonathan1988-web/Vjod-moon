@@ -259,7 +259,7 @@ class _SeerrConfigScreenState extends State<SeerrConfigScreen> {
 
   Future<void> _setVjodPersonalize(bool value) async {
     await _seerrPrefs.setVjodPersonalize(value);
-    homeRefreshBus.requestAfterNavigation();
+    homeRefreshBus.requestNowOrAfterNavigation();
     if (!mounted) return;
     setState(() {});
   }
@@ -292,7 +292,7 @@ class _SeerrConfigScreenState extends State<SeerrConfigScreen> {
     );
     if (confirmed != true) return;
     await _seerrPrefs.resetVjodLearning();
-    homeRefreshBus.requestAfterNavigation();
+    homeRefreshBus.requestNowOrAfterNavigation();
     if (!mounted) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(

@@ -248,10 +248,11 @@ class SearchViewModel extends ChangeNotifier {
     _shownFor = query;
   }
 
-  /// A letter added: what is on screen keeps only what still matches, at
-  /// once, while the servers are asked.
+  /// A letter added, or another word: what is on screen keeps only what still
+  /// matches, at once, while the servers are asked.
   void _narrowTo(String query) {
-    if (_shownFor.isEmpty || !query.startsWith(_shownFor)) return;
+    // Letters erased: all of it still answers the shorter text.
+    if (_shownFor.isEmpty || _shownFor.startsWith(query)) return;
     final words = foldForSearch(query).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
     bool ok(String? text) {
       final t = foldForSearch(text ?? '');
@@ -274,6 +275,7 @@ class SearchViewModel extends ChangeNotifier {
     if (trimmed.isEmpty) return;
     _query = trimmed;
     _debounceTimer?.cancel();
+    _narrowTo(trimmed);
     _state = SearchState.loading;
     notifyListeners();
     _executeSearch(trimmed);
