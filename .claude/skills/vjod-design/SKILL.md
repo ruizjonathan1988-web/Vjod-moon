@@ -31,7 +31,7 @@ Source de référence : `lib/ui/widgets/vjod/vjod_source_color.dart` et `package
 ## 2. Le style
 
 - Fond presque noir `#0B0B0D`, texte ivoire `#EDEBE6`. Pas de noir pur ni de blanc pur.
-- Titres d'écran et titres de film en Anton, capitales : `vjodDisplay(taille)`. Le reste en Roboto. Jamais un paragraphe en Anton.
+- Titres d'écran et titres de film en Anton, capitales : `Text(titre.toUpperCase(), style: vjodDisplay(taille))`. Le reste en Roboto. Jamais un paragraphe en Anton.
 - **Le bouton principal est ivoire à texte sombre**, les autres gris foncé : `VjodButton(light: true)` puis `VjodButton()`. Un seul bouton principal par écran.
 - Coins peu arrondis, comme une affiche : 4 à 6. La forme pilule est réservée aux filtres et aux choix.
 - L'image du film fait le décor. Pas de dégradé ni de lueur ajoutés sans raison.
@@ -45,9 +45,9 @@ Source de référence : `lib/ui/widgets/vjod/vjod_source_color.dart` et `package
 - Haut, bas, gauche, droite mènent toujours là où l'œil le prévoit. Aucun cul-de-sac : chaque élément s'atteint et se quitte.
 - Retour ferme ce qui est devant, une seule chose à la fois, et rend la sélection à l'endroit d'où l'on vient (`runAfterBackKeyUp`, `HubFocusMemory`).
 - OK agit, l'appui long ou Menu ouvre les options. Rien d'indispensable ne doit dépendre du seul appui long.
-- La touche OK n'est pas toujours la même : passe par `isSelectKey` / `isActivateKey` (`lib/util/focus/`), pas par une liste de touches refaite à la main.
+- La touche OK n'est pas toujours la même : passe par `isSelectKey` / `isActivateKey` (`lib/util/focus/`), pas par une liste de touches refaite à la main. `VjodFocusable` a encore la sienne, plus courte : à savoir si une télécommande ne répond pas.
 - Compte les appuis pour l'action principale. Si une version en demande plus qu'avant, il faut une bonne raison.
-- L'agrandissement au focus (1,02 à 1,06) a besoin de marge, sinon l'affiche est coupée ou recouvre sa voisine.
+- L'agrandissement au focus a besoin de marge, sinon l'affiche est coupée ou recouvre sa voisine. Il varie selon la pièce : 1,02 (`FocusTheme`), 1,12 sur télé pour les affiches (`MediaCard`, avec sa marge `MediaCard.focusGap`).
 
 ## 4. Lire de loin
 
@@ -74,8 +74,8 @@ Source de référence : `lib/ui/widgets/vjod/vjod_source_color.dart` et `package
 
 ## 6. Les petites box
 
-- Box SFR, Fire TV, projecteurs : 2 Go de mémoire au plus, puce graphique faible. Même VJOD, moins d'effets : `VjodLight.on` et `lib/util/device_performance.dart`.
-- Pas de flou en direct sur télé (`GlassCapability` le coupe). Pour un fond flou, `BakedBlurImage`.
+- Box SFR, Fire TV, projecteurs : 2 Go de mémoire au plus, puce graphique faible. Même VJOD, moins d'effets : `VjodLight.on` (en automatique, box de moins de 3 Go ou qui saccade) et `lib/util/device_performance.dart`.
+- Pas de flou en direct sur télé : `GlassCapability` le coupe par défaut sur Android TV, ne le contourne pas. Pour un fond flou, `BakedBlurImage`.
 - Pas d'animation permanente. Un changement d'état dure 120 à 150 ms.
 - Une image se charge à la taille affichée (`BoundedNetworkImage`, `OfflineAwareImage`) ; une longue liste se construit au fur et à mesure (`ListView.builder`).
 - Respecte `MediaQuery.disableAnimationsOf(context)` : sans animation, l'écran final est le même.
@@ -84,9 +84,9 @@ Source de référence : `lib/ui/widgets/vjod/vjod_source_color.dart` et `package
 
 - Français simple, phrases courtes. Les textes récents tutoient ; beaucoup d'anciens vouvoient. **Dans un nouvel écran, tutoie ; ne mélange pas les deux dans un même écran.**
 - Un bouton dit ce qu'il fait : « Demander », « Autre idée », « Réessayer ». Pas « OK » ni « Valider ».
-- Un même état garde le même mot partout (tableau du § 1).
+- Un même état garde le même mot partout (tableau du § 1). C'est la cible, pas l'existant : on trouve aussi « Prêt », « Validé », « En attente » ou « Demander » selon l'écran. Ne crée pas un mot de plus.
 - Textes traduits par `AppLocalizations` (fichiers `lib/l10n/*.arb`) ou `vjodText(context, fr:, en:, ru:, zh:)`.
-- Jamais de mots « TV », « IPTV » ou « replay » sur une **page publique** (site, fiche de magasin, dépôt). Dans l'appli, ils sont permis.
+- Jamais de mots « TV », « IPTV » ou « replay » sur une **page publique** (site, fiche de magasin, présentation du dépôt). Dans l'appli et dans le code, ils sont permis.
 
 ## 8. Les quatre états d'un écran
 
