@@ -903,6 +903,7 @@ class HomeViewModel extends ChangeNotifier {
           effectiveConfigs.any(
             (c) => c.isBuiltin && c.type == HomeSectionType.resume,
           );
+      _laidOutSections = effectiveConfigs;
 
       final List<HomeSectionConfig> sectionsToLoad;
       if (newSectionsOnly) {
@@ -1199,6 +1200,33 @@ class HomeViewModel extends ChangeNotifier {
         .toList(growable: false);
   }
 
+  /// The sections the last [load] laid Home out with, in the viewer's order.
+  List<HomeSectionConfig> _laidOutSections = const [];
+
+  /// Where the main row of the section [type] goes when Home has none, as
+  /// once « Continuer » came back empty: above what is left of the section,
+  /// or above the sections that follow it. Null when Home doesn't show the
+  /// section, so nothing brings back a row the viewer turned off.
+  int? _placeForSection(HomeSectionType type) {
+    final at = _laidOutSections.indexWhere(
+      (c) => c.isBuiltin && c.type == type,
+    );
+    if (at < 0) return null;
+    // The media bar claims rows without ever building one.
+    final below = _laidOutSections
+        .skip(at + 1)
+        .where((c) => c.type != HomeSectionType.mediaBar);
+    var place = _rows.indexWhere(
+      (row) => below.any((c) => _rowBelongsToConfig(row, c)),
+    );
+    if (place < 0) place = _rows.length;
+    while (place > 0 &&
+        _rowBelongsToConfig(_rows[place - 1], _laidOutSections[at])) {
+      place--;
+    }
+    return place;
+  }
+
   List<AggregatedItem> _filterEmptyElements(List<AggregatedItem> items) {
     return items.where((item) {
       if (item.type == 'BoxSet' || item.type == 'Playlist') {
@@ -1465,21 +1493,21 @@ class HomeViewModel extends ChangeNotifier {
     try {
       await Future.wait([
         _refreshRowInPlace(
-          'resume',
+          HomeSectionType.resume,
           () => _multiServerEnabled
               ? _multiServerRepo.getAggregatedResume()
               : _dataSource.loadResume(_serverId),
           _prefs.filterContinueWatching,
         ),
         _refreshRowInPlace(
-          'nextUp',
+          HomeSectionType.nextUp,
           () => _multiServerEnabled
               ? _multiServerRepo.getAggregatedNextUp()
               : _dataSource.loadNextUp(_serverId),
           _prefs.filterNextUp,
         ),
         _refreshRowInPlace(
-          'resumeAudio',
+          HomeSectionType.resumeAudio,
           () => _multiServerEnabled
               ? _multiServerRepo.getAggregatedResumeAudio()
               : _dataSource.loadResumeAudio(_serverId),
@@ -1501,15 +1529,43 @@ class HomeViewModel extends ChangeNotifier {
   /// `poster`, `tmdb`, `ext`).
   static const iptvResumeKey = 'IptvResume';
 
+  /// What Kids Mode lets a child carry on with. The provider's catalogue has
+  /// no ratings, so none of its films or series; of the replays, only those
+  /// on the children's page, since any other may be the parent's.
+  static Future<List<IptvProgress>> _fitForKids(List<IptvProgress> list) async {
+    final replays = [
+      for (final p in list)
+        if (p.kind == 'replay') p,
+    ];
+    if (replays.isEmpty) return const [];
+    final page = await MaTvReplay().pageSaved(kids: true);
+    if (page == null) return const [];
+    final ids = {
+      for (final item in [
+        ...page.hero,
+        ...page.selection,
+        for (final row in page.rows) ...row.items,
+      ])
+        item.id,
+    };
+    return [
+      for (final p in replays)
+        if (ids.contains(p.id)) p,
+    ];
+  }
+
   /// The IPTV films and series this profile has under way (Ma TV keeps them
   /// on the seedbox), as cards; a press picks up where it was left.
   Future<HomeRow?> _loadIptvResumeRow() async {
     final List<IptvProgress> list;
     try {
-      list = await IptvProgressStore.list().timeout(
+      final all = await IptvProgressStore.list().timeout(
         const Duration(seconds: 6),
         onTimeout: () => const <IptvProgress>[],
       );
+      list = _prefs.get(UserPreferences.kidsModeEnabled)
+          ? await _fitForKids(all)
+          : all;
     } catch (_) {
       return null;
     }
@@ -1957,21 +2013,30 @@ class HomeViewModel extends ChangeNotifier {
       _rows[index] = row;
     } else {
       final after = _rows.indexWhere((r) => r.rowType == HomeRowType.resume);
-      if (after < 0) return;
-      _rows = List.of(_rows)..insert(after + 1, row);
+      // Nothing under way in the library: the row stands in for « Continuer ».
+      final place = after >= 0
+          ? after + 1
+          : _placeForSection(HomeSectionType.resume);
+      if (place == null) return;
+      _rows = List.of(_rows)..insert(place, row);
     }
     notifyListeners();
   }
 
-  /// Refetches the row with [rowId] and replaces it in place, or removes it when
-  /// it becomes empty. Does nothing when the row isn't currently present (e.g.
-  /// the section is disabled), so it never disturbs the rest of the list.
+  /// Refetches the row of [section] and replaces it in place, removes it when
+  /// it becomes empty, or brings it back when it was. Does nothing when Home
+  /// doesn't show the section, so it never disturbs the rest of the list.
   Future<void> _refreshRowInPlace(
-    String rowId,
+    HomeSectionType section,
     Future<HomeRow> Function() fetch,
     List<AggregatedItem> Function(List<AggregatedItem>) filter,
   ) async {
-    if (!_rows.any((r) => r.id == rowId)) return;
+    final blank = _placeholderForSection(section);
+    if (blank == null) return;
+    final rowId = blank.id;
+    if (!_rows.any((r) => r.id == rowId) && _placeForSection(section) == null) {
+      return;
+    }
     final HomeRow fresh;
     try {
       fresh = await fetch();
@@ -1979,9 +2044,17 @@ class HomeViewModel extends ChangeNotifier {
       // Transient failure: keep the existing row rather than wiping it.
       return;
     }
-    final index = _rows.indexWhere((r) => r.id == rowId);
-    if (index < 0) return;
     final items = _filterEmptyElements(filter(fresh.items));
+    final index = _rows.indexWhere((r) => r.id == rowId);
+    if (index < 0) {
+      final place = items.isEmpty ? null : _placeForSection(section);
+      if (place == null) return;
+      _emptySectionIds.remove(rowId);
+      _rows = List.of(_rows)
+        ..insert(place, fresh.copyWith(items: items, isLoading: false));
+      notifyListeners();
+      return;
+    }
     _rows = List.of(_rows);
     if (items.isEmpty) {
       _emptySectionIds.add(rowId);
@@ -3523,8 +3596,18 @@ class HomeViewModel extends ChangeNotifier {
     List<AggregatedItem> mergedItems, {
     int? totalCount,
   }) {
-    final resumeIndex = _rows.indexWhere((r) => r.id == 'resume');
-    if (resumeIndex < 0) return;
+    var resumeIndex = _rows.indexWhere((r) => r.id == 'resume');
+    if (resumeIndex < 0) {
+      // It came back empty earlier, which took it off Home: a film started
+      // since brings it back.
+      final place = mergedItems.isEmpty
+          ? null
+          : _placeForSection(HomeSectionType.resume);
+      final blank = _placeholderForSection(HomeSectionType.resume);
+      if (place == null || blank == null) return;
+      _rows = List.of(_rows)..insert(place, blank);
+      resumeIndex = place;
+    }
     _rows = List.of(_rows);
     if (mergedItems.isEmpty) {
       _emptySectionIds.add('resume');

@@ -128,3 +128,23 @@ HomeRowShift homeRowShiftFor({
   final opacity = (1.0 - (progress * 1.4)).clamp(0.0, 1.0);
   return HomeRowShift(shift: shift, opacity: opacity);
 }
+
+/// Where the list scrolls to when rows landing or leaving above the one in
+/// use moved it by [moved] points, so it stays put on screen.
+///
+/// Null leaves the view alone: nothing moved, or the list is still at its
+/// very top, where rows are meant to land, and the row (its bottom at
+/// [rowBottom]) is still on screen. A mouse has no focus to lose, so without
+/// a [remote] the top always stays the top.
+double? homeOffsetKeepingRow({
+  required double offset,
+  required double moved,
+  required double rowBottom,
+  required double viewportHeight,
+  required bool remote,
+}) {
+  if (moved.abs() <= 1.0) return null;
+  if (offset <= 1.0 && (!remote || rowBottom <= viewportHeight)) return null;
+  final target = offset + moved;
+  return target < 0.0 ? 0.0 : target;
+}

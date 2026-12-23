@@ -16,6 +16,7 @@ import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/preference/seerr_preferences.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/screens/home/home_view_model.dart';
+import 'package:moonfin/util/games/recent_games.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -334,5 +335,97 @@ void main() {
     resume.complete(populated('resume', HomeRowType.resume));
     await pumpEventQueue();
     expect(ids(vm), ['resume']);
+  });
+
+  test('un film commencé après coup ramène « Reprendre », au-dessus de la suite', () async {
+    final vm = await loadedWithEmptyResume();
+    expect(ids(vm), ['nextUp']);
+
+    final back = vm.refreshResumeAndNextUp();
+    await resumeStarted.future;
+    resume.complete(populated('resume', HomeRowType.resume));
+    await back;
+    expect(ids(vm), ['resume', 'nextUp']);
+  });
+
+  group('« Continuer » regroupée', () {
+    setUp(() async {
+      await prefs.set(UserPreferences.mergeContinueWatchingNextUp, true);
+      when(() => source.loadNextUp('http://server')).thenAnswer(
+        (_) async => const HomeRow(
+          id: 'nextUp',
+          title: 'Next Up',
+          rowType: HomeRowType.nextUp,
+        ),
+      );
+    });
+
+    /// Une partie de jeu toute fraîche suffit à remplir la rangée des
+    /// reprises qui ne viennent pas de la médiathèque.
+    Future<void> gameUnderWay() async {
+      GetIt.instance.registerSingleton<UserPreferences>(prefs);
+      await rememberGame(
+        RecentGame(route: 'jeu', title: 'Jeu', at: DateTime.now()),
+      );
+    }
+
+    test('revient quand un film est commencé après coup', () async {
+      final vm = model();
+      await vm.load();
+      await resumeStarted.future;
+      resume.complete(emptyResume);
+      await pumpEventQueue();
+      expect(ids(vm), isEmpty);
+      expectResumeLoad();
+
+      final back = vm.refreshResumeAndNextUp();
+      await resumeStarted.future;
+      resume.complete(populated('resume', HomeRowType.resume));
+      await back;
+      expect(ids(vm), ['resume']);
+      expect(vm.rows.single.isLoading, isFalse);
+    });
+
+    test('revient aussi quand une autre rangée tient déjà sa place', () async {
+      await gameUnderWay();
+      final vm = model(
+        cached: [
+          populated(HomeViewModel.iptvResumeRowId, HomeRowType.pluginDynamic),
+        ],
+      );
+      await vm.load();
+      await resumeStarted.future;
+      resume.complete(populated('resume', HomeRowType.resume));
+      await pumpEventQueue();
+      expect(ids(vm), ['resume']);
+      expect(vm.rows.single.items.map((i) => i.id), contains('resume-item'));
+    });
+
+    test('laisse « Reprendre une partie » seule quand elle est vide', () async {
+      await gameUnderWay();
+      final vm = model();
+      await vm.load();
+      await resumeStarted.future;
+      resume.complete(emptyResume);
+      await pumpEventQueue();
+      expect(ids(vm), [HomeViewModel.iptvResumeRowId]);
+    });
+
+    test('ne revient pas quand la personne a éteint la section', () async {
+      await gameUnderWay();
+      await prefs.setHomeSectionsConfig([
+        for (final cfg in HomeSectionConfig.defaults())
+          cfg.copyWith(enabled: cfg.type == HomeSectionType.nextUp),
+      ]);
+      final vm = model();
+      await vm.load();
+
+      final back = vm.refreshResumeAndNextUp();
+      await resumeStarted.future;
+      resume.complete(populated('resume', HomeRowType.resume));
+      await back;
+      await pumpEventQueue();
+      expect(ids(vm), isEmpty);
+    });
   });
 }

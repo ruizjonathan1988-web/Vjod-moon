@@ -1379,6 +1379,9 @@ class _ContentRowsState extends State<_ContentRows>
   final Map<String, Future<void>> _v2RatingsRequests = {};
   late bool _lastMedia3PreviewPreference;
   List<double> _rowTopOffsets = [];
+
+  /// The ids of the rows [_rowTopOffsets] was worked out for.
+  List<String> _rowOffsetIds = const [];
   List<double> _rowExtents = [];
   List<double> _cachedRowTargetOffsets = [];
   double _cachedRowTargetMaxScrollExtent = -1.0;
@@ -1721,8 +1724,14 @@ class _ContentRowsState extends State<_ContentRows>
   }
 
   void _onViewModelChanged() {
+    final held = _activeFocusedRowIndex;
+    final heldId = held != null && held >= 0 && held < _rowOffsetIds.length
+        ? _rowOffsetIds[held]
+        : null;
+    final heldTop = heldId == null ? 0.0 : _rowTopOffsets[held!];
     _invalidateStaticRowHeightCache();
     _updateOffsets();
+    if (heldId != null) _followRow(heldId, heldTop);
     _clearSelectionOnceEmpty();
     if (mounted) setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1730,6 +1739,41 @@ class _ContentRowsState extends State<_ContentRows>
       _checkAllRowsFillViewport();
       _scheduleRowPrefetch();
     });
+  }
+
+  /// Rows land one after another, and one landing or leaving above the row in
+  /// use slid it away with the remote's focus still on it. Its index and the
+  /// view follow, so nothing moves under the viewer. [topBefore] is where the
+  /// row stood in the list until now.
+  void _followRow(String rowId, double topBefore) {
+    if (!mounted) return;
+    final index = _rowOffsetIds.indexOf(rowId);
+    if (index < 0) return;
+    // Its fade, its spacing and the next step all go by this index.
+    _activeFocusedRowIndex = index;
+    if (PlatformDetection.useMobileUi || !_isHomeRouteActive()) return;
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    if (!position.hasContentDimensions) return;
+    // A recent wheel tick means the viewer is moving the list themselves.
+    final lastWheel = _lastMouseWheelTime;
+    if (lastWheel != null &&
+        DateTime.now().difference(lastWheel).inMilliseconds < 250) {
+      return;
+    }
+    final target = homeOffsetKeepingRow(
+      offset: position.pixels,
+      moved: _rowTopOffsets[index] - topBefore,
+      rowBottom: _rowTopOffsets[index] + _rowExtents[index],
+      viewportHeight: position.viewportDimension,
+      remote: PlatformDetection.isTV,
+    );
+    if (target == null) return;
+    // Before the frame that draws the change, so the row never flickers. A
+    // step under way was heading for where the row used to be.
+    _scrollController.jumpTo(
+      _verticalNavInFlight ? _restingOffsetForRow(index) ?? target : target,
+    );
   }
 
   void _onMediaBarStateChanged() {
@@ -1819,6 +1863,7 @@ class _ContentRowsState extends State<_ContentRows>
 
     _invalidateRowTargetOffsetCache();
     _rowTopOffsets = rowTopOffsets;
+    _rowOffsetIds = [for (final row in rows) row.id];
     _rowExtents = rowExtents;
     _overlayBottom = overlayBottom;
   }
