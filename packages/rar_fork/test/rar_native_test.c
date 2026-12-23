@@ -5,6 +5,7 @@
 #include "../src/rar_native.c"
 
 #include <dirent.h>
+#include <sys/stat.h>
 
 // Trois pages (dont une dans un sous-dossier et une sans type déclaré) et
 // quatre entrées qui ne sont pas des pages.
@@ -51,7 +52,10 @@ static void check(int ok, const char* what) {
 
 static int holds(const char* dir, const char* name, const char* content) {
     char path[512], text[16] = "";
+    struct stat st;
     snprintf(path, sizeof(path), "%s/%s", dir, name);
+    // Lisible par l'appli, même quand le test tourne en administrateur.
+    if (stat(path, &st) != 0 || !(st.st_mode & S_IRUSR)) return 0;
     FILE* f = fopen(path, "rb");
     if (!f) return 0;
     size_t n = fread(text, 1, sizeof(text) - 1, f);

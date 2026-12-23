@@ -293,6 +293,9 @@ RAR_EXPORT int rar_extract(
         // Update entry pathname
         archive_entry_set_pathname(entry, full_path);
 
+        // Its own permissions could keep the app from reading the page.
+        archive_entry_set_mode(entry, AE_IFREG | 0600);
+
         // Create parent directory if needed
         char* parent = get_parent_directory(full_path);
         if (parent) {
