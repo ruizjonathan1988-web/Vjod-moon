@@ -884,10 +884,12 @@ class SessionRepository {
         for (final item in items.reversed) {
           manager.queueService.insertNext(item);
         }
+        if (items.length < loaded.length) await _sayRemoteItemFailed();
         break;
       case 'playlast':
       case 'enqueue':
         manager.queueService.addItems(items);
+        if (items.length < loaded.length) await _sayRemoteItemFailed();
         break;
       case 'playnow':
       default:
@@ -904,7 +906,7 @@ class SessionRepository {
   /// The phone that sent the title only sees that nothing starts, so this
   /// screen says why.
   Future<void> _sayRemoteItemFailed() => _showRemoteMessage(
-    'Le titre envoyé n’a pas pu être chargé. Réessaie dans un instant.',
+    'Un titre envoyé n’a pas pu être chargé. Réessaie dans un instant.',
     'Envoi vers cet appareil',
   );
 

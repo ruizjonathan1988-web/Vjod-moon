@@ -26,6 +26,13 @@ void showPlayerFor(GoRouter router, AggregatedItem item) {
       : Destinations.videoPlayer;
   if (current == wanted) return;
   if (current == Destinations.audioPlayer) {
+    // Music opened over a film: that film's screen is still there, and takes
+    // the new title.
+    if (matches.length > 1 &&
+        matches[matches.length - 2].matchedLocation == wanted) {
+      router.pop();
+      return;
+    }
     // The music screen has no picture. Closing it doesn't stop playback, so it
     // can go. The video screen does stop it on its way out, which is why music
     // still opens over it rather than instead of it.

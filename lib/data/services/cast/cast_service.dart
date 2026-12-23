@@ -177,7 +177,9 @@ class CastService {
     if (++_missedPolls != _remoteGoneAfter) return;
     castDiag('receiver gone (${kind.name})', level: LogLevel.warning);
     remoteStateNotifier.value = null;
-    remoteErrorNotifier.value = 'l’appareil ne répond plus';
+    // Cleared first: the same words a second time would not notify anyone.
+    remoteErrorNotifier.value = null;
+    remoteErrorNotifier.value = 'plus de nouvelles de l’appareil';
   }
 
   void _stopRemotePolling() {

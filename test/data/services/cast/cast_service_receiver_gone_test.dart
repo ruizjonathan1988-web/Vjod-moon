@@ -60,7 +60,7 @@ void main() {
     await tester.pump(const Duration(seconds: 20));
 
     expect(cast.remoteStateNotifier.value, isNull);
-    expect(cast.remoteErrorNotifier.value, contains('ne répond plus'));
+    expect(cast.remoteErrorNotifier.value, contains('plus de nouvelles'));
     await cast.dispose();
   });
 

@@ -693,16 +693,18 @@ class SyncPlayManager extends ChangeNotifier {
     if (serverId == null) return;
 
     final loaded = await Future.wait(update.playlist.map((entry) async {
-      try {
-        final raw = await client.itemsApi.getItem(entry.itemId);
-        return AggregatedItem(
-          id: entry.itemId,
-          serverId: serverId,
-          rawData: raw,
-        );
-      } catch (_) {
-        return null;
+      // Asked twice: one lost answer must not cost the viewer the group.
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          final raw = await client.itemsApi.getItem(entry.itemId);
+          return AggregatedItem(
+            id: entry.itemId,
+            serverId: serverId,
+            rawData: raw,
+          );
+        } catch (_) {}
       }
+      return null;
     }));
     if (!_state.enabled) return;
     if (_state.currentPlaylistItemId != targetPlaylistItemId) return;
@@ -733,9 +735,13 @@ class SyncPlayManager extends ChangeNotifier {
       if (!shouldAutoPlay && _playbackManager.state.isPlaying) {
         await _playbackManager.pause();
       }
-      _ensurePlayerRouteForItem(items[startIndex]);
+      // The group may have stopped, or moved on, while this was opening.
+      if (identical(_playbackManager.queueService.currentItem, items[startIndex])) {
+        _ensurePlayerRouteForItem(items[startIndex]);
+      }
     } catch (e) {
       _logger.w('SyncPlay failed to load remote queue', error: e);
+      _setError('Le titre du groupe n’a pas pu être lancé ici.');
     } finally {
       _applyingRemoteCommand = false;
     }

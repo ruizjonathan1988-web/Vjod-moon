@@ -76,5 +76,11 @@ void main() {
       Destinations.videoPlayer,
       Destinations.audioPlayer,
     ]);
+
+    await show(tester, 'Movie');
+    expect(onScreen(), [
+      '/',
+      Destinations.videoPlayer,
+    ], reason: 'le premier lecteur reprend, sans en empiler un second');
   });
 }
