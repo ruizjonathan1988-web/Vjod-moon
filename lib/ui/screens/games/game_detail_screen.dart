@@ -44,7 +44,9 @@ import '../../../util/games/game_pc.dart';
 import '../../../util/games/game_pc_service.dart';
 import '../../../util/games/game_pc_share.dart';
 import '../../../util/games/game_ready.dart';
+import '../../../util/games/game_lists.dart';
 import '../../../util/games/recent_games.dart';
+import '../../../util/games/romm_service.dart';
 import 'external_game_launch_screen.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/tv_image_cache_stub.dart'
@@ -278,12 +280,31 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     return KeyEventResult.ignored;
   }
 
+  /// Relit tout, y compris l'accès à RomM s'il avait manqué.
+  void _retryLoad() {
+    RommStore.forgetMaTvProbe();
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    unawaited(_load());
+  }
+
   Future<void> _load() async {
-    final games = gamesApiForLibrary(widget.libraryId);
+    final romm = isRommLibrary(widget.libraryId);
+    var games = gamesApiForLibrary(widget.libraryId);
+    if (games == null && romm) {
+      // Ouverte depuis l'Accueil avant que RomM soit branché.
+      await RommStore.load();
+      if (!mounted) return;
+      games = gamesApiForLibrary(widget.libraryId);
+    }
     if (games == null) {
       setState(() {
         _loading = false;
-        _error = 'Ce serveur ne gère pas les jeux.';
+        _error = romm
+            ? 'RomM ne répond pas.'
+            : 'Ce serveur ne gère pas les jeux.';
       });
       return;
     }
@@ -382,7 +403,11 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
 
   Future<void> _loadRelated(GamesApi games, GameDetail game) async {
     try {
-      final all = await games.getGames(widget.libraryId, system: game.system);
+      final all = await GameLists.first(
+        games,
+        widget.libraryId,
+        game.system,
+      );
       if (!mounted) return;
       setState(() {
         _related = all
@@ -432,7 +457,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       unawaited(rememberGame(RecentGame(
         route: Destinations.gameDetailOf(widget.libraryId, game.id),
         title: game.title,
-        system: game.system,
+        system: game.systemLabel,
       )));
       Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => ExternalGameLaunchScreen(
@@ -511,7 +536,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     unawaited(rememberGame(RecentGame(
       route: Destinations.gameDetailOf(widget.libraryId, game.id),
       title: game.title,
-      system: game.system,
+      system: game.systemLabel,
     )));
     context.push(
       Destinations.gamePlayerOf(
@@ -687,7 +712,18 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(_error!, textAlign: TextAlign.center),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_error!, textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton(
+                autofocus: true,
+                onPressed: _retryLoad,
+                child: Text(AppLocalizations.of(context).retry),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -887,7 +923,7 @@ class _PortraitBody extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 22, bottom: 24),
               child: GamePosterRail(
-                title: 'Plus de jeux ${game.system}',
+                title: 'Plus de jeux ${game.systemLabel}',
                 games: related,
                 artworkScope: artworkScope,
                 artworkDataSource: artworkDataSource,
@@ -1035,7 +1071,7 @@ class _LandscapeBody extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 28),
                     child: GamePosterRail(
-                      title: 'Plus de jeux ${game.system}',
+                      title: 'Plus de jeux ${game.systemLabel}',
                       games: related,
                       artworkScope: artworkScope,
                       artworkDataSource: artworkDataSource,
@@ -1385,7 +1421,7 @@ class _HeroTitle extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text(
-          game.system,
+          game.systemLabel,
           style: const TextStyle(color: Colors.white70, fontSize: 14),
         ),
         if (_metaSummary(game) case final summary?) ...[

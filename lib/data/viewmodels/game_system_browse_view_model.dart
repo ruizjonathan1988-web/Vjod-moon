@@ -5,7 +5,10 @@ import 'package:server_core/server_core.dart';
 
 import '../../util/game_browse_filter.dart';
 import '../../util/game_library.dart';
+import '../../util/games/game_lists.dart';
 import '../../util/games/merged_game_library.dart';
+import '../../util/games/romm.dart';
+import '../../util/games/romm_service.dart';
 import '../services/games/local_game_thumbnails.dart';
 import '../services/games/local_games.dart';
 
@@ -50,7 +53,7 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
   static const backdropDebounceDuration = Duration(milliseconds: 650);
   static const detailCacheCapacity = 128; // max limit for LRU cache. Semi-arbitrary and tunable if issues arise
 
-  final GamesApi? _gamesApi;
+  GamesApi? _gamesApi;
   final String libraryId;
   final String systemId;
   final String? _providedSystemName;
@@ -137,6 +140,12 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
         await LocalGamesStore.instance.load();
       } catch (_) {}
     }
+    if (_gamesApi == null && isRommLibrary(libraryId)) {
+      // Ouverte avant que RomM soit branché, ou « Réessayer » après une panne.
+      RommStore.forgetMaTvProbe();
+      await RommStore.load();
+      _gamesApi = gamesApiForLibrary(libraryId);
+    }
     final deviceGames = await _deviceGamesOfSystem();
     final localOnly = isLocalGamesLibrary(libraryId);
     final api = localOnly ? null : _gamesApi;
@@ -155,7 +164,7 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
       var serverGames = const <GameSummary>[];
       if (api != null) {
         try {
-          serverGames = await api.getGames(libraryId, system: systemId);
+          serverGames = await GameLists.all(api, libraryId, systemId);
         } catch (exception) {
           // Offline: the device games still play.
           if (deviceGames.isEmpty) rethrow;

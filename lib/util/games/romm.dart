@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:server_core/server_core.dart';
 
@@ -20,6 +21,11 @@ const String rommLibraryId = 'romm';
 
 /// Si [libraryId] est la bibliothèque RomM.
 bool isRommLibrary(String libraryId) => libraryId == rommLibraryId;
+
+/// La console telle qu'on peut la montrer, vide pour un simple numéro : les
+/// jeux RomM étaient notés ainsi avant qu'on garde le nom de leur console.
+String shownGameSystem(String system) =>
+    int.tryParse(system) == null ? system : '';
 
 /// Le nom donné au jeton que VJOD crée dans RomM (visible dans le profil
 /// RomM, où on peut le révoquer).
@@ -300,6 +306,9 @@ class RommRom {
   final int platformId;
   final String platformFsSlug;
   final String platformSlug;
+
+  /// Le nom de la console, comme dans RomM (« Game Boy Advance »).
+  final String platformName;
   final String name;
   final String fsName;
   final String fsNameNoExt;
@@ -327,6 +336,7 @@ class RommRom {
     required this.fsName,
     this.platformFsSlug = '',
     this.platformSlug = '',
+    this.platformName = '',
     this.name = '',
     this.fsNameNoExt = '',
     this.sizeBytes = 0,
@@ -372,6 +382,14 @@ class RommRom {
       platformId: _int(json['platform_id']),
       platformFsSlug: _str(json['platform_fs_slug']),
       platformSlug: _str(json['platform_slug']),
+      platformName: [
+        for (final key in [
+          'platform_custom_name',
+          'platform_display_name',
+          'platform_name',
+        ])
+          if (_str(json[key]).isNotEmpty) _str(json[key]),
+      ].firstOrNull ?? '',
       name: _str(json['name']),
       fsName: _str(json['fs_name']),
       fsNameNoExt: _str(json['fs_name_no_ext']),
@@ -395,6 +413,7 @@ class RommRom {
     id: '$id',
     title: title,
     system: '$platformId',
+    systemName: platformName,
     core: system ?? '',
     fileName: fileName,
   );
@@ -407,6 +426,7 @@ class RommRom {
       id: '$id',
       title: title,
       system: '$platformId',
+      systemName: platformName,
       core: system ?? '',
       fileName: fileName,
       sizeBytes: sizeBytes,
@@ -454,27 +474,59 @@ class RommRomPage {
 /// liste pour les anciennes versions de RomM.
 RommRomPage parseRommRomPage(String body) {
   try {
-    final json = jsonDecode(body);
-    final List raw;
-    int total;
-    if (json is Map) {
-      raw = json['items'] is List ? json['items'] as List : const [];
-      total = _int(json['total']);
-    } else if (json is List) {
-      raw = json;
-      total = json.length;
-    } else {
-      return const RommRomPage([], 0);
-    }
-    final items = [
-      for (final item in raw)
-        if (item is Map) RommRom.fromJson(item.cast<String, dynamic>()),
-    ];
-    if (total < items.length) total = items.length;
-    return RommRomPage(items, total);
+    return _romPage(jsonDecode(body)) ?? const RommRomPage([], 0);
   } catch (_) {
     return const RommRomPage([], 0);
   }
+}
+
+/// La même page, depuis les octets reçus, ou null si ce n'est pas une liste
+/// de jeux (page d'erreur). À lire à part (`compute`) : RomM rend la fiche
+/// complète de chaque jeu, plusieurs Mo par page.
+RommRomPage? readRommRomPage(Uint8List body) {
+  try {
+    return _romPage(
+      const Utf8Decoder(
+        allowMalformed: true,
+      ).fuse(const JsonDecoder()).convert(body),
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+RommRomPage? _romPage(Object? json) {
+  final List raw;
+  int total;
+  if (json is Map && json['items'] is List) {
+    raw = json['items'] as List;
+    total = _int(json['total']);
+  } else if (json is List) {
+    raw = json;
+    total = json.length;
+  } else {
+    return null;
+  }
+  final items = [
+    for (final item in raw)
+      if (item is Map) RommRom.fromJson(item.cast<String, dynamic>()),
+  ];
+  if (total < items.length) total = items.length;
+  return RommRomPage(items, total);
+}
+
+/// Ces titres en une seule recherche RomM (« a|b », compris depuis RomM 4.7).
+/// Le plus long morceau sans ponctuation suffit : « Zelda: Ocarina » et
+/// « Zelda - Ocarina » se trouvent pareil. Pur, testé.
+String rommSearchOf(Iterable<String> titles) {
+  final sign = RegExp(r'[^\p{L}\p{N}\s]+', unicode: true);
+  return {
+    for (final title in titles)
+      title
+          .split(sign)
+          .map((part) => part.trim())
+          .fold('', (longest, part) => part.length > longest.length ? part : longest),
+  }.where((part) => part.length > 1).join('|');
 }
 
 /// Un jeu seul, de `GET /api/roms/{id}`, ou null.

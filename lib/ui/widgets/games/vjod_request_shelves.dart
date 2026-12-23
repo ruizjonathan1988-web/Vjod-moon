@@ -9,6 +9,9 @@ import 'package:get_it/get_it.dart';
 
 import '../../../data/services/game_requests/game_request_models.dart' as req;
 import '../../../data/services/game_requests/seerrng_games_client.dart';
+import '../../../util/game_library.dart';
+import '../../../util/games/game_lists.dart';
+import '../../../util/games/romm_service.dart';
 import '../../screens/game_requests/game_request_detail_screen.dart';
 import '../game/game_poster_card.dart';
 import '../game/retro_artwork_shape.dart';
@@ -32,7 +35,7 @@ req.GameSystem? vjodRequestSystemFor(List<req.GameSystem> systems, {required Str
   return null;
 }
 
-/// Les jeux à proposer : ni déjà dans la rangée, ni en double. Pur, testé.
+/// Les jeux à proposer : ni déjà à la maison, ni en double. Pur, testé.
 List<req.CatalogGame> vjodRequestable(List<req.CatalogGame> popular, Set<String> owned, {int max = 15}) {
   final seen = <String>{};
   return [
@@ -44,78 +47,133 @@ List<req.CatalogGame> vjodRequestable(List<req.CatalogGame> popular, Set<String>
 typedef _RequestShelf = ({String title, req.GameSystem system, List<req.CatalogGame> games});
 
 class VjodRequestShelves extends StatefulWidget {
-  const VjodRequestShelves({super.key, required this.shelves, this.scale = 1, this.side = 16, this.maxRows = 4});
+  const VjodRequestShelves({super.key, required this.shelves, this.scale = 1, this.side = 16});
 
   final List<VjodGameShelf> shelves;
   final double scale;
   final double side;
-  final int maxRows;
+
+  /// Cherche les jeux dès que les rangées des consoles sont là, sans attendre
+  /// qu'on arrive en bas : des rangées qui surgissent alors décaleraient ce
+  /// qu'on regarde.
+  static void prepare(List<VjodGameShelf> shelves) {
+    if (shelves.isNotEmpty) unawaited(_VjodRequestShelvesState._read(shelves));
+  }
 
   @override
   State<VjodRequestShelves> createState() => _VjodRequestShelvesState();
 }
 
 class _VjodRequestShelvesState extends State<VjodRequestShelves> {
-  static List<_RequestShelf>? _cache;
-  static DateTime? _cacheAt;
-  static String _cacheKey = '';
+  static const int _maxRows = 4;
+
+  /// La dernière lecture (en cours ou finie), et ce qu'elle a donné.
+  static Future<List<_RequestShelf>>? _reading;
+  static List<_RequestShelf>? _ready;
+  static DateTime? _readyAt;
+  static String _readKey = '';
 
   List<_RequestShelf> _rows = const [];
-  SeerrngGamesClient? _client;
+
+  static SeerrngGamesClient? get _client {
+    if (!GetIt.instance.isRegistered<SeerrngGamesClient>()) return null;
+    final client = GetIt.instance<SeerrngGamesClient>();
+    return client.isConfigured ? client : null;
+  }
 
   @override
   void initState() {
     super.initState();
-    if (GetIt.instance.isRegistered<SeerrngGamesClient>()) {
-      final c = GetIt.instance<SeerrngGamesClient>();
-      if (c.isConfigured) {
-        _client = c;
-        unawaited(_load());
-      }
-    }
+    if (_readKey == _keyOf(widget.shelves)) _rows = _ready ?? const [];
+    unawaited(_load());
   }
 
   @override
   void didUpdateWidget(VjodRequestShelves old) {
     super.didUpdateWidget(old);
-    if (_client != null && _keyOf(old.shelves) != _keyOf(widget.shelves)) unawaited(_load());
+    if (_keyOf(old.shelves) != _keyOf(widget.shelves)) unawaited(_load());
   }
 
-  static String _keyOf(List<VjodGameShelf> shelves) => [for (final s in shelves) s.system.id].join('|');
+  static String _keyOf(List<VjodGameShelf> shelves) =>
+      [for (final s in shelves) '${s.libraryId}/${s.system.id}'].join('|');
 
   Future<void> _load() async {
-    final client = _client!;
     final key = _keyOf(widget.shelves);
-    final at = _cacheAt;
-    if (_cache != null && _cacheKey == key && at != null && DateTime.now().difference(at) < const Duration(minutes: 10)) {
-      setState(() => _rows = _cache!);
-      return;
+    final rows = await _read(widget.shelves);
+    if (mounted && key == _keyOf(widget.shelves)) setState(() => _rows = rows);
+  }
+
+  static Future<List<_RequestShelf>> _read(List<VjodGameShelf> shelves) {
+    final client = _client;
+    if (client == null) return Future.value(const []);
+    final key = _keyOf(shelves);
+    final at = _readyAt;
+    final running = _reading;
+    if (running != null &&
+        _readKey == key &&
+        (at == null || DateTime.now().difference(at) < const Duration(minutes: 10))) {
+      return running;
     }
+    _readKey = key;
+    _ready = null;
+    _readyAt = null;
+    return _reading = _ask(client, shelves).then((read) {
+      if (_readKey == key) {
+        _ready = read.rows;
+        _readyAt = DateTime.now();
+        // Une console sans réponse sera redemandée à la prochaine visite.
+        if (!read.complete) _reading = null;
+      }
+      return read.rows;
+    });
+  }
+
+  static Future<({List<_RequestShelf> rows, bool complete})> _ask(
+    SeerrngGamesClient client,
+    List<VjodGameShelf> shelves,
+  ) async {
+    final rows = <_RequestShelf>[];
     try {
       final systems = await client.systems();
-      final rows = <_RequestShelf>[];
       final used = <String>{};
-      for (final shelf in widget.shelves) {
-        if (rows.length >= widget.maxRows) break;
+      var complete = true;
+      for (final shelf in shelves) {
+        if (rows.length >= _maxRows) break;
         final title = vjodShelfTitle(shelf.system);
         final system = vjodRequestSystemFor(systems, id: shelf.system.id, title: title);
-        if (system == null || !used.add(system.slug)) continue;
-        final owned = {for (final g in shelf.games) vjodRequestKey(g.game.title)};
-        final games = vjodRequestable(await client.popular(system, limit: 30), owned);
-        if (games.isNotEmpty) rows.add((title: title, system: system, games: games));
+        final api = gamesApiForLibrary(shelf.libraryId);
+        if (system == null || api == null || !used.add(system.slug)) continue;
+        try {
+          final popular = await client.popular(system, limit: 30);
+          // Cherchés dans toute la console, pas dans les 24 jeux de sa
+          // rangée : sinon on propose des jeux qu'on a déjà.
+          final owned = api is RommGamesApi
+              ? await api.findGames(shelf.system.id, [for (final g in popular) g.title])
+              : await GameLists.all(
+                  api,
+                  shelf.libraryId,
+                  shelf.system.id,
+                  count: shelf.system.gameCount,
+                );
+          final games = vjodRequestable(popular, {for (final g in owned) vjodRequestKey(g.title)});
+          if (games.isNotEmpty) rows.add((title: title, system: system, games: games));
+        } catch (e) {
+          debugPrint('[À demander] $title : $e');
+          complete = false;
+        }
       }
-      _cache = rows;
-      _cacheAt = DateTime.now();
-      _cacheKey = key;
-      if (mounted) setState(() => _rows = rows);
+      return (rows: rows, complete: complete);
     } catch (e) {
       debugPrint('[À demander] $e');
+      return (rows: rows, complete: false);
     }
   }
 
   void _open(_RequestShelf row, req.CatalogGame game) {
+    final client = _client;
+    if (client == null) return;
     Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => GameRequestDetailScreen(game: game, system: row.system, client: _client!),
+      builder: (_) => GameRequestDetailScreen(game: game, system: row.system, client: client),
     ));
   }
 
@@ -151,20 +209,18 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
               separatorBuilder: (_, _) => SizedBox(width: 14 * s),
               itemBuilder: (context, i) {
                 final g = row.games[i];
-                return Opacity(
-                  opacity: 0.62,
-                  child: GamePosterCard(
-                    key: ValueKey('ask-${row.system.slug}-${g.igdbId}'),
-                    imageUrl: g.coverUrl,
-                    loadArtwork: g.coverUrl != null,
-                    title: g.title,
-                    fileName: '',
-                    seed: '${g.igdbId}',
-                    width: cardW,
-                    imageHeight: imageH,
-                    badge: const _AskBadge(),
-                    onTap: () => _open(row, g),
-                  ),
+                return GamePosterCard(
+                  key: ValueKey('ask-${row.system.slug}-${g.igdbId}'),
+                  imageUrl: g.coverUrl,
+                  loadArtwork: g.coverUrl != null,
+                  dimmed: true,
+                  title: g.title,
+                  fileName: '',
+                  seed: '${g.igdbId}',
+                  width: cardW,
+                  imageHeight: imageH,
+                  badge: const _AskBadge(),
+                  onTap: () => _open(row, g),
                 );
               },
             ),

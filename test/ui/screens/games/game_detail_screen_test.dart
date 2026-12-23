@@ -302,6 +302,79 @@ void main() {
     ).called(greaterThan(0));
   });
 
+  testWidgets('sans réponse, la fiche propose de réessayer', (tester) async {
+    var down = true;
+    when(() => gamesApi.getGame('library', 'game')).thenAnswer((_) async {
+      if (down) throw StateError('coupé');
+      return _gameDetail();
+    });
+    await pumpDetailScreen(tester);
+    expect(find.text('BurgerTime'), findsNothing);
+
+    down = false;
+    await tester.tap(find.byType(FilledButton));
+    for (var i = 0; i < 3; i++) {
+      await tester.pump();
+    }
+    expect(find.text('BurgerTime'), findsWidgets);
+  });
+
+  testWidgets('deux jeux de la même console : elle n\'est lue qu\'une fois', (
+    tester,
+  ) async {
+    when(
+      () => gamesApi.getGame('library', 'autre'),
+    ).thenAnswer((_) async => _gameDetail(id: 'autre', title: 'Pac-Man'));
+    await pumpDetailScreen(tester);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const GameDetailScreen(libraryId: 'library', gameId: 'autre'),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Pac-Man'), findsWidgets);
+    verify(() => gamesApi.getGames('library', system: 'MAME')).called(1);
+  });
+
+  testWidgets('un jeu RomM montre le nom de sa console, pas son numéro', (
+    tester,
+  ) async {
+    when(() => gamesApi.getGame('library', 'game')).thenAnswer(
+      (_) async => const GameDetail(
+        id: 'game',
+        title: 'Zelda',
+        system: '19',
+        systemName: 'Super Nintendo',
+        core: 'snes',
+        fileName: 'zelda.sfc',
+        sizeBytes: 1,
+        bios: [],
+      ),
+    );
+    when(
+      () => gamesApi.getGames('library', system: '19'),
+    ).thenAnswer(
+      (_) async => const [
+        GameSummary(
+          id: 'x',
+          title: 'Metroid',
+          system: '19',
+          core: 'snes',
+          fileName: 'metroid.sfc',
+        ),
+      ],
+    );
+    await pumpDetailScreen(tester);
+    await tester.pump();
+    expect(find.text('Super Nintendo'), findsWidgets);
+    expect(find.text('Plus de jeux Super Nintendo'), findsOneWidget);
+    expect(find.text('19'), findsNothing);
+  });
+
   testWidgets('opening a game focuses the primary action once it loads', (
     tester,
   ) async {

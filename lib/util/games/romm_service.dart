@@ -18,6 +18,7 @@ import '../../playback/local_game_launch.dart' show localGameSaveFilePath;
 import '../../playback/local_game_saves.dart';
 import '../game_storage.dart';
 import '../vjod_home_server.dart';
+import 'game_lists.dart';
 import 'romm.dart';
 
 /// Une erreur de RomM, avec un message à montrer tel quel.
@@ -128,7 +129,11 @@ class RommStore {
         : null;
     if (ok == null) {
       try {
-        await api.getSystems(rommLibraryId).timeout(const Duration(seconds: 12));
+        // La même lecture sert ensuite aux rangées de l'écran Jeux.
+        await GameLists.systems(
+          api,
+          rommLibraryId,
+        ).timeout(const Duration(seconds: 12));
         ok = true;
       } catch (_) {
         ok = false;
@@ -369,35 +374,107 @@ class RommGamesApi extends GamesApi {
   ];
 
   @override
-  Future<List<GameSystem>> getSystems(String libraryId) async =>
-      rommGameSystems(parseRommPlatforms(await _getText('/platforms')));
+  Future<List<GameSystem>> getSystems(String libraryId) async {
+    final body = await _getText('/platforms');
+    _needList(body);
+    return rommGameSystems(parseRommPlatforms(body));
+  }
 
-  /// Tous les jeux d'une plateforme, page après page.
+  /// Une page d'erreur rendue en 200 n'est pas une liste vide.
+  static void _needList(String body) {
+    if (!body.trimLeft().startsWith('[')) throw RommException(_notRomm);
+  }
+
+  static const _notRomm = 'RomM a répondu, mais pas ce qu\'on lui demandait.';
+
+  /// Tous les jeux d'une plateforme.
   @override
-  Future<List<GameSummary>> getGames(String libraryId, {String? system}) async {
+  Future<List<GameSummary>> getGames(String libraryId, {String? system}) =>
+      _allPages(system);
+
+  /// Les jeux d'une plateforme qui peuvent porter un de ces titres, sans lire
+  /// toute la console.
+  Future<List<GameSummary>> findGames(
+    String system,
+    Iterable<String> titles,
+  ) async {
+    final search = rommSearchOf(titles);
+    return search.isEmpty ? const [] : _allPages(system, search: search);
+  }
+
+  Future<List<GameSummary>> _allPages(
+    String? system, {
+    String search = '',
+  }) async {
     final games = <GameSummary>[];
-    const pageSize = 500;
     var offset = 0;
     while (true) {
-      final page = parseRommRomPage(
-        await _getText('/roms', {
-          if (system != null && system.isNotEmpty) 'platform_ids': system,
-          'limit': '$pageSize',
-          'offset': '$offset',
-          'order_by': 'name',
-          'order_dir': 'asc',
-        }),
+      final page = await _romPage(
+        system,
+        limit: 250,
+        offset: offset,
+        search: search,
       );
-      remember(page.items);
-      for (final rom in page.items) {
-        if (rom.system != null) games.add(rom.toSummary());
-      }
+      games.addAll(_playable(page));
       offset += page.items.length;
       if (page.items.isEmpty || offset >= page.total || offset > 100000) {
         break;
       }
     }
     return games;
+  }
+
+  /// Les premiers jeux d'une plateforme, par ordre alphabétique.
+  Future<List<GameSummary>> getFirstGames(
+    String system, {
+    required int limit,
+  }) async => _playable(await _romPage(system, limit: limit));
+
+  static List<GameSummary> _playable(RommRomPage page) => [
+    for (final rom in page.items)
+      if (rom.system != null) rom.toSummary(),
+  ];
+
+  Future<RommRomPage> _romPage(
+    String? system, {
+    required int limit,
+    int offset = 0,
+    String search = '',
+  }) async {
+    final Uint8List body;
+    try {
+      final response = await _dio.getUri<List<int>>(
+        _uri('/roms', {
+          if (system != null && system.isNotEmpty) 'platform_ids': system,
+          if (search.isNotEmpty) 'search_term': search,
+          'limit': '$limit',
+          'offset': '$offset',
+          'order_by': 'name',
+          'order_dir': 'asc',
+          // Ce que RomM calcule en plus pour son propre site (un RomM plus
+          // ancien ne connaît pas ces mots et les ignore).
+          'with_char_index': 'false',
+          'with_rom_id_index': 'false',
+          'with_filter_values': 'false',
+        }),
+        options: Options(
+          headers: _auth,
+          responseType: ResponseType.bytes,
+          receiveTimeout: const Duration(seconds: 25),
+        ),
+      );
+      final data = response.data ?? const [];
+      body = data is Uint8List ? data : Uint8List.fromList(data);
+    } catch (e) {
+      throw _error(e);
+    }
+    // Plusieurs Mo : lus ici, l'image se figerait sur une petite box.
+    final page = body.length < 64 * 1024
+        ? readRommRomPage(body)
+        : await compute(readRommRomPage, body);
+    if (page == null) throw RommException(_notRomm);
+    remember(page.items);
+    return page;
   }
 
   final Map<String, RommRom> _roms = {};
@@ -778,10 +855,7 @@ class RommGamesApi extends GamesApi {
 
   Future<List<RommState>> _states(int romId) async {
     final body = await _getText('/states', {'rom_id': '$romId'});
-    // Une page d'erreur rendue en 200 n'est pas « aucune partie ».
-    if (!body.trimLeft().startsWith('[')) {
-      throw RommException('RomM n\'a pas rendu la liste des parties.');
-    }
+    _needList(body);
     return parseRommStates(body);
   }
 

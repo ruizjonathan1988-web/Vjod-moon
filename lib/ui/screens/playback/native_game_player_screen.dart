@@ -1271,7 +1271,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         widget.libraryId,
         widget.gameId,
       );
-      await GameStorage.writeMeta(cacheDir, detail.title, detail.system);
+      await GameStorage.writeMeta(cacheDir, detail.title, detail.systemLabel);
       // Five awaited IO calls happened since the last mounted check above, and
       // only one native libretro session can exist per process -- so backing
       // out mid-extraction must not let a later step start a session on a

@@ -140,7 +140,7 @@ abstract final class GameReady {
     if (games == null) throw GameReadyException('Ce serveur ne gère pas les jeux.');
     final detail = await games.getGame(libraryId, gameId);
     if (detail == null) throw GameReadyException('Jeu introuvable.');
-    await GameStorage.writeMeta(dir, detail.title, detail.system);
+    await GameStorage.writeMeta(dir, detail.title, detail.systemLabel);
     final String name;
     try {
       name = sanitizeDownloadFileName(detail.fileName);

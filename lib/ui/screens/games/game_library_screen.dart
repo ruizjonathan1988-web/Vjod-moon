@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart';
@@ -16,6 +17,7 @@ import '../../../data/services/retro_artwork/retro_artwork_transport.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/games/external_emulators.dart';
+import '../../../util/games/game_lists.dart';
 import '../../../util/games/game_ready.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/grid_focus_node_mixin.dart';
@@ -61,6 +63,8 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   final UserPreferences _prefs = GetIt.instance<UserPreferences>();
 
   bool _loading = true;
+
+  /// Les jeux du serveur n'ont pas répondu.
   bool _hasError = false;
 
   /// Server systems and device systems, merged.
@@ -92,8 +96,9 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   void initState() {
     super.initState();
     unawaited(_initializePreviewArtwork());
+    _deviceStore.addListener(_onDeviceGames);
     // The one place device games are scanned again on their own.
-    unawaited(LocalGamesStore.instance.rescanIfStale());
+    unawaited(_deviceStore.rescanIfStale());
     unawaited(_loadGamePc());
     unawaited(_loadRomm());
     // VJOD 5.49 : les derniers jeux joués dans un émulateur installé se
@@ -153,6 +158,16 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   /// (RomM et serveur), au lieu de la seule carte RomM.
   List<VjodGameShelf> _shelves = const [];
 
+  /// D'autres rangées arrivent sous celles-ci.
+  bool _shelvesLoading = false;
+
+  /// Des consoles n'ont pas répondu.
+  bool _shelvesMissing = false;
+
+  /// L'ouverture demande les rangées deux fois (RomM prêt, puis consoles du
+  /// serveur lues) : la dernière demande compte.
+  int _shelvesTurn = 0;
+
   /// Les consoles du serveur, lues une fois par [_load].
   List<GameSystem>? _serverSystems;
 
@@ -173,15 +188,37 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   }
 
   Future<void> _loadShelves() async {
-    final sources = _shelfSources;
-    if (sources.isEmpty) return;
-    final cached = VjodGameShelvesLoader.cached(sources);
-    if (cached != null) {
-      if (mounted) setState(() => _shelves = cached);
-      return;
+    final turn = ++_shelvesTurn;
+    void showSoFar(List<VjodGameShelf> shelves) {
+      if (!mounted || turn != _shelvesTurn) return;
+      setState(() {
+        _shelves = shelves;
+        _shelvesLoading = true;
+      });
     }
-    final shelves = await VjodGameShelvesLoader.load(sources);
-    if (mounted) setState(() => _shelves = shelves);
+
+    void showAll(List<VjodGameShelf> shelves, {bool missing = false}) {
+      if (!mounted || turn != _shelvesTurn) return;
+      setState(() {
+        _shelves = shelves;
+        _shelvesLoading = false;
+        _shelvesMissing = missing;
+      });
+      VjodRequestShelves.prepare(shelves);
+    }
+
+    final sources = _shelfSources;
+    final cached = VjodGameShelvesLoader.cached(sources);
+    if (cached != null) return showAll(cached);
+    showSoFar(_shelves);
+    final read = await VjodGameShelvesLoader.load(
+      sources,
+      onProgress: (shelves) {
+        // Une relecture ne retire pas les rangées déjà à l'écran.
+        if (shelves.length > _shelves.length) showSoFar(shelves);
+      },
+    );
+    showAll(read.shelves, missing: read.missing);
   }
 
   void _openShelfGame(VjodGameShelf shelf, GameSummary game) {
@@ -271,6 +308,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   @override
   void dispose() {
     if (_observedRoute != null) routeLifecycleObserver.unsubscribe(this);
+    _deviceStore.removeListener(_onDeviceGames);
     GameReady.stopPrefetch(this);
     _retroArtworkTransport?.dispose();
     disposeGridFocusNodes();
@@ -278,16 +316,20 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   }
 
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _hasError = false;
-    });
-    final deviceGames = await _loadDeviceGames();
+    // « Réessayer » reste sous la télécommande jusqu'à la réponse.
+    setState(() => _loading = true);
+    await _loadDeviceGames();
+    var games = _localOnly ? null : gamesApiForLibrary(widget.libraryId);
+    if (games == null && _romm) {
+      // Ouverte avant que RomM soit prêt (juste après le démarrage).
+      await RommStore.preload();
+      games = gamesApiForLibrary(widget.libraryId);
+    }
     if (!mounted) return;
-    final games = _localOnly ? null : gamesApiForLibrary(widget.libraryId);
     if (games == null) {
-      if (_localOnly || deviceGames.isNotEmpty) {
-        _showSystems(const [], deviceGames);
+      if (_localOnly || _deviceGames.isNotEmpty) {
+        _hasError = false;
+        _showSystems(const []);
         return;
       }
       setState(() {
@@ -298,17 +340,17 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     }
 
     try {
-      final systems = await games.getSystems(widget.libraryId);
+      final systems = await (_romm
+          ? GameLists.systems(games, widget.libraryId)
+          : games.getSystems(widget.libraryId));
       if (!mounted) return;
-      _showSystems(systems, deviceGames);
+      _hasError = false;
+      _showSystems(systems);
     } catch (e) {
       debugPrint('[GameLibraryScreen] Failed to load systems: $e');
       if (!mounted) return;
       // Offline: the device games still play.
-      if (deviceGames.isNotEmpty) {
-        _showSystems(const [], deviceGames);
-        return;
-      }
+      if (_deviceGames.isNotEmpty) _showSystems(const []);
       setState(() {
         _loading = false;
         _hasError = true;
@@ -316,24 +358,38 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     }
   }
 
-  Future<List<LocalGame>> _loadDeviceGames() async {
-    if (_romm) return const [];
+  final LocalGamesStore _deviceStore = LocalGamesStore.instance;
+
+  /// Les jeux de l'appareil, dans leur dernier état connu.
+  List<LocalGame> get _deviceGames => _romm ? const [] : _deviceStore.games;
+
+  /// Ceux que l'écran montre.
+  List<LocalGame>? _shownDeviceGames;
+
+  /// Le dossier des jeux est relu à l'ouverture : ce qu'il donne de neuf
+  /// arrive ici, sans avoir à rouvrir l'écran.
+  void _onDeviceGames() {
+    if (!mounted || _loading || identical(_deviceGames, _shownDeviceGames)) {
+      return;
+    }
+    _showSystems(_serverSystems ?? const []);
+  }
+
+  Future<void> _loadDeviceGames() async {
+    if (_romm) return;
     try {
-      final store = LocalGamesStore.instance;
       // Only the device-only library waits for the first read; the server's
       // systems never wait on the device's storage.
       if (_localOnly) {
-        await store.load();
-      } else if (!store.loaded) {
-        unawaited(store.load().catchError((Object _) {}));
+        await _deviceStore.load();
+      } else if (!_deviceStore.loaded) {
+        unawaited(_deviceStore.load().catchError((Object _) {}));
       }
-      return store.games;
-    } catch (_) {
-      return const [];
-    }
+    } catch (_) {}
   }
 
-  void _showSystems(List<GameSystem> serverSystems, List<LocalGame> local) {
+  void _showSystems(List<GameSystem> serverSystems) {
+    final local = _shownDeviceGames = _deviceGames;
     final merged = mergeGameSystems(
       serverSystems: serverSystems,
       localGames: local,
@@ -360,9 +416,11 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     for (final system in List.of(_merged)) {
       if (!system.needsDuplicateCheck) continue;
       try {
-        final serverGames = await games.getGames(
+        final serverGames = await GameLists.all(
+          games,
           widget.libraryId,
-          system: system.id,
+          system.id,
+          count: system.server?.gameCount,
         );
         final duplicates = countDuplicateGames(
           serverGames: serverGames,
@@ -470,10 +528,22 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
 
   Widget _buildBody() {
     final l10n = AppLocalizations.of(context);
-    if (_loading) {
+    final recent = readRecentGames();
+    // RomM, l'Arena, le PC de jeu… : là même quand le serveur est lent ou en
+    // panne.
+    final others =
+        _showNetplay ||
+        _showArena ||
+        _showGamePc ||
+        _showRomm ||
+        recent.isNotEmpty ||
+        _shelves.isNotEmpty ||
+        _shelvesMissing;
+    final empty = !others && !_shelvesLoading && _merged.isEmpty;
+    if (_loading && empty) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_hasError) {
+    if (_hasError && empty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -488,7 +558,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         ),
       );
     }
-    if (_merged.isEmpty && !_showGamePc && !_showRomm && !_showNetplay && _shelves.isEmpty) {
+    if (empty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -497,11 +567,9 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
       );
     }
 
-    final recent = readRecentGames();
-    if (!_showFilter && !_showGamePc && !_showRomm && !_showNetplay && !_showArena && recent.isEmpty && _shelves.isEmpty) {
+    if (!_showFilter && !others && !_hasError && _merged.isNotEmpty) {
       return _buildGrid();
     }
-    final grid = _buildGrid(inList: true);
     final compact = MediaQuery.sizeOf(context).width < 600;
     final layoutScale = compact
         ? 1.0
@@ -510,7 +578,17 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     // Pas de Clip.none ici : le contenu passerait sous l'en-tête « JEUX ».
     return ListView(
       padding: EdgeInsets.zero,
+      // Une page d'avance de chaque côté : Bas trouve toujours la rangée
+      // suivante, sans construire toutes les consoles d'un coup.
+      scrollCacheExtent: const ScrollCacheExtent.viewport(1),
       children: [
+        if (_hasError)
+          _notice(
+            'Les jeux du serveur ne répondent pas.',
+            _load,
+            layoutScale,
+            side,
+          ),
         if (_showFilter)
           Padding(
             padding: EdgeInsets.fromLTRB(side, 12 * layoutScale, side, 0),
@@ -608,30 +686,76 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             ),
           ),
         ],
-        if (_shelves.isNotEmpty)
-          VjodGameShelves(
-            shelves: _shelves,
+        for (final (i, shelf) in _shelves.indexed)
+          VjodGameShelfRow(
+            shelf: shelf,
             scale: layoutScale,
             side: side,
-            autofocusFirst: PlatformDetection.isTV,
+            autofocus: PlatformDetection.isTV && i == 0,
             onOpenGame: _openShelfGame,
             onOpenSystem: _openShelfSystem,
           ),
-        // VJOD 5.51 : les jeux populaires qu'on n'a pas, à demander.
-        if (_shelves.isNotEmpty)
-          VjodRequestShelves(shelves: _shelves, scale: layoutScale, side: side),
-        if (_systems.isNotEmpty)
+        if (_shelvesLoading || _loading)
           Padding(
-            padding: EdgeInsets.fromLTRB(side, 22 * layoutScale, side, 0),
-            child: Text(
-              _shelves.isEmpty ? 'CONSOLES' : 'TOUTES LES CONSOLES',
-              style: vjodDisplay(24 * layoutScale),
-            ),
+            padding: EdgeInsets.symmetric(vertical: 28 * layoutScale),
+            child: const Center(child: CircularProgressIndicator()),
           ),
-        grid,
+        if (_shelvesMissing)
+          _notice(
+            'Certaines consoles n\'ont pas répondu.',
+            _loadShelves,
+            layoutScale,
+            side,
+          ),
+        // Le reste vient une fois les rangées toutes là : elles s'ajoutent
+        // au-dessus, et le pousseraient sous les yeux.
+        if (!_shelvesLoading || _shelves.isEmpty) ...[
+          // VJOD 5.51 : les jeux populaires qu'on n'a pas, à demander.
+          if (_shelves.isNotEmpty)
+            VjodRequestShelves(shelves: _shelves, scale: layoutScale, side: side),
+          if (_systems.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.fromLTRB(side, 22 * layoutScale, side, 0),
+              child: Text(
+                _shelves.isEmpty ? 'CONSOLES' : 'TOUTES LES CONSOLES',
+                style: vjodDisplay(24 * layoutScale),
+              ),
+            ),
+          _buildGrid(inList: true),
+        ],
       ],
     );
   }
+
+  /// Une panne, dite sans cacher le reste, avec de quoi réessayer.
+  Widget _notice(String text, VoidCallback retry, double scale, double side) =>
+      Padding(
+        padding: EdgeInsets.fromLTRB(side, 18 * scale, side, 0),
+        child: Wrap(
+          spacing: 14 * scale,
+          runSpacing: 8 * scale,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              text,
+              style: TextStyle(
+                color: vjodInk.withValues(alpha: 0.7),
+                fontSize: 16 * scale,
+              ),
+            ),
+            VjodFocusable(
+              onTap: retry,
+              builder: (context, focused) => VjodButton(
+                label: 'Réessayer',
+                compact: true,
+                ringed: focused,
+                scale: scale,
+                onTap: retry,
+              ),
+            ),
+          ],
+        ),
+      );
 
   Widget _buildGrid({bool inList = false}) {
     final systems = _systems;
