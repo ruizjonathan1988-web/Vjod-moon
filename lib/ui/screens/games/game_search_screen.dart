@@ -44,6 +44,11 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
   /// Les consoles pas encore lues, et si certaines n'ont pas répondu.
   int _left = 0;
   bool _missing = false;
+
+  /// « Réessayer » relit ; il reste à l'écran jusqu'à la réponse : effacé sous
+  /// la télécommande, il renverrait au champ et rouvrirait le clavier.
+  bool _retrying = false;
+  final _retryFocus = FocusNode(debugLabel: 'recherche-reessayer');
   String _query = '';
   Timer? _debounce;
 
@@ -59,6 +64,7 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _retryFocus.dispose();
     _field.dispose();
     super.dispose();
   }
@@ -70,6 +76,17 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
         : const <GameSearchItem>[];
     void show(List<GameSearchItem> items, {int left = 0, bool missing = false}) {
       if (!mounted) return;
+      if (_retrying && (left > 0 || missing)) {
+        // Pas encore : ce qui était déjà lu ne quitte pas l'écran.
+        missing = true;
+        if (items.length + device.length < (_all?.length ?? 0)) {
+          return setState(() => _left = left);
+        }
+      }
+      // Le bouton va partir : la sélection passe aux jeux trouvés.
+      if (!missing && _retryFocus.hasFocus) {
+        _retryFocus.focusInDirection(TraversalDirection.down);
+      }
       setState(() {
         _all = [
           for (final item in items)
@@ -108,8 +125,14 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
   }
 
   void _retry() {
-    setState(() => _missing = false);
-    unawaited(_load());
+    if (_retrying) return;
+    setState(() => _retrying = true);
+    RommStore.forgetMaTvProbe();
+    unawaited(
+      _load().whenComplete(() {
+        if (mounted) setState(() => _retrying = false);
+      }),
+    );
   }
 
   void _open(GameSearchItem item) {
@@ -190,8 +213,12 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
-              _missing
-                  ? 'Certaines consoles n\'ont pas répondu.'
+              _retrying
+                  ? 'Nouvel essai…'
+                  : _missing
+                  ? (RommStore.silent
+                        ? 'RomM ne répond pas.'
+                        : 'Certaines consoles n\'ont pas répondu.')
                   : _left == 1
                   ? 'Encore une console à lire…'
                   : 'Encore $_left consoles à lire…',
@@ -199,6 +226,7 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
             ),
             if (_missing)
               VjodFocusable(
+                focusNode: _retryFocus,
                 onTap: _retry,
                 builder: (context, focused) =>
                     VjodButton(label: 'Réessayer', compact: true, ringed: focused, onTap: _retry),
@@ -222,15 +250,18 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
     if (all.isEmpty) {
-      return _left > 0
+      return _left > 0 || _retrying
           ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+          // Ce qui manque est déjà dit au-dessus.
+          : _missing
+          ? const SizedBox.shrink()
           : _message('Aucun jeu à chercher pour l’instant.');
     }
     if (_query.trim().isEmpty) {
-      return _message('Tape quelques lettres.\n${all.length} jeux ${_left > 0 ? 'pour l’instant' : 'en tout'}.');
+      return _message('Tape quelques lettres.\n${all.length} jeux ${_left > 0 || _missing ? 'pour l’instant' : 'en tout'}.');
     }
     if (found.isEmpty) {
-      return _message(_left > 0 ? 'Aucun jeu trouvé pour l’instant.' : 'Aucun jeu trouvé.');
+      return _message(_left > 0 || _missing ? 'Aucun jeu trouvé pour l’instant.' : 'Aucun jeu trouvé.');
     }
     final cardW = mobile ? 108.0 : 150.0;
     final imageH = cardW * RetroArtworkShape.portraitHeightRatio;

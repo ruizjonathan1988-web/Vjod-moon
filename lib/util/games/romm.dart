@@ -676,11 +676,24 @@ class RommSaveNote {
   /// Quand la copie a été faite, tant que RomM ne l'a pas ('' : il l'a).
   final String pendingSince;
 
+  /// La copie d'ici est plus vieille que [seen] : l'appareil était plein, seule
+  /// RomM a reçu la partie.
+  final bool copyBehind;
+
+  /// Ce qui a été rangé à côté dans RomM sans que la personne l'ait encore su
+  /// ('' : rien), à dire à la reprise suivante.
+  final String aside;
+
+  /// Valeurs de [aside] : la partie d'ici, ou celle d'un autre appareil.
+  static const asideOurs = 'ici', asideTheirs = 'ailleurs';
+
   const RommSaveNote({
     this.key = '',
     this.owner = '',
     this.seen = '',
     this.pendingSince = '',
+    this.copyBehind = false,
+    this.aside = '',
   });
 
   bool get pending => pendingSince.isNotEmpty;
@@ -703,6 +716,8 @@ class RommSaveNote {
     'qui': owner,
     'vu': seen,
     'a_envoyer': pendingSince,
+    if (copyBehind) 'copie_vieille': true,
+    if (aside.isNotEmpty) 'a_cote': aside,
   });
 
   factory RommSaveNote.decode(String raw) {
@@ -714,6 +729,8 @@ class RommSaveNote {
         owner: _str(json['qui']),
         seen: _str(json['vu']),
         pendingSince: _str(json['a_envoyer']),
+        copyBehind: json['copie_vieille'] == true,
+        aside: _str(json['a_cote']),
       );
     } catch (_) {
       return const RommSaveNote();
@@ -725,6 +742,32 @@ class RommSaveNote {
 const String rommSaveKeptMessage =
     'RomM n\'a pas reçu ta partie : elle est gardée sur cet appareil et '
     'partira toute seule.';
+
+/// RomM a répondu non : elle ne partira pas toute seule.
+const String rommSaveRefusedMessage =
+    'RomM n\'a pas accepté ta partie : elle est gardée sur cet appareil '
+    'seulement.';
+
+/// Dits à la reprise : la partie qui s'ouvre n'est peut-être pas celle
+/// qu'on attend. Rien n'est perdu, l'autre est dans RomM, à côté.
+const String rommAsideOursMessage =
+    'Tu as joué ailleurs depuis : c\'est cette partie-là qui reprend. Celle '
+    'd\'ici est rangée dans RomM.';
+const String rommAsideTheirsMessage =
+    'Une partie jouée ailleurs n\'avait pas pu être lue ici : elle est rangée '
+    'dans RomM, et celle d\'ici continue.';
+const String rommOldCopyMessage =
+    'RomM ne répond pas : tu reprends la partie gardée ici, peut-être pas la '
+    'plus récente.';
+
+/// RomM a répondu qu'il ne prendra jamais cette partie (jeu retiré, fichier
+/// trop gros) : insister ne sert à rien. Pas quand la clé est refusée, qu'il
+/// est débordé ou en panne : derrière Ma TV, « RomM muet » est un 502.
+bool rommRefusesForGood(int? status) =>
+    status != null &&
+    status >= 400 &&
+    status < 500 &&
+    !const {401, 403, 408, 429}.contains(status);
 
 /// La version de RomM dans la réponse de `GET /api/heartbeat`
 /// (`SYSTEM.VERSION`) : '' si c'est bien RomM sans version lisible, null si
@@ -760,5 +803,6 @@ String rommErrorMessage(int? status) => switch (status) {
   403 => 'Ce compte RomM n\'a pas le droit de lire les jeux.',
   404 => 'RomM ne répond pas à cette adresse. Vérifie-la (avec /romm à la fin si besoin).',
   null => 'RomM ne répond pas. Vérifie l\'adresse et ta connexion.',
+  502 || 504 => 'RomM ne répond pas. Réessaie dans un moment.',
   _ => 'RomM a répondu une erreur ($status).',
 };

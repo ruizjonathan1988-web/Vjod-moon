@@ -120,7 +120,10 @@ class GameDownload {
     // Un .zip n'a pas toujours la taille annoncée : RomM en fabrique un pour
     // un jeu en plusieurs fichiers, Moonbase envoie parfois son contenu.
     final isZip = p.extension(file.path).toLowerCase() == '.zip';
-    if (await _isComplete(file, isZip ? 0 : expectedBytes)) return;
+    if (await _isComplete(file, isZip ? 0 : expectedBytes)) {
+      if (!isZip || !keepsArchive || !await _isCutZip(file)) return;
+      await _delete(file);
+    }
 
     final missing = await makeRoomForGame(
       file.parent,
@@ -180,6 +183,35 @@ class GameDownload {
     }
     await _delete(file);
     return false;
+  }
+
+  /// Un .zip coupé en route, laissé par une version d'avant : il lui manque sa
+  /// table, à la fin. Personne n'ouvre ceux d'arcade avant l'émulateur, qui
+  /// échouait donc à chaque fois.
+  static Future<bool> _isCutZip(File file) async {
+    final zip = await file.open();
+    try {
+      final start = await zip.read(2);
+      if (start.length < 2 || start[0] != 0x50 || start[1] != 0x4b) {
+        return false;
+      }
+      // Un commentaire de 64 Ko au plus peut suivre la table.
+      final length = await zip.length();
+      final from = length > 65557 ? length - 65557 : 0;
+      await zip.setPosition(from);
+      final end = await zip.read(length - from);
+      for (var i = end.length - 22; i >= 0; i--) {
+        if (end[i] == 0x50 &&
+            end[i + 1] == 0x4b &&
+            end[i + 2] == 0x05 &&
+            end[i + 3] == 0x06) {
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      await zip.close();
+    }
   }
 
   static Future<void> _delete(File file) async {

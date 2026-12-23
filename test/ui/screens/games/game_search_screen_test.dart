@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:mocktail/mocktail.dart';
@@ -130,5 +131,48 @@ void main() {
     expect(find.text('Certaines consoles n\'ont pas répondu.'), findsNothing);
     verify(() => api.getGames('retro', system: 'snes')).called(1);
     verify(() => api.getGames('retro', system: 'nes')).called(2);
+  });
+
+  testWidgets('à la télécommande, « Réessayer » garde la sélection jusqu\'à la '
+      'réponse, puis la donne aux jeux', (tester) async {
+    Completer<List<GameSummary>>? essai;
+    when(() => api.getGames('retro', system: 'nes')).thenAnswer((_) async {
+      final attente = essai;
+      if (attente == null) throw StateError('coupé');
+      return attente.future;
+    });
+    bool dansLeChamp() =>
+        tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus;
+    FocusNode bouton() => Focus.of(tester.element(find.text('Réessayer')));
+
+    await open(tester);
+    await search(tester, 'zelda');
+    bouton().requestFocus();
+    await tester.pump();
+    expect(dansLeChamp(), isFalse);
+
+    // Un nouvel échec : rien ne bouge.
+    essai = Completer<List<GameSummary>>();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(bouton().hasFocus, isTrue);
+    expect(find.text('Zelda III'), findsWidgets);
+    essai.completeError(StateError('encore coupé'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Certaines consoles n\'ont pas répondu.'), findsOneWidget);
+    expect(bouton().hasFocus, isTrue);
+
+    // La réponse arrive : le bouton part, le clavier ne s'ouvre pas.
+    essai = Completer<List<GameSummary>>();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    essai.complete([_game('2', 'Zelda II', 'nes')]);
+    for (var i = 0; i < 3; i++) {
+      await tester.pump();
+    }
+    expect(find.text('Réessayer'), findsNothing);
+    expect(find.text('Zelda II'), findsWidgets);
+    expect(dansLeChamp(), isFalse);
   });
 }

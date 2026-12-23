@@ -1,11 +1,13 @@
 // Les parties des jeux RomM : une coupure au mauvais moment ne doit jamais
 // faire perdre une partie, ni ici ni sur un autre appareil.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/playback/local_game_launch.dart';
 import 'package:moonfin/util/games/game_cleanup.dart';
 import 'package:moonfin/util/games/romm.dart';
 import 'package:moonfin/util/games/romm_service.dart';
@@ -32,6 +34,21 @@ class _FauxRomm implements HttpClientAdapter {
   bool coupe = false;
   String? pageDErreur;
   int? jeuRetire;
+
+  /// Ma TV répond à sa place : 502 quand RomM se tait, 413 s'il refuse.
+  int? codeMaTv;
+
+  /// RomM bute sur ce jeu-là (500).
+  int? jeuEnErreur;
+
+  /// L'envoi est rangé, mais la réponse n'arrive jamais.
+  bool reponsePerdue = false;
+
+  /// Un envoi met ce temps à arriver.
+  Duration envoiLent = Duration.zero;
+
+  /// L'envoi n'est rangé qu'une fois ceci terminé.
+  Future<void>? barriere;
   final Map<String, _Partie> parties = {};
   final List<String> appels = [];
 
@@ -55,6 +72,13 @@ class _FauxRomm implements HttpClientAdapter {
     }
     final chemin = options.uri.path;
     appels.add('${options.method} $chemin');
+    final code = codeMaTv;
+    if (code != null) {
+      return ResponseBody.fromString('{"error":"romm ne répond pas"}', code);
+    }
+    if (options.uri.queryParameters['rom_id'] == '$jeuEnErreur') {
+      return ResponseBody.fromString('oups', 500);
+    }
     final page = pageDErreur;
     if (page != null) return ResponseBody.fromString(page, 200);
 
@@ -71,7 +95,15 @@ class _FauxRomm implements HttpClientAdapter {
       final nom = RegExp('filename="([^"]+)"').firstMatch(texte)!.group(1)!;
       final debut = texte.indexOf('\r\n\r\n') + 4;
       final fin = texte.lastIndexOf('\r\n--');
+      if (envoiLent > Duration.zero) await Future<void>.delayed(envoiLent);
+      await barriere;
       ranger(nom, brut.sublist(debut, fin), DateTime.now().toUtc());
+      if (reponsePerdue) {
+        throw DioException.connectionError(
+          requestOptions: options,
+          reason: 'réponse perdue',
+        );
+      }
       return ResponseBody.fromString(
         jsonEncode({'updated_at': parties[nom]!.le.toIso8601String()}),
         200,
@@ -112,11 +144,12 @@ void main() {
   late _FauxRomm romm;
 
   /// Un autre lancement de l'appli, sur le même appareil.
-  RommGamesApi ouvrir() => RommGamesApi(
+  RommGamesApi ouvrir({bool web = false}) => RommGamesApi(
     'https://h/romm',
     'rmm_jeton',
     dio: Dio()..httpClientAdapter = romm,
     owner: () => 'Jon-1',
+    keepsCopies: !web,
   );
 
   Future<void> attendre(bool Function() fini) async {
@@ -132,6 +165,7 @@ void main() {
     racine = await Directory.systemTemp.createTemp('vjod_parties_romm');
     PathProviderPlatform.instance = _FauxDossiers(racine);
     romm = _FauxRomm();
+    RommGamesApi.takeResumeNotice('42');
   });
 
   tearDown(() async => racine.delete(recursive: true));
@@ -273,6 +307,233 @@ void main() {
     await api.putSave(cle, [4]);
     expect(romm.parties[nom]!.contenu, [4]);
     expect(romm.parties[autre]!.contenu, [3]);
+  });
+
+  group('RomM derrière Ma TV, qui répond 502 quand il se tait', () {
+    test('en quittant, puis au premier renvoi, puis de retour : la partie '
+        'part', () async {
+      romm.ranger(nom, [1], ilYA(const Duration(days: 2)));
+      final api = ouvrir();
+      expect(await api.getSave(cle), [1]);
+      romm.codeMaTv = 502;
+      await api.putSave(cle, [2]);
+      expect(RommGamesApi.takeKeptNotice(), rommSaveKeptMessage);
+      // L'Accueil relit RomM pendant la panne.
+      await api.sendPendingSaves();
+      expect(RommGamesApi.savesWaiting, isTrue);
+      romm.codeMaTv = null;
+      await api.sendPendingSaves();
+      expect(romm.parties[nom]!.contenu, [2]);
+      expect(RommGamesApi.savesWaiting, isFalse);
+      expect(romm.parties.containsKey(autre), isFalse);
+      expect(await api.getSave(cle), [2]);
+      expect(RommGamesApi.takeResumeNotice('42'), isNull);
+    });
+
+    test('clé refusée un moment, ou trop de demandes : elle repart aussi',
+        () async {
+      for (final code in [401, 403, 429, 503, 504]) {
+        romm.codeMaTv = code;
+        final api = ouvrir();
+        await api.putSave(cle, [code % 256]);
+        await api.sendPendingSaves();
+        expect(RommGamesApi.savesWaiting, isTrue, reason: '$code');
+        romm.codeMaTv = null;
+        await api.sendPendingSaves();
+        expect(romm.parties[nom]!.contenu, [code % 256], reason: '$code');
+      }
+    });
+
+    test('RomM bute sur un jeu : les autres partent, lui réessaiera',
+        () async {
+      romm.codeMaTv = 502;
+      final api = ouvrir();
+      for (final jeu in ['lr-snes-7', 'lr-snes-77', 'lr-snes-777']) {
+        await api.putSave(jeu, [9]);
+      }
+      romm
+        ..codeMaTv = null
+        ..jeuEnErreur = 77;
+      await api.sendPendingSaves();
+      expect(romm.parties, hasLength(2));
+      expect(RommGamesApi.savesWaiting, isTrue);
+      romm.jeuEnErreur = null;
+      await api.sendPendingSaves();
+      expect(romm.parties, hasLength(3));
+      expect(RommGamesApi.savesWaiting, isFalse);
+    });
+
+    test('RomM dit non (trop gros) : pas de fausse promesse', () async {
+      romm.codeMaTv = 413;
+      await ouvrir().putSave(cle, [2]);
+      expect(RommGamesApi.takeKeptNotice(), rommSaveRefusedMessage);
+    });
+  });
+
+  group('ce que la personne doit savoir en reprenant', () {
+    test('rejouée ailleurs depuis : c\'est dit, une seule fois', () async {
+      romm.ranger(nom, [1], ilYA(const Duration(days: 2)));
+      final tele = ouvrir();
+      expect(await tele.getSave(cle), [1]);
+      romm.codeMaTv = 502;
+      await tele.putSave(cle, [2]);
+      romm.codeMaTv = null;
+      romm.ranger(nom, [3], DateTime.now().toUtc().add(const Duration(hours: 1)));
+      expect(await ouvrir().getSave(cle), [3]);
+      expect(romm.parties[autre]!.contenu, [2]);
+      expect(RommGamesApi.takeResumeNotice('42'), rommAsideOursMessage);
+      expect(RommGamesApi.takeResumeNotice('42'), isNull);
+      expect(await ouvrir().getSave(cle), [3]);
+      expect(RommGamesApi.takeResumeNotice('42'), isNull);
+    });
+
+    test('rangée à côté par le renvoi tardif : dit quand le jeu se rouvre',
+        () async {
+      romm.codeMaTv = 502;
+      await ouvrir().putSave(cle, [2]);
+      romm.codeMaTv = null;
+      romm.ranger(nom, [3], DateTime.now().toUtc().add(const Duration(hours: 1)));
+      await ouvrir().sendPendingSaves();
+      // Rien sur la fiche d'un autre jeu.
+      expect(RommGamesApi.takeResumeNotice('7'), isNull);
+      expect(await ouvrir().getSave(cle), [3]);
+      expect(RommGamesApi.takeResumeNotice('42'), rommAsideOursMessage);
+    });
+
+    test('RomM muet : la copie d\'ici reprend, et l\'autre partie est '
+        'rangée à côté, tout est dit', () async {
+      romm.ranger(nom, [1], ilYA(const Duration(days: 2)));
+      expect(await ouvrir().getSave(cle), [1]);
+      romm.ranger(nom, [3], ilYA(const Duration(hours: 1)));
+      romm.codeMaTv = 502;
+      final api = ouvrir();
+      expect(await api.getSave(cle), [1]);
+      expect(RommGamesApi.takeResumeNotice('42'), rommOldCopyMessage);
+      romm.codeMaTv = null;
+      await api.putSave(cle, [4]);
+      expect(romm.parties[autre]!.contenu, [3]);
+      expect(await api.getSave(cle), [4]);
+      expect(RommGamesApi.takeResumeNotice('42'), rommAsideTheirsMessage);
+    });
+
+    test('RomM revenu avant qu\'on l\'ait dit : plus rien à dire', () async {
+      romm.ranger(nom, [1], ilYA(const Duration(days: 2)));
+      expect(await ouvrir().getSave(cle), [1]);
+      romm.coupe = true;
+      expect(await ouvrir().getSave(cle), [1]);
+      romm.coupe = false;
+      expect(await ouvrir().getSave(cle), [1]);
+      expect(RommGamesApi.takeResumeNotice('42'), isNull);
+    });
+  });
+
+  group('l\'appli fermée pendant l\'envoi', () {
+    test('RomM l\'avait reçue : elle n\'est pas prise pour celle d\'un autre '
+        'appareil', () async {
+      romm.ranger(nom, [1], ilYA(const Duration(days: 2)));
+      expect(await ouvrir().getSave(cle), [1]);
+      romm.reponsePerdue = true;
+      await ouvrir().putSave(cle, [2]);
+      expect(romm.parties[nom]!.contenu, [2]);
+      romm.reponsePerdue = false;
+      expect(await ouvrir().getSave(cle), [2]);
+      await ouvrir().sendPendingSaves();
+      expect(romm.parties.containsKey(autre), isFalse);
+      expect(RommGamesApi.takeResumeNotice('42'), isNull);
+      // Et la suivante la remplace normalement.
+      await ouvrir().putSave(cle, [3]);
+      expect(romm.parties[nom]!.contenu, [3]);
+      expect(romm.parties.containsKey(autre), isFalse);
+    });
+
+    test('RomM ne l\'avait pas reçue : elle repart à l\'ouverture', () async {
+      romm.ranger(nom, [1], ilYA(const Duration(days: 2)));
+      expect(await ouvrir().getSave(cle), [1]);
+      RommGamesApi.sendPatience = const Duration(milliseconds: 20);
+      addTearDown(
+        () => RommGamesApi.sendPatience = const Duration(seconds: 20),
+      );
+      // L'envoi est en route quand l'appli rend la main.
+      final arrivee = Completer<void>();
+      romm.barriere = arrivee.future;
+      await ouvrir().putSave(cle, [2]);
+      expect(RommGamesApi.takeKeptNotice(), rommSaveKeptMessage);
+      expect(romm.parties[nom]!.contenu, [1]);
+      romm.coupe = true;
+      expect(await ouvrir().getSave(cle), [2]);
+      romm.coupe = false;
+      romm.barriere = null;
+      arrivee.complete();
+      await ouvrir().sendPendingSaves();
+      expect(romm.parties[nom]!.contenu, [2]);
+      expect(romm.parties.containsKey(autre), isFalse);
+    });
+  });
+
+  group('dans un navigateur, sans copie sur l\'appareil', () {
+    setUp(() {
+      RommGamesApi.sendPatience = const Duration(milliseconds: 20);
+    });
+    tearDown(() {
+      RommGamesApi.sendPatience = const Duration(seconds: 20);
+    });
+
+    test('un envoi long est attendu jusqu\'au bout', () async {
+      romm.envoiLent = const Duration(milliseconds: 200);
+      final api = ouvrir(web: true);
+      expect(await api.getSave(cle), isNull);
+      await api.putSave(cle, [5]);
+      expect(romm.parties[nom]!.contenu, [5]);
+      expect(await api.getSave(cle), [5]);
+    });
+
+    test('RomM muet : une erreur, la partie n\'est nulle part', () async {
+      romm.codeMaTv = 502;
+      await expectLater(
+        ouvrir(web: true).putSave(cle, [5]),
+        throwsA(isA<RommException>()),
+      );
+    });
+
+    test('un envoi refait n\'est pas pris pour la partie d\'un autre',
+        () async {
+      final api = ouvrir(web: true);
+      romm.reponsePerdue = true;
+      await expectLater(api.putSave(cle, [5]), throwsA(isA<RommException>()));
+      romm.reponsePerdue = false;
+      await api.putSave(cle, [6]);
+      expect(romm.parties[nom]!.contenu, [6]);
+      expect(romm.parties.containsKey(autre), isFalse);
+    });
+  });
+
+  test('appareil plein : la partie envoyée à RomM reprend, pas la vieille '
+      'copie d\'ici', () async {
+    final api = ouvrir();
+    await api.putSave(cle, [1]);
+    // Un dossier à la place du fichier provisoire : la copie ne s'écrit plus.
+    final copie = File(
+      localGameSaveFilePath(
+        (await RommGamesApi.deviceSaves())!.saveDirPath,
+        '$cle--jon1',
+      ),
+    );
+    expect(await copie.readAsBytes(), [1]);
+    final bouchon = Directory('${copie.path}.tmp');
+    await bouchon.create();
+    await api.putSave(cle, [2]);
+    expect(romm.parties[nom]!.contenu, [2]);
+    expect(await copie.readAsBytes(), [1]);
+    await bouchon.delete();
+    await ouvrir().sendPendingSaves();
+    expect(await ouvrir().getSave(cle), [2]);
+    expect(romm.parties[nom]!.contenu, [2]);
+    expect(romm.parties.containsKey(autre), isFalse);
+  });
+
+  test('une liste coupée en route n\'est pas « aucune partie »', () async {
+    romm.pageDErreur = '[{"id": 1, "file_name": "lr-sn';
+    await expectLater(ouvrir().getSave(cle), throwsA(isA<RommException>()));
   });
 
   test('d\'habitude : une partie, un seul fichier dans RomM', () async {

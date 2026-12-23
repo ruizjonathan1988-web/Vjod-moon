@@ -172,17 +172,19 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
   /// que RomM n'a pas reçue se dit : elle n'est pas perdue.
   void _backFromGame() {
     if (!mounted) return;
-    final notice = RommGamesApi.takeKeptNotice();
-    if (notice != null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(notice), duration: const Duration(seconds: 8)),
-      );
-    }
+    _say(RommGamesApi.takeKeptNotice());
     final games = gamesApiForLibrary(widget.libraryId);
     final game = _game;
     if (games != null && game != null) {
       unawaited(_loadSave(games, game, quiet: true));
     }
+  }
+
+  void _say(String? message) {
+    if (message == null) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 8)),
+    );
   }
 
   @override
@@ -414,6 +416,12 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
             ? _SaveReadiness.available
             : _SaveReadiness.absent;
       });
+      if (game.fromRomm) {
+        // Une autre partie que celle attendue s'ouvre. Au retour du jeu, on
+        // sait déjà que RomM se tait.
+        final notice = RommGamesApi.takeResumeNotice(game.id);
+        if (!quiet || notice != rommOldCopyMessage) _say(notice);
+      }
     } catch (_) {
       if (quiet || !mounted || generation != _saveCheckGeneration) return;
       setState(() => _saveReadiness = _SaveReadiness.failed);
@@ -463,9 +471,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
         ? null
         : misfiledGameMessage(core: game.core, fileName: game.fileName, sizeBytes: game.sizeBytes);
     if (misfiled != null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(misfiled), duration: const Duration(seconds: 8)),
-      );
+      _say(misfiled);
       return;
     }
     // Un émulateur a pu être installé entre-temps (Play Store) : relire la
@@ -547,13 +553,28 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     if (gameCoreSupported(game.core)) _playBuiltIn(fresh: fresh);
   }
 
+  /// La sauvegarde est connue. Sinon, le dit (et la redemande si elle n'a pas
+  /// pu se lire) : l'appui ne reste jamais sans réponse.
+  bool _saveKnown() {
+    switch (_saveReadiness) {
+      case _SaveReadiness.absent:
+      case _SaveReadiness.available:
+        return true;
+      case _SaveReadiness.checking:
+        _say('Ta sauvegarde se vérifie encore : réessaie dans un instant.');
+      case _SaveReadiness.failed:
+        _say(
+          'Ta sauvegarde n\'a pas pu être vérifiée. Nouvel essai : attends '
+          'un instant avant de relancer.',
+        );
+        _retrySaveCheck();
+    }
+    return false;
+  }
+
   void _playBuiltIn({required bool fresh}) {
     final game = _game;
-    if (game == null ||
-        (_saveReadiness != _SaveReadiness.absent &&
-            _saveReadiness != _SaveReadiness.available)) {
-      return;
-    }
+    if (game == null || !_saveKnown()) return;
     if (!PlatformDetection.gamesPlaybackSupported ||
         !gameCoreSupported(game.core)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -616,11 +637,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
 
   Future<void> _playTogether() async {
     final game = _game;
-    if (game == null ||
-        (_saveReadiness != _SaveReadiness.absent &&
-            _saveReadiness != _SaveReadiness.available)) {
-      return;
-    }
+    if (game == null || !_saveKnown()) return;
     final setup = await showNetplaySheet(context);
     if (setup == null || !mounted) return;
     _gameOpen = true;
