@@ -1399,7 +1399,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           return;
         }
         corePath = await installedCorePath(coreId);
-        if (corePath == null) {
+        // Un fichier sans la marque « installé » est une installation coupée.
+        if (corePath == null || !_cores.isInstalled(coreId)) {
           // Petites box : le cœur se télécharge au premier jeu, comme pour
           // les jeux de l'appareil.
           corePath = await _downloadCoreForLocalGame(coreId);
