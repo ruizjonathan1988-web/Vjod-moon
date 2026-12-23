@@ -10,6 +10,16 @@ import 'queue_service.dart';
 import 'stream_resolution_result.dart';
 import 'track_ordinal_mapper.dart';
 
+/// The error's type name for a failed bring-up, never its message, which can
+/// carry an address. Dio puts everything under one type, so the kind it gives
+/// ("connection error", "bad response") goes along: a server out of reach is
+/// not a title that is gone.
+String playbackErrorName(Object error) {
+  final name = error.runtimeType.toString();
+  final kind = RegExp(r'^DioException (\[[a-z ]+\])').firstMatch('$error');
+  return kind == null ? name : '$name ${kind.group(1)}';
+}
+
 class _ProgressGeneration {
   _ProgressGeneration({
     required this.item,
@@ -1468,7 +1478,7 @@ class PlaybackManager implements AudioOwnable {
               phase: PlaybackBringupPhase.failed,
               sessionToken: _playbackSessionToken,
               backend: _traceBackendName(_backend),
-              error: error.runtimeType.toString(),
+              error: playbackErrorName(error),
             ),
           );
         })
@@ -2492,7 +2502,7 @@ class PlaybackManager implements AudioOwnable {
             sessionToken: sessionToken,
             itemId: itemId,
             backend: _traceBackendName(_backend),
-            error: error.runtimeType.toString(),
+            error: playbackErrorName(error),
           ),
         );
         rethrow;
@@ -3021,7 +3031,7 @@ class PlaybackManager implements AudioOwnable {
             itemId: itemId,
             backend: _traceBackendName(_backend),
             playMethod: resolution.playMethod.name,
-            error: startupError.runtimeType.toString(),
+            error: playbackErrorName(startupError),
           ),
         );
         Error.throwWithStackTrace(startupError, startupStackTrace);
