@@ -38,6 +38,9 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
   late CatalogGame _game = widget.game;
   GameRequest? _request;
   bool _sending = false;
+
+  /// La dernière lecture des demandes a raté : l'état affiché date.
+  bool _outOfDate = false;
   Timer? _poll;
 
   @override
@@ -64,29 +67,27 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
   Future<void> _loadRequest() async {
     try {
       final list = await widget.client.requests();
-      GameRequest? found;
-      for (final request in list) {
-        if ((request.status.isOpen ||
-                request.status == GameRequestStatus.available) &&
-            request.matches(_game, widget.system)) {
-          found = request;
-          break;
-        }
-      }
       if (!mounted) return;
-      setState(() => _request = found);
-      _schedulePoll();
+      setState(() {
+        _outOfDate = false;
+        _request = followedRequestFor(list, _game, widget.system);
+      });
     } on GameRequestsException {
       // Sans la liste, on propose « Demander » : un doublon est refusé
-      // proprement par SeerrNG.
+      // proprement par SeerrNG. Un état déjà connu reste, et la lecture
+      // reprend toute seule.
+      if (!mounted) return;
+      setState(() => _outOfDate = true);
     }
+    _schedulePoll();
   }
 
-  /// Tant que le jeu est en route, l'état se met à jour tout seul.
+  /// Tant que le jeu est en route, ou que SeerrNG n'a pas répondu, l'état se
+  /// met à jour tout seul.
   void _schedulePoll() {
     _poll?.cancel();
-    final status = _request?.status;
-    if (status == null || !status.isOpen) return;
+    if (!mounted) return;
+    if (!_outOfDate && !(_request?.status.isOpen ?? false)) return;
     _poll = Timer(const Duration(seconds: 15), _loadRequest);
   }
 
@@ -300,13 +301,28 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
   Widget _buildActions() {
     final request = _request;
     final theme = Theme.of(context);
-    if (request == null) {
-      return VjodRequestButton(
-        label: 'Demander',
-        icon: Icons.add,
-        primary: true,
-        autofocus: true,
-        onPressed: _sending ? null : _ask,
+    final noteStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: AppColorScheme.onSurface.withValues(alpha: 0.85),
+    );
+    if (request == null || request.status.isRefusal) {
+      return Wrap(
+        spacing: 16,
+        runSpacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          VjodRequestButton(
+            label: request == null ? 'Demander' : 'Redemander',
+            icon: Icons.add,
+            primary: true,
+            autofocus: true,
+            onPressed: _sending ? null : _ask,
+          ),
+          if (request != null)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 700),
+              child: Text(_refusalText(request), style: noteStyle),
+            ),
+        ],
       );
     }
     final note = switch (request.status) {
@@ -332,14 +348,24 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
             autofocus: true,
             onPressed: _sending ? null : _cancel,
           ),
-        Text(
-          note,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: AppColorScheme.onSurface.withValues(alpha: 0.85),
+        Text(note, style: noteStyle),
+        if (_outOfDate)
+          Text(
+            'SeerrNG ne répond pas : dernier état connu.',
+            style: noteStyle,
           ),
-        ),
       ],
     );
+  }
+
+  /// Pourquoi le jeu n'arrive pas, avec l'explication de SeerrNG s'il y en a
+  /// une.
+  static String _refusalText(GameRequest request) {
+    final what = request.status == GameRequestStatus.declined
+        ? 'La demande a été refusée.'
+        : 'La demande a échoué.';
+    final why = request.message;
+    return why == null ? what : '$what Explication de SeerrNG : $why';
   }
 
   Widget _buildBody() {
