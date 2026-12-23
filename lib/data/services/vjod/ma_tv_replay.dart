@@ -358,7 +358,8 @@ class MaTvReplay {
       lastError = 'pas de réponse de Ma TV en ${_timeout.inSeconds} s à $path';
       return null;
     } catch (e) {
-      lastError = '$path : $e';
+      vjodLogError('Rattraper : $path', e);
+      lastError = '$path : ${vjodErrorText(e)}';
       return null;
     }
   }
@@ -437,7 +438,8 @@ class MaTvReplay {
       final j = jsonDecode(utf8.decode(r.bodyBytes, allowMalformed: true));
       return j is Map && j['error'] != null ? '${j['error']}' : 'Ma TV a répondu ${r.statusCode}.';
     } catch (e) {
-      return 'Impossible : $e';
+      vjodLogError('Rattraper : garder une émission', e);
+      return 'Impossible : ${vjodErrorText(e)}.';
     }
   }
 

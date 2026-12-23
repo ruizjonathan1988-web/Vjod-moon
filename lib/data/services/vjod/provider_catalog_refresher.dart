@@ -1,11 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:get_it/get_it.dart';
 
+import '../../../auth/repositories/user_repository.dart';
 import 'jellyfin_vjod_config.dart';
 import 'provider_catalog_access.dart';
 import 'tv_sources.dart';
-import 'web_iptv.dart';
 
 /// Keeps the IPTV provider's catalogue ready, and the device set up from the
 /// settings the seedbox leaves in Jellyfin.
@@ -44,16 +45,53 @@ class ProviderCatalogRefresher {
       wait.cancel();
       Timer(settleDelay, () {
         unawaited(_check());
+        final getIt = GetIt.instance;
+        if (getIt.isRegistered<UserRepository>()) {
+          followProfiles(getIt<UserRepository>(), _onProfileChanged);
+        }
         Timer.periodic(checkEvery, (_) => unawaited(_check()));
       });
     });
   }
 
+  /// Calls [onChanged] each time another profile signs in, so it gets its own
+  /// Ma TV key and catalogue without waiting for the hourly check.
+  @visibleForTesting
+  static StreamSubscription<void> followProfiles(
+    UserRepository users,
+    void Function() onChanged,
+  ) {
+    var profile = users.currentUser?.id;
+    return users.currentUserStream.listen((user) {
+      if (user == null || user.id == profile) return;
+      profile = user.id;
+      onChanged();
+    });
+  }
+
+  static Timer? _profileTimer;
+
+  static void _onProfileChanged() {
+    // The key first: it is one small request. The catalogue after the new
+    // profile's home and its artwork, as when the app starts.
+    unawaited(_syncConfig());
+    _profileTimer?.cancel();
+    _profileTimer = Timer(settleDelay, _loadCatalog);
+  }
+
   static Future<void> _check() async {
     // The seedbox's settings come first, from Jellyfin, so a device signed in
     // for the first time sets itself up before looking for a catalogue.
+    await _syncConfig();
+    _loadCatalog();
+  }
+
+  static Future<void> _syncConfig() async {
     await syncVjodConfigFromServer();
     if (kIsWeb) webMaTvAddress.value = TvSourcesClient().server?.url ?? '';
+  }
+
+  static void _loadCatalog() {
     final catalog = currentProviderCatalog();
     if (catalog == null) return;
     unawaited(catalog.ensureFresh());
