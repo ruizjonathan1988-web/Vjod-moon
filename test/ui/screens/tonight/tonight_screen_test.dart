@@ -189,6 +189,16 @@ void main() {
     final user = UserPreferences(store);
     await user.set(UserPreferences.use24HourClock, true);
     prefs = SeerrPreferences(store, _Session());
+    // Sans réponse récente, l'écran propose plus court une fois 22 h passées :
+    // les tests dépendaient de l'heure où ils tournaient.
+    await prefs.setTonightAnswersJson(
+      TonightAnswers(
+        company: TonightCompany.alone,
+        time: TonightTime.evening,
+        mood: TonightMood.surprise,
+        at: DateTime.now(),
+      ).encode(),
+    );
     GetIt.instance.registerSingleton<UserPreferences>(user);
     GetIt.instance.registerSingleton<SeerrPreferences>(prefs);
   });
