@@ -77,6 +77,8 @@ class _Player extends Fake implements PlayerBackend {
   @override
   Duration get maxSeekLatency => const Duration(seconds: 8);
   @override
+  Duration get typicalSeekLatency => const Duration(milliseconds: 500);
+  @override
   bool? get playWhenReady => null;
   @override
   bool get supportsSmoothRateChange => true;
