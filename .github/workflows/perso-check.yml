@@ -11,9 +11,10 @@ on:
   push:
     branches: [perso-wip]
 
-# Writes the VJOD captures to their own branch, see the last step.
+# Read only: the code being checked never gets to write to the repository. Only
+# the captures job does.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   check:
@@ -31,7 +32,7 @@ jobs:
             *) echo "::error::VJOD_SERVEUR doit être seulement l'adresse, de la forme https://…/jellyfin, sans espace"; exit 1 ;;
           esac
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: '3.47.2'
 
@@ -83,8 +84,8 @@ jobs:
           cmake --build build/moteur-jeux -j4 2>&1 | grep -E "error|warning" || true
           ctest --test-dir build/moteur-jeux --output-on-failure --timeout 180
 
-      # Draws VJOD's screens to pictures and keeps them on the captures
-      # branch, to be compared with the mock-up. Never fails the check.
+      # Draws VJOD's screens to pictures, to be compared with the mock-up.
+      # Never fails the check.
       - name: Captures VJOD
         if: always()
         run: |
@@ -94,19 +95,42 @@ jobs:
           grep -E -A3 "\[E\]|EXCEPTION CAUGHT|was thrown|overflowed by" captures.txt | grep -v "^--$\|^ *$" | head -30 | while IFS= read -r line; do
             echo "::warning::Captures : $line"
           done
-          if ls test/vjod/captures/*.png > /dev/null 2>&1; then
-            mkdir -p /tmp/cap && cp test/vjod/captures/*.png /tmp/cap/
-            git config user.name "vjod-captures"
-            git config user.email "vjod-captures@users.noreply.github.com"
-            git checkout -q --orphan captures-tmp
-            git rm -rfq .
-            git clean -fdxq
-            cp /tmp/cap/*.png .
-            echo "${GITHUB_SHA}" > SOURCE
-            git add -A
-            git commit -qm "Captures ${GITHUB_SHA::7}"
-            git push -qf origin HEAD:captures
-          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures
+          path: test/vjod/captures/*.png
+          if-no-files-found: ignore
+          retention-days: 1
+
+  # Keeps the captures on their own branch.
+  captures:
+    needs: check
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: captures
+          path: captures
+
+      - name: Ranger les captures sur leur branche
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls captures/*.png > /dev/null 2>&1 || { echo "Aucune capture"; exit 0; }
+          cd captures
+          git init -q
+          git config user.name "vjod-captures"
+          git config user.email "vjod-captures@users.noreply.github.com"
+          echo "${GITHUB_SHA}" > SOURCE
+          git add -A
+          git commit -qm "Captures ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:captures
 
   # Tous les fichiers de test, quand la liste du dessus n'en lance qu'une
   # partie : à la demande (case « complet »), avant une grosse publication.
@@ -121,7 +145,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: '3.47.2'
 
@@ -149,7 +173,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: '3.47.2'
 
