@@ -588,6 +588,10 @@ class BookDocumentService {
     };
   }
 
+  static const _epubContentPolicy =
+      "script-src 'none'; object-src 'none'; frame-src 'none'; "
+      "form-action 'none'; base-uri 'none'";
+
   static String _wrapEpubChapterHtml(
     String css,
     String body, {
@@ -620,11 +624,14 @@ class BookDocumentService {
     final textAlign = s.justify ? 'justify' : 'initial';
     final fontWeight = s.bold ? '600' : 'normal';
 
+    // A book is text and pictures: its own scripts, frames and forms stay off.
+    // The reader's paging script isn't held by this, the webview runs it.
     return '''<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="$_epubContentPolicy">
   <style>
     $css
 

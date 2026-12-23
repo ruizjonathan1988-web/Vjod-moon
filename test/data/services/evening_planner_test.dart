@@ -4,6 +4,7 @@ import 'package:moonfin/data/services/tonight/evening_planner.dart';
 import 'package:moonfin/data/services/tonight/habit_model.dart';
 import 'package:moonfin/data/services/tonight/tonight_engine.dart';
 import 'package:moonfin/data/services/tonight/tonight_models.dart';
+import 'package:moonfin/data/services/vjod/xtream_catalog.dart';
 
 final _now = DateTime(2026, 10, 16, 20, 30);
 
@@ -45,6 +46,21 @@ TonightCandidate _episode(
   availability: TonightAvailability.inLibrary,
   playItemId: 'e$id',
 );
+
+TonightCandidate _iptv(int id, int runtime) =>
+    _film(id, runtime, availability: TonightAvailability.requestable).copyWith(
+      availability: TonightAvailability.iptv,
+      iptv: XtreamTitle(
+        kind: XtreamKind.movie,
+        id: 'x$id',
+        name: 'Film $id',
+        tag: 'FR',
+        poster: '',
+        extension: 'mkv',
+        searchKey: 'film $id',
+        tmdbId: '$id',
+      ),
+    );
 
 TonightPick _pick(TonightCandidate c, [double score = 0]) => TonightPick(
   candidate: c,
@@ -158,17 +174,18 @@ void main() {
       expect(keys(_broad.withTime(TonightTime.short), pool), ['movie:1']);
     });
 
-    test('playable ne garde que ce que le serveur peut lancer', () {
+    test('playable ne garde que ce qui se lance tout de suite', () {
       final pool = [
         _film(1, 100),
         _film(2, 100, availability: TonightAvailability.requestable),
         _episode(3, 45),
+        _iptv(4, 100),
       ];
       expect(
         TonightEngine.playable(
           _input(pool, _broad),
         ).map((p) => p.candidate.key).toSet(),
-        {'movie:1', 'tv:3'},
+        {'movie:1', 'tv:3', 'movie:4'},
       );
     });
   });
@@ -205,6 +222,39 @@ void main() {
       ], budgetMinutes: 160);
       expect(plans.single.first.candidate.key, 'movie:1');
       expect(plans.single.minutes, 155);
+    });
+
+    test('un film de l\'IPTV finit la soirée, il ne l\'ouvre jamais', () {
+      final afterEpisode = EveningPlanner.plan([
+        _pick(_iptv(1, 110)),
+        _pick(_episode(3, 45)),
+      ], budgetMinutes: 160).single;
+      expect(afterEpisode.first.candidate.key, 'tv:3');
+      expect(afterEpisode.endsOnIptv, isTrue);
+
+      // Le plus court ouvre d'habitude ; ici c'est le film du serveur.
+      final afterFilm = EveningPlanner.plan([
+        _pick(_iptv(1, 80)),
+        _pick(_film(2, 100)),
+      ], budgetMinutes: 200).single;
+      expect(afterFilm.first.candidate.key, 'movie:2');
+      expect(afterFilm.second.candidate.key, 'movie:1');
+
+      expect(
+        EveningPlanner.plan([
+          _pick(_iptv(1, 90)),
+          _pick(_iptv(2, 100)),
+        ], budgetMinutes: 200),
+        isEmpty,
+      );
+      // Un film commencé et un film de l'IPTV : un seul ordre possible.
+      expect(
+        EveningPlanner.plan([
+          _pick(_iptv(1, 80)),
+          _pick(_film(2, 150, watched: 50)),
+        ], budgetMinutes: 200).single.first.candidate.key,
+        'movie:2',
+      );
     });
 
     test('rien quand il resterait trop de vide, ou sans durée connue', () {

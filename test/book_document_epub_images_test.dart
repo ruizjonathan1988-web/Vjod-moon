@@ -85,4 +85,21 @@ void main() {
       expect(chapter, contains('<p>Hello</p>'));
     });
   });
+
+  test('une page de livre ne montre que du texte et des images', () {
+    for (final theme in BookDocumentTheme.values) {
+      final pages = BookDocumentService.extractEpubChapterHtml(
+        _buildEpub(),
+        theme: theme,
+      );
+      for (final page in pages) {
+        final policy = page.indexOf('http-equiv="Content-Security-Policy"');
+        expect(policy, isNonNegative);
+        // Avant tout ce qui vient du livre, sa mise en forme comprise.
+        expect(policy, lessThan(page.indexOf('<style>')));
+        expect(page, contains("script-src 'none'"));
+        expect(page, isNot(contains('img-src')));
+      }
+    }
+  });
 }

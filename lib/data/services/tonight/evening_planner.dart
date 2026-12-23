@@ -17,6 +17,9 @@ class TonightPlan {
   /// episode opens the evening.
   TonightPick get main => second;
 
+  /// Whether the evening goes from the server's player to the IPTV's.
+  bool get endsOnIptv => second.candidate.iptv != null;
+
   /// When each title starts and ends if the first is started at [now].
   List<({DateTime start, DateTime end})> scheduleFrom(DateTime now) {
     final middle = now.add(Duration(minutes: first.candidate.minutesLeft!));
@@ -43,6 +46,12 @@ abstract final class EveningPlanner {
   static const _fillWeight = 3.0;
   static const _episodeThenFilm = 1.0;
 
+  /// The queue starts its second title from the beginning, so one already
+  /// under way can only open the evening. And only the server says for sure
+  /// that a title was watched to its end, so an IPTV film can only close it.
+  static bool _canFollow(TonightPick first, TonightPick second) =>
+      second.candidate.watchedMinutes == 0 && first.candidate.iptv == null;
+
   /// Up to [limit] chains out of [ranked], best first, that take at most
   /// [budgetMinutes]. A film is only in one of them and an episode in two at
   /// most, so asking for another evening brings another evening.
@@ -55,7 +64,7 @@ abstract final class EveningPlanner {
     final episodes = <TonightPick>[];
     for (final pick in ranked) {
       final c = pick.candidate;
-      if (c.minutesLeft == null || c.playItemId == null) continue;
+      if (c.minutesLeft == null || !c.startsNow) continue;
       if (c.isMovie) {
         if (films.length < _tried) films.add(pick);
       } else if (c.inProgress && episodes.length < _tried) {
@@ -66,9 +75,7 @@ abstract final class EveningPlanner {
 
     final options = <({TonightPlan plan, double value})>[];
     void consider(TonightPick first, TonightPick second, double bonus) {
-      // The queue starts its second title from the beginning, so one that is
-      // already under way can only open the evening.
-      if (second.candidate.watchedMinutes > 0) return;
+      if (!_canFollow(first, second)) return;
       final plan = TonightPlan(first, second);
       final fill = plan.minutes / budgetMinutes;
       if (fill > 1 || fill < minFill) return;
@@ -83,12 +90,14 @@ abstract final class EveningPlanner {
         for (var j = i + 1; j < list.length; j++) {
           final a = list[i];
           final b = list[j];
-          // The shorter one opens, unless only the other can close.
-          final aFirst =
-              b.candidate.watchedMinutes == 0 &&
-              (a.candidate.watchedMinutes > 0 ||
-                  a.candidate.minutesLeft! <= b.candidate.minutesLeft!);
-          aFirst ? consider(a, b, 0) : consider(b, a, 0);
+          // The shorter one opens, unless it can't: the other order then.
+          final (short, long) =
+              a.candidate.minutesLeft! <= b.candidate.minutesLeft!
+              ? (a, b)
+              : (b, a);
+          _canFollow(short, long)
+              ? consider(short, long, 0)
+              : consider(long, short, 0);
         }
       }
     }
