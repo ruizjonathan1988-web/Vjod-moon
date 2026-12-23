@@ -8,7 +8,7 @@ import '../data/services/log_service.dart';
 
 /// Notes an error VJOD recovers from, with where it happened.
 void vjodLogError(String where, Object error) {
-  debugPrint('[VJOD] $where: $error');
+  debugPrint(redactIptvSecrets('[VJOD] $where: $error'));
   final getIt = GetIt.instance;
   if (!getIt.isRegistered<LogService>()) return;
   getIt<LogService>().log(
@@ -23,7 +23,8 @@ void vjodLogError(String where, Object error) {
 // `username=`/`password=` in its API and in the path of every stream
 // (`/movie/<user>/<password>/<id>.mkv`, the same under /series, /live and
 // /timeshift, and Ma TV's own `/tv/xc/movie/vjod/<key>/`). Jellyfin's own
-// addresses carry the person's token as `api_key=` or `ApiKey=`.
+// addresses carry the person's token as `api_key=` or `ApiKey=`. The services
+// Ma TV relays have its key in the path: `/tv/api/svc/<key>/<service>`.
 final _iptvQuery = RegExp(
   r'([?&;](?:k|key|api_?key|access_?token|token|username|user|password|pass|pwd)=)[^&\s"\x27<>]+',
   caseSensitive: false,
@@ -32,11 +33,13 @@ final _iptvPath = RegExp(
   r'/(movie|series|live|timeshift)/[^/\s"\x27<>]+/[^/\s"\x27<>]+/',
   caseSensitive: false,
 );
+final _relayPath = RegExp(r'(/tv/api/svc/)[^/?#\s"\x27<>]+');
 
 /// [text] with the IPTV key, account and password replaced.
 String redactIptvSecrets(String text) {
   if (!text.contains('=') && !text.contains('/')) return text;
   return text
       .replaceAllMapped(_iptvQuery, (m) => '${m.group(1)}[REDACTED]')
-      .replaceAllMapped(_iptvPath, (m) => '/${m.group(1)}/[REDACTED]/[REDACTED]/');
+      .replaceAllMapped(_iptvPath, (m) => '/${m.group(1)}/[REDACTED]/[REDACTED]/')
+      .replaceAllMapped(_relayPath, (m) => '${m.group(1)}[REDACTED]');
 }
