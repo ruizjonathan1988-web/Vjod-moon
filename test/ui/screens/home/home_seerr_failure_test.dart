@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -35,11 +36,37 @@ class _MediaBar extends Mock implements MediaBarViewModel {}
 
 class _MultiServer extends Mock implements MultiServerRepository {}
 
-class _PluginSync extends Mock implements PluginSyncService {}
+/// Ce que le serveur dit avoir. Tant que [answeredAt] est nul, il n'a encore
+/// rien dit.
+class _PluginSync extends ChangeNotifier implements PluginSyncService {
+  @override
+  bool seerrAvailable = true;
+
+  @override
+  bool pluginAvailable = true;
+
+  @override
+  DateTime? answeredAt = DateTime(2026);
+
+  void silent() {
+    seerrAvailable = pluginAvailable = false;
+    answeredAt = null;
+  }
+
+  void answers({required bool seerr}) {
+    seerrAvailable = pluginAvailable = seerr;
+    answeredAt = DateTime(2026);
+    notifyListeners();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 /// Ce que Seerr répond : rien du tout tant qu'il est [down].
 class _Seerr extends Fake implements SeerrRepository {
   bool down = false;
+  int asked = 0;
 
   @override
   bool isAvailable = true;
@@ -47,8 +74,10 @@ class _Seerr extends Fake implements SeerrRepository {
   @override
   Future<void> ensureInitialized({bool force = false}) async {}
 
-  Future<T> _answer<T>(T value) =>
-      down ? Future.error(TimeoutException('Seerr')) : Future.value(value);
+  Future<T> _answer<T>(T value) {
+    asked++;
+    return down ? Future.error(TimeoutException('Seerr')) : Future.value(value);
+  }
 
   @override
   Future<SeerrUser> getCurrentUser() => _answer(const SeerrUser(id: 1));
@@ -70,16 +99,22 @@ class _Seerr extends Fake implements SeerrRepository {
 /// L'Accueil gardé de la dernière fois, avec les trois rangées de Seerr dont
 /// « vide » veut dire vide.
 class _Cache extends Fake implements HomeRowCacheStore {
+  bool empty = false;
+
   @override
-  Future<List<HomeRow>?> read(String cacheKey) async => [
-    for (final id in _seerrRows)
-      HomeRow(
-        id: id,
-        title: id,
-        rowType: HomeRowType.pluginDynamic,
-        items: [AggregatedItem(id: '1', serverId: 'seerr', rawData: {'Name': id})],
-      ),
-  ];
+  Future<List<HomeRow>?> read(String cacheKey) async => empty
+      ? null
+      : [
+          for (final id in _seerrRows)
+            HomeRow(
+              id: id,
+              title: id,
+              rowType: HomeRowType.pluginDynamic,
+              items: [
+                AggregatedItem(id: '1', serverId: 'seerr', rawData: {'Name': id}),
+              ],
+            ),
+        ];
 
   @override
   Future<void> write(String cacheKey, List<HomeRow> rows) async {}
@@ -94,7 +129,9 @@ const _seerrRows = [
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  late _PluginSync sync;
   late _Seerr seerr;
+  late _Cache cache;
   late HomeViewModel vm;
 
   setUp(() async {
@@ -119,10 +156,9 @@ void main() {
     final seerrPrefs = SeerrPreferences(store, _Session());
     await seerrPrefs.setEnabled(true);
 
-    final sync = _PluginSync();
-    when(() => sync.seerrAvailable).thenReturn(true);
-    when(() => sync.pluginAvailable).thenReturn(true);
+    sync = _PluginSync();
     seerr = _Seerr();
+    cache = _Cache();
     GetIt.instance
       ..registerSingleton<PluginSyncService>(sync)
       ..registerSingleton<SeerrPreferences>(seerrPrefs)
@@ -140,7 +176,7 @@ void main() {
       client: client,
       mediaBarViewModel: mediaBar,
       multiServerRepo: _MultiServer(),
-      cacheStore: _Cache(),
+      cacheStore: cache,
     );
     addTearDown(vm.dispose);
   });
@@ -168,5 +204,40 @@ void main() {
   test('elles partent quand Seerr répond qu\'il n\'y a plus rien', () async {
     await vm.load();
     expect(shown(), isEmpty);
+  });
+
+  // Connexion lente : l'Accueil se charge avant que le serveur ait dit s'il a
+  // Seerr, et avant même que son écran soit là.
+  group('tant que le serveur n\'a pas dit s\'il a Seerr', () {
+    setUp(() => sync.silent());
+
+    test('ses rangées restent, puis se mettent à jour', () async {
+      await vm.load();
+      expect(shown(), unorderedEquals(_seerrRows));
+      expect(seerr.asked, 0);
+
+      sync.answers(seerr: true);
+      await pumpEventQueue();
+      expect(seerr.asked, greaterThan(0));
+      expect(shown(), isEmpty, reason: 'Seerr n\'a plus rien à montrer');
+    });
+
+    test('elles partent s\'il répond qu\'il ne l\'a pas', () async {
+      await vm.load();
+      sync.answers(seerr: false);
+      await pumpEventQueue();
+      expect(shown(), isEmpty);
+      expect(seerr.asked, 0);
+    });
+
+    test('elles arrivent après coup sur un Accueil sans mémoire', () async {
+      cache.empty = true;
+      await vm.load();
+      expect(vm.rows, isEmpty);
+
+      sync.answers(seerr: true);
+      await pumpEventQueue();
+      expect(seerr.asked, greaterThan(0));
+    });
   });
 }

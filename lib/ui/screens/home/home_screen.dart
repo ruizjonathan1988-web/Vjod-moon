@@ -215,7 +215,6 @@ class _HomeShellState extends State<_HomeShell>
   String _lastHiddenCW = '{}';
   String _lastHiddenNU = '{}';
   String _lastBlockedParentalRatings = '';
-  bool _lastSeerrAvailable = false;
   bool _themeMusicRegistered = false;
   String? _lastObservedPath;
   ModalRoute<dynamic>? _observedRoute;
@@ -286,7 +285,6 @@ class _HomeShellState extends State<_HomeShell>
     _lastBlockedParentalRatings = _userPrefs.get(
       UserPreferences.blockedParentalRatings,
     );
-    _lastSeerrAvailable = _pluginSyncService.seerrAvailable;
     _lastKidsMode = _userPrefs.get(UserPreferences.kidsModeEnabled);
     _lastEnableRadarrCalendar = _userPrefs.get(UserPreferences.enableRadarrCalendar);
     _lastEnableSonarrCalendar = _userPrefs.get(UserPreferences.enableSonarrCalendar);
@@ -298,7 +296,6 @@ class _HomeShellState extends State<_HomeShell>
     _lastSonarrCalendarShowEpisodeInfo = _userPrefs.get(UserPreferences.sonarrCalendarShowEpisodeInfo);
     _lastSonarrCalendarShowDate = _userPrefs.get(UserPreferences.sonarrCalendarShowDate);
 
-    _pluginSyncService.addListener(_onPluginSyncChanged);
     _userPrefs.addListener(_onPrefsChanged);
     _lastCanReachServer = _connectivity?.canReachServer ?? true;
     _connectivity?.addListener(_onServerReachabilityChanged);
@@ -374,7 +371,6 @@ class _HomeShellState extends State<_HomeShell>
     _backdropUrlNotifier.dispose();
     _isHoverPausedNotifier.dispose();
     _isScrolledToTopNotifier.dispose();
-    _pluginSyncService.removeListener(_onPluginSyncChanged);
     _userPrefs.removeListener(_onPrefsChanged);
     _connectivity?.removeListener(_onServerReachabilityChanged);
     if (_themeMusicRegistered) {
@@ -384,14 +380,6 @@ class _HomeShellState extends State<_HomeShell>
     super.dispose();
   }
 
-
-  void _onPluginSyncChanged() {
-    if (!mounted) return;
-    final seerrAvailable = _pluginSyncService.seerrAvailable;
-    if (seerrAvailable == _lastSeerrAvailable) return;
-    _lastSeerrAvailable = seerrAvailable;
-    _viewModel.refresh(newSectionsOnly: true);
-  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -430,6 +418,15 @@ class _HomeShellState extends State<_HomeShell>
     _lastCanReachServer = canReach;
     if (!reloads || !mounted) return;
     _viewModel.refresh(preserveExisting: true);
+    // The few tries made at sign-in all missed: without another one, nothing
+    // of Seerr shows until the next launch.
+    if (_pluginSyncService.answeredAt == null) {
+      unawaited(
+        _pluginSyncService.refreshAvailability(
+          GetIt.instance<MediaServerClient>(),
+        ),
+      );
+    }
   }
 
   void _onPrefsChanged() {

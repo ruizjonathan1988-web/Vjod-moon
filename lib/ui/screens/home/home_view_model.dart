@@ -493,6 +493,27 @@ class HomeViewModel extends ChangeNotifier {
         type == HomeSectionType.seerrNetworks;
   }
 
+  /// Sections drawn from Seerr, so only shown by a server that has it.
+  static bool _drawsFromSeerr(HomeSectionConfig c) =>
+      _isSeerrSectionType(c.type) ||
+      isSeerrSliderSection(c) ||
+      // The VJOD rows drawn from Seerr; the two "ready tonight" ones read the
+      // library alone.
+      (c.type.isVjodRow && !c.type.isVjodLibraryRow) ||
+      const {
+        HomeSectionType.seerrForYou,
+        HomeSectionType.seerrMyRequests,
+        HomeSectionType.seerrSagas,
+        HomeSectionType.seerrGems,
+        HomeSectionType.seerrUpcoming,
+        HomeSectionType.seerrBecause,
+        HomeSectionType.top10Movies,
+        HomeSectionType.top10Series,
+        HomeSectionType.frenchMovies,
+        HomeSectionType.frenchSeries,
+        HomeSectionType.frenchClassics,
+      }.contains(c.type);
+
   static bool _isTmdbSectionType(HomeSectionType type) =>
       UserPreferences.isTmdbSectionType(type);
 
@@ -562,6 +583,7 @@ class HomeViewModel extends ChangeNotifier {
        _ownerUserId = client.userId ?? '' {
     ForYouService.instance.requestedChanges.addListener(notifyListeners);
     _ageGate?.addListener(notifyListeners);
+    _plugin?.addListener(_followPlugin);
     TonightService.instance.answersChanged.addListener(_onTonightAnswers);
   }
 
@@ -594,6 +616,7 @@ class HomeViewModel extends ChangeNotifier {
     _watchNext.cancelPending();
     ForYouService.instance.requestedChanges.removeListener(notifyListeners);
     _ageGate?.removeListener(notifyListeners);
+    _plugin?.removeListener(_followPlugin);
     TonightService.instance.answersChanged.removeListener(_onTonightAnswers);
     super.dispose();
   }
@@ -602,6 +625,35 @@ class HomeViewModel extends ChangeNotifier {
   final SeerrAgeGate? _ageGate = GetIt.instance.isRegistered<SeerrAgeGate>()
       ? GetIt.instance<SeerrAgeGate>()
       : null;
+
+  final PluginSyncService? _plugin =
+      GetIt.instance.isRegistered<PluginSyncService>()
+      ? GetIt.instance<PluginSyncService>()
+      : null;
+
+  /// What the server's plugin let the last [load] show; null before the first.
+  ({bool seasonal, bool seerr})? _offerAtLoad;
+
+  /// The sections that [load] left as they were, because the server hadn't
+  /// said yet what it has.
+  Set<String> _awaitingPlugin = const {};
+
+  ({bool seasonal, bool seerr}) _pluginOffer(PluginSyncService plugin) => (
+    seasonal:
+        plugin.pluginAvailable && _prefs.get(UserPreferences.seasonalRowEnabled),
+    seerr: plugin.seerrAvailable,
+  );
+
+  /// On a slow connection the server only says what it has once Home is
+  /// loading, or loaded, even before its screen is there. The rows left out,
+  /// or left as they were, catch up then.
+  void _followPlugin() {
+    final plugin = _plugin;
+    final atLoad = _offerAtLoad;
+    if (plugin == null || plugin.answeredAt == null || atLoad == null) return;
+    if (_pluginOffer(plugin) == atLoad && _awaitingPlugin.isEmpty) return;
+    unawaited(refresh(newSectionsOnly: true));
+  }
 
   /// Whether a section whose load threw keeps what is already on screen.
   ///
@@ -811,7 +863,21 @@ class HomeViewModel extends ChangeNotifier {
         UserPreferences.displayPlaylistsRows,
       );
       final showAudioRows = _prefs.get(UserPreferences.displayAudioRows);
-      final showSeerrRows = GetIt.instance<PluginSyncService>().seerrAvailable;
+      final plugin = GetIt.instance<PluginSyncService>();
+      final offer = _pluginOffer(plugin);
+      // Right after a sign-in the server may not have said yet what it has.
+      // What its plugin drew last time stays until it does: those rows used to
+      // leave Home on a slow connection, and stay away until a full reload.
+      final unanswered =
+          plugin.answeredAt == null && (preserveExisting || hydratedFromCache);
+      bool held(HomeSectionConfig c) =>
+          unanswered &&
+          (_drawsFromSeerr(c)
+              ? !offer.seerr
+              : c.type == HomeSectionType.seasonal &&
+                    !offer.seasonal &&
+                    _prefs.get(UserPreferences.seasonalRowEnabled)) &&
+          _rowsForConfig(_rows, c).any((r) => r.items.isNotEmpty);
       final seerrPrefs = GetIt.instance<SeerrPreferences>();
       final showImdbRows = _isAnyImdbSectionEnabled();
       final showTmdbRows = _isAnyTmdbSectionEnabled();
@@ -819,8 +885,6 @@ class HomeViewModel extends ChangeNotifier {
       final sinceYouWatchedNum = _prefs.get(UserPreferences.sinceYouWatchedNumRows).value;
       final showRewatch = _prefs.get(UserPreferences.displayRewatchRow);
       final showStudiosRows = _prefs.get(UserPreferences.displayStudiosRows);
-      final showSeasonal = GetIt.instance<PluginSyncService>().pluginAvailable &&
-          _prefs.get(UserPreferences.seasonalRowEnabled);
 
       final offline = _isOffline;
       final visibleConfigsRaw = configs
@@ -848,30 +912,15 @@ class HomeViewModel extends ChangeNotifier {
                             c.pluginSource ==
                                 HomeSectionPluginSource.playlists))) &&
                 (showAudioRows || !_isAudioSectionType(c.type)) &&
-                (!_isSeerrSectionType(c.type) || (showSeerrRows && seerrPrefs.isSeerrHomeRowEnabled(c.type))) &&
-                (showSeerrRows || !isSeerrSliderSection(c)) &&
-                ((c.type != HomeSectionType.seerrForYou &&
-                        c.type != HomeSectionType.seerrMyRequests &&
-                        c.type != HomeSectionType.seerrSagas &&
-                        c.type != HomeSectionType.seerrGems &&
-                        c.type != HomeSectionType.seerrUpcoming &&
-                        c.type != HomeSectionType.seerrBecause &&
-                        c.type != HomeSectionType.top10Movies &&
-                        c.type != HomeSectionType.top10Series &&
-                        c.type != HomeSectionType.frenchMovies &&
-                        c.type != HomeSectionType.frenchSeries &&
-                        c.type != HomeSectionType.frenchClassics &&
-                        // The VJOD rows drawn from Seerr; the two "ready
-                        // tonight" ones read the library alone.
-                        !(c.type.isVjodRow && !c.type.isVjodLibraryRow)) ||
-                    showSeerrRows) &&
+                (offer.seerr || !_drawsFromSeerr(c) || held(c)) &&
+                (!_isSeerrSectionType(c.type) || seerrPrefs.isSeerrHomeRowEnabled(c.type)) &&
                 (!_isImdbSectionType(c.type) || (showImdbRows && _isImdbSectionEnabled(c.type))) &&
                 (!_isTmdbSectionType(c.type) || (showTmdbRows && _isTmdbSectionEnabled(c.type))) &&
                 (c.type != HomeSectionType.radarrCalendar || _prefs.get(UserPreferences.enableRadarrCalendar)) &&
                 (c.type != HomeSectionType.sonarrCalendar || _prefs.get(UserPreferences.enableSonarrCalendar)) &&
                 (c.type.sinceYouWatchedRow == 0 || (showSinceYouWatched && c.type.sinceYouWatchedRow <= sinceYouWatchedNum)) &&
                 (c.type != HomeSectionType.rewatch || showRewatch) &&
-                (c.type != HomeSectionType.seasonal || showSeasonal),
+                (c.type != HomeSectionType.seasonal || offer.seasonal || held(c)),
           )
           .toList(growable: false);
 
@@ -936,16 +985,28 @@ class HomeViewModel extends ChangeNotifier {
             (c) => c.isBuiltin && c.type == HomeSectionType.resume,
           );
       _laidOutSections = effectiveConfigs;
+      _offerAtLoad = offer;
+      final waited = _awaitingPlugin;
+      _awaitingPlugin = {
+        for (final c in effectiveConfigs)
+          if (held(c)) c.stableId,
+      };
 
       final List<HomeSectionConfig> sectionsToLoad;
       if (newSectionsOnly) {
         sectionsToLoad = nonResumeEffectiveConfigs
-            .where((c) => !_rows.any((r) => _rowBelongsToConfig(r, c)))
+            .where(
+              (c) =>
+                  !_awaitingPlugin.contains(c.stableId) &&
+                  (waited.contains(c.stableId) ||
+                      !_rows.any((r) => _rowBelongsToConfig(r, c))),
+            )
             .toList();
       } else {
         _deferredSections.clear();
         sectionsToLoad = [];
         for (final (index, cfg) in nonResumeEffectiveConfigs.indexed) {
+          if (_awaitingPlugin.contains(cfg.stableId)) continue;
           if (index >= _eagerSectionCount && _isDeferrable(cfg)) {
             _deferredSections[_deferKey(cfg)] = cfg;
           } else {
@@ -973,7 +1034,9 @@ class HomeViewModel extends ChangeNotifier {
           _rows = reconciledRows;
           notifyListeners();
         }
-        if (lazily || hydratedFromCache) _leaveUnseenForLater(sectionsToLoad);
+        if (lazily || hydratedFromCache || newSectionsOnly) {
+          _leaveUnseenForLater(sectionsToLoad);
+        }
       }
 
       Future<void> loadConfigItem(HomeSectionConfig cfg) async {
