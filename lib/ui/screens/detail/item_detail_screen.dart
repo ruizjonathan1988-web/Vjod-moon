@@ -11350,8 +11350,8 @@ List<AggregatedItem> queueWithAdditionalParts(
 }
 
 /// Whether Android TV playback of [queue] must stream a Dolby Vision
-/// transcode instead of direct playing the original. Public and annotated for
-/// the gate regression tests; every production caller lives in this file.
+/// transcode instead of direct playing the original. Also asked by Tonight,
+/// which starts two titles in a row without going through this screen.
 Future<bool> shouldForceTranscodeForDolbyVisionQueue(
   BuildContext context,
   List<AggregatedItem> queue, {

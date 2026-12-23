@@ -14,7 +14,6 @@ import 'package:moonfin/data/services/tonight/tonight_engine.dart';
 import 'package:moonfin/data/services/tonight/tonight_models.dart';
 import 'package:moonfin/data/services/tonight/tonight_service.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
-import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/preference/seerr_preferences.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/navigation/destinations.dart';
