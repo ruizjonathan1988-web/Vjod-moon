@@ -20,6 +20,7 @@ import '../seerr/taste_extras.dart';
 import '../seerr/seed_recommendations.dart';
 import '../seerr/taste_profile.dart';
 import 'evening_journal.dart';
+import 'evening_planner.dart';
 import 'habit_model.dart';
 import 'tonight_engine.dart';
 import 'tonight_models.dart';
@@ -39,11 +40,16 @@ class TonightView {
   /// A request made from Tonight that hasn't landed after a good while.
   final TonightPending? stalled;
 
+  /// Two titles in a row that fill the time there is, best first. Empty
+  /// without a time limit, or when nothing on the server fits.
+  final List<TonightPlan> plans;
+
   const TonightView({
     required this.result,
     required this.answers,
     this.precision,
     this.stalled,
+    this.plans = const [],
   });
 }
 
@@ -328,7 +334,13 @@ class TonightService {
     final at = now ?? DateTime.now();
     final last = TonightAnswers.decode(_prefs.tonightAnswersJson);
     if (last != null && at.difference(last.at) < answersLifetime) {
-      return last.copyWith(at: at);
+      final kept = last.copyWith(at: at);
+      // A bedtime that is here, or past, says nothing of the time left.
+      final bed = last.bedtime;
+      return bed != null &&
+              bed.difference(at).inMinutes < TonightAnswers.minExactMinutes
+          ? kept.broad
+          : kept;
     }
     final slot = TonightSlot.of(at);
     final habits = HabitModel.build(journal.entries, now: at);
@@ -363,14 +375,16 @@ class TonightService {
   /// [libraryOnly] ranks only what the server can play now, and
   /// [requestableOnly] only what it can't, for the home banner. Their picks
   /// aren't remembered as shown: the Tonight sheet's are what the engine
-  /// learns from.
+  /// learns from. The banner only knows the three broad times, so an exact
+  /// limit given in the sheet leaves it as it was.
   Future<TonightView> load(
-    TonightAnswers answers, {
+    TonightAnswers asked, {
     Set<String> exclude = const {},
     bool forceRefresh = false,
     bool libraryOnly = false,
     bool requestableOnly = false,
   }) async {
+    final answers = libraryOnly || requestableOnly ? asked.broad : asked;
     final client = GetIt.instance<MediaServerClient>();
     final serverId = client.baseUrl;
     final source = RowDataSource(client);
@@ -529,6 +543,24 @@ class TonightService {
       }
     }
 
+    // With an exact limit, a film of unknown length can't be promised to fit.
+    if (answers.isExact &&
+        candidates.any((c) => c.isMovie && c.runtimeMinutes == null)) {
+      candidates = [
+        for (final c in candidates)
+          if (!c.isMovie || c.runtimeMinutes != null) c,
+      ];
+      result = TonightEngine.rank(input(candidates));
+    }
+
+    final budget = answers.budgetAt(now);
+    final plans = budget == null
+        ? const <TonightPlan>[]
+        : EveningPlanner.plan(
+            TonightEngine.playable(input(candidates)),
+            budgetMinutes: budget,
+          );
+
     double? precision;
     try {
       precision = TonightEngine.selfCheck(
@@ -557,6 +589,7 @@ class TonightService {
       result: result,
       answers: answers,
       precision: precision,
+      plans: plans,
       stalled: await _stalledRequest(source, serverId),
     );
   }
@@ -691,7 +724,12 @@ class TonightService {
     bool forceRefresh,
   ) async {
     final family = answers.company == TonightCompany.family;
-    final budget = answers.time.budgetMinutes;
+    // A bedtime gets closer by the minute: rounded up, so the lists already
+    // fetched still serve. The engine holds to the exact time.
+    final exact = answers.budgetAt(DateTime.now());
+    final budget = exact == null || !answers.isExact
+        ? exact
+        : (exact / 10).ceil() * 10;
     final cacheKey = '${answers.mood.name}|$budget|$family';
     final cached = _discover[cacheKey];
     if (!forceRefresh &&
@@ -785,6 +823,9 @@ class TonightService {
       title: item.name,
       genres: TasteGenre.fromNames(item.genres),
       runtimeMinutes: (episode?.runtime ?? item.runtime)?.inMinutes,
+      watchedMinutes: rewatch
+          ? 0
+          : (episode ?? item).playbackPosition?.inMinutes ?? 0,
       year: item.productionYear,
       rating: item.communityRating,
       ratingAge: ratingAge(item.officialRating),
@@ -946,6 +987,30 @@ class TonightService {
           ),
         );
     await _prefs.setTonightSessionJson(_session!.encode());
+  }
+
+  /// The two titles of [plan], ready for the player's queue. Null when the
+  /// server no longer has one of them.
+  Future<List<AggregatedItem>?> planItems(TonightPlan plan) async {
+    final client = GetIt.instance<MediaServerClient>();
+    try {
+      return await Future.wait([
+        for (final step in plan.steps)
+          client.itemsApi
+              .getItem(step.candidate.playItemId!)
+              .timeout(const Duration(seconds: 12))
+              .then(
+                (raw) => AggregatedItem(
+                  id: step.candidate.playItemId!,
+                  serverId: client.baseUrl,
+                  rawData: Map<String, dynamic>.from(raw),
+                ),
+              ),
+      ]);
+    } catch (e) {
+      debugPrint('[Tonight] Plan could not be fetched: $e');
+      return null;
+    }
   }
 
   // ---------------------------------------------------------------------

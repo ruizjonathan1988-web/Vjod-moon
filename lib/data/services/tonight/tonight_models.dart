@@ -20,6 +20,15 @@ enum TonightTime {
     TonightTime.evening => 210,
     TonightTime.any => null,
   };
+
+  /// The answer closest to an exact number of minutes, for what only knows
+  /// the three of them: the home banner keeps following these.
+  static TonightTime closestTo(int minutes) =>
+      minutes <= short.budgetMinutes!
+      ? short
+      : minutes <= evening.budgetMinutes!
+      ? evening
+      : any;
 }
 
 /// What the evening calls for.
@@ -90,7 +99,15 @@ enum TonightDevice { tv, phone }
 /// What the viewer answered in the Tonight sheet.
 class TonightAnswers {
   final TonightCompany company;
+
+  /// One of the three broad answers. With an exact limit, the closest one.
   final TonightTime time;
+
+  /// Exactly how long the evening lasts, "2 h 40", when the viewer said so.
+  final int? exactMinutes;
+
+  /// When the viewer goes to bed, when they said that instead.
+  final DateTime? bedtime;
   final TonightMood mood;
   final KidsAge kidsAge;
 
@@ -103,17 +120,82 @@ class TonightAnswers {
     required this.mood,
     required this.at,
     this.kidsAge = KidsAge.from7to12,
+    this.exactMinutes,
+    this.bedtime,
   });
 
+  /// The shortest exact evening that can be asked for.
+  static const minExactMinutes = 20;
+
+  /// The longest one.
+  static const maxExactMinutes = 8 * 60;
+
+  /// Whether the evening has a limit to the minute, a hard one.
+  bool get isExact => exactMinutes != null || bedtime != null;
+
+  /// Minutes available at [now], or null for no limit.
+  int? budgetAt(DateTime now) {
+    final bed = bedtime;
+    if (bed != null) {
+      final left = bed.difference(now).inMinutes;
+      return left < 0 ? 0 : left;
+    }
+    return exactMinutes ?? time.budgetMinutes;
+  }
+
+  TonightAnswers withTime(TonightTime time) =>
+      _withLimit(time: time);
+
+  TonightAnswers withExactMinutes(int minutes) {
+    final kept = minutes.clamp(minExactMinutes, maxExactMinutes);
+    return _withLimit(time: TonightTime.closestTo(kept), exactMinutes: kept);
+  }
+
+  /// [bedtime] is kept between [minExactMinutes] and [maxExactMinutes] from
+  /// [now].
+  TonightAnswers withBedtime(DateTime bedtime, {required DateTime now}) {
+    final first = now.add(const Duration(minutes: minExactMinutes));
+    final last = now.add(const Duration(minutes: maxExactMinutes));
+    final kept = bedtime.isBefore(first)
+        ? first
+        : bedtime.isAfter(last)
+        ? last
+        : bedtime;
+    return _withLimit(
+      time: TonightTime.closestTo(kept.difference(now).inMinutes),
+      bedtime: kept,
+    );
+  }
+
+  /// The same evening with only its broad answer.
+  TonightAnswers get broad => isExact ? withTime(time) : this;
+
+  TonightAnswers _withLimit({
+    required TonightTime time,
+    int? exactMinutes,
+    DateTime? bedtime,
+  }) => TonightAnswers(
+    company: company,
+    time: time,
+    mood: mood,
+    kidsAge: kidsAge,
+    at: at,
+    exactMinutes: exactMinutes,
+    bedtime: bedtime,
+  );
+
+  /// Everything but the time, which has [withTime], [withExactMinutes] and
+  /// [withBedtime].
   TonightAnswers copyWith({
     TonightCompany? company,
-    TonightTime? time,
     TonightMood? mood,
     KidsAge? kidsAge,
     DateTime? at,
   }) => TonightAnswers(
     company: company ?? this.company,
-    time: time ?? this.time,
+    time: time,
+    exactMinutes: exactMinutes,
+    bedtime: bedtime,
     mood: mood ?? this.mood,
     kidsAge: kidsAge ?? this.kidsAge,
     at: at ?? this.at,
@@ -122,6 +204,8 @@ class TonightAnswers {
   String encode() => jsonEncode({
     'company': company.name,
     'time': time.name,
+    'minutes': ?exactMinutes,
+    'bed': ?bedtime?.toUtc().toIso8601String(),
     'mood': mood.name,
     'kids': kidsAge.name,
     'at': at.toUtc().toIso8601String(),
@@ -142,6 +226,8 @@ class TonightAnswers {
       return TonightAnswers(
         company: company,
         time: time,
+        exactMinutes: (json['minutes'] as num?)?.toInt(),
+        bedtime: DateTime.tryParse(json['bed'] as String? ?? '')?.toLocal(),
         mood: mood,
         kidsAge:
             KidsAge.values.asNameMap()[json['kids']] ?? KidsAge.from7to12,

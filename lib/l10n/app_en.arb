@@ -14749,6 +14749,109 @@
   "@tonightRelaxed": {
     "description": "Tonight"
   },
+  "tonightTimeExact": "Exact time",
+  "@tonightTimeExact": {
+    "description": "Tonight"
+  },
+  "tonightTimeBedtime": "Bedtime",
+  "@tonightTimeBedtime": {
+    "description": "Tonight"
+  },
+  "tonightBedtimeAt": "Bed at {time}",
+  "@tonightBedtimeAt": {
+    "description": "Tonight",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "tonightExactEnd": "Ends around {time}",
+  "@tonightExactEnd": {
+    "description": "Tonight",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "tonightTimeLeft": "That leaves {duration}",
+  "@tonightTimeLeft": {
+    "description": "Tonight",
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "tonightLess": "{minutes} minutes less",
+  "@tonightLess": {
+    "description": "Tonight",
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "tonightMore": "{minutes} minutes more",
+  "@tonightMore": {
+    "description": "Tonight",
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "tonightEndsAround": "Started now, ends around {time}",
+  "@tonightEndsAround": {
+    "description": "Tonight",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "tonightEpisodeEndsAround": "One episode started now ends around {time}",
+  "@tonightEpisodeEndsAround": {
+    "description": "Tonight",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "tonightPlanTitle": "A full evening",
+  "@tonightPlanTitle": {
+    "description": "Tonight"
+  },
+  "tonightPlanFits": "{duration} out of {budget}",
+  "@tonightPlanFits": {
+    "description": "Tonight",
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      },
+      "budget": {
+        "type": "String"
+      }
+    }
+  },
+  "tonightPlanGo": "Start the evening",
+  "@tonightPlanGo": {
+    "description": "Tonight"
+  },
+  "tonightPlanAnother": "Another evening",
+  "@tonightPlanAnother": {
+    "description": "Tonight"
+  },
+  "tonightPlanFailed": "The evening couldn't start. Try again.",
+  "@tonightPlanFailed": {
+    "description": "Tonight"
+  },
+  "tonightPlanNone": "Nothing on your server chains well in that time.",
+  "@tonightPlanNone": {
+    "description": "Tonight"
+  },
   "tonightRetry": "Try again",
   "@tonightRetry": {
     "description": "Tonight"
