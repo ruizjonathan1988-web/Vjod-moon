@@ -18,6 +18,7 @@ import '../../navigation/destinations.dart';
 import '../../widgets/media_card.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
+import 'ma_tv_open.dart' show sayMaTvSilent;
 import 'ma_tv_widgets.dart';
 import 'ma_tv_player_screen.dart' show MaTvPlayerScreen;
 import '../../../data/services/vjod/ma_tv.dart' show MaTvClient, MaTvChannel;
@@ -139,17 +140,33 @@ Future<void> _openApp(BuildContext context, ReplayItem item, String? reason) asy
 
 /// A replay picked up from « Reprendre »: the episode found again on Ma TV,
 /// then played from its source (the player goes back to the saved place).
-Future<void> resumeReplay(BuildContext context, String id) async {
-  final item = await MaTvReplay().item(id);
-  if (!context.mounted) return;
-  if (item == null) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(content: Text('Cet épisode n’est plus au replay de la chaîne.')),
-    );
-    return;
+///
+/// Until it opens another press doesn't count: each would open its own player.
+Future<void> resumeReplay(BuildContext context, String id, {MaTvReplay? client}) async {
+  if (_resuming) return;
+  _resuming = true;
+  try {
+    final replay = client ?? MaTvReplay();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(const SnackBar(content: Text('Ouverture…'), duration: Duration(seconds: 12)));
+    final item = await replay.item(id);
+    messenger?.hideCurrentSnackBar();
+    if (!context.mounted) return;
+    if (item != null) {
+      await playReplay(context, item);
+    } else if (replay.lastError.isEmpty || replay.lastError.contains('répondu 404')) {
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('Cet épisode n’est plus au replay de la chaîne.')),
+      );
+    } else {
+      sayMaTvSilent(context);
+    }
+  } finally {
+    _resuming = false;
   }
-  await playReplay(context, item);
 }
+
+bool _resuming = false;
 
 /// One source of « Autres sources » chosen by hand.
 Future<void> _useSource(BuildContext context, ReplayItem e, ReplaySource s) async {
