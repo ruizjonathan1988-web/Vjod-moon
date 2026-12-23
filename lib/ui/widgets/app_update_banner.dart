@@ -9,6 +9,7 @@ import '../../l10n/app_localizations.dart';
 import '../../util/platform_detection.dart';
 import '../../util/vjod_text.dart';
 import '../navigation/app_router.dart' show appRouter;
+import '../navigation/destinations.dart';
 import '../screensaver/screensaver_controller.dart';
 import 'app_update_dialog.dart';
 import 'status_banner_pill.dart';
@@ -84,15 +85,23 @@ class _AppUpdateBannerState extends State<AppUpdateBanner>
         getIt<ScreensaverController>().playbackActive;
   }
 
+  /// The opening is still on screen: going to Home would take the update
+  /// window away with it.
+  static bool get _starting {
+    final shown = appRouter.routerDelegate.currentConfiguration;
+    return shown.isNotEmpty && shown.uri.path == Destinations.startup;
+  }
+
   /// This fork's builds install themselves at once, but never over a film or
-  /// a channel being watched: the update waits for the player to close.
+  /// a channel being watched: the update waits for the player to close, and
+  /// for the opening to be over.
   Future<void> _installNow(DesktopUpdateInfo update) async {
     if (_installing) return;
-    if (_playing) {
+    if (_playing || _starting) {
       _waiting = update;
-      _waitTimer ??= Timer.periodic(const Duration(seconds: 30), (_) {
+      _waitTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
         final w = _waiting;
-        if (w == null || _playing || !mounted) return;
+        if (w == null || _playing || _starting || !mounted) return;
         _waiting = null;
         _waitTimer?.cancel();
         _waitTimer = null;

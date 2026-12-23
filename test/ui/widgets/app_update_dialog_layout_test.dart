@@ -7,8 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:go_router/go_router.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:moonfin/data/services/app_update_service.dart';
+import 'package:moonfin/data/services/update_install.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/widgets/app_update_dialog.dart';
@@ -141,6 +143,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(appUpdateLeaveKey), findsNothing);
     expect(jobs.last.closed, isTrue);
+  });
+
+  testWidgets('un changement d’écran n’arrête pas la mise à jour, et son échec se voit', (tester) async {
+    late UpdateJob job;
+    final end = Completer<void>();
+    final router = GoRouter(
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (context, _) => TextButton(
+            onPressed: () => showUpdateProgress(
+              Navigator.of(context, rootNavigator: true).context,
+              title: 'Mise à jour',
+              failed: 'raté',
+              work: (j) {
+                job = j;
+                return end.future;
+              },
+            ),
+            child: const Text('ouvrir'),
+          ),
+        ),
+        GoRoute(path: '/accueil', builder: (_, _) => const Text('Accueil')),
+      ],
+    );
+    await tester.pumpWidget(MaterialApp.router(
+      locale: const Locale('fr'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      routerConfig: router,
+    ));
+    await tester.tap(find.text('ouvrir'));
+    await tester.pumpAndSettle();
+    router.go('/accueil');
+    await tester.pumpAndSettle();
+    expect(find.byKey(appUpdateLeaveKey), findsNothing);
+    expect(job.closed, isFalse);
+    expect(job.download.cancelled, isFalse);
+    end.completeError(const ApkInstallRefused(6, ''));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Plus assez de place'), findsOneWidget);
+    await tester.tap(find.text('Fermer'));
+    await tester.pumpAndSettle();
+    // Le signalement à Ma TV part un peu plus tard.
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('un refus d’Android remplace « Installation lancée »', (tester) async {

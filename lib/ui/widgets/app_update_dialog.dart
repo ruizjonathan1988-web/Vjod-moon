@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -324,8 +325,12 @@ class UpdateJob extends ChangeNotifier {
   String? message;
   bool failed = false;
 
-  /// The window was closed: what still runs stops there.
+  /// The person gave up during the download: what still runs stops there. A
+  /// window taken away by a change of screen is not that, the work goes on.
   bool closed = false;
+
+  /// Tells a failure when the window is no longer there to show it.
+  void Function(String text)? unseen;
 
   void advance(double value) {
     progress = value;
@@ -343,13 +348,41 @@ class UpdateJob extends ChangeNotifier {
     failed = true;
     message = text;
     notifyListeners();
+    unseen?.call(text);
   }
 
-  void close() {
+  /// « Plus tard » or the Back key. Past the download, Android is already at
+  /// work: only the window goes.
+  void leave() {
+    if (message != null) return;
     closed = true;
     download.cancel();
   }
 }
+
+Future<void> _showUpdateFailure(BuildContext context, String title, String text) => showStyledPlayerDialog<void>(
+  context,
+  title: title,
+  builder: (ctx) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(text, style: const TextStyle(color: Colors.redAccent, fontSize: 14)),
+        const SizedBox(height: 16),
+        Align(
+          alignment: Alignment.bottomRight,
+          child: TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(AppLocalizations.of(ctx).close, style: const TextStyle(color: Colors.white)),
+          ),
+        ),
+      ],
+    ),
+  ),
+);
 
 /// Runs [work] behind a window that can always be left: « Plus tard » and the
 /// Back key stop the download. Returns once the window is closed.
@@ -365,63 +398,70 @@ Future<void> showUpdateProgress(
     context,
     title: title,
     barrierDismissible: false,
-    builder: (dialogContext) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-      child: ListenableBuilder(
-        listenable: job,
-        builder: (context, _) {
-          final message = job.message;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (message != null)
-                Text(
-                  message,
-                  style: TextStyle(
-                    color: job.failed ? Colors.redAccent : Colors.white70,
-                    fontSize: 14,
+    builder: (dialogContext) => PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) job.leave();
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+        child: ListenableBuilder(
+          listenable: job,
+          builder: (context, _) {
+            final message = job.message;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (message != null)
+                  Text(
+                    message,
+                    style: TextStyle(
+                      color: job.failed ? Colors.redAccent : Colors.white70,
+                      fontSize: 14,
+                    ),
+                  )
+                else ...[
+                  LinearProgressIndicator(
+                    value: job.progress,
+                    backgroundColor: Colors.white24,
+                    valueColor: const AlwaysStoppedAnimation<Color>(Colors.blueAccent),
                   ),
-                )
-              else ...[
-                LinearProgressIndicator(
-                  value: job.progress,
-                  backgroundColor: Colors.white24,
-                  valueColor: const AlwaysStoppedAnimation<Color>(Colors.blueAccent),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '${(job.progress * 100).toStringAsFixed(0)}%',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white70, fontSize: 14),
+                  const SizedBox(height: 12),
+                  Text(
+                    '${(job.progress * 100).toStringAsFixed(0)}%',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white70, fontSize: 14),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Align(
+                  alignment: Alignment.bottomRight,
+                  child: TextButton(
+                    key: appUpdateLeaveKey,
+                    autofocus: true,
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: Text(
+                      message == null
+                          ? vjodText(context, fr: 'Plus tard', en: 'Later', ru: 'Позже', zh: '稍后')
+                          : AppLocalizations.of(context).close,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  ),
                 ),
               ],
-              const SizedBox(height: 16),
-              Align(
-                alignment: Alignment.bottomRight,
-                child: TextButton(
-                  key: appUpdateLeaveKey,
-                  autofocus: true,
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: Text(
-                    message == null
-                        ? vjodText(context, fr: 'Plus tard', en: 'Later', ru: 'Позже', zh: '稍后')
-                        : AppLocalizations.of(context).close,
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+            );
+          },
+        ),
       ),
     ),
-  ).whenComplete(job.close);
+  ).whenComplete(() => job.unseen = (text) {
+    if (context.mounted) unawaited(_showUpdateFailure(context, title, text));
+  });
 
   try {
     await work(job);
   } catch (e) {
-    // Closing the window breaks the download: that is not a failure.
+    // Giving up breaks the download: that is not a failure.
     if (!job.closed) {
       _reportUpdateFailure(e);
       job.fail(updateFailureText(e) ?? failed);
