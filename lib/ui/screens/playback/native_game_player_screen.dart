@@ -22,6 +22,7 @@ import '../../../playback/arena/arena_native.dart';
 import '../../../playback/game_archive.dart';
 import '../../../auth/repositories/user_repository.dart';
 import '../../../playback/game_netplay.dart';
+import '../../../playback/game_pile_mark.dart';
 import '../../../playback/game_speed.dart';
 import '../../../playback/game_netplay_relay.dart';
 import '../../../playback/local_game_launch.dart';
@@ -260,6 +261,13 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// La sauvegarde remplacée en dernier est gardée sur cet appareil.
   bool _hasPreviousSave = false;
 
+  /// La sauvegarde du jeu lui-même, que reprendre celle de VJOD remplace.
+  GamePileMark? _pileMark;
+
+  /// Elle a changé depuis la dernière sauvegarde VJOD reprise ou enregistrée
+  /// ici : le joueur dit laquelle reprendre.
+  bool _savedInGame = false;
+
   /// Lit la sauvegarde rangée et la retient. Lève une erreur si la source ne
   /// répond pas.
   Future<Uint8List?> _fetchStoredSave(GamesApi games) async {
@@ -333,12 +341,48 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     // Le joueur a pu partir pendant la lecture : le moteur s'arrête déjà.
     if (save == null || !mounted || _exiting) return;
-    if (!await _player.loadState(save)) {
+    if (_savedInGame) {
+      _askWhichSave();
+      return;
+    }
+    if (await _player.loadState(save)) {
+      _rememberPile();
+    } else {
       _showTransientMessage(
         'Ta sauvegarde n\'a pas pu être reprise : le jeu part du début. '
         'Elle n\'est pas perdue.',
         duration: const Duration(seconds: 8),
       );
+    }
+  }
+
+  /// La sauvegarde du jeu et celle de VJOD vont ensemble. Elle est sur le
+  /// disque : le moteur la range à la pause et après chaque reprise.
+  void _rememberPile() {
+    final pile = _pileMark;
+    if (pile != null) unawaited(pile.remember());
+  }
+
+  /// Rien n'est repris tant que le joueur n'a pas choisi : le jeu est parti
+  /// avec sa propre sauvegarde.
+  void _askWhichSave() {
+    if (widget.netplay?.isHost ?? false) {
+      // L'ami attend cette partie : pas de menu en travers.
+      _showTransientMessage(
+        'La sauvegarde du jeu a changé depuis ta sauvegarde VJOD : rien n\'est '
+        'remplacé. « Charger la sauvegarde », dans le menu, reprend celle de '
+        'VJOD.',
+        duration: const Duration(seconds: 8),
+      );
+      return;
+    }
+    _choosingSave = true;
+    // Au lancement, [_launch] ouvre le menu une fois l'image là.
+    if (_textureId == null) return;
+    if (_overlayOpen) {
+      setState(() => _selected = 0);
+    } else {
+      _toggleOverlay();
     }
   }
 
@@ -426,6 +470,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   bool _settingsOpen = false;
   bool _controllerMappingOpen = false;
   bool _confirmingExit = false;
+  bool _choosingSave = false;
   bool _confirmingControllerMappingExit = false;
   String _controllerMappingExitLeaveLabel = 'Quitter quand même';
   String _controllerMappingExitWarning = '';
@@ -1509,6 +1554,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     // Preserve stored values while filling missing options with app defaults.
     settingsJson = withCoreOptionDefaults(coreId, settingsJson);
+    // Avant que le moteur n'y touche : il la réécrit pendant le jeu.
+    final pile = GamePileMark(saveDir, widget.gameId);
+    _pileMark = pile;
+    _savedInGame = await pile.changed();
     // Last check before starting the one-per-process native session: if the
     // screen was unmounted while settings were loading, starting it now
     // would leave a session running with nothing left to tear it down.
@@ -1554,6 +1603,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (mounted) _startArenaBroadcast();
     // The app may have left the screen while the game was loading.
     if (mounted && _inBackground) unawaited(_player.pause());
+    if (mounted && _choosingSave && !_exiting) _toggleOverlay();
   }
 
   /// Petites box : saute des images quand l'appareil prend du retard, et
@@ -2368,6 +2418,16 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         ),
       ];
     }
+    // La première est sans risque : celle de VJOD reste rangée.
+    if (_choosingSave) {
+      return [
+        _OverlayAction('Celle du jeu', _closeOverlay),
+        _OverlayAction(
+          'Celle de VJOD',
+          () => unawaited(_loadFrom(() async => _storedSave)),
+        ),
+      ];
+    }
     return _mainActions();
   }
 
@@ -2504,6 +2564,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       _settingsOpen = false;
       _controllerMappingOpen = false;
       _confirmingExit = false;
+      _choosingSave = false;
       _confirmingControllerMappingExit = false;
       _controllerMappingExitWarning = '';
       _pickerOption = null;
@@ -2731,6 +2792,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     await _keepStoredSave();
     await games.putSave(_stateKey, bytes);
     _storedSave = bytes;
+    _rememberPile();
     return true;
   }
 
@@ -2792,6 +2854,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _showTransientMessage(
           'Cette sauvegarde ne marche pas avec cet émulateur.',
         );
+      } else {
+        _rememberPile();
       }
     } catch (_) {
       _showTransientMessage('Impossible de charger la sauvegarde.');
@@ -4161,6 +4225,18 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
               child: Text(
                 _exitQuestion,
                 style: const TextStyle(color: Colors.white70, fontSize: 18),
+              ),
+            ),
+          if (_choosingSave &&
+              !_confirmingExit &&
+              !_confirmingControllerMappingExit)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: Text(
+                'Ce jeu a sa propre sauvegarde, et elle a changé depuis ta '
+                'sauvegarde VJOD. Laquelle veux-tu reprendre ? Celle de VJOD '
+                'remplace celle du jeu.',
+                style: TextStyle(color: Colors.white70, fontSize: 18),
               ),
             ),
           if (_confirmingControllerMappingExit)

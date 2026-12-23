@@ -610,6 +610,7 @@ struct lh_host {
 static struct lh_host *g_session;
 
 static int restart_core(struct lh_host *h);
+static void sram_flush(struct lh_host *h, int idle);
 // Defined with the rest of the hardware-render helpers, below the frame path,
 // but called from environment_cb which comes first.
 static bool hw_note_request(struct lh_host *h,
@@ -2447,6 +2448,9 @@ static void execute_job(struct lh_host *h, lh_job *job) {
       job->result_ok =
           h->core.unserialize && h->core.unserialize(job->cbuf, job->size) ? 1
                                                                            : 0;
+      // La pile vient avec la sauvegarde. Rangée tout de suite, son fichier dit
+      // ensuite si le joueur a sauvegardé dans le jeu depuis (GamePileMark).
+      if (job->result_ok) sram_flush(h, 1);
       break;
     case JOB_CONTROLLER_DEVICE:
       if (h->core.set_controller_port_device) {

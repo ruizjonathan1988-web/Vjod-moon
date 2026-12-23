@@ -1894,6 +1894,19 @@ static void test_sram_is_kept(const char *core_path, const char *work_dir) {
   open_menu(host);
   CHECK(srm_first_byte(srm) == 1, "ouvrir le menu range la pile");
 
+  // Reprendre une sauvegarde VJOD remet aussi sa pile, tout de suite.
+  uint8_t state[256];
+  const size_t state_size = lh_serialize_size(host);
+  CHECK(state_size <= sizeof(state) &&
+            lh_serialize(host, state, state_size) == 0,
+        "la partie est sauvegardée avec sa pile");
+  close_menu(host);
+  tap_start(host);
+  open_menu(host);
+  CHECK(srm_first_byte(srm) == 2, "le joueur sauvegarde ensuite dans le jeu");
+  CHECK(lh_unserialize(host, state, state_size) == 0, "il reprend la première");
+  CHECK(srm_first_byte(srm) == 1, "la pile de cette sauvegarde est rangée");
+
   // Une marque dans le fichier montre s'il est réécrit.
   FILE *f = fopen(srm, "wb");
   if (f) {

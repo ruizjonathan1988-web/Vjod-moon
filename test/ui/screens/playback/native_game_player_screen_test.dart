@@ -14,11 +14,13 @@ import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/playback/game_netplay.dart';
+import 'package:moonfin/playback/game_pile_mark.dart';
 import 'package:moonfin/playback/native_game_player.dart';
 import 'package:moonfin/ui/screens/playback/native_controller_mapping_screen.dart';
 import 'package:moonfin/ui/screens/playback/native_game_player_screen.dart';
 import 'package:moonfin/util/core_input_descriptors.dart';
 import 'package:moonfin/util/game_cores.dart';
+import 'package:moonfin/util/game_storage.dart';
 import 'package:moonfin/util/native_controller_mapping.dart';
 import 'package:moonfin/util/platform_detection.dart';
 // Transitive via path_provider; not worth promoting to a direct pubspec.yaml
@@ -433,13 +435,33 @@ void main() {
     await tester.pumpAndSettle();
     router.push('/game');
     await tester.pump();
-    for (var i = 0; i < 60 && find.byType(Texture).evaluate().isEmpty; i++) {
+    // Un accès disque par tour : la pile du jeu, quand il y en a une, en
+    // ajoute une dizaine.
+    for (var i = 0; i < 120 && find.byType(Texture).evaluate().isEmpty; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
       await tester.pump(const Duration(milliseconds: 20));
     }
     expect(find.byType(Texture), findsOneWidget);
+  }
+
+  /// La pile de « game1 » sur cet appareil : [changed] quand le joueur a
+  /// sauvegardé dans le jeu depuis sa sauvegarde VJOD.
+  Future<GamePileMark> seedPile(
+    WidgetTester tester, {
+    required bool changed,
+  }) async {
+    final mark = await tester.runAsync(() async {
+      final dir = (await GameStorage.saveDir()).path;
+      final pile = File('$dir/game1.srm');
+      final mark = GamePileMark(dir, 'game1');
+      await pile.writeAsBytes([1, 2, 3]);
+      await mark.remember();
+      if (changed) await pile.writeAsBytes([4, 5, 6]);
+      return mark;
+    });
+    return mark!;
   }
 
   /// Menu › Quitter : les choix de sortie sont à l'écran.
@@ -1182,6 +1204,79 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('home'), findsOneWidget);
       expect(gamesApi.saves[key], [9, 9, 9]);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('sauvegarde faite dans le jeu depuis : VJOD demande, et ne remplace '
+      'rien sans accord', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      await seedPile(tester, changed: true);
+      await openGame(tester);
+      await tester.pumpAndSettle();
+      expect(player.loadedStates, isEmpty);
+      expect(find.textContaining('elle a changé depuis'), findsOneWidget);
+      expect(_highlightedOverlayRowLabel(tester), 'Celle du jeu');
+
+      await tester.tap(find.text('Celle du jeu'));
+      await tester.pumpAndSettle();
+      expect(find.text('Celle du jeu'), findsNothing);
+      expect(player.loadedStates, isEmpty);
+
+      // Celle de VJOD reste à portée dans le menu.
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Charger la sauvegarde'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('« Celle de VJOD » la reprend, et la question ne revient pas', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      final pile = await seedPile(tester, changed: true);
+      await openGame(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Celle de VJOD'));
+      await tester.pumpAndSettle();
+      expect(find.text('Celle de VJOD'), findsNothing);
+      expect(player.loadedStates, [
+        [9, 9, 9],
+      ]);
+
+      // La marque est un vrai fichier : il faut du vrai temps.
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(await tester.runAsync(pile.changed), isFalse);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('pile inchangée : la sauvegarde VJOD est reprise sans question', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      await seedPile(tester, changed: false);
+      await openGame(tester);
+      await tester.pumpAndSettle();
+      expect(player.loadedStates, [
+        [9, 9, 9],
+      ]);
+      expect(find.text('Celle du jeu'), findsNothing);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
