@@ -180,6 +180,10 @@ void main() {
   });
 
   test('un enregistrement peut être converti, comme un film', () async {
+    await GetIt.instance<UserPreferences>().set(
+      UserPreferences.liveTvDirectPlayEnabled,
+      true,
+    );
     client.items.extra = {'ChannelId': 'tf1', 'TimerId': 't'};
     await session.handleRemoteCommandForTest(
       const PlayMessage(itemIds: ['e1']),
