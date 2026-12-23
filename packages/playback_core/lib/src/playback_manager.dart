@@ -337,6 +337,11 @@ class PlaybackManager implements AudioOwnable {
   /// viewer's own last pause/resume call and falls back to it.
   bool _viewerPaused = false;
 
+  /// Whether playback stands still because someone asked for it, on every
+  /// engine. [PlayerState.isPaused] can't tell on one that reports no intent:
+  /// it reads true there whenever nothing is moving.
+  bool get isPausedOnPurpose => state.playWhenReady == false || _viewerPaused;
+
   /// Whether a frame has rendered since the current live stream opened.
   /// Reset at each fresh open, set the first time `playing` reports true.
   bool _liveFrameSeenSinceOpen = false;

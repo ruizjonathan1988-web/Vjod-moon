@@ -19,14 +19,18 @@ String? playbackFailureMessage(String? error) {
   if (e == 'mediaNotReady') {
     return 'L’image n’est jamais arrivée. Réessaie, ou choisis une qualité plus basse.';
   }
-  if (_unreachable.hasMatch(e)) {
+  if (isNetworkFailure(e)) {
     return 'Le serveur ne répond pas. Vérifie ta connexion, puis réessaie.';
   }
   return 'Lecture impossible. Réessaie dans un instant.';
 }
 
-final _unreachable = RegExp(
-  r'Dio|Socket|Timeout|HttpException|ClientException|HandshakeException|timed out|connection|network',
+/// Le réseau, et pas le film. `DioException` n'en est pas : elle couvre aussi un
+/// serveur qui a bien répondu, par un refus.
+bool isNetworkFailure(String error) => _network.hasMatch(error);
+
+final _network = RegExp(
+  r'SocketException|TimeoutException|HandshakeException|timed out|connection (refused|reset|closed|failed)|network is unreachable',
   caseSensitive: false,
 );
 

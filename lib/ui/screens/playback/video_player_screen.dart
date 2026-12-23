@@ -1248,7 +1248,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // A provider's stream that stops answering is usually gone for good, so
     // instead of a passing error the viewer is offered to ask for the title.
     final current = _queue.currentItem;
-    if (current is AggregatedItem && current.isProviderStream) {
+    if (current is AggregatedItem &&
+        current.isProviderStream &&
+        !isNetworkFailure(error)) {
       if (_deadStreamShown) return;
       _deadStreamShown = true;
       unawaited(_onDeadProviderStream(current));
@@ -2554,7 +2556,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       starting: _isBringupInProgress(_bringupState.phase),
       failed: _bringupState.phase == PlaybackBringupPhase.failed,
       buffering: _state.isBuffering,
-      paused: _state.isPaused,
+      paused: _manager.isPausedOnPurpose,
     );
     if (!_stuckWatch.observe(DateTime.now(), _state.position, waiting: waiting)) {
       return;
@@ -3056,7 +3058,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // Most often the card comes up in the last second, so by the time it is
     // closed the item has finished behind it. Going back to it would only
     // show its last frame for good.
-    if (isAtTheEnd(_state.position, _state.duration)) {
+    if (isAtTheEnd(_state.position, _state.duration) ||
+        // The library can announce more than the file holds.
+        isAtTheEnd(_state.position, _activeBackend?.duration ?? Duration.zero)) {
       _handleNextUpCancel();
       return;
     }

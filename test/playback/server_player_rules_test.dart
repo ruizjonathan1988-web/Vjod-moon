@@ -24,7 +24,7 @@ void main() {
   test('chaque échec se dit en français, sans le mot technique', () {
     expect(playbackFailureMessage('mediaNotReady'), contains('jamais arrivée'));
     for (final e in [
-      'DioException',
+      'Connection reset by peer',
       'SocketException',
       'TimeoutException',
       'Connection refused',
@@ -35,7 +35,7 @@ void main() {
         reason: e,
       );
     }
-    for (final e in [null, '', 'Source error', 'StateError']) {
+    for (final e in [null, '', 'Source error', 'StateError', 'DioException', 'Unsupported audio codec']) {
       expect(
         playbackFailureMessage(e),
         startsWith('Lecture impossible'),
