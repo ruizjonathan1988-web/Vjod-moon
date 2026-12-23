@@ -663,9 +663,10 @@ class RommGamesApi extends GamesApi {
     }
   }
 
-  /// Range la partie sur l'appareil, puis dans RomM. Lance une
-  /// [RommException] quand RomM ne l'a pas eue ; elle y repartira toute seule
-  /// (voir [sendPendingSaves]).
+  /// Range la partie sur l'appareil, puis dans RomM. Quand RomM ne l'a pas
+  /// eue, elle est enregistrée quand même : elle attend ici et partira toute
+  /// seule (voir [sendPendingSaves], [lastSaveKeptHere]). Sans copie ici non
+  /// plus, lance une [RommException].
   @override
   Future<void> putSave(
     String gameId,
@@ -711,9 +712,22 @@ class RommGamesApi extends GamesApi {
       ).timeout(const Duration(seconds: 20));
     } catch (e) {
       debugPrint('[RomM] Partie pas encore envoyée : $e');
-      if (kept) savesWaiting = true;
-      throw kept ? RommException(rommSaveKeptMessage) : _error(e);
+      if (!kept) throw _error(e);
+      savesWaiting = true;
+      lastSaveKeptHere = true;
+      _keptHereTold = false;
     }
+  }
+
+  /// La dernière partie n'a pas pu partir dans RomM : elle attend ici.
+  static bool lastSaveKeptHere = false;
+  static bool _keptHereTold = false;
+
+  /// La phrase à montrer au retour du jeu, une fois par partie, ou null.
+  static String? takeKeptNotice() {
+    if (!lastSaveKeptHere || _keptHereTold) return null;
+    _keptHereTold = true;
+    return rommSaveKeptMessage;
   }
 
   /// Une partie attend peut-être encore de partir (on ne sait pas au
@@ -817,6 +831,7 @@ class RommGamesApi extends GamesApi {
         data,
       );
     }
+    lastSaveKeptHere = false;
     // Une sauvegarde faite pendant l'envoi attend toujours son tour.
     final now = await _readNote(device, local);
     await _writeNote(

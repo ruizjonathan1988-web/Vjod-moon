@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/util/games/game_cleanup.dart';
 import 'package:moonfin/util/games/romm.dart';
 import 'package:moonfin/util/games/romm_service.dart';
 // Transitive via path_provider, seulement pour ce faux de test.
@@ -182,15 +183,15 @@ void main() {
       final api = ouvrir();
       expect(await api.getSave(cle), [1]);
       romm.coupe = true;
-      await expectLater(
-        api.putSave(cle, [2]),
-        throwsA(
-          isA<RommException>().having(
-            (e) => e.message,
-            'message',
-            rommSaveKeptMessage,
-          ),
-        ),
+      // Enregistrée quand même : on peut quitter, et c'est dit une fois.
+      await api.putSave(cle, [2]);
+      expect(RommGamesApi.lastSaveKeptHere, isTrue);
+      expect(RommGamesApi.takeKeptNotice(), rommSaveKeptMessage);
+      expect(RommGamesApi.takeKeptNotice(), isNull);
+      // RomM muet : le jeu reste ici, il ne pourrait pas être repris.
+      expect(
+        shouldForgetServerGameFile(isLocalGame: false, progressOnServer: true),
+        isFalse,
       );
       romm.coupe = false;
       expect(romm.parties[nom]!.contenu, [1]);
@@ -213,6 +214,7 @@ void main() {
       await ouvrir().sendPendingSaves();
       expect(romm.parties[nom]!.contenu, [2]);
       expect(RommGamesApi.savesWaiting, isFalse);
+      expect(RommGamesApi.lastSaveKeptHere, isFalse);
       // Une seule fois.
       romm.appels.clear();
       await ouvrir().sendPendingSaves();
@@ -225,10 +227,7 @@ void main() {
       final api = ouvrir();
       romm.coupe = true;
       for (final jeu in ['lr-snes-7', 'lr-snes-77', 'lr-snes-777']) {
-        await expectLater(
-          api.putSave(jeu, [9]),
-          throwsA(isA<RommException>()),
-        );
+        await api.putSave(jeu, [9]);
       }
       romm.coupe = false;
       romm.jeuRetire = 77;

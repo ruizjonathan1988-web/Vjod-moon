@@ -15,9 +15,12 @@ import 'package:moonfin/data/services/retro_artwork/retro_artwork_transport.dart
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/navigation/destinations.dart';
+import 'package:moonfin/ui/navigation/route_lifecycle_observer.dart';
 import 'package:moonfin/ui/screens/games/game_detail_screen.dart';
 import 'package:moonfin/ui/widgets/game/retro_artwork_image.dart';
 import 'package:moonfin/util/game_cores.dart';
+import 'package:moonfin/util/games/romm.dart';
+import 'package:moonfin/util/games/romm_service.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -486,6 +489,59 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(opened.toSet(), {'/game-player/library/game'});
+  });
+
+  // Z5-45 : la fiche ne relisait pas la sauvegarde.
+  testWidgets('au retour d\'une première partie, « Jouer » devient « Continuer »', (
+    tester,
+  ) async {
+    await _registerInstalledCores(const ['fbneo']);
+    List<int>? stored;
+    when(() => gamesApi.getSave(any())).thenAnswer((_) async => stored);
+    final router = GoRouter(
+      initialLocation: Destinations.gameDetailOf('library', 'game'),
+      observers: [routeLifecycleObserver],
+      routes: [
+        GoRoute(
+          path: Destinations.gameDetail,
+          builder: (_, _) =>
+              const GameDetailScreen(libraryId: 'library', gameId: 'game'),
+        ),
+        GoRoute(
+          path: Destinations.gamePlayer,
+          builder: (_, _) => const Text('en jeu'),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      MaterialApp.router(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        routerConfig: router,
+      ),
+    );
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await settle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Jouer'));
+    await settle();
+    expect(find.text('en jeu'), findsOneWidget);
+
+    // La partie est rangée, mais RomM ne l'a pas reçue.
+    stored = const [1, 2, 3];
+    RommGamesApi.lastSaveKeptHere = true;
+    addTearDown(() => RommGamesApi.lastSaveKeptHere = false);
+    router.pop();
+    await settle();
+    expect(find.widgetWithText(FilledButton, 'Continuer'), findsOneWidget);
+    expect(find.text(rommSaveKeptMessage), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    await settle();
   });
 
   testWidgets('a failed save check offers a retry before launch', (

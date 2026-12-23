@@ -723,8 +723,8 @@ class RommSaveNote {
 
 /// Dit quand RomM n'a pas reçu la partie mais qu'elle est à l'abri ici.
 const String rommSaveKeptMessage =
-    'RomM ne répond pas : ta partie est gardée sur cet appareil et partira '
-    'dans RomM dès qu\'il revient.';
+    'RomM n\'a pas reçu ta partie : elle est gardée sur cet appareil et '
+    'partira toute seule.';
 
 /// La version de RomM dans la réponse de `GET /api/heartbeat`
 /// (`SYSTEM.VERSION`) : '' si c'est bien RomM sans version lisible, null si

@@ -113,6 +113,9 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
   bool _artworkRefreshQueued = false;
   late bool _autoPlayPending = widget.autoPlay;
 
+  /// Un jeu lancé d'ici est à l'écran : sa sauvegarde aura pu changer.
+  bool _gameOpen = false;
+
   /// Number of in-flight `showDialog` calls from this screen. Dialogs push a
   /// route too, which fires [didPushNext] the same as navigating away to the
   /// gameplay screen — without this guard, opening "Choose player" wipes the
@@ -160,6 +163,26 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     _routeIsCovered = false;
     _retroArtworkDataSource?.onRouteReentered();
     if (mounted) setState(() {});
+    if (!_gameOpen) return;
+    _gameOpen = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _backFromGame());
+  }
+
+  /// « Jouer » devient « Continuer » après une première partie, et une partie
+  /// que RomM n'a pas reçue se dit : elle n'est pas perdue.
+  void _backFromGame() {
+    if (!mounted) return;
+    final notice = RommGamesApi.takeKeptNotice();
+    if (notice != null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(notice), duration: const Duration(seconds: 8)),
+      );
+    }
+    final games = gamesApiForLibrary(widget.libraryId);
+    final game = _game;
+    if (games != null && game != null) {
+      unawaited(_loadSave(games, game, quiet: true));
+    }
   }
 
   @override
@@ -366,9 +389,15 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     }
   }
 
-  Future<void> _loadSave(GamesApi games, GameDetail game) async {
+  /// [quiet] : relue au retour du jeu, sans fermer le bouton ni prendre la
+  /// sélection ; sans réponse, ce qu'on savait reste vrai.
+  Future<void> _loadSave(
+    GamesApi games,
+    GameDetail game, {
+    bool quiet = false,
+  }) async {
     final generation = ++_saveCheckGeneration;
-    if (mounted && _saveReadiness != _SaveReadiness.checking) {
+    if (!quiet && mounted && _saveReadiness != _SaveReadiness.checking) {
       setState(() => _saveReadiness = _SaveReadiness.checking);
     }
     try {
@@ -386,9 +415,10 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
             : _SaveReadiness.absent;
       });
     } catch (_) {
-      if (!mounted || generation != _saveCheckGeneration) return;
+      if (quiet || !mounted || generation != _saveCheckGeneration) return;
       setState(() => _saveReadiness = _SaveReadiness.failed);
     }
+    if (quiet) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || generation != _saveCheckGeneration || _routeIsCovered) {
         return;
@@ -539,6 +569,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       title: game.title,
       system: game.systemLabel,
     )));
+    _gameOpen = true;
     context.push(
       Destinations.gamePlayerOf(
         widget.libraryId,
@@ -592,6 +623,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     }
     final setup = await showNetplaySheet(context);
     if (setup == null || !mounted) return;
+    _gameOpen = true;
     context.push(
       Destinations.gamePlayerOf(
         widget.libraryId,
