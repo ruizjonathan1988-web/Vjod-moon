@@ -512,10 +512,12 @@ int? rommRomIdFromSaveKey(String key) {
 /// Le nom du fichier d'état que VJOD range dans RomM pour [key]. Toujours le
 /// même pour un jeu, un émulateur et une personne : RomM remplace l'ancien
 /// au lieu d'en ajouter un. Sur le compte partagé, [owner] (voir
-/// [rommOwnerTag]) sépare les parties de chacun.
-String rommStateFileName(String key, {String owner = ''}) {
+/// [rommOwnerTag]) sépare les parties de chacun. [other] : la partie mise de
+/// côté quand deux appareils ont joué chacun la leur.
+String rommStateFileName(String key, {String owner = '', bool other = false}) {
   final safe = key.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-  return owner.isEmpty ? '$safe.state' : '$safe--$owner.state';
+  final name = owner.isEmpty ? safe : '$safe--$owner';
+  return other ? '$name--autre.state' : '$name.state';
 }
 
 /// Un état rangé dans RomM.
@@ -562,6 +564,93 @@ RommState? rommStateFor(
   }
   return best;
 }
+
+/// La date (`updated_at`) de l'état que RomM vient de ranger, ou ''.
+String parseRommStateDate(String body) {
+  try {
+    final json = jsonDecode(body);
+    return json is Map ? _str(json['updated_at']) : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+/// Deux dates de RomM qui désignent la même version : sa base arrondit
+/// parfois à la seconde ce qu'il a répondu au dixième.
+bool sameRommVersion(String a, String b) {
+  if (a.isEmpty || b.isEmpty) return false;
+  if (a == b) return true;
+  final x = DateTime.tryParse(a);
+  final y = DateTime.tryParse(b);
+  if (x == null || y == null) return false;
+  return x.difference(y).abs() <= const Duration(seconds: 1);
+}
+
+/// Ce que l'appareil note, à côté de sa copie d'une partie, sur celle rangée
+/// dans RomM : la dernière version vue d'ici, et si la copie attend encore
+/// d'y partir. Sans ça, une partie finie pendant que RomM est coupé serait
+/// remplacée par l'ancienne au lancement suivant.
+class RommSaveNote {
+  /// La clé de sauvegarde du lecteur et la personne, pour renvoyer la copie
+  /// sans rouvrir le jeu.
+  final String key;
+  final String owner;
+
+  /// `updated_at` de la version lue ou envoyée d'ici en dernier ('' : aucune).
+  final String seen;
+
+  /// Quand la copie a été faite, tant que RomM ne l'a pas ('' : il l'a).
+  final String pendingSince;
+
+  const RommSaveNote({
+    this.key = '',
+    this.owner = '',
+    this.seen = '',
+    this.pendingSince = '',
+  });
+
+  bool get pending => pendingSince.isNotEmpty;
+
+  /// [state] vient d'un autre appareil : on ne l'a jamais lu ici.
+  bool isNews(RommState state) => !sameRommVersion(state.updatedAt, seen);
+
+  /// Un autre appareil a joué après la copie qui attend.
+  bool isOutrunBy(RommState state) {
+    final theirs = DateTime.tryParse(state.updatedAt);
+    final ours = DateTime.tryParse(pendingSince);
+    return isNews(state) &&
+        theirs != null &&
+        ours != null &&
+        theirs.isAfter(ours);
+  }
+
+  String encode() => jsonEncode({
+    'cle': key,
+    'qui': owner,
+    'vu': seen,
+    'a_envoyer': pendingSince,
+  });
+
+  factory RommSaveNote.decode(String raw) {
+    try {
+      final json = jsonDecode(raw);
+      if (json is! Map) return const RommSaveNote();
+      return RommSaveNote(
+        key: _str(json['cle']),
+        owner: _str(json['qui']),
+        seen: _str(json['vu']),
+        pendingSince: _str(json['a_envoyer']),
+      );
+    } catch (_) {
+      return const RommSaveNote();
+    }
+  }
+}
+
+/// Dit quand RomM n'a pas reçu la partie mais qu'elle est à l'abri ici.
+const String rommSaveKeptMessage =
+    'RomM ne répond pas : ta partie est gardée sur cet appareil et partira '
+    'dans RomM dès qu\'il revient.';
 
 /// La version de RomM dans la réponse de `GET /api/heartbeat`
 /// (`SYSTEM.VERSION`) : '' si c'est bien RomM sans version lisible, null si

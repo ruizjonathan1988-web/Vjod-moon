@@ -308,7 +308,20 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
         forceEmulatorJs: true,
       );
       hasSave = existing != null && existing.isNotEmpty;
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[GameEmulatorScreen] Save read failed: $e');
+      // « Rejouer » remplace la partie exprès. Sinon, partir de zéro ferait
+      // écraser en quittant celle qu'on n'a pas pu lire.
+      if (!widget.startFresh) {
+        _releaseGameplayArtworkBlock();
+        if (mounted) {
+          setState(() => _error =
+              'Ta partie n\'a pas pu être lue. Le jeu ne démarre pas, pour ne '
+              'pas l\'écraser : reviens en arrière et réessaie.');
+        }
+        return;
+      }
+    }
     _hasSave = hasSave;
 
     // Restore synced EmulatorJS settings into localStorage before the emulator initializes.
