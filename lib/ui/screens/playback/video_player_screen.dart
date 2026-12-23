@@ -110,6 +110,7 @@ import '../../../data/services/vjod/soundtrack.dart';
 import '../../widgets/vjod/second_screen_dialog.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../../../playback/server_film_rescue.dart';
+import '../../../playback/server_player_rules.dart';
 import '../../../util/vjod_log.dart';
 import 'playback_takeover.dart';
 import 'episode_browser.dart';
@@ -915,6 +916,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       _loadSegmentsForCurrentItem();
       _manager.suppressAutoNext = false;
       _consecutiveEpisodes++;
+      _updateVjodBackground();
       unawaited(_pushMedia3UiMetadata());
       _syncMedia3VolumeBoostLevel();
       unawaited(_syncAutoHdrSwitching());
@@ -1266,7 +1268,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       );
       return;
     }
-    _showThrottledPlaybackError(error);
+    final message = playbackFailureMessage(error);
+    if (message != null) _showThrottledPlaybackError(message);
   }
 
   bool _deadStreamShown = false;
@@ -1548,6 +1551,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       if (PlatformDetection.isAndroid && !PlatformDetection.isTV) {
         _videoNeedsReattachAfterScreenOff = true;
       }
+      // VJOD 5.55 : avec « Lecture en arrière-plan », le son continue écran
+      // éteint, comme appli réduite.
+      if (VjodBackgroundPlayback.keepsPlaying) return;
       _positionBeforeScreenLock = _activeBackend?.position ?? _state.position;
       _wasPlayingBeforeScreenLock = _state.isPlaying;
       _isRestoringPosition = true;
@@ -1656,7 +1662,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         return;
       case 'skipBackward':
         _seekRelative(
-          -_prefs.get(UserPreferences.skipForwardLength),
+          -_prefs.get(UserPreferences.skipBackLength),
           showControls: false,
         );
         return;
@@ -2544,10 +2550,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       return;
     }
     // Un démarrage raté compte aussi : Ma TV a peut-être le film.
-    final waiting =
-        _isBringupInProgress(_bringupState.phase) ||
-        _bringupState.phase == PlaybackBringupPhase.failed ||
-        _state.isBuffering;
+    final waiting = isServerFilmWaiting(
+      starting: _isBringupInProgress(_bringupState.phase),
+      failed: _bringupState.phase == PlaybackBringupPhase.failed,
+      buffering: _state.isBuffering,
+      paused: _state.isPaused,
+    );
     if (!_stuckWatch.observe(DateTime.now(), _state.position, waiting: waiting)) {
       return;
     }
@@ -3045,6 +3053,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   }
 
   void _handleNextUpDismiss() {
+    // Most often the card comes up in the last second, so by the time it is
+    // closed the item has finished behind it. Going back to it would only
+    // show its last frame for good.
+    if (isAtTheEnd(_state.position, _state.duration)) {
+      _handleNextUpCancel();
+      return;
+    }
     _suppressBackNavigation(duration: const Duration(milliseconds: 500));
     _manager.suppressAutoNext = false;
     setState(() {
@@ -3527,12 +3542,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   void _seekRelative(int ms, {bool showControls = true}) {
     _noteViewerActivity();
     _suppressSeekPrompts();
-    final target = _state.position + Duration(milliseconds: ms);
-    final clamped = Duration(
-      milliseconds: target.inMilliseconds.clamp(
-        0,
-        _state.duration.inMilliseconds,
-      ),
+    final clamped = clampSeek(
+      _state.position + Duration(milliseconds: ms),
+      _state.duration,
     );
     _prefetchTrickplayDirectional(clamped, forward: ms > 0);
     _seekDirect(clamped);
@@ -3605,12 +3617,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   // Purely visual - moves the frozen scrub target without touching the
   // backend; the session's one real seek fires in _commitPendingScrub.
   void _accumulateScrub(Duration target, {bool showControls = true}) {
-    final clamped = Duration(
-      milliseconds: target.inMilliseconds.clamp(
-        0,
-        _state.duration.inMilliseconds,
-      ),
-    );
+    final clamped = clampSeek(target, _state.duration);
     if (_pendingScrubSeekTarget == null) {
       _beginScrub();
     }
@@ -3706,15 +3713,25 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     await _manager.resume();
   }
 
-  void _startVjodBackground() {
+  /// What the background notification names: the series and its episode, or
+  /// the film.
+  ({String title, String text}) _vjodBackgroundLabel() {
     final item = _queue.currentItem;
-    var title = 'VJOD';
-    var text = '';
-    if (item is AggregatedItem) {
-      final series = item.seriesName ?? '';
-      title = series.isNotEmpty ? series : (item.name.isEmpty ? 'VJOD' : item.name);
-      text = series.isNotEmpty ? item.name : '';
-    }
+    if (item is! AggregatedItem) return (title: 'VJOD', text: '');
+    final series = item.seriesName ?? '';
+    if (series.isNotEmpty) return (title: series, text: item.name);
+    return (title: item.name.isEmpty ? 'VJOD' : item.name, text: '');
+  }
+
+  /// Another title plays: the notification must not keep the first one's name.
+  void _updateVjodBackground() {
+    if (_queue.currentItem == null || !VjodBackgroundPlayback.enabled) return;
+    final (:title, :text) = _vjodBackgroundLabel();
+    unawaited(VjodBackgroundPlayback.update(this, title: title, text: text));
+  }
+
+  void _startVjodBackground() {
+    final (:title, :text) = _vjodBackgroundLabel();
     unawaited(VjodBackgroundPlayback.start(
       this,
       title: title,
