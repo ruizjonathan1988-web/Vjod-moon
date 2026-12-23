@@ -44,6 +44,24 @@ Future<void> persistGameEmulatorExit({
   await persistSettings();
 }
 
+/// Appelle [load] dès que le jeu tourne, donc dès qu'il sait rendre son état
+/// ([readState]). Le lecteur s'annonce prêt bien avant (bouton à cliquer,
+/// émulateur à télécharger), et une partie donnée trop tôt est perdue sans un
+/// mot. Abandonne quand [active] devient faux.
+@visibleForTesting
+Future<void> loadOnceGameRuns({
+  required Future<Object?> Function() readState,
+  required Future<void> Function() load,
+  required bool Function() active,
+  Duration every = const Duration(seconds: 1),
+}) async {
+  while (active()) {
+    final state = await readState();
+    if (state is String && state.isNotEmpty) return load();
+    await Future<void>.delayed(every);
+  }
+}
+
 /// Full-screen EmulatorJS host. Loads the Moonbase plugin's player shell in a WebView, streams
 /// the ROM from the user's server, and syncs the save state on exit. Includes a native,
 /// d-pad-navigable in-game overlay (Resume / Save / Load / Restart / Fast-forward / Exit)
@@ -85,8 +103,8 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
 
   GamesApi? get _stateGames => _romm ? RommStore.api : _client.gamesApi;
 
-  /// La partie RomM à charger dès que le lecteur est prêt (le lecteur ne
-  /// sait pas la lire lui-même dans RomM).
+  /// La partie RomM à charger dès que le jeu tourne (le lecteur ne sait pas
+  /// la lire lui-même dans RomM).
   List<int>? _pendingRommState;
   InAppWebViewController? _controller;
 
@@ -1181,18 +1199,24 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     if (mounted) _showTransientMessage('Impossible de sauvegarder la partie. Le jeu continue.');
   }
 
-  /// Reprend la partie RomM une fois le lecteur prêt.
+  /// Reprend la partie RomM une fois le jeu lancé.
   Future<void> _loadPendingRommState() async {
     final bytes = _pendingRommState;
+    final controller = _controller;
     _pendingRommState = null;
-    if (bytes == null || bytes.isEmpty) return;
+    if (bytes == null || bytes.isEmpty || controller == null) return;
     final b64 = base64.encode(bytes);
     try {
-      await _invokePlayer(
-        'moonfinLoadState',
-        [b64],
-        () async => _controller?.evaluateJavascript(
-          source: "window.moonfinLoadState && window.moonfinLoadState('$b64');",
+      await loadOnceGameRuns(
+        active: () => mounted && !_exiting && _error == null,
+        readState: () => _readState(controller),
+        load: () => _invokePlayer(
+          'moonfinLoadState',
+          [b64],
+          () async => _controller?.evaluateJavascript(
+            source:
+                "window.moonfinLoadState && window.moonfinLoadState('$b64');",
+          ),
         ),
       );
     } catch (_) {
@@ -1222,6 +1246,8 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
                   "window.moonfinLoadState && window.moonfinLoadState('$b64');",
             ),
           );
+        } else {
+          _showTransientMessage('Aucune sauvegarde pour ce jeu.');
         }
       } catch (_) {
         _showTransientMessage('Impossible de charger la sauvegarde.');
@@ -1262,6 +1288,16 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     );
   }
 
+  /// L'état du jeu en base64, vide ou null tant que le jeu ne tourne pas.
+  Future<Object?> _readState(InAppWebViewController controller) =>
+      _invokePlayer('moonfinGetState', const [], () async {
+        final result = await controller.callAsyncJavaScript(
+          functionBody:
+              'return window.moonfinGetState ? window.moonfinGetState() : null;',
+        );
+        return result?.value;
+      });
+
   /// Pulls the current save state out of EmulatorJS and PUTs it to the server.
   ///
   /// Errors are allowed to propagate: `_persistOnExit` (the exit-time caller)
@@ -1289,13 +1325,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
 
     Object? value;
     try {
-      value = await _invokePlayer('moonfinGetState', const [], () async {
-        final result = await controller.callAsyncJavaScript(
-          functionBody:
-              'return window.moonfinGetState ? window.moonfinGetState() : null;',
-        );
-        return result?.value;
-      });
+      value = await _readState(controller);
     } catch (error) {
       // callAsyncJavaScript is not supported on every platform this screen
       // runs on, and a throw here would otherwise be swallowed whole by

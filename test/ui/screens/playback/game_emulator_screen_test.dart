@@ -72,4 +72,35 @@ void main() {
       expect(settingsSaves, 1);
     },
   );
+
+  test('la partie à reprendre attend que le jeu tourne', () async {
+    // Prêt, mais pas lancé : le lecteur n'a pas encore d'état à rendre.
+    final states = <Object?>[null, '', 'AAAA'];
+    var reads = 0;
+    var loads = 0;
+    await loadOnceGameRuns(
+      readState: () async => states[reads++],
+      load: () async => loads++,
+      active: () => true,
+      every: Duration.zero,
+    );
+    expect(reads, 3);
+    expect(loads, 1);
+  });
+
+  test('écran quitté avant que le jeu tourne : rien n\'est chargé', () async {
+    var reads = 0;
+    var loads = 0;
+    await loadOnceGameRuns(
+      readState: () async {
+        reads++;
+        return null;
+      },
+      load: () async => loads++,
+      active: () => reads < 2,
+      every: Duration.zero,
+    );
+    expect(reads, 2);
+    expect(loads, 0);
+  });
 }
