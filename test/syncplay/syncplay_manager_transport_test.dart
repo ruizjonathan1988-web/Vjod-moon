@@ -208,6 +208,18 @@ void main() {
     expect(player.done, isNot(contains('pause')));
   });
 
+  test('un saut ne fait pas oublier une pause restée sans réponse', () async {
+    final slow = Completer<void>();
+    api.answer = () => slow.future;
+    final paused = playback.pause();
+    api.answer = () async {};
+    await playback.seekTo(const Duration(minutes: 5));
+    slow.completeError(StateError('réseau'));
+    await paused;
+
+    expect(player.done, contains('pause'));
+  });
+
   testWidgets('l’échec se voit où qu’on soit dans l’appli', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

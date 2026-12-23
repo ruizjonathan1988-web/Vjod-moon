@@ -1268,7 +1268,14 @@ class SyncPlayManager extends ChangeNotifier {
   }) async {
     if (!_state.enabled || !syncPlayEnabled) return false;
     if (_applyingRemoteCommand) return false;
-    final press = ++_transportPress;
+    // A seek or a title change says nothing about playing or being paused.
+    const settling = {
+      TransportAction.resume,
+      TransportAction.pause,
+      TransportAction.stop,
+    };
+    if (settling.contains(action)) _transportPress++;
+    final press = _transportPress;
     final item = _playbackManager.queueService.currentItem;
     // The answer can take seconds. By then the viewer may have pressed
     // something else or opened another title, and falling back on this press
