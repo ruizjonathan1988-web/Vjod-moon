@@ -27,7 +27,10 @@ class _MockMultiServer extends Mock implements MultiServerRepository {}
 
 class _MockSync extends Mock implements PluginSyncService {}
 
-class _MockSeerrPrefs extends Mock implements SeerrPreferences {}
+class _MockSeerrPrefs extends Mock implements SeerrPreferences {
+  @override
+  String get vjodTvSourcesJson => '';
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

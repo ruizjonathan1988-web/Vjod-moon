@@ -20,8 +20,10 @@ List<Object> _shapes(PlacedControl p) {
 }
 
 bool _hit(Object a, Object b) {
-  if (a is Rect && b is Rect) return a.overlaps(b);
   // A circle is encoded as a zero-height rect whose width is the diameter.
+  if (a is Rect && b is Rect && a.height != 0 && b.height != 0) {
+    return a.overlaps(b);
+  }
   Rect rect;
   Rect circ;
   if (a is Rect && a.height == 0) {
@@ -166,6 +168,42 @@ void main() {
               reason: '$core ${p.control.label} covers the picture',
             );
           }
+        }
+      }
+    }
+  });
+
+  test('GameCube : tout tient à l\'horizontale, même sur un écran plus bas', () {
+    for (final (size, safe) in const [
+      (Size(844, 390), EdgeInsets.zero),
+      (Size(844, 390), EdgeInsets.only(left: 47, right: 47, bottom: 21)),
+      (Size(800, 360), EdgeInsets.zero),
+    ]) {
+      final placed = placeTouchPad(
+        touchPadLayoutFor('gamecube'),
+        size,
+        safe,
+        gamePictureRect(size, safe, 4 / 3, portrait: false),
+        portrait: false,
+      );
+      for (final p in placed) {
+        expect(
+          p.rect.top >= 0 &&
+              p.rect.left >= safe.left &&
+              p.rect.right <= size.width - safe.right &&
+              p.rect.bottom <= size.height - safe.bottom,
+          isTrue,
+          reason: '$size ${p.control.label} at ${p.rect}',
+        );
+      }
+      for (var i = 0; i < placed.length; i++) {
+        for (var j = i + 1; j < placed.length; j++) {
+          final a = placed[i], b = placed[j];
+          expect(
+            _shapes(a).any((sa) => _shapes(b).any((sb) => _hit(sa, sb))),
+            isFalse,
+            reason: '$size : ${a.control.label} chevauche ${b.control.label}',
+          );
         }
       }
     }

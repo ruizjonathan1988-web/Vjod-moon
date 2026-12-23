@@ -5,16 +5,25 @@ import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart';
+import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 
+import '../../../data/services/tonight/evening_planner.dart';
 import '../../../data/services/tonight/tonight_engine.dart';
 import '../../../data/services/tonight/tonight_models.dart';
 import '../../../data/services/tonight/tonight_service.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../../preference/user_preferences.dart';
+import '../../../util/clock_format.dart';
 import '../../layout/screen_form.dart';
 import '../../navigation/destinations.dart';
+import '../../navigation/playback_launcher.dart';
 import '../../widgets/bounded_network_image.dart';
+import '../detail/item_detail_screen.dart'
+    show shouldForceTranscodeForDolbyVisionQueue;
 import '../taste/taste_questionnaire_screen.dart';
+
+part 'tonight_evening.dart';
 
 /// Opens Tonight. Whatever the viewer picks to play or read about opens
 /// once Tonight has closed.
@@ -36,7 +45,11 @@ Future<void> showTonight(BuildContext context) async {
 /// Helps choose what to watch tonight instead of scrolling: three quick
 /// answers, then one clear suggestion and five others.
 class TonightScreen extends StatefulWidget {
-  const TonightScreen({super.key});
+  /// Stands in for the service's search, for tests.
+  @visibleForTesting
+  final Future<TonightView> Function(TonightAnswers answers)? search;
+
+  const TonightScreen({super.key, this.search});
 
   @override
   State<TonightScreen> createState() => _TonightScreenState();
@@ -94,15 +107,27 @@ class _TonightScreenState extends State<TonightScreen> {
   final Map<String, String> _readyItems = {};
   Timer? _poll;
 
+  /// The chained evening on show, among the view's.
+  int _plan = 0;
+  bool _planStarting = false;
+  bool _planFailed = false;
+
+  /// Keeps the end times true while the screen stays open.
+  late final Timer _clock;
+
   @override
   void initState() {
     super.initState();
+    _clock = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
     _answers = _service.suggestAnswers();
   }
 
   @override
   void dispose() {
     _poll?.cancel();
+    _clock.cancel();
     _primaryFocus.dispose();
     super.dispose();
   }
@@ -123,12 +148,16 @@ class _TonightScreenState extends State<TonightScreen> {
       }
     });
     try {
-      final view = await _service.load(answers, exclude: {..._shown});
+      final view =
+          await (widget.search?.call(answers) ??
+              _service.load(answers, exclude: {..._shown}));
       if (!mounted) return;
       setState(() {
         _view = view;
         _queue = [...view.result.picks];
         _hero = 0;
+        _plan = 0;
+        _planFailed = false;
         _shown.addAll(_queue.map((p) => p.candidate.key));
         _loading = false;
       });
@@ -228,6 +257,63 @@ class _TonightScreenState extends State<TonightScreen> {
     await _service.launched(pick, over: _passedOver(pick));
     setState(() => _requests[c.key] = _RequestState.requested);
     _startPolling();
+  }
+
+  /// Plays both titles of [plan] in a row, then leaves Tonight.
+  Future<void> _playPlan(TonightPlan plan) async {
+    if (_planStarting) return;
+    setState(() {
+      _planStarting = true;
+      _planFailed = false;
+    });
+    var started = false;
+    var failed = false;
+    try {
+      final items = await _service.planItems(plan);
+      if (!mounted) return;
+      if (items == null) {
+        failed = true;
+      } else {
+        await _service.launched(plan.main);
+        if (!mounted) return;
+        final manager = GetIt.instance<PlaybackManager>();
+        manager.setBitrateOverride(null);
+        started = await launchPlayerWhilePreparing(
+          context,
+          manager: manager,
+          destination: Destinations.videoPlayer,
+          startPlayback: (session) async {
+            final transcode = await shouldForceTranscodeForDolbyVisionQueue(
+              context,
+              items,
+            );
+            if (!mounted) return false;
+            await runPlaybackStart(
+              session,
+              () => manager.playItems(
+                items,
+                startPosition: items.first.playbackPosition ?? Duration.zero,
+                enableDirectPlay: !transcode,
+                enableDirectStream: !transcode,
+              ),
+            );
+            return true;
+          },
+        );
+      }
+    } catch (e) {
+      debugPrint('[Tonight] Plan failed to start: $e');
+      failed = true;
+    }
+    if (!mounted) return;
+    if (started) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _planStarting = false;
+      _planFailed = failed;
+    });
   }
 
   /// Watches the requested titles until the server has them.
@@ -365,7 +451,18 @@ class _TonightScreenState extends State<TonightScreen> {
     ].take(5).toList();
     final layout = _Layout.of(context);
 
+    final now = DateTime.now();
+    final plans = view?.plans ?? const <TonightPlan>[];
+    final budget = _answers.budgetAt(now);
+    // Time went by since the search: a chain that no longer fits is dropped.
+    final fitting = [
+      for (final plan in plans)
+        if (budget != null && plan.minutes <= budget) plan,
+    ];
+    final plan = fitting.isEmpty ? null : fitting[_plan % fitting.length];
+
     final hero = _Hero(
+      now: now,
       pick: pick,
       answers: _answers,
       layout: layout,
@@ -458,6 +555,27 @@ class _TonightScreenState extends State<TonightScreen> {
             ...header,
             SizedBox(height: layout == _Layout.compact ? 8 : 12),
             hero,
+            if (plan != null) ...[
+              SizedBox(height: layout == _Layout.compact ? 14 : 22),
+              TonightPlanCard(
+                plan: plan,
+                now: now,
+                budgetMinutes: budget!,
+                busy: _planStarting,
+                failed: _planFailed,
+                onPlay: () => _playPlan(plan),
+                onAnother: fitting.length < 2 || _planStarting
+                    ? null
+                    : () => setState(() {
+                        _plan = (_plan + 1) % fitting.length;
+                        _planFailed = false;
+                      }),
+              ),
+            ] else if (_answers.isExact && (budget ?? 0) >= 90)
+              _Banner(
+                icon: Icons.playlist_play_rounded,
+                text: l10n.tonightPlanNone,
+              ),
             if (others.isNotEmpty) ...[
               SizedBox(height: layout == _Layout.compact ? 14 : 22),
               othersTitle,
@@ -494,7 +612,9 @@ class _Questions extends StatelessWidget {
     final layout = _Layout.of(context);
     final compact = layout == _Layout.compact;
 
-    Widget section(String title, List<Widget> chips) => Padding(
+    final now = DateTime.now();
+
+    Widget section(String title, List<Widget> chips, {Widget? below}) => Padding(
       padding: EdgeInsets.only(bottom: compact ? 12 : 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -510,6 +630,7 @@ class _Questions extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Wrap(spacing: 10, runSpacing: 10, children: chips),
+          ?below,
         ],
       ),
     );
@@ -604,10 +725,37 @@ class _Questions extends StatelessWidget {
                 TonightTime.evening => Icons.weekend_rounded,
                 TonightTime.any => Icons.all_inclusive_rounded,
               },
-              selected: answers.time == time,
-              onTap: () => onChanged(answers.copyWith(time: time)),
+              selected: !answers.isExact && answers.time == time,
+              onTap: () => onChanged(answers.withTime(time)),
             ),
-        ]),
+          _Choice(
+            label: l10n.tonightTimeExact,
+            icon: Icons.more_time_rounded,
+            selected: answers.exactMinutes != null,
+            onTap: () => onChanged(
+              answers.withExactMinutes(
+                answers.exactMinutes ?? answers.budgetAt(now) ?? 160,
+              ),
+            ),
+          ),
+          _Choice(
+            label: l10n.tonightTimeBedtime,
+            icon: Icons.bedtime_rounded,
+            selected: answers.bedtime != null,
+            onTap: () => onChanged(
+              answers.withBedtime(
+                answers.bedtime ?? tonightDefaultBedtime(now),
+                now: now,
+              ),
+            ),
+          ),
+        ], below: answers.isExact
+            ? TonightLimitPicker(
+                answers: answers,
+                now: now,
+                onChanged: onChanged,
+              )
+            : null),
         section(l10n.tonightMoodQuestion, [
           for (final mood in TonightMood.values)
             _Choice(
@@ -685,7 +833,11 @@ class _Header extends StatelessWidget {
         TonightCompany.family => l10n.tonightWhoFamily,
         TonightCompany.friends => l10n.tonightWhoFriends,
       },
-      switch (answers.time) {
+      if (answers.bedtime case final bed?)
+        l10n.tonightBedtimeAt(tonightClock(bed))
+      else if (answers.exactMinutes case final minutes?)
+        tonightRuntimeText(l10n, minutes)
+      else switch (answers.time) {
         TonightTime.short => l10n.tonightTimeShort,
         TonightTime.evening => l10n.tonightTimeEvening,
         TonightTime.any => l10n.tonightTimeAny,
@@ -759,6 +911,7 @@ class _Banner extends StatelessWidget {
 
 /// The main suggestion: big picture, why it was picked, and what to do.
 class _Hero extends StatelessWidget {
+  final DateTime now;
   final TonightPick pick;
   final TonightAnswers answers;
   final _Layout layout;
@@ -770,6 +923,7 @@ class _Hero extends StatelessWidget {
   final VoidCallback onDetails;
 
   const _Hero({
+    required this.now,
     required this.pick,
     required this.answers,
     required this.layout,
@@ -837,6 +991,17 @@ class _Hero extends StatelessWidget {
           _meta(context, l10n, c),
           style: const TextStyle(color: Colors.white70, fontSize: 14),
         ),
+        if (tonightEndText(l10n, c, now, ready: ready) case final end?) ...[
+          const SizedBox(height: 4),
+          Text(
+            end,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
         const SizedBox(height: 10),
         Row(
           children: [

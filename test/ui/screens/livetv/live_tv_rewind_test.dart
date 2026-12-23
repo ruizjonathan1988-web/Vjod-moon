@@ -230,7 +230,8 @@ void main() {
     await pumpPlayer(tester);
     await hideControls(tester);
 
-    await press(tester, LogicalKeyboardKey.arrowLeft);
+    // On a TV, left opens the channel list while nothing is on screen.
+    await press(tester, LogicalKeyboardKey.mediaRewind);
     await press(tester, LogicalKeyboardKey.arrowLeft);
     expect(find.text('-0:20'), findsOneWidget);
     expect(manager.seeks, isEmpty);
@@ -266,7 +267,8 @@ void main() {
     await pumpPlayer(tester);
     await hideControls(tester);
 
-    await press(tester, LogicalKeyboardKey.arrowLeft);
+    // On a TV, left opens the channel list while nothing is on screen.
+    await press(tester, LogicalKeyboardKey.mediaRewind);
     await tester.pump(const Duration(milliseconds: 700));
 
     expect(manager.seeks, [Duration.zero]);
@@ -282,7 +284,8 @@ void main() {
     await pumpPlayer(tester);
     await hideControls(tester);
 
-    await press(tester, LogicalKeyboardKey.arrowLeft);
+    // On a TV, left opens the channel list while nothing is on screen.
+    await press(tester, LogicalKeyboardKey.mediaRewind);
     await tester.pump(const Duration(milliseconds: 700));
     await press(tester, LogicalKeyboardKey.arrowDown);
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'LiveTvPlayPause');

@@ -154,11 +154,13 @@ void main() {
   });
 
   test('what the server still resolves lands on top of the defaults', () async {
-    adapter.resolvedProfile = {'use24HourClock': false};
+    // Not the clock: VJOD keeps that one on the device, whatever the server has.
+    final byDefault = prefs.get(UserPreferences.useDetailedSubHeadings);
+    adapter.resolvedProfile = {'useDetailedSubHeadings': !byDefault};
 
     await service.resetProfileToDefaults(client, profile: 'desktop');
 
-    expect(prefs.get(UserPreferences.use24HourClock), isFalse);
+    expect(prefs.get(UserPreferences.useDetailedSubHeadings), !byDefault);
   });
 
   test('the reset never pushes the cleared settings back', () async {
