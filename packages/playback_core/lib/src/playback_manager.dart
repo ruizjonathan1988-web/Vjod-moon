@@ -218,7 +218,21 @@ class PlaybackManager implements AudioOwnable {
   SubtitleRendererMode _subtitleRendererMode = SubtitleRendererMode.native;
   bool _isAutoNexting = false;
   bool _isManualNexting = false;
-  bool suppressAutoNext = false;
+  bool _suppressAutoNext = false;
+
+  /// Holds back what the end of an item sets off, while a prompt is asking the
+  /// viewer what comes next.
+  bool get suppressAutoNext => _suppressAutoNext;
+  set suppressAutoNext(bool value) {
+    if (value != _suppressAutoNext) _endedWhileSuppressed = false;
+    _suppressAutoNext = value;
+  }
+
+  bool _endedWhileSuppressed = false;
+
+  /// Whether the item finished while [suppressAutoNext] held its end back. The
+  /// engine says it once, so nothing else follows if the prompt is just closed.
+  bool get endedWhileSuppressed => _endedWhileSuppressed;
   bool autoAdvanceEnabled = true;
   bool _isOfflinePlayback = false;
   bool _forceTranscodeForQueue = false;
@@ -1374,7 +1388,11 @@ class PlaybackManager implements AudioOwnable {
   }
 
   void _onTrackCompleted(bool completed) {
-    if (!completed) return;
+    if (!completed) {
+      // Playing again, after a seek back for instance.
+      _endedWhileSuppressed = false;
+      return;
+    }
 
     // A live stream has no end, so the player reaching one means the source
     // starved. Every branch below is written for an item that finished and
@@ -1396,6 +1414,7 @@ class PlaybackManager implements AudioOwnable {
         _isAutoNexting ||
         _isManualNexting ||
         suppressAutoNext) {
+      _endedWhileSuppressed = suppressAutoNext;
       _logCompletion('suppressed');
       return;
     }

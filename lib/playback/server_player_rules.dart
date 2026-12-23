@@ -34,12 +34,6 @@ final _network = RegExp(
   caseSensitive: false,
 );
 
-/// La carte « Épisode suivant » se ferme alors que le film est au bout : il n'y
-/// a plus rien à regarder, et le lecteur a déjà dit sa fin.
-bool isAtTheEnd(Duration position, Duration duration) =>
-    duration > Duration.zero &&
-    duration - position <= const Duration(milliseconds: 1500);
-
 /// Un film du serveur attend-il pour de bon ? Un démarrage qui n'en finit pas
 /// ou raté, oui ; un chargement, seulement si la personne n'a pas mis en pause.
 bool isServerFilmWaiting({

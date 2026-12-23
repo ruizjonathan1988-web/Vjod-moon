@@ -3055,12 +3055,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   }
 
   void _handleNextUpDismiss() {
-    // Most often the card comes up in the last second, so by the time it is
-    // closed the item has finished behind it. Going back to it would only
-    // show its last frame for good.
-    if (isAtTheEnd(_state.position, _state.duration) ||
-        // The library can announce more than the file holds.
-        isAtTheEnd(_state.position, _activeBackend?.duration ?? Duration.zero)) {
+    // The card often comes up in the last second, so the item can finish behind
+    // it. Going back to it would only show its last frame for good.
+    if (_manager.endedWhileSuppressed) {
       _handleNextUpCancel();
       return;
     }

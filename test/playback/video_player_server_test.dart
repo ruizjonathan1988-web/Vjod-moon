@@ -84,6 +84,11 @@ class _Manager extends PlaybackManager {
   @override
   PlaybackBringupState get bringupState => bringup;
 
+  bool ended = false;
+
+  @override
+  bool get endedWhileSuppressed => ended;
+
   @override
   Future<void> pause() async => transport.add('pause');
 
@@ -331,8 +336,11 @@ void main() {
       expect(find.byType(NextUpOverlay), findsOneWidget);
     }
 
-    testWidgets('à la fin de l’épisode : le lecteur se ferme', (tester) async {
+    testWidgets('épisode fini derrière elle : le lecteur se ferme', (
+      tester,
+    ) async {
       await showCard(tester, const Duration(minutes: 40));
+      manager.ended = true;
 
       tester.widget<NextUpOverlay>(find.byType(NextUpOverlay)).onDismiss();
       for (var i = 0; i < 5; i++) {

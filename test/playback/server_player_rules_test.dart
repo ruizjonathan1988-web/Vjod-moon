@@ -48,13 +48,6 @@ void main() {
     expect(playbackFailureMessage('startupRecoveryAborted'), isNull);
   });
 
-  test('la fin se reconnaît à une seconde et demie près', () {
-    expect(isAtTheEnd(five, five), isTrue);
-    expect(isAtTheEnd(five - const Duration(seconds: 1), five), isTrue);
-    expect(isAtTheEnd(five - const Duration(seconds: 3), five), isFalse);
-    expect(isAtTheEnd(five, Duration.zero), isFalse);
-  });
-
   test('un film mis en pause pendant qu’il charge n’est pas bloqué', () {
     bool waiting({
       bool starting = false,
