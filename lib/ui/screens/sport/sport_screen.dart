@@ -420,7 +420,7 @@ class _SportScreenState extends State<SportScreen> {
   /// « Me prévenir » de la Une : au coup d'envoi, une alerte.
   Future<void> _remind(tv.SportEvent e) async {
     final was = _choices.reminders.contains(e.id);
-    await tv.SportsChoices.toggleReminder(e.id);
+    await tv.SportsChoices.toggleReminder(e.id, event: e);
     if (!mounted) return;
     setState(() => _choices = tv.SportsChoices.read());
     _say(was ? 'Tu ne seras plus prévenu.' : 'Tu seras prévenu au coup d’envoi de ${e.home} – ${e.away}.');

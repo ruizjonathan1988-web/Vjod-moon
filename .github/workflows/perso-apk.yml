@@ -91,24 +91,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
-      # The trial release (perso-beta): only the devices set to trial versions take it; « Valider » (perso-valider.yml) copies it to perso-latest for everyone.
-      - name: Publier la release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp build/app/outputs/flutter-apk/*-release.apk moonfin-fold.apk
-          gh release create perso-beta --repo "$GITHUB_REPOSITORY" --title "VJOD essai" --notes "Version d'essai : appareils réglés sur « Versions d'essai » seulement, en attendant la validation sur la page Ma TV." --prerelease || true
-          gh release upload perso-beta moonfin-fold.apk --repo "$GITHUB_REPOSITORY" --clobber
-          # Everything since the version everyone has (perso-latest), so validating
-          # tells the whole household what changed, not just the last step.
-          since=$(gh release view perso-latest --repo "$GITHUB_REPOSITORY" --json name -q .name 2>/dev/null | sed -n 's/^VJOD \([0-9.]*\).*/\1/p')
-          python3 tool/vjod_release_notes.py --since "$since" > notes.txt
-          # The changes go in a file next to the APKs (the app reads it), not on
-          # the public release page, which only says a version is out.
-          tail -n +2 notes.txt > nouveautes.txt
-          gh release upload perso-beta nouveautes.txt --repo "$GITHUB_REPOSITORY" --clobber || true
-          gh release edit perso-beta --repo "$GITHUB_REPOSITORY" --title "VJOD $(head -1 notes.txt)" --notes "Nouvelle version. Les nouveautés s'affichent dans l'appli." || true
-
   tv:
     runs-on: ubuntu-latest
     steps:
@@ -171,6 +153,13 @@ jobs:
           cp build/app/outputs/flutter-apk/*-release.apk moonfin-tv-arm32.apk
           ls -la moonfin-tv.apk moonfin-tv-arm32.apk
 
+      # Handed over only when it was built (see « publier »).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moonfin-tv-arm32
+          path: moonfin-tv-arm32.apk
+          if-no-files-found: ignore
+
       # Symbols of both TV builds (the 32-bit one may be missing if its build failed).
       - uses: actions/upload-artifact@v4
         if: always()
@@ -182,26 +171,52 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
-      # The trial release (perso-beta): only the devices set to trial versions take it; « Valider » (perso-valider.yml) copies it to perso-latest for everyone.
+  # The trial release (perso-beta): only the devices set to trial versions take it;
+  # « Valider » (perso-valider.yml) copies it to perso-latest for everyone.
+  # Published in one go, once both APKs are built: the release has a single
+  # title for all the devices, and a new title over an old APK made the device
+  # reinstall the same version every hour. A failed build publishes nothing.
+  publier:
+    needs: [phone, tv]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: moonfin-*
+          path: apk
+
       - name: Publier la release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create perso-beta --repo "$GITHUB_REPOSITORY" --title "VJOD essai" --notes "Version d'essai : appareils réglés sur « Versions d'essai » seulement, en attendant la validation sur la page Ma TV." --prerelease || true
-          gh release upload perso-beta moonfin-tv.apk --repo "$GITHUB_REPOSITORY" --clobber
-          if [ -f moonfin-tv-arm32.apk ]; then
-            gh release upload perso-beta moonfin-tv-arm32.apk --repo "$GITHUB_REPOSITORY" --clobber
-          fi
-          # VJOD's number and what it brings, for the update window (vjod_changes.dart).
+          set -e
+          cp apk/moonfin-fold/*.apk moonfin-fold.apk
+          cp apk/moonfin-tv/*.apk moonfin-tv.apk
           # Everything since the version everyone has (perso-latest), so validating
           # tells the whole household what changed, not just the last step.
-          since=$(gh release view perso-latest --repo "$GITHUB_REPOSITORY" --json name -q .name 2>/dev/null | sed -n 's/^VJOD \([0-9.]*\).*/\1/p')
+          since=$(gh release view perso-latest --repo "$GITHUB_REPOSITORY" --json name -q .name 2>/dev/null | sed -n 's/^VJOD \([0-9.]*\).*/\1/p' || true)
           python3 tool/vjod_release_notes.py --since "$since" > notes.txt
+          title="VJOD $(head -1 notes.txt)"
           # The changes go in a file next to the APKs (the app reads it), not on
           # the public release page, which only says a version is out.
           tail -n +2 notes.txt > nouveautes.txt
-          gh release upload perso-beta nouveautes.txt --repo "$GITHUB_REPOSITORY" --clobber || true
-          gh release edit perso-beta --repo "$GITHUB_REPOSITORY" --title "VJOD $(head -1 notes.txt)" --notes "Nouvelle version. Les nouveautés s'affichent dans l'appli." || true
+          gh release create perso-beta --repo "$GITHUB_REPOSITORY" --title "VJOD essai" --notes "Version d'essai : appareils réglés sur « Versions d'essai » seulement, en attendant la validation sur la page Ma TV." --prerelease || true
+          # Each APK carries its own number (its label), which the app trusts
+          # over the title.
+          gh release upload perso-beta "moonfin-fold.apk#$title" "moonfin-tv.apk#$title" --repo "$GITHUB_REPOSITORY" --clobber
+          present=$(gh release view perso-beta --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
+          if [ -d apk/moonfin-tv-arm32 ]; then
+            cp apk/moonfin-tv-arm32/*.apk moonfin-tv-arm32.apk
+            gh release upload perso-beta "moonfin-tv-arm32.apk#$title" --repo "$GITHUB_REPOSITORY" --clobber
+          elif grep -qx moonfin-tv-arm32.apk <<< "$present"; then
+            # No light APK this time: the old one goes, a 32-bit box takes the full one.
+            gh release delete-asset perso-beta moonfin-tv-arm32.apk --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          gh release upload perso-beta nouveautes.txt --repo "$GITHUB_REPOSITORY" --clobber
+          # The title last, once every file is there.
+          gh release edit perso-beta --repo "$GITHUB_REPOSITORY" --title "$title" --notes "Nouvelle version. Les nouveautés s'affichent dans l'appli."
 
   # VJOD for the Mac: a DMG signed ad hoc (no paid Apple account), on its own
   # release (mac-latest), whose notes name the commit: the Mac app offers the
