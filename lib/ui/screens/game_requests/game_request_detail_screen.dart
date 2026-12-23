@@ -89,7 +89,15 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
     _poll?.cancel();
     final status = _request?.status;
     if (status == null || !status.isOpen) return;
-    _poll = Timer(const Duration(seconds: 15), _loadRequest);
+    _poll = Timer(const Duration(seconds: 15), () {
+      // VJOD caché : un téléchargement dure des heures, on attend le retour.
+      final life = WidgetsBinding.instance.lifecycleState;
+      if (life == AppLifecycleState.hidden || life == AppLifecycleState.paused) {
+        _schedulePoll();
+      } else {
+        unawaited(_loadRequest());
+      }
+    });
   }
 
   Future<void> _ask() async {

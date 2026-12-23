@@ -612,6 +612,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(fake.calls.where((c) => c.method == 'POST'), isEmpty);
 
+      // VJOD caché : plus rien n'est demandé jusqu'au retour.
+      for (final state in const [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      final before = fake.calls.length;
+      await tester.pump(const Duration(seconds: 40));
+      expect(fake.calls, hasLength(before));
+      for (final state in const [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+
       fake.answers[status] = (502, {});
       await tester.pump(const Duration(seconds: 16));
       await tester.pumpAndSettle();
