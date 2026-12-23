@@ -10,9 +10,10 @@ import 'package:server_core/server_core.dart';
 import '../data/models/aggregated_item.dart';
 import '../data/services/media_server_client_factory.dart';
 import '../playback/media_kit_player_backend.dart';
+import '../playback/remote_queue.dart';
 import '../preference/user_preferences.dart';
 import '../ui/navigation/app_router.dart';
-import '../ui/navigation/destinations.dart';
+import '../ui/navigation/player_route.dart';
 import '../ui/widgets/video_mini_player.dart';
 import 'sync_correction_policy.dart';
 import 'syncplay_state.dart';
@@ -703,16 +704,18 @@ class SyncPlayManager extends ChangeNotifier {
         return null;
       }
     }));
-    final items = loaded.whereType<AggregatedItem>().toList(growable: false);
-    if (items.isEmpty) return;
     if (!_state.enabled) return;
     if (_state.currentPlaylistItemId != targetPlaylistItemId) return;
 
-    final startIndex = update.playingItemIndex < 0
-        ? 0
-        : (update.playingItemIndex >= items.length
-            ? items.length - 1
-            : update.playingItemIndex);
+    final queue = alignLoadedQueue(loaded, update.playingItemIndex);
+    if (queue == null) {
+      // The group waits for a Ready this device can't give, so it steps out
+      // rather than hold everyone on a title it doesn't have.
+      _setError('Ce titre n’a pas pu être chargé ici : tu as quitté le groupe.');
+      await leaveGroup();
+      return;
+    }
+    final (:items, :startIndex) = queue;
 
     _applyingRemoteCommand = true;
     try {
@@ -740,28 +743,15 @@ class SyncPlayManager extends ChangeNotifier {
   }
 
   void _ensurePlayerRouteForItem(AggregatedItem item) {
-    final currentPath =
-        appRouter.routerDelegate.currentConfiguration.uri.path;
-    if (currentPath == Destinations.videoPlayer ||
-        currentPath == Destinations.audioPlayer) {
-      return;
-    }
-    final mediaType = item.rawData['MediaType'] as String?;
-    final isAudio = item.type == 'Audio' ||
-        item.type == 'MusicAlbum' ||
-        item.type == 'AudioBook' ||
-        mediaType == 'Audio';
     // A viewer who minimized the video keeps watching in the mini player,
     // which follows the group's item on its own; reopening the full player on
     // every group item change would undo the minimize.
-    if (!isAudio &&
+    if (!playsOnAudioScreen(item) &&
         VideoMiniPlayerController.isSupported &&
         VideoMiniPlayerController.instance.isMinimized) {
       return;
     }
-    appRouter.push(
-      isAudio ? Destinations.audioPlayer : Destinations.videoPlayer,
-    );
+    showPlayerFor(appRouter, item);
   }
 
   String? _resolveActiveServerId(MediaServerClient client) {
