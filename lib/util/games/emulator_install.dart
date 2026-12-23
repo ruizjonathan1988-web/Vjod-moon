@@ -3,6 +3,7 @@
 // La personne n'appuie qu'une fois sur « Installer » (Android l'exige pour
 // une nouvelle appli). Si quoi que ce soit échoue, le Play Store prend le
 // relais.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -64,6 +65,30 @@ Uri? findApkLink(String html, String pattern, Uri page) {
 const _apkChannel = MethodChannel('org.moonfin.androidtv/perso_update');
 
 abstract final class EmulatorInstaller {
+  /// Sans réponse pendant ce temps, on n'attend plus : Play Store.
+  static const _silence = Duration(seconds: 30);
+
+  static Future<bool> _canInstall() async =>
+      await _apkChannel.invokeMethod<bool>('canInstall') ?? true;
+
+  /// Ouvre l'autorisation d'installer et attend le retour dans VJOD. Faux si
+  /// cet appareil n'a pas cet écran.
+  static Future<bool> _askPermission() async {
+    final back = Completer<void>();
+    final listener = AppLifecycleListener(
+      onResume: () {
+        if (!back.isCompleted) back.complete();
+      },
+    );
+    try {
+      if (await _apkChannel.invokeMethod<bool>('openInstallSettings') != true) return false;
+      await back.future.timeout(const Duration(minutes: 10), onTimeout: () {});
+      return true;
+    } finally {
+      listener.dispose();
+    }
+  }
+
   static Future<Uri?> _apkUrl(EmulatorApkSource source, HttpClient client) async {
     if (source.repo != null) {
       final req = await client.getUrl(Uri.parse('https://api.github.com/repos/${source.repo}/releases/latest'));
@@ -85,28 +110,36 @@ abstract final class EmulatorInstaller {
   }
 
   /// Télécharge et lance l'installation. Faux : passer par le Play Store.
-  static Future<bool> install(ExternalEmulator emulator, ValueNotifier<double?> progress) async {
+  /// [wanted] devient faux quand la fenêtre est fermée : tout s'arrête.
+  static Future<bool> install(
+    ExternalEmulator emulator,
+    ValueNotifier<double?> progress, {
+    required bool Function() wanted,
+  }) async {
     final source = emulatorApkSources[emulator.id];
     if (source == null || !ExternalEmulators.supported) return false;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
-      final allowed = await _apkChannel.invokeMethod<bool>('canInstall') ?? true;
-      if (!allowed) {
-        await _apkChannel.invokeMethod<bool>('openInstallSettings');
-        return true;
+      if (!await _canInstall()) {
+        // L'autorisation donnée, la suite se fait toute seule : VJOD ne
+        // propose l'émulateur qu'une fois.
+        if (!await _askPermission()) return false;
+        if (!wanted() || !await _canInstall()) return true;
       }
-      final url = await _apkUrl(source, client);
+      final url = await _apkUrl(source, client).timeout(_silence);
+      if (!wanted()) return true;
       if (url == null || url.scheme != 'https') return false;
       final dir = Directory('${(await getApplicationCacheDirectory()).path}/emulateurs');
       await dir.create(recursive: true);
       final file = File('${dir.path}/${emulator.id}.apk');
-      final res = await (await client.getUrl(url)).close();
+      final res = await (await client.getUrl(url)).close().timeout(_silence);
       if (res.statusCode != 200) return false;
       final total = res.contentLength;
       var received = 0;
       final sink = file.openWrite();
       try {
-        await for (final chunk in res) {
+        await for (final chunk in res.timeout(_silence)) {
+          if (!wanted()) return true;
           sink.add(chunk);
           received += chunk.length;
           if (total > 0) progress.value = received / total;
@@ -121,7 +154,7 @@ abstract final class EmulatorInstaller {
       debugPrint('[Émulateurs] installation : $e');
       return false;
     } finally {
-      client.close();
+      client.close(force: true);
     }
   }
 }
@@ -129,12 +162,14 @@ abstract final class EmulatorInstaller {
 /// Installe [emulator] en montrant l'avancement ; Play Store si ça échoue.
 Future<void> installEmulatorWithProgress(BuildContext context, ExternalEmulator emulator) async {
   final progress = ValueNotifier<double?>(null);
-  final navigator = Navigator.of(context);
+  // Celui de showDialog : le panneau des réglages a le sien, et c'est sa page
+  // qui se fermait à la place de la fenêtre.
+  final navigator = Navigator.of(context, rootNavigator: true);
   var open = true;
   showDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => AlertDialog(
+    builder: (dialogContext) => AlertDialog(
       title: Text('Installation de ${emulator.name}'),
       content: ValueListenableBuilder<double?>(
         valueListenable: progress,
@@ -148,10 +183,18 @@ Future<void> installEmulatorWithProgress(BuildContext context, ExternalEmulator 
           ],
         ),
       ),
+      actions: [
+        // Sans focus d'office : OK tenu un peu longtemps sur « Installer »
+        // annulerait aussitôt.
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('Annuler'),
+        ),
+      ],
     ),
   ).whenComplete(() => open = false);
-  final ok = await EmulatorInstaller.install(emulator, progress);
-  if (open) navigator.pop();
-  progress.dispose();
+  final ok = await EmulatorInstaller.install(emulator, progress, wanted: () => open);
+  if (!open) return; // Fermée par la personne : on n'ouvre plus rien.
+  navigator.pop();
   if (!ok) await ExternalEmulators.openStore(emulator.storePackage);
 }

@@ -292,7 +292,13 @@ const Set<String> _notBiosExtensions = {
   'cfg', 'db', 'log', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'mp4',
   'mkv', 'mp3', 'srm', 'sav', 'state', 'st0', 'mcr', 'cht', 'ips', 'bps',
   'ups', 'cue', 'm3u', 'sub', 'ccd', 'exe', 'lnk',
+  // Games in a format this console's folder does not take.
+  '7z', 'rar', 'chd', 'iso', 'cso', 'rvz', 'wbfs', 'gdi', 'raw',
 };
+
+/// No BIOS is bigger. Each game copies the BIOS files next to it into the
+/// app's own storage: a disc image among them would fill a small box.
+const int _maxBiosBytes = 32 * 1024 * 1024;
 
 String _normalizeFolder(String name) =>
     name.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '');
@@ -539,6 +545,7 @@ LocalGamesScan _scanSync(String rootPath) {
         consoleIndex >= 0 && consoleIndex == dirs.length - 1;
     final ext = _extensionOf(fileName);
     if (atConsoleRoot &&
+        e.size <= _maxBiosBytes &&
         (isLocalBiosFileName(fileName) || !_notBiosExtensions.contains(ext))) {
       biosByConsoleDir.putIfAbsent(consoleDir!, () => []).add(e.file);
       continue;
