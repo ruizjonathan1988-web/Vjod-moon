@@ -9,6 +9,32 @@ import 'package:dio/dio.dart';
 /// validation.
 bool gAllowSelfSignedCertificates = false;
 
+/// Public sites that never need [gAllowSelfSignedCertificates]: the app
+/// installs programs from the first ones (its own updates, game cores,
+/// emulators) and hands an account to the others. The setting is meant for a
+/// home server, so it doesn't reach them.
+const _alwaysVerifiedSites = [
+  'github.com',
+  'githubusercontent.com',
+  'libretro.com',
+  'ppsspp.org',
+  'dolphin-emu.org',
+  'emby.media',
+  'trakt.tv',
+  'betaseries.com',
+  'supabase.co',
+];
+
+/// Whether a connection to [host] goes on although its certificate isn't
+/// trusted.
+bool acceptsUntrustedCertificate(String host) {
+  if (!gAllowSelfSignedCertificates) return false;
+  final name = host.toLowerCase();
+  return !_alwaysVerifiedSites.any(
+    (site) => name == site || name.endsWith('.$site'),
+  );
+}
+
 /// Whether [error] is a TLS handshake that failed because the server's
 /// certificate isn't trusted, which [gAllowSelfSignedCertificates] lets
 /// through. dart:io's handshake error reaches Dio untyped, so it's matched by

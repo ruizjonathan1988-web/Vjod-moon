@@ -7,6 +7,7 @@ import 'package:moonfin/auth/repositories/user_repository.dart';
 import 'package:moonfin/data/models/aggregated_item.dart';
 import 'package:moonfin/data/repositories/offline_repository.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
+import 'package:moonfin/data/services/vjod/xtream_catalog.dart';
 import 'package:moonfin/data/viewmodels/item_detail_view_model.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/detail_section_layout.dart';
@@ -19,7 +20,11 @@ import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _Vm extends Mock implements ItemDetailViewModel {}
+class _Vm extends Mock implements ItemDetailViewModel {
+  // No IPTV copies of the title.
+  @override
+  List<XtreamTitle> get providerCopies => const [];
+}
 
 class _ImageApi extends Mock implements ImageApi {}
 

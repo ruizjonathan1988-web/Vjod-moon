@@ -7,7 +7,8 @@ include(FetchContent)
 
 FetchContent_Declare(
   libarchive
-  URL https://github.com/libarchive/libarchive/releases/download/v3.7.2/libarchive-3.7.2.tar.gz
+  URL https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.gz
+  URL_HASH SHA256=900fe9fc7237c2b04f090f3c3648de8fe597525771f5035016537ce2d667d12b
 )
 
 FetchContent_GetProperties(libarchive)

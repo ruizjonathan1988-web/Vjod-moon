@@ -42,7 +42,16 @@ class _FakeSeerr extends Fake implements SeerrRepository {
   Future<SeerrMovieDetails> getMovieDetails(int tmdbId) async => _details;
 }
 
-class _FakePrefs extends Fake implements SeerrPreferences {}
+class _FakePrefs extends Fake implements SeerrPreferences {
+  @override
+  String get vjodTvSourcesJson => '';
+  @override
+  String get vjodCatalogServerUrl => '';
+  @override
+  String get vjodJellyfinProviderAccountJson => '';
+  @override
+  String get vjodTvPlaylistsJson => '';
+}
 
 class _Client extends Mock implements MediaServerClient {}
 

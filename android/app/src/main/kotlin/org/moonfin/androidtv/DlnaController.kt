@@ -590,26 +590,7 @@ class DlnaController(private val context: Context) {
                         executor.execute {
                             try {
                                 client.soTimeout = 5000
-                                val reader = client.getInputStream().bufferedReader()
-                                val headerLines = mutableListOf<String>()
-                                var line = reader.readLine()
-                                while (line != null && line.isNotEmpty()) {
-                                    headerLines.add(line)
-                                    line = reader.readLine()
-                                }
-                                val contentLength = headerLines
-                                    .find { it.startsWith("Content-Length:", ignoreCase = true) }
-                                    ?.substringAfter(":")?.trim()?.toIntOrNull() ?: 0
-                                val body = if (contentLength > 0) {
-                                    val chars = CharArray(contentLength)
-                                    var read = 0
-                                    while (read < contentLength) {
-                                        val n = reader.read(chars, read, contentLength - read)
-                                        if (n < 0) break
-                                        read += n
-                                    }
-                                    String(chars, 0, read)
-                                } else ""
+                                val body = GenaEventReader.read(client.getInputStream())
                                 client.getOutputStream()
                                     .write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".toByteArray())
                                 client.close()
