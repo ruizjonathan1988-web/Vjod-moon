@@ -990,6 +990,9 @@ bool retro_serialize(void *data, size_t size) {
 
 bool retro_unserialize(const void *data, size_t size) {
   if (size < sizeof(frame_counter) * 3) return false;
+  // Comme un cœur qui lit par mots sur une box ARM 32 bits : un état mal placé
+  // en mémoire ne passe pas.
+  if ((uintptr_t)data % sizeof(int32_t) != 0) return false;
   const int32_t *state = data;
   frame_counter = state[0];
   speed_fast = state[1];

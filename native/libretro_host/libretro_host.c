@@ -2654,12 +2654,23 @@ static int np_save_state(void *user, void *dst, size_t size) {
 static int np_load_state(void *user, const void *src, size_t size) {
   struct lh_host *h = (struct lh_host *)user;
   if (!h->core.unserialize) return -1;
+  // Un état venu du réseau commence n'importe où dans le tampon reçu. Des cœurs
+  // le lisent par mots, ce qu'une box ARM 32 bits peut refuser net.
+  void *aligned = NULL;
+  if ((uintptr_t)src % 8 != 0) {
+    aligned = malloc(size);
+    if (!aligned) return -1;
+    memcpy(aligned, src, size);
+    src = aligned;
+  }
   // Chez l'invité, cet état est celui de son ami, la pile du jeu comprise : la
   // sienne n'est plus enregistrée.
   const int first = !atomic_load(&h->np_is_host) &&
                     !atomic_exchange(&h->sram_locked, 1);
   const uint64_t start = now_ns();
-  if (!h->core.unserialize(src, size)) {
+  const int loaded = h->core.unserialize(src, size);
+  free(aligned);
+  if (!loaded) {
     // État refusé avant même d'entrer : l'invité reste chez lui, avec sa pile.
     if (first) {
       sram_load(h);
