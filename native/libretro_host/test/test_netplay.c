@@ -141,9 +141,11 @@ static void *play(void *arg) {
   return NULL;
 }
 
+// Sous 32768 : au-dessus, Linux prête les ports aux connexions sortantes, et
+// l'hôte trouvait parfois le sien déjà pris.
 static int next_port(void) {
   static int port;
-  if (!port) port = 41000 + (int)(getpid() % 2000) * 3;
+  if (!port) port = 20000 + (int)(getpid() % 600) * 20;
   return port++;
 }
 

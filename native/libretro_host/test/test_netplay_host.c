@@ -107,7 +107,8 @@ int main(int argc, char **argv) {
   fclose(f);
 
   printf("Partie à deux avec le vrai hôte\n");
-  int port = 43000 + (int)(getpid() % 2000);
+  // Sous 32768, hors des ports que Linux prête aux connexions sortantes.
+  int port = 18000 + (int)(getpid() % 2000);
   int pipefd[2];
   if (pipe(pipefd) != 0) return 2;
   const unsigned until = 240;
