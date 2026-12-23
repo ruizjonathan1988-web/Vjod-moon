@@ -375,6 +375,37 @@ void main() {
     expect(find.text('19'), findsNothing);
   });
 
+  // Avant le premier téléchargement du moteur, la fiche cherchait la
+  // sauvegarde du lecteur web et disait « Jouer » au lieu de « Continuer ».
+  testWidgets('un jeu RomM retrouve sa sauvegarde sur un appareil neuf', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await _registerInstalledCores(const []);
+    when(() => gamesApi.getGame('library', 'game')).thenAnswer(
+      (_) async => const GameDetail(
+        id: 'game',
+        title: 'Zelda',
+        system: '19',
+        systemName: 'Super Nintendo',
+        fromRomm: true,
+        core: 'snes',
+        fileName: 'zelda.sfc',
+        sizeBytes: 1,
+        bios: [],
+      ),
+    );
+    when(
+      () => gamesApi.getSave('lr-snes-game'),
+    ).thenAnswer((_) async => const [1]);
+    await pumpDetailScreen(tester);
+    await tester.pump();
+    expect(find.text('Continuer'), findsOneWidget);
+    expect(find.textContaining('Émulateur intégré'), findsWidgets);
+    expect(find.textContaining('WebView'), findsNothing);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('opening a game focuses the primary action once it loads', (
     tester,
   ) async {

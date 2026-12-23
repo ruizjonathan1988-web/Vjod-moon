@@ -368,13 +368,26 @@ bool get usesOnScreenControls =>
 /// A state produced by one core cannot safely be loaded by another. The
 /// backend prefix also prevents the native libretro and EmulatorJS state
 /// formats from colliding for the same game/core pair.
+///
+/// VJOD : [romm] pour un jeu de RomM, que l'émulateur intégré joue même si
+/// son moteur n'est pas encore téléchargé : c'est déjà sa sauvegarde qu'il
+/// faut chercher.
 String gameStateKey(
   String gameId,
   String core, {
   bool forceEmulatorJs = false,
-}) => !forceEmulatorJs && usesNativeGameBackendFor(core)
+  bool romm = false,
+}) => _stateIsNative(core, forceEmulatorJs: forceEmulatorJs, romm: romm)
     ? 'lr-$core-$gameId'
     : 'ejs-$core-$gameId';
+
+bool _stateIsNative(
+  String core, {
+  required bool forceEmulatorJs,
+  required bool romm,
+}) =>
+    !forceEmulatorJs &&
+    (usesNativeGameBackendFor(core) || (romm && nativeGameCanStart(core)));
 
 /// The save-state key [gameStateKey] replaced. The native backend used to key
 /// by game id alone (`lr-$gameId`, no core segment) and EmulatorJS used the
@@ -385,8 +398,10 @@ String legacyGameStateKey(
   String gameId,
   String core, {
   bool forceEmulatorJs = false,
-}) =>
-    !forceEmulatorJs && usesNativeGameBackendFor(core) ? 'lr-$gameId' : gameId;
+  bool romm = false,
+}) => _stateIsNative(core, forceEmulatorJs: forceEmulatorJs, romm: romm)
+    ? 'lr-$gameId'
+    : gameId;
 
 /// Reads a game's save state, transparently migrating it off the legacy key
 /// scheme ([legacyGameStateKey]) the first time it's found.
@@ -403,8 +418,14 @@ Future<List<int>?> loadGameStateWithMigration(
   String gameId,
   String core, {
   bool forceEmulatorJs = false,
+  bool romm = false,
 }) async {
-  final newKey = gameStateKey(gameId, core, forceEmulatorJs: forceEmulatorJs);
+  final newKey = gameStateKey(
+    gameId,
+    core,
+    forceEmulatorJs: forceEmulatorJs,
+    romm: romm,
+  );
   final current = await games.getSave(newKey);
   if (current != null && current.isNotEmpty) return current;
 
@@ -412,6 +433,7 @@ Future<List<int>?> loadGameStateWithMigration(
     gameId,
     core,
     forceEmulatorJs: forceEmulatorJs,
+    romm: romm,
   );
   if (legacyKey == newKey) return current;
   final legacy = await games.getSave(legacyKey);
@@ -634,6 +656,29 @@ bool _nativeOnSmallAndroid(String core) {
     return false;
   }
 }
+
+/// VJOD : la réponse de [usesNativeGameBackendFor] une fois le moteur de
+/// [core] téléchargé, ce que l'émulateur intégré fait tout seul au premier
+/// lancement. Un appareil neuf n'a encore aucun moteur : rien n'y proposait
+/// de jouer à plusieurs.
+bool nativeGameCanStart(String core) =>
+    nativeCanPlay(core) &&
+    (_nativeCoreIsAvailable(core) || supportsCoreDownloads) &&
+    (usesNativeGameBackend || _nativeOnSmallAndroid(core));
+
+/// VJOD : si le jeu s'ouvre dans l'émulateur intégré plutôt que dans le
+/// lecteur web. Toujours pour RomM ([romm]), là où cet émulateur existe ; et
+/// pour jouer à plusieurs ([together] : en ligne ou dans l'Arena), ce que le
+/// lecteur web ne sait pas faire.
+bool opensNativeGamePlayer(
+  String core, {
+  required bool romm,
+  bool forceEmulatorJs = false,
+  bool together = false,
+}) =>
+    (romm && nativeGameBackendSupported) ||
+    (!forceEmulatorJs && usesNativeGameBackendFor(core)) ||
+    (together && nativeGameCanStart(core));
 
 /// Si [core] est une console lourde, qui demande la recompilation. Pur, testé.
 bool heavyNativeCore(String core) {

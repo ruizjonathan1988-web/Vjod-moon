@@ -236,6 +236,32 @@ void main() {
       expect(nativeCoreReachable('atari2600'), isFalse);
     });
 
+    // Z5-24 : un appareil neuf n'a encore aucun moteur.
+    test('un moteur à télécharger n\'empêche pas de jouer à plusieurs', () async {
+      expect(nativeGameCanStart('atari2600'), isTrue);
+      expect(opensNativeGamePlayer('atari2600', romm: false), isFalse);
+      expect(
+        opensNativeGamePlayer('atari2600', romm: false, together: true),
+        isTrue,
+      );
+      expect(opensNativeGamePlayer('atari2600', romm: true), isTrue);
+      // MAME n'existe que dans le lecteur web.
+      expect(nativeGameCanStart('mame'), isFalse);
+
+      // Le lecteur web choisi dans les réglages le reste.
+      await GetIt.instance<PreferenceStore>().set(
+        UserPreferences.useNativeEmulator,
+        false,
+      );
+      expect(nativeGameCanStart('atari2600'), isFalse);
+    });
+
+    test('RomM : la sauvegarde cherchée est celle de l\'émulateur intégré', () {
+      expect(gameStateKey('42', 'atari2600'), 'ejs-atari2600-42');
+      expect(gameStateKey('42', 'atari2600', romm: true), 'lr-atari2600-42');
+      expect(legacyGameStateKey('42', 'atari2600', romm: true), 'lr-42');
+    });
+
     test('namespaces EmulatorJS save states by core', () {
       expect(gameStateKey('opaque-token', 'arcade'), 'ejs-arcade-opaque-token');
       expect(gameStateKey('opaque-token', 'mame'), 'ejs-mame-opaque-token');
@@ -274,6 +300,9 @@ void main() {
     test('macOS does not claim an unbundled core is available', () {
       expect(macosBundledCores.contains('fbneo'), isFalse);
       expect(usesNativeGameBackendFor('arcade'), isFalse);
+      // Rien ne se télécharge sur Mac : pas de partie proposée non plus.
+      expect(nativeGameCanStart('arcade'), isFalse);
+      expect(nativeGameCanStart('nes'), isTrue);
     });
 
     test('macOS still plays a core it actually bundles', () {

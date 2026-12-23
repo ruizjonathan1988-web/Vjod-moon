@@ -427,6 +427,7 @@ class RommRom {
       title: title,
       system: '$platformId',
       systemName: platformName,
+      fromRomm: true,
       core: system ?? '',
       fileName: fileName,
       sizeBytes: sizeBytes,

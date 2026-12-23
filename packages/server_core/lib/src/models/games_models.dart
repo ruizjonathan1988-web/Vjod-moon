@@ -346,6 +346,10 @@ class GameDetail {
 
   /// VJOD : voir [GameSummary.systemName].
   final String systemName;
+
+  /// VJOD : jeu de RomM. Il se joue toujours dans l'émulateur intégré, là où
+  /// il existe, quitte à télécharger d'abord son moteur.
+  final bool fromRomm;
   final String core;
 
   /// Server-selected core for this game before any per-user override is applied.
@@ -402,6 +406,7 @@ class GameDetail {
     required this.title,
     required this.system,
     this.systemName = '',
+    this.fromRomm = false,
     required this.core,
     required this.fileName,
     required this.sizeBytes,

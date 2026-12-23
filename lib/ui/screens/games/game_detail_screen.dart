@@ -377,6 +377,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
         game.id,
         game.core,
         forceEmulatorJs: _usesEmulatorJsOverride(game),
+        romm: game.fromRomm,
       );
       if (!mounted || generation != _saveCheckGeneration) return;
       setState(() {
@@ -564,7 +565,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
         // VJOD 5.58 : pas sur un jeu connu comme solo.
         netplayFitsPlayers(game.players) &&
         !_usesEmulatorJsOverride(game) &&
-        usesNativeGameBackendFor(game.core);
+        nativeGameCanStart(game.core);
   }
 
   /// VJOD 5.89 : ce jeu peut faire un tournoi de VJOD Arena.
@@ -2294,8 +2295,11 @@ String _coreLabel(String core) => switch (core) {
 bool _usesEmulatorJsOverride(GameDetail game) =>
     game.userBackendOverride == 'emulatorjs';
 
-bool _usesNativeBackend(GameDetail game) =>
-    !_usesEmulatorJsOverride(game) && usesNativeGameBackendFor(game.core);
+bool _usesNativeBackend(GameDetail game) => opensNativeGamePlayer(
+  game.core,
+  romm: game.fromRomm,
+  forceEmulatorJs: _usesEmulatorJsOverride(game),
+);
 
 /// The core-picker button's fill: same green/blue hues [_BackendPill] uses
 /// for native/WebView, so the two stay visually paired, but solid rather than

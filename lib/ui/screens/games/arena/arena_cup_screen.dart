@@ -116,13 +116,16 @@ class _ArenaCupScreenState extends State<ArenaCupScreen> {
 
   // ------------------------------------------------------------- les matchs
 
-  List<ArenaAction> _actionsOf(ArenaCup cup, ArenaMatch m) => arenaActions(
-    cup,
-    m,
-    _me,
-    canPlay: usesNativeGameBackendFor(cup.game.core),
-    canOnline: netplaySupportedFor(cup.game.core) && usesNativeGameBackendFor(cup.game.core),
-  );
+  List<ArenaAction> _actionsOf(ArenaCup cup, ArenaMatch m) {
+    final canPlay = nativeGameCanStart(cup.game.core);
+    return arenaActions(
+      cup,
+      m,
+      _me,
+      canPlay: canPlay,
+      canOnline: canPlay && netplaySupportedFor(cup.game.core),
+    );
+  }
 
   Future<void> _open(ArenaCup cup, ArenaMatch m) async {
     final actions = _actionsOf(cup, m);

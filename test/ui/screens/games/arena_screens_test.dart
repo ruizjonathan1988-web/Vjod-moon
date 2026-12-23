@@ -129,6 +129,15 @@ void main() {
     await _leave(tester);
   });
 
+  // Z5-24 : aucun moteur ici, comme sur un téléphone neuf.
+  testWidgets('sans moteur encore téléchargé, le match propose de jouer', (tester) async {
+    await _show(tester, const Size(960, 540), ArenaCupScreen(cupId: 'ab12', me: 'Jon', api: _MaTv().api()));
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(find.text('Jouer à deux sur cet appareil'), findsOneWidget);
+    await _leave(tester);
+  });
+
   // Z5-18 : le bouton choisi devenait « Lancer le tournoi » au deuxième inscrit.
   testWidgets('à la télécommande : OK sur « Ajouter un joueur » n’est jamais « Lancer »', (tester) async {
     final tv = _MaTv()
