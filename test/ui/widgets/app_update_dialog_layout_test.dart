@@ -1,7 +1,10 @@
 // La fenêtre « VJOD 5.x est disponible » et « ce qui change » : quelle que
 // soit la longueur des nouveautés, le texte défile et les boutons restent à
 // l'écran et touchables (téléphone, Fold plié ou ouvert, box TV).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -106,6 +109,59 @@ void main() {
       expect(find.byKey(appUpdateDownloadKey), findsNothing);
     });
   }
+
+  testWidgets('pendant le téléchargement, on peut toujours partir', (tester) async {
+    final jobs = <UpdateJob>[];
+    Future<void> show(BuildContext c) => showUpdateProgress(
+      c,
+      title: 'Mise à jour',
+      failed: 'raté',
+      work: (job) {
+        jobs.add(job);
+        return Completer<void>().future; // le réseau ne répond plus jamais
+      },
+    );
+    const size = Size(960, 540);
+    await open(tester, size, show);
+    jobs.last.advance(0.41);
+    await tester.pump();
+    expect(find.text('41%'), findsOneWidget);
+    expectOnScreen(tester, find.text('Plus tard'), size);
+    // À la télécommande : OK suffit, sans chercher le bouton.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(appUpdateLeaveKey), findsNothing);
+    expect(jobs.last.closed, isTrue);
+    expect(jobs.last.download.cancelled, isTrue);
+
+    // Et la touche Retour aussi.
+    await tester.tap(find.text('ouvrir'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(appUpdateLeaveKey), findsNothing);
+    expect(jobs.last.closed, isTrue);
+  });
+
+  testWidgets('un refus d’Android remplace « Installation lancée »', (tester) async {
+    late UpdateJob job;
+    await open(tester, const Size(360, 640), (c) => showUpdateProgress(
+      c,
+      title: 'Mise à jour',
+      failed: 'raté',
+      work: (j) async => job = j..say('Installation lancée'),
+    ));
+    expect(find.text('Installation lancée'), findsOneWidget);
+    job.fail('Plus de place');
+    await tester.pump();
+    expect(find.text('Plus de place'), findsOneWidget);
+    job.say('Installation lancée');
+    await tester.pump();
+    expect(find.text('Plus de place'), findsOneWidget, reason: 'le refus reste affiché');
+    await tester.tap(find.text('Fermer'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(appUpdateLeaveKey), findsNothing);
+  });
 
   testWidgets('« ce qui change » après plusieurs versions : OK reste touchable',
       (tester) async {
