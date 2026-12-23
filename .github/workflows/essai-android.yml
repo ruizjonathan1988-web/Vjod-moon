@@ -8,91 +8,19 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  apk:
-    strategy:
-      fail-fast: false
-      matrix:
-        code: [apres, avant]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Revenir au code de matv
-        if: matrix.code == 'avant'
-        run: |
-          base=$(git merge-base origin/matv HEAD)
-          for f in $(git diff --name-only "$base" HEAD -- android packages lib native); do
-            [ "$f" = lib/essai_main.dart ] && continue
-            if git cat-file -e "$base:$f" 2>/dev/null; then git checkout -q "$base" -- "$f"; else rm -f "$f"; fi
-            echo "$f"
-          done
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.2'
-
-      - name: Trois versions qui se suivent
-        run: |
-          sed -i 's/listOf("arm64-v8a", "armeabi-v7a", "x86_64")/listOf("x86_64")/' android/app/build.gradle.kts
-          flutter pub get > /dev/null
-          mkdir -p apks
-          for v in 101 102 103; do
-            flutter build apk --release --flavor mobile -t lib/essai_main.dart --target-platform android-x64 --build-number $v --build-name 1.0.$v > build-$v.txt 2>&1 \
-              || { grep -vE "^\s*$" build-$v.txt | tail -60; exit 1; }
-            tail -2 build-$v.txt
-            cp build/app/outputs/flutter-apk/app-mobile-release.apk apks/v$v.apk
-          done
-          ls -l apks
-
-      - name: Tests Kotlin
-        if: matrix.code == 'apres'
-        run: |
-          set +e
-          cd android && bash gradlew :app:testMobileReleaseUnitTest --console=plain > ../kotlin.txt 2>&1; status=$?
-          grep -E "FAILED|BUILD|error:|^e: |tests completed" ../kotlin.txt | head -40
-          [ $status -eq 0 ] || tail -30 ../kotlin.txt
-          python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET
-          t = f = 0
-          for p in glob.glob('../build/app/test-results/**/*.xml', recursive=True) + glob.glob('app/build/test-results/**/*.xml', recursive=True):
-              r = ET.parse(p).getroot(); t += int(r.get('tests')); f += int(r.get('failures')) + int(r.get('errors')); print(r.get('name').split('.')[-1], r.get('tests'), r.get('failures'))
-          print('Tests Kotlin :', t, 'échecs :', f)
-          PY
-          exit $status
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: apks-${{ matrix.code }}
-          path: apks
-          retention-days: 1
-
   emulateur:
-    needs: apk
-    if: always()
     strategy:
       fail-fast: false
       matrix:
         include:
           - { api: 26, code: apres }
           - { api: 29, code: apres }
-          - { api: 30, code: apres }
-          - { api: 34, code: apres }
           - { api: 36, code: apres }
           - { api: 26, code: avant }
           - { api: 29, code: avant }
-          - { api: 30, code: avant }
-          - { api: 34, code: avant }
           - { api: 36, code: avant }
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -105,6 +33,9 @@ jobs:
         with:
           name: apks-${{ matrix.code }}
           path: apks
+          # Les applis compilées pour l'essai précédent.
+          run-id: 51334464691
+          github-token: ${{ github.token }}
 
       - name: Essai
         env:

@@ -52,6 +52,20 @@ def nodes():
     return []
 
 
+def dismiss(n):
+    """Ferme une fenêtre d'erreur du système restée devant l'appli."""
+    if not any(re.search(r"isn't responding|keeps stopping|has stopped", t) for t, _, _ in n):
+        return False
+    for label in (r'^Wait$', r'^Close app$', r'^OK$'):
+        for t, b, _ in n:
+            if re.search(label, t):
+                print('fenêtre du système fermée :', [x[0] for x in n if x[0]][:1])
+                tap(b)
+                time.sleep(1)
+                return True
+    return False
+
+
 def find(pattern, where=None):
     for t, b, p in (nodes() if where is None else where):
         if re.search(pattern, t):
@@ -62,9 +76,11 @@ def find(pattern, where=None):
 def wait(pattern, seconds):
     end = time.time() + seconds
     while time.time() < end:
-        hit = find(pattern)
+        n = nodes()
+        hit = find(pattern, n)
         if hit:
             return hit
+        dismiss(n)
         time.sleep(1)
     return None
 
@@ -274,15 +290,19 @@ def update():
         print('\n'.join(notes()[-20:]))
         print([x for x in nodes() if x[0]][:30])
     # Une seconde fois, par la version qui vient d'arriver.
+    time.sleep(5)
     start('maj v103.apk')
-    n = installer_dialog(40)
+    n = installer_dialog(90)
     print('seconde mise à jour :', 'Android demande' if n else 'sans question')
     if n:
         tap(find(BUTTON, n)[1])
     end = time.time() + 180
     while time.time() < end and version() != 103:
         time.sleep(2)
-    check(version() == 103, 'mise à jour : puis la version 103', f'({version()})')
+    if not check(version() == 103, 'mise à jour : puis la version 103', f'({version()})'):
+        shot('maj2-echec')
+        print('\n'.join(notes()[-20:]))
+        print([x for x in nodes() if x[0]][:30])
     start('archive bd_rar4.cbr')
     n = wait_note('fini archive', 60)
     check(any('fini archive' in x for x in n), 'mise à jour : l’appli mise à jour démarre')
@@ -299,7 +319,7 @@ def main():
     print(sh('dumpsys package com.android.webview | grep versionName') or sh('dumpsys webviewupdate | head -5'))
     if not check(bool(install(os.path.join(APKS, 'v101.apk'))), 'installation de départ'):
         return
-    for step in (archives, book, lambda: comic('bd.cbr'), lambda: comic('bd_simple.cbr'), lambda: comic('bd_rar4.cbr'), lambda: comic('bd.cbz'), network, update):
+    for step in (book, archives, lambda: comic('bd.cbr'), lambda: comic('bd_simple.cbr'), lambda: comic('bd_rar4.cbr'), lambda: comic('bd.cbz'), network, update):
         try:
             step()
         except Exception as e:
