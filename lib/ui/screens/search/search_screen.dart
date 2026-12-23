@@ -29,6 +29,7 @@ import '../../../data/services/vjod/xtream_catalog.dart';
 import '../../../data/services/vjod/channel_search.dart' show normalizeChannelQuery;
 import '../../../data/services/vjod/ma_tv.dart' show MaTvAccess, MaTvChannel, MaTvClient, ensureMaTvConfigured, searchChannelHits;
 import '../../../util/vjod_log.dart' show vjodLogError;
+import '../vjod_tv/ma_tv_open.dart' show sayMaTvSilent;
 import '../vjod_tv/ma_tv_player_screen.dart' show MaTvPlayerScreen;
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 import '../../../preference/preference_constants.dart';
@@ -2166,7 +2167,10 @@ class _SearchScreenState extends State<SearchScreen>
       return;
     }
     final catalog = _vm.providerCatalog;
-    if (catalog == null) return;
+    if (catalog == null) {
+      sayMaTvSilent(context);
+      return;
+    }
     if (title.kind == XtreamKind.series) {
       context.push(
         Destinations.providerSeries(

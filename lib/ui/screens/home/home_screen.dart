@@ -20,7 +20,6 @@ import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart' hide ImageType;
 import 'package:window_manager/window_manager.dart';
 
-import '../../../data/services/vjod/ma_tv.dart' show MaTvClient;
 import '../../../data/services/vjod/ma_tv_alerts.dart';
 import '../../../data/services/vjod/vjod_alerts.dart';
 import '../../../data/services/vjod/item_prefetch.dart';
@@ -118,8 +117,8 @@ import '../../../data/services/vjod/provider_catalog_access.dart' show currentPr
 import '../../widgets/vjod/vjod_whats_new.dart';
 import '../vjod/vjod_year_screen.dart' show maybeShowVjodYear;
 import '../vjod_tv/ma_tv_replay_screen.dart' show openReplayCard, resumeReplay;
-import '../vjod_tv/ma_tv_player_screen.dart' show MaTvPlayerScreen;
-import '../vjod_tv/ma_tv_widgets.dart' show MaTvColors, maTvRoute;
+import '../vjod_tv/ma_tv_open.dart';
+import '../vjod_tv/ma_tv_widgets.dart' show MaTvColors;
 import '../../../data/services/vjod/ma_tv_replay.dart' show ReplayOrder;
 import '../../../util/vjod_light.dart';
 import 'home_arrange.dart';
@@ -883,21 +882,10 @@ class _ContentRowsState extends State<_ContentRows>
       unawaited(context.push(Destinations.providerPlayer(url: rec, title: '${r['title'] ?? item.name}')));
       return;
     }
-    final ids = [for (final x in (r['ids'] as List? ?? const [])) '$x'];
-    if (ids.isEmpty) return;
-    final chans = await MaTvClient().channelsByIds(ids);
-    if (chans == null || chans.isEmpty || !context.mounted) return;
-    final wanted = ids[((r['index'] as num?)?.toInt() ?? 0).clamp(0, ids.length - 1)];
-    final at = chans.indexWhere((c) => c.id == wanted);
-    await Navigator.of(context, rootNavigator: true).push(
-      maTvRoute<void>(
-        (_) => MaTvPlayerScreen(
-          channels: chans,
-          startIndex: at < 0 ? 0 : at,
-          categoryId: 'all',
-          categoryLabel: '',
-        ),
-      ),
+    await openMaTvChannels(
+      context,
+      [for (final x in (r['ids'] as List? ?? const [])) '$x'],
+      index: (r['index'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -915,8 +903,12 @@ class _ContentRowsState extends State<_ContentRows>
       unawaited(resumeReplay(context, '${r['id']}'));
       return;
     }
+    if (r is! Map) return;
     final catalog = currentProviderCatalog();
-    if (r is! Map || catalog == null) return;
+    if (catalog == null) {
+      sayMaTvSilent(context);
+      return;
+    }
     String v(String k) => '${r[k] ?? ''}';
     // Comme les titres du serveur : la fiche, où « Reprendre » attend.
     if (openProviderFiche(context, series: v('kind') == 'series', tmdbId: v('tmdb'), title: v('name'))) {
