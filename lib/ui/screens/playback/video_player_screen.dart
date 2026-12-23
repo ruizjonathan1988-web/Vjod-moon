@@ -823,6 +823,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         _applySubtitleStyle(force: true);
       }
     });
+    _syncPlayErrorsSeen = _syncPlayManager?.errorCount ?? 0;
     _syncPlayManager?.addListener(_onSyncPlayChanged);
     _prefs.addListener(_onPlaybackPrefsChanged);
     _syncMediaQueuingPreference();
@@ -2829,8 +2830,17 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     );
   }
 
+  /// Errors of the group already shown, or older than this screen.
+  int _syncPlayErrorsSeen = 0;
+
   void _onSyncPlayChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    final syncPlay = _syncPlayManager;
+    if (syncPlay == null || syncPlay.errorCount == _syncPlayErrorsSeen) return;
+    _syncPlayErrorsSeen = syncPlay.errorCount;
+    final message = syncPlay.errorMessage;
+    if (message != null) _showThrottledPlaybackError(message);
   }
 
   void _suppressSeekPrompts({
