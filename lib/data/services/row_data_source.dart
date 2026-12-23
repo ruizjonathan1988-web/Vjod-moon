@@ -2552,29 +2552,26 @@ class RowDataSource {
   ) async {
     if (wanted.isEmpty) return const {};
     final found = <String>{};
-    await Future.wait([
-      for (final want in wanted)
-        () async {
-          try {
-            final type = want.mediaType == 'tv' ? 'Series' : 'Movie';
-            final res = await _client.itemsApi.getItems(
-              anyProviderIdEquals: 'tmdb.${want.tmdbId}',
-              includeItemTypes: [type],
-              recursive: true,
-              limit: 5,
-              fields: 'ProviderIds',
-              enableTotalRecordCount: false,
-            );
-            final hit = _parseItems(res, serverId).any(
-              (item) =>
-                  item.type == type && item.tmdbId == '${want.tmdbId}',
-            );
-            if (hit) found.add('${want.mediaType}:${want.tmdbId}');
-          } catch (e) {
-            debugPrint('[RowDataSource] Library lookup failed: $e');
-          }
-        }(),
-    ]);
+    // One request per title: four at a time, not up to thirty at once.
+    await mapBounded<({String mediaType, int tmdbId}), void>(wanted, 4, (want) async {
+      try {
+        final type = want.mediaType == 'tv' ? 'Series' : 'Movie';
+        final res = await _client.itemsApi.getItems(
+          anyProviderIdEquals: 'tmdb.${want.tmdbId}',
+          includeItemTypes: [type],
+          recursive: true,
+          limit: 5,
+          fields: 'ProviderIds',
+          enableTotalRecordCount: false,
+        );
+        final hit = _parseItems(res, serverId).any(
+          (item) => item.type == type && item.tmdbId == '${want.tmdbId}',
+        );
+        if (hit) found.add('${want.mediaType}:${want.tmdbId}');
+      } catch (e) {
+        debugPrint('[RowDataSource] Library lookup failed: $e');
+      }
+    });
     return found;
   }
 
