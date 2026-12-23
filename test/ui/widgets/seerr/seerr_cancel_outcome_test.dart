@@ -19,6 +19,9 @@ import 'package:moonfin/ui/widgets/seerr/seerr_cancel_request_dialog.dart';
 class _FakeSeerr extends Fake implements SeerrRepository {
   Object? refusal;
 
+  /// Les demandes refusées : celle-ci et les suivantes.
+  int refusedFrom = 0;
+
   SeerrMovieDetails get _details => const SeerrMovieDetails(
     id: 42,
     title: 'Dune',
@@ -47,7 +50,7 @@ class _FakeSeerr extends Fake implements SeerrRepository {
 
   @override
   Future<void> deleteRequest(int requestId) async {
-    if (refusal case final refusal?) throw refusal;
+    if (refusal case final refusal? when requestId >= refusedFrom) throw refusal;
   }
 }
 
@@ -125,6 +128,10 @@ void main() {
     await vm.load('42', 'movie');
     expect(await vm.cancelRequests([7]), SeerrCancelOutcome.cancelled);
     seerr.refusal = Exception('coupure');
+    seerr.refusedFrom = 8;
+    expect(await vm.cancelRequests([7, 8]), SeerrCancelOutcome.partlyCancelled);
+    expect(vm.state.requestError, isNotNull);
+    seerr.refusedFrom = 0;
     expect(await vm.cancelRequests([7]), SeerrCancelOutcome.failed);
   });
 }

@@ -83,6 +83,14 @@ void showSeerrCancelOutcome(
         null,
         icon: Icons.warning_amber_rounded,
       );
+    case SeerrCancelOutcome.partlyCancelled:
+      FloatingNotification.show(
+        context,
+        'Annulation incomplète',
+        'Une partie seulement des demandes a été annulée. Réessaie pour le reste.',
+        null,
+        icon: Icons.warning_amber_rounded,
+      );
     case SeerrCancelOutcome.failed:
       FloatingNotification.show(
         context,

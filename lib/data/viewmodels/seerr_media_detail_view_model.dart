@@ -365,6 +365,9 @@ enum SeerrCancelOutcome {
   /// The request is gone but its download may go on.
   downloadMayContinue,
 
+  /// Only some of the requests are gone.
+  partlyCancelled,
+
   /// Seerr kept the request; the reason is in the state's request error.
   failed,
 }
@@ -729,32 +732,44 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
     _state = _state.copyWith(isRequesting: true, requestError: null, requestSuccess: null);
     notifyListeners();
 
-    // What Ma TV needs to stop the download once Seerr has let the request go:
-    // read before, since the reload drops the requests.
-    final stop = SeerrCancelDownload.forCancel(
-      all: _state.mediaInfo?.requests ?? const <SeerrRequest>[],
-      cancelled: requestIds.toSet(),
-      isMovie: _state.isMovie,
-      tmdbId: _state.tmdbId,
-      tvdbId: _state.mediaInfo?.tvdbId ?? _state.externalIds?.tvdbId,
-    );
-    var outcome = SeerrCancelOutcome.cancelled;
+    // Read before, since the reload drops the requests.
+    final all = _state.mediaInfo?.requests ?? const <SeerrRequest>[];
+    final tvdbId = _state.mediaInfo?.tvdbId ?? _state.externalIds?.tvdbId;
+    final gone = <int>{};
+    Object? refusal;
     try {
       for (final id in requestIds) {
         await _repo.deleteRequest(id);
+        gone.add(id);
       }
+    } catch (e) {
+      vjodLogError('Annulation d’une demande', e);
+      refusal = e;
+    }
+    var outcome = refusal == null
+        ? SeerrCancelOutcome.cancelled
+        : SeerrCancelOutcome.failed;
+    if (gone.isNotEmpty) {
       // Seerr only deletes the request; Radarr / Sonarr would go on (VJOD 5.15
       // and before): Ma TV stops the download. Without it nothing more happens.
-      if (stop != null &&
-          await SeerrCancelDownload.stop(stop) == SeerrDownloadStop.failed) {
+      final stop = SeerrCancelDownload.forCancel(
+        all: all,
+        cancelled: gone,
+        isMovie: _state.isMovie,
+        tmdbId: _state.tmdbId,
+        tvdbId: tvdbId,
+      );
+      final stopFailed =
+          stop != null &&
+          await SeerrCancelDownload.stop(stop) == SeerrDownloadStop.failed;
+      if (refusal != null) {
+        outcome = SeerrCancelOutcome.partlyCancelled;
+      } else if (stopFailed) {
         outcome = SeerrCancelOutcome.downloadMayContinue;
       }
       await _reloadDetails('Request cancelled');
-    } catch (e) {
-      vjodLogError('Annulation d’une demande', e);
-      outcome = SeerrCancelOutcome.failed;
-      _setRequestFailure(e);
     }
+    if (refusal != null) _setRequestFailure(refusal);
     notifyListeners();
     return outcome;
   }
