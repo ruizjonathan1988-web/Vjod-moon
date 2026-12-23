@@ -16,15 +16,18 @@
 #include <windows.h>
 static void msleep(int ms) { Sleep(ms); }
 static int make_dir(const char *path) { return _mkdir(path); }
+static int remove_dir(const char *path) { return _rmdir(path); }
 #else
 #include <pthread.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 static void msleep(int ms) {
   struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
   nanosleep(&ts, NULL);
 }
 static int make_dir(const char *path) { return mkdir(path, 0755); }
+static int remove_dir(const char *path) { return rmdir(path); }
 #endif
 
 static int g_failures;
@@ -1826,6 +1829,114 @@ static void test_truncated_sram_warns(const char *core_path,
   lh_destroy(host2);
 }
 
+// ---------------------------------------------------------------------------
+// La pile du jeu (.srm) : rangée dès la pause, jamais à moitié écrite, jamais
+// réécrite pour rien. Quand le nom du jeu contient « pile », le cœur d'essai
+// avance le premier octet de la sienne à chaque appui sur START.
+// ---------------------------------------------------------------------------
+
+static atomic_int g_sram_not_written;
+static atomic_int g_sram_not_read;
+
+static void on_sram_message(void *user, const char *message) {
+  (void)user;
+  if (!message) return;
+  if (strstr(message, "n'a pas pu être enregistrée")) g_sram_not_written++;
+  if (strstr(message, "n'a pas pu être lue")) g_sram_not_read++;
+}
+
+static int srm_first_byte(const char *path) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return -1;
+  int c = fgetc(f);
+  fclose(f);
+  return c;
+}
+
+static void tap_start(lh_host *host) {
+  lh_set_input(host, 0, 1 << RETRO_DEVICE_ID_JOYPAD_START);
+  msleep(100);
+  lh_set_input(host, 0, 0);
+  msleep(100);
+}
+
+// La pause que pose le menu, le temps que la pile soit rangée.
+static void open_menu(lh_host *host) {
+  lh_pause(host);
+  msleep(200);
+}
+
+static void close_menu(lh_host *host) {
+  lh_resume(host);
+  msleep(50);
+}
+
+static void test_sram_is_kept(const char *core_path, const char *work_dir) {
+  printf("la pile du jeu est rangée sans jamais risquer l'ancienne:\n");
+  char rom[1024];
+  char srm[1024];
+  char tmp[1032];
+  snprintf(rom, sizeof(rom), "%s/jeu_pile.rom", work_dir);
+  snprintf(srm, sizeof(srm), "%s/pilegame.srm", work_dir);
+  snprintf(tmp, sizeof(tmp), "%s.tmp", srm);
+  write_rom(rom, "pile");
+  remove(srm);
+  remove_dir(tmp);
+
+  lh_callbacks cb = make_callbacks();
+  cb.message = on_sram_message;
+  lh_host *host = lh_create(LH_FORMAT_RGBA8888, cb);
+  lh_av_info av;
+  CHECK(lh_load(host, core_path, rom, work_dir, work_dir, "pilegame", NULL,
+                NULL, 0, &av) == 0,
+        "le jeu à pile se charge");
+  lh_start(host);
+  tap_start(host);
+  open_menu(host);
+  CHECK(srm_first_byte(srm) == 1, "ouvrir le menu range la pile");
+
+  // Une marque dans le fichier montre s'il est réécrit.
+  FILE *f = fopen(srm, "wb");
+  if (f) {
+    fputc(77, f);
+    fclose(f);
+  }
+  close_menu(host);
+  open_menu(host);
+  CHECK(srm_first_byte(srm) == 77, "une pile inchangée n'est pas réécrite");
+
+  // Plus moyen d'écrire : un dossier a pris le nom du fichier provisoire.
+  CHECK(make_dir(tmp) == 0, "l'écriture est rendue impossible");
+  close_menu(host);
+  tap_start(host);
+  open_menu(host);
+  CHECK(srm_first_byte(srm) == 77, "une écriture ratée laisse l'ancienne pile");
+  close_menu(host);
+  open_menu(host);
+  CHECK(g_sram_not_written == 1, "le joueur est prévenu, une seule fois");
+
+  remove_dir(tmp);
+  lh_stop(host);
+  lh_destroy(host);
+  CHECK(srm_first_byte(srm) == 2, "quitter range ce que la pause n'a pas pu");
+  remove(srm);
+
+  // Une pile qu'on n'a pas pu lire n'est pas remplacée par une neuve.
+  CHECK(make_dir(srm) == 0, "la pile est rendue illisible");
+  host = lh_create(LH_FORMAT_RGBA8888, cb);
+  CHECK(lh_load(host, core_path, rom, work_dir, work_dir, "pilegame", NULL,
+                NULL, 0, &av) == 0,
+        "le jeu se charge quand même");
+  CHECK(g_sram_not_read == 1, "le joueur sait que sa pile n'a pas été lue");
+  lh_start(host);
+  tap_start(host);
+  lh_stop(host);
+  lh_destroy(host);
+  CHECK(g_sram_not_written == 1, "et rien n'essaie de la remplacer");
+  remove_dir(srm);
+  remove(rom);
+}
+
 // Hardware-render backend stubs.
 static atomic_int g_hw_calls;
 static atomic_int g_hw_presents;
@@ -2698,6 +2809,8 @@ int main(int argc, char **argv) {
                         "badpitchgame", "undersized pitch frame rejected");
 
   test_truncated_sram_warns(core_path, rom_path, work_dir);
+
+  test_sram_is_kept(core_path, work_dir);
 
   // Regression test for the SRAM path traversal fix: game_id flows straight
   // into sram_path (save_dir/game_id.srm), and ultimately originates from a

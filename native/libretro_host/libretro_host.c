@@ -36,8 +36,10 @@
 #include <sys/stat.h>
 #ifdef _WIN32
 #include <direct.h>
+#include <io.h>
 #else
 #include <dirent.h>
+#include <unistd.h>
 #endif
 
 // ---------------------------------------------------------------------------
@@ -91,6 +93,11 @@ static uint64_t now_ns(void) {
 }
 static void sleep_ns(uint64_t ns) { Sleep((DWORD)(ns / 1000000ull)); }
 static char *lh_strdup(const char *s) { return _strdup(s); }
+// Attend que [f] soit vraiment sur le disque.
+static int file_sync(FILE *f) { return _commit(_fileno(f)); }
+static int file_replace(const char *from, const char *to) {
+  return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+}
 #else
 typedef void *lh_lib;
 static lh_lib lib_open(const char *path) {
@@ -125,6 +132,14 @@ static void sleep_ns(uint64_t ns) {
   nanosleep(&ts, NULL);
 }
 static char *lh_strdup(const char *s) { return strdup(s); }
+// Attend que [f] soit vraiment sur le disque. Un système de fichiers qui ne
+// sait pas le faire n'est pas une panne.
+static int file_sync(FILE *f) {
+  return fsync(fileno(f)) == 0 || errno == EINVAL || errno == ENOSYS ? 0 : -1;
+}
+static int file_replace(const char *from, const char *to) {
+  return rename(from, to);
+}
 #endif
 
 // Identifies the calling thread for the input-hazard diagnostic below. Only
@@ -465,7 +480,15 @@ struct lh_host {
   atomic_int resume_requested;
   atomic_uint restart_generation;
   atomic_int shutdown_requested;
+  // La pile du jeu (.srm), sur le fil d'émulation seulement.
   uint64_t last_sram_flush_ns;
+  // Ce que contient le fichier : il n'est réécrit que si la pile a changé.
+  uint8_t *sram_saved;
+  size_t sram_saved_size;
+  int sram_synced;      // la dernière écriture est sur le disque pour de bon
+  int sram_busy;        // la pile avait déjà changé au relevé précédent
+  int sram_unreadable;  // fichier là mais illisible : on n'y touche pas
+  int sram_warned;      // l'échec a déjà été dit au joueur
 
   // Jobs. jobs_open says whether the thread is still there to drain them, so
   // a job queued as the loop exits is never left waiting.
@@ -2467,7 +2490,28 @@ static void drain_jobs(struct lh_host *h) {
 // SRAM.
 // ---------------------------------------------------------------------------
 
+static void sram_forget(struct lh_host *h) {
+  free(h->sram_saved);
+  h->sram_saved = NULL;
+  h->sram_saved_size = 0;
+}
+
+// Retient ce que contient désormais le fichier. Sans mémoire pour la copie,
+// la pile sera simplement réécrite la fois suivante.
+static void sram_remember(struct lh_host *h, const void *mem, size_t size) {
+  sram_forget(h);
+  if (size == 0) return;
+  h->sram_saved = malloc(size);
+  if (!h->sram_saved) return;
+  memcpy(h->sram_saved, mem, size);
+  h->sram_saved_size = size;
+}
+
 static void sram_load(struct lh_host *h) {
+  sram_forget(h);
+  h->sram_synced = 1;
+  h->sram_busy = 0;
+  h->sram_unreadable = 0;
   if (!h->sram_path || !h->core.get_memory_size || !h->core.get_memory_data) {
     return;
   }
@@ -2475,9 +2519,19 @@ static void sram_load(struct lh_host *h) {
   void *mem = h->core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
   if (size == 0 || !mem) return;
   FILE *f = fopen(h->sram_path, "rb");
+  size_t got = f ? fread(mem, 1, size, f) : 0;
+  if (f ? ferror(f) : errno != ENOENT) {
+    // Il y a une pile, mais elle n'a pas pu être lue : écrire par-dessus
+    // l'effacerait.
+    h->sram_unreadable = 1;
+    if (f) fclose(f);
+    host_log(h, "La sauvegarde faite dans le jeu n'a pas pu être lue : VJOD "
+                "n'y touche pas cette fois-ci.");
+    return;
+  }
   if (!f) return;
-  size_t got = fread(mem, 1, size, f);
   fclose(f);
+  sram_remember(h, mem, got);
   if (got < size) {
     // A truncated .srm otherwise leaves the tail of SRAM at whatever
     // retro_init put there, silently.
@@ -2486,19 +2540,58 @@ static void sram_load(struct lh_host *h) {
   }
 }
 
-static void sram_flush(struct lh_host *h) {
+// Écrit à côté, puis remplace : disque plein ou box débranchée, l'ancienne
+// pile reste entière jusqu'à ce que la nouvelle le soit.
+static int sram_write(struct lh_host *h, const void *mem, size_t size,
+                      int sync) {
+  const size_t len = strlen(h->sram_path) + 5;
+  char *tmp = malloc(len);
+  if (!tmp) return -1;
+  snprintf(tmp, len, "%s.tmp", h->sram_path);
+  FILE *f = fopen(tmp, "wb");
+  int ok = 0;
+  if (f) {
+    ok = fwrite(mem, 1, size, f) == size && fflush(f) == 0 &&
+         (!sync || file_sync(f) == 0);
+    if (fclose(f) != 0) ok = 0;
+    if (ok) ok = file_replace(tmp, h->sram_path) == 0;
+    if (!ok) remove(tmp);
+  }
+  free(tmp);
+  return ok ? 0 : -1;
+}
+
+// Range la pile si elle a changé. [idle] : le jeu est arrêté ou en pause,
+// attendre le disque ne se voit pas.
+static void sram_flush(struct lh_host *h, int idle) {
   h->last_sram_flush_ns = now_ns();
-  if (atomic_load(&h->sram_locked)) return;
+  if (atomic_load(&h->sram_locked) || h->sram_unreadable) return;
   if (!h->sram_path || !h->core.get_memory_size || !h->core.get_memory_data) {
     return;
   }
   size_t size = h->core.get_memory_size(RETRO_MEMORY_SAVE_RAM);
   void *mem = h->core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
   if (size == 0 || !mem) return;
-  FILE *f = fopen(h->sram_path, "wb");
-  if (!f) return;
-  fwrite(mem, 1, size, f);
-  fclose(f);
+  const int changed = !h->sram_saved || h->sram_saved_size != size ||
+                      memcmp(h->sram_saved, mem, size) != 0;
+  // Des jeux travaillent sans arrêt dans leur pile : attendre le disque à
+  // chaque relevé donnerait un accroc toutes les 30 s. Pour eux, la pause et
+  // l'arrêt s'en chargent.
+  const int sync = idle || !changed || !h->sram_busy;
+  h->sram_busy = changed;
+  if (!changed && h->sram_synced) return;
+  if (sram_write(h, mem, size, sync) != 0) {
+    // On réessaie au prochain relevé ; le joueur n'est prévenu qu'une fois.
+    if (!h->sram_warned) {
+      h->sram_warned = 1;
+      host_log(h, "La sauvegarde faite dans le jeu n'a pas pu être "
+                  "enregistrée. Reste-t-il de la place sur l'appareil ?");
+    }
+    return;
+  }
+  h->sram_warned = 0;
+  h->sram_synced = sync;
+  if (changed) sram_remember(h, mem, size);
 }
 
 // ---------------------------------------------------------------------------
@@ -2727,6 +2820,7 @@ static void run_loop(struct lh_host *h) {
   uint64_t next = now_ns();
   lh_frameskip_state skip_state = {0};
   int skip_next = 0;
+  int pause_flushed = 0;
 
   // The context waits for lh_start rather than coming up right after
   // retro_load_game, which only records the request. A session stopped before
@@ -2761,12 +2855,18 @@ static void run_loop(struct lh_host *h) {
         if (lh_np_frame(h->netplay, NULL, unused) < 0) np_close(h);
         else np_publish(h);
       }
+      // Menu, veille ou autre appli : la box peut être coupée sans revenir ici.
+      if (!pause_flushed) {
+        pause_flushed = 1;
+        sram_flush(h, 1);
+      }
       sleep_ns(16000000);
       drain_jobs(h);
       lh_frameskip_reset(&skip_state);
       skip_next = 0;
       continue;
     }
+    pause_flushed = 0;
     // Pas d'avance rapide à deux : les deux appareils vont au même pas.
     int iterations = h->netplay ? 1 : h->fast_forward;
     int np_waiting = 0;
@@ -2831,7 +2931,7 @@ static void run_loop(struct lh_host *h) {
       lh_frameskip_reset(&skip_state);
       skip_next = 0;
     }
-    if (now_ns() - h->last_sram_flush_ns > 30000000000ull) sram_flush(h);
+    if (now_ns() - h->last_sram_flush_ns > 30000000000ull) sram_flush(h, 0);
 
     if (h->audio_paced) {
       const double pace_seconds =
@@ -2904,7 +3004,7 @@ static void run_loop(struct lh_host *h) {
 
   // A core that quit has no save worth keeping, and its memory pointers may
   // already be gone, so writing SRAM now would only risk the good file.
-  if (!h->shutdown_requested) sram_flush(h);
+  if (!h->shutdown_requested) sram_flush(h, 1);
   // Before unload_game, per libretro: the core is told the context is going
   // away while it is still current and still owns its objects.
   hw_tear_down(h);
@@ -3116,6 +3216,7 @@ static void free_load_paths(struct lh_host *h) {
   free(h->rom_path);
   h->system_dir = h->save_dir = h->sram_path = h->core_path = h->rom_path =
       NULL;
+  sram_forget(h);
 }
 
 // Unwinds a core that was opened, and possibly loaded, for an attempt that is
@@ -3510,7 +3611,7 @@ static int restart_core(struct lh_host *h) {
   // reset can't race latch_input's plain per-button ages. The latest physical
   // level intentionally survives.
   reset_digital_input(h);
-  sram_flush(h);
+  sram_flush(h, 1);
   // A restart builds a brand-new core instance that knows nothing about the
   // old context, so the old one goes away entirely and the reload's own
   // SET_HW_RENDER stands a fresh one up (see hw_bring_up below).
