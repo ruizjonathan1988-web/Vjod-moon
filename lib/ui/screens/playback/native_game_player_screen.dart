@@ -2305,6 +2305,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         builder: (_) => EmulatorCoreSettingsScreen(
           coreId: coreId,
           system: widget.core,
+          // Ceux du jeu passent devant ceux de la console : c'est eux qu'il
+          // faut remettre par défaut.
+          games: _gamesApi,
+          saveId: _gameOptionsSaveId(coreId),
         ),
       ),
     );
@@ -3637,7 +3641,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _exiting = true;
     final games = _gamesApi;
     // VJOD : plus rien de cette partie n'attend d'être envoyé.
-    final progressOnServer = stateSaved || discard;
+    // Un match ou la partie d'un ami se rejoue souvent tout de suite : son
+    // fichier reste, comme le ménage de [dispose] s'y attend.
+    final progressOnServer = stateSaved || (discard && !_leavesSaveAlone);
     try {
       if (_textureId != null && games != null) {
         if (!_savingForExit) setState(() => _savingForExit = true);

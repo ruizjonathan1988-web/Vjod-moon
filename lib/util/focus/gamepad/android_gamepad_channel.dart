@@ -87,7 +87,12 @@ class AndroidGamepadChannel {
   /// takes another one.
   static Future<void> setReservedPorts(List<int> ports) async {
     if (!PlatformDetection.isAndroid) return;
-    await _channel.invokeMethod('setReservedPorts', {'ports': ports});
+    try {
+      await _channel.invokeMethod('setReservedPorts', {'ports': ports});
+    } on MissingPluginException {
+      // An Android side from before this call: the pad still takes its place,
+      // and nobody waits for this answer, so it would be reported as a crash.
+    }
   }
 
   /// Captures the next physical button from [deviceId] instead of forwarding

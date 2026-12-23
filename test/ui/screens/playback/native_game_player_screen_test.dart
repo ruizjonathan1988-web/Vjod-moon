@@ -10,6 +10,7 @@ import 'package:get_it/get_it.dart';
 import 'package:gamepads/gamepads.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:go_router/go_router.dart';
+import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
@@ -28,6 +29,7 @@ import 'package:moonfin/util/platform_detection.dart';
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:server_core/server_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus_platform_interface/wakelock_plus_platform_interface.dart';
 
 class _MockMediaServerClient extends Mock implements MediaServerClient {}
@@ -230,6 +232,12 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
   bool? hardwareRenderingEnabled;
   List<GameCoreOption> options = const [];
 
+  /// Le moteur refuse de démarrer, avec cette erreur.
+  Object? loadError;
+
+  /// Les réglages lus sans lancer de jeu, pour l'écran d'erreur.
+  List<GameCoreOption> probed = const [];
+
   @override
   Future<GameLoadInfo> load({
     required String core,
@@ -242,6 +250,8 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
     bool hardwareRenderingEnabled = true,
   }) async {
     loadOptions = options;
+    final error = loadError;
+    if (error != null) throw error;
     this.hardwareRenderingEnabled = hardwareRenderingEnabled;
     return const GameLoadInfo(
       textureId: 7,
@@ -304,7 +314,7 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
   Future<List<GameCoreOption>> probeOptions(
     String corePath,
     String systemDir,
-  ) async => const [];
+  ) async => probed;
   @override
   Future<void> setOption(String id, String value) async {}
 
@@ -403,11 +413,27 @@ void main() {
     'usedPorts': 3,
   };
 
-  /// Ouvre le jeu depuis l'accueil et attend son image.
+  /// Du vrai temps pour les accès disque, un par tour, jusqu'à [done].
+  Future<void> letDiskWork(
+    WidgetTester tester, {
+    bool Function()? done,
+  }) async {
+    for (var i = 0; i < (done == null ? 15 : 120); i++) {
+      if (done != null && done()) return;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    if (done != null) expect(done(), isTrue);
+  }
+
+  /// Ouvre le jeu depuis l'accueil et attend son image, ou [until].
   Future<void> openGame(
     WidgetTester tester, {
     NetplaySetup? netplay,
     bool startFresh = false,
+    Finder? until,
   }) async {
     final router = GoRouter(
       initialLocation: '/home',
@@ -441,13 +467,9 @@ void main() {
     await tester.pump();
     // Un accès disque par tour : la pile du jeu, quand il y en a une, en
     // ajoute une dizaine.
-    for (var i = 0; i < 120 && find.byType(Texture).evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump(const Duration(milliseconds: 20));
-    }
-    expect(find.byType(Texture), findsOneWidget);
+    final wanted = until ?? find.byType(Texture);
+    await letDiskWork(tester, done: () => wanted.evaluate().isNotEmpty);
+    expect(wanted, findsOneWidget);
   }
 
   /// La pile de « game1 » sur cet appareil : [changed] quand le joueur a
@@ -1182,10 +1204,8 @@ void main() {
 
       await openGame(tester);
       expect(player.loadedStates.last, [1, 2, 3]);
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pump();
+      // Chercher la sauvegarde d'avant prend plusieurs accès disque.
+      await letDiskWork(tester);
       player.emitMenuPressed();
       await tester.pumpAndSettle();
       final loadPrevious = find.text('Charger la sauvegarde d\'avant');
@@ -1301,6 +1321,93 @@ void main() {
         [9, 9, 9],
       ]);
       expect(find.text('Celle du jeu'), findsNothing);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('partie d\'un ami quittée : le jeu reste sur l\'appareil pour la '
+      'suivante', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final dir = (await tester.runAsync(
+        () => GameStorage.romDir('lib1', 'game1'),
+      ))!;
+      final rom = File('${dir.path}/game.sfc');
+
+      mockNetplay(() => guestStatus(phase: 2, frame: 120, myPorts: 2));
+      await openGame(tester, netplay: const NetplaySetup.join('100.64.0.2'));
+      await openExitChoices(tester);
+      await tester.tap(find.text('Quitter le jeu'));
+      await tester.pumpAndSettle();
+      await letDiskWork(tester);
+      expect(find.text('home'), findsOneWidget);
+      expect(rom.existsSync(), isTrue);
+
+      // Seul, comme avant : rien ne reste une fois le jeu quitté.
+      await openGame(tester);
+      await openExitChoices(tester);
+      await tester.tap(find.text('Quitter sans sauvegarder'));
+      await tester.pumpAndSettle();
+      await letDiskWork(tester);
+      expect(find.text('home'), findsOneWidget);
+      expect(rom.existsSync(), isFalse);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('jeu qui ne démarre pas : « Remettre par défaut » répare ses '
+      'réglages à lui', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final coreId = libretroCoreId('snes')!;
+      final own = 'moonfin-native-$coreId-game1-device-1';
+      gamesApi.saves[own] = 'option=casse'.codeUnits;
+      await tester.runAsync(() async {
+        final dir = await coresDirectory();
+        await dir.create(recursive: true);
+        await File('${dir.path}/${coreFileName(coreId)}').writeAsBytes([0]);
+      });
+      player.loadError = PlatformException(code: 'load_failed');
+      player.probed = const [
+        GameCoreOption(
+          id: 'option',
+          label: 'Option',
+          current: 'bon',
+          choices: ['bon', 'casse'],
+        ),
+      ];
+      // La page des réglages a son propre lecteur, par le canal.
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            nativeControl,
+            (call) async => call.method == 'probeOptions'
+                ? [
+                    {
+                      'id': 'option',
+                      'label': 'Option',
+                      'current': 'bon',
+                      'choices': [
+                        {'value': 'bon'},
+                        {'value': 'casse'},
+                      ],
+                    },
+                  ]
+                : null,
+          );
+      final settings = find.text('Réglages de l\'émulateur');
+      await openGame(tester, until: settings);
+      expect(player.loadOptions?['option'], 'casse');
+
+      await tester.tap(settings);
+      final reset = find.text('Remettre par défaut');
+      await letDiskWork(tester, done: () => reset.evaluate().isNotEmpty);
+      await tester.pumpAndSettle();
+      expect(find.text('casse'), findsOneWidget);
+      await tester.tap(reset);
+      await tester.pumpAndSettle();
+      expect(String.fromCharCodes(gamesApi.saves[own]!), 'option=bon');
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -1873,6 +1980,14 @@ void main() {
       await tester.runAsync(() async {
         await coreFile.parent.create(recursive: true);
         await coreFile.writeAsBytes([0]);
+        // Un fichier sans cette marque est une installation coupée, que VJOD
+        // retélécharge.
+        SharedPreferences.setMockInitialValues({
+          installedCoresPreferenceKey: [coreId],
+        });
+        final store = PreferenceStore();
+        await store.init();
+        GetIt.instance.registerSingleton<PreferenceStore>(store);
       });
 
       final router = GoRouter(
