@@ -15,6 +15,14 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.95', [
+    '« Ce soir ? » : choisis une durée précise ou l’heure où tu te couches. VJOD ne propose que ce qui tient dans ce temps, et dit à quelle heure ça finit.',
+    '« Ce soir ? » : « Une soirée complète » enchaîne le prochain épisode de ta série et un film, ou deux films, sans dépasser ton temps.',
+    'Séries : « Prêt pour la saison… ? ». Avant le retour d’une série que tu suis, sa fiche propose un résumé en images de trois minutes au plus, seulement avec les épisodes que tu as vus.',
+    'GameCube sur téléphone : à l’horizontale, la croix et le stick C tiennent dans l’écran et ne touchent plus les autres boutons.',
+    'BD : les fichiers .cbr aux noms accentués s’ouvrent, au lieu de fermer VJOD sur Android.',
+    'VJOD est plus solide : mises à jour, liens, diffusion vers un autre appareil, livres et version web.',
+  ]),
   VjodRelease('5.93', [
     'Jouer en ligne sur PlayStation (Tekken…) : la partie ne se fige plus au bout de quelques secondes, et l’ami qui rejoint n’est plus déconnecté. Mettez tous VJOD à jour.',
   ]),
