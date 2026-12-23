@@ -68,6 +68,13 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
 
   bool loading = true;
   GameSystemBrowseError? error;
+
+  /// Le serveur (ou RomM) n'a pas répondu : [games] n'a que les jeux de
+  /// l'appareil. L'écran le dit, sinon les autres semblent effacés.
+  bool serverMissing = false;
+
+  /// Nouvel essai en cours, la liste déjà là restant à l'écran.
+  bool retrying = false;
   String selectedLetter = '';
   String appliedSearchQuery = '';
   String? resolvedSystemName;
@@ -131,7 +138,10 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
   }
 
   Future<void> load() async {
-    loading = true;
+    if (retrying) return;
+    // « Réessayer » garde la liste et reste sous la télécommande.
+    retrying = serverMissing;
+    loading = !retrying;
     error = null;
     _notify();
 
@@ -151,6 +161,8 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
     final api = localOnly ? null : _gamesApi;
     if (api == null && !localOnly && deviceGames.isEmpty) {
       loading = false;
+      retrying = false;
+      serverMissing = false;
       error = GameSystemBrowseError.unsupported;
       _notify();
       return;
@@ -162,12 +174,15 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
           ? null
           : _resolveSystemName(api);
       var serverGames = const <GameSummary>[];
+      // Une console de RomM, et RomM pas joint du tout.
+      var missing = api == null && isRommLibrary(libraryId);
       if (api != null) {
         try {
           serverGames = await GameLists.all(api, libraryId, systemId);
         } catch (exception) {
           // Offline: the device games still play.
           if (deviceGames.isEmpty) rethrow;
+          missing = true;
           debugPrint(
             '[GameSystemBrowseViewModel] Server games unavailable, showing '
             'device games: $exception',
@@ -209,6 +224,8 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
       hudGame = null;
       backdropGame = null;
       loading = false;
+      retrying = false;
+      serverMissing = missing;
       _rebuildVisibleGames();
       _notify();
     } catch (exception) {
@@ -216,6 +233,8 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
         '[GameSystemBrowseViewModel] Failed to load games: $exception',
       );
       loading = false;
+      retrying = false;
+      serverMissing = false;
       error = GameSystemBrowseError.loadFailed;
       _notify();
     }
