@@ -107,7 +107,7 @@ class _MaTvSportsScreenState extends State<MaTvSportsScreen> {
     );
     if (!mounted || pick == null || pick == 'none') return;
     if (pick == 'remind') {
-      await SportsChoices.toggleReminder(e.id);
+      await SportsChoices.toggleReminder(e.id, event: e);
       _say(reminded ? 'Rappel retiré' : 'Tu seras prévenu au coup d’envoi (sur cet écran ou dans le lecteur)');
     } else if (pick.startsWith('team:')) {
       await SportsChoices.toggleTeam(pick.substring(5));
@@ -140,7 +140,7 @@ class _MaTvSportsScreenState extends State<MaTvSportsScreen> {
   Future<void> _primary(SportEvent e) async {
     if (e.channels.isNotEmpty) return _watch(e, e.channels.first.id);
     if (!e.live && !e.finished && !_choices.reminders.contains(e.id)) {
-      await SportsChoices.toggleReminder(e.id);
+      await SportsChoices.toggleReminder(e.id, event: e);
       if (!mounted) return;
       setState(() => _choices = SportsChoices.read());
       _say('Tu seras prévenu au coup d\u2019envoi (sur cet écran ou dans le lecteur)');
