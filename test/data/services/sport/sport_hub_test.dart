@@ -163,11 +163,15 @@ void main() {
     test('le match d’avant sur la même chaîne n’est pas celui-ci', () {
       final before = tv.SportEvent(
         id: 'avant', sport: 'football', sportName: 'Football', competition: 'Ligue 1', country: 'France',
-        home: 'Lyon', away: 'Nice', start: kick.subtract(const Duration(hours: 2)), state: 'live', channels: canal,
+        home: 'Lyon', away: 'Nice', start: kick.subtract(const Duration(hours: 2)), state: 'end', channels: canal,
       );
-      final r = rec('Lyon – Nice', const Duration(hours: -2), const Duration(minutes: 30));
+      final r = rec('Lyon – Nice', const Duration(hours: -2), const Duration(hours: 1, minutes: 30));
       expect(sportRecordingOf(live, MaTvRecordings(items: [r]), day: [before, live]), isNull);
       expect(sportRecordingOf(before, MaTvRecordings(items: [r]), day: [before, live]), r);
+    });
+
+    test('la marge de l’émission d’avant ne compte pas pour ce match', () {
+      expect(of(rec('Téléfoot', const Duration(hours: -1), const Duration(minutes: 10))), isNull);
     });
 
     test('un autre PSG – OM, des semaines plus tard, n’est pas celui-ci', () {

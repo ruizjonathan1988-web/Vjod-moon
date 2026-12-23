@@ -71,6 +71,9 @@ class _SportScreenState extends State<SportScreen> {
   SportFilter _filter = SportFilter.all;
 
   List<tv.SportEvent> _live = const [];
+
+  /// Tout ce que Ma TV donne, matchs terminés compris.
+  List<tv.SportEvent> _day = const [];
   MaTvRecordings? _recs = MaTvRecorder.last;
   List<arr.SportEvent> _upcoming = const [];
   List<_Replay> _replays = const [];
@@ -144,6 +147,7 @@ class _SportScreenState extends State<SportScreen> {
       if (!mounted || data == null) return;
       setState(() {
         _choices = c;
+        _day = data.events;
         _live = sportLiveRow(data.events, DateTime.now());
       });
       final want = _pendingWatch;
@@ -164,7 +168,7 @@ class _SportScreenState extends State<SportScreen> {
     if (mounted && r != null) setState(() => _recs = r);
   }
 
-  MaTvRecording? _recordingOf(tv.SportEvent e) => sportRecordingOf(e, _recs, day: _live);
+  MaTvRecording? _recordingOf(tv.SportEvent e) => sportRecordingOf(e, _recs, day: _day);
 
   bool _recorded(tv.SportEvent e) => _recordingOf(e) != null;
 

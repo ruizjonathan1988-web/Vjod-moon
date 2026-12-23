@@ -214,7 +214,8 @@ String sportRecordTitle(tv.SportEvent e) => e.away.isEmpty ? e.home : '${e.home}
 
 /// L'enregistrement prévu ou en cours de [e], ou null. D'abord celui demandé
 /// depuis Sport, reconnu à son titre même lancé après le coup d'envoi ; sinon
-/// celui qui couvre le coup d'envoi sur sa chaîne (fait depuis le guide).
+/// celui qui couvre la première heure sur sa chaîne (fait depuis le guide) :
+/// la marge de fin de l'émission d'avant ne compte pas.
 /// Jamais un enregistrement fini, ni celui d'un autre match du jour ([day])
 /// sur la même chaîne : « Annuler » efface ce que cette fonction rend.
 MaTvRecording? sportRecordingOf(
@@ -233,7 +234,10 @@ MaTvRecording? sportRecordingOf(
   final others = {for (final o in day) if (o.id != e.id) sportRecordTitle(o)};
   return recordings.items
       .where((r) =>
-          (r.scheduled || r.recording) && r.covers(e.channels.first.id, e.start) && !others.contains(r.title))
+          (r.scheduled || r.recording) &&
+          r.covers(e.channels.first.id, e.start) &&
+          r.covers(e.channels.first.id, e.start.add(const Duration(minutes: 59))) &&
+          !others.contains(r.title))
       .firstOrNull;
 }
 
