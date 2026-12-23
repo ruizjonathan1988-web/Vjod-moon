@@ -25,7 +25,10 @@ class _MockMultiServer extends Mock implements MultiServerRepository {}
 
 class _MockSync extends Mock implements PluginSyncService {}
 
-class _MockSeerrPrefs extends Mock implements SeerrPreferences {}
+class _MockSeerrPrefs extends Mock implements SeerrPreferences {
+  @override
+  String get vjodTvSourcesJson => '';
+}
 
 // Issue #1332: a Home tap or a pull down refreshes Home with a new media bar
 // set, while the refreshes that run on their own keep the current one.

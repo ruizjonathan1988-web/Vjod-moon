@@ -6,6 +6,7 @@ import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/preference/home_section_config.dart';
 import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/preference/seerr_preferences.dart';
 import 'package:moonfin/preference/user_preferences.dart';
@@ -92,6 +93,26 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  /// A short Home to drag rows in: VJOD's default one is longer and leaves
+  /// My Media off.
+  Future<void> useShortHome() async {
+    const enabled = [
+      HomeSectionType.libraryTilesSmall,
+      HomeSectionType.resume,
+      HomeSectionType.nextUp,
+      HomeSectionType.latestMedia,
+    ];
+    await prefs.setHomeSectionsConfig([
+      for (final (i, type) in enabled.indexed)
+        HomeSectionConfig(type: type, enabled: true, order: i),
+      for (final (i, row)
+          in HomeSectionConfig.defaults()
+              .where((row) => !enabled.contains(row.type))
+              .indexed)
+        row.copyWith(enabled: false, order: enabled.length + i),
+    ]);
   }
 
   bool enabledInPrefs(String collection) => prefs.homeSectionsConfig
@@ -209,6 +230,7 @@ void main() {
   testWidgets('on a phone a long press drags an enabled row to a new place', (
     tester,
   ) async {
+    await useShortHome();
     await pump(tester, InterfaceLayout.phone);
     final before = enabledOrder();
 
@@ -220,6 +242,7 @@ void main() {
   testWidgets('a row dropped below the merged tile keeps the pair together', (
     tester,
   ) async {
+    await useShortHome();
     await pump(tester, InterfaceLayout.phone);
     final before = enabledOrder();
     final mergedTileHeight =
@@ -238,6 +261,7 @@ void main() {
   testWidgets('a row ticked after a drag still lands at the bottom', (
     tester,
   ) async {
+    await useShortHome();
     await pump(tester, InterfaceLayout.phone);
     await dragDown(tester, find.text('My Media'), 600, hold: longPress);
 
@@ -248,6 +272,7 @@ void main() {
   });
 
   testWidgets('with a mouse the handle drags straight away', (tester) async {
+    await useShortHome();
     await pump(tester, InterfaceLayout.desktop);
     final before = enabledOrder();
 

@@ -645,23 +645,26 @@ TouchPadLayout touchPadLayoutFor(
     case 'gamecube':
       // VJOD 5.47 : la manette GameCube (Dolphin) : stick, croix, stick C,
       // A B X Y à la place du RetroPad (A en bas), Z, gâchettes L et R, Start.
+      // À l'horizontale, il n'y a que 114 px sous l'origine des pouces : la croix
+      // s'arrête à 108, et le stick C se place en bas à gauche de A, comme sur
+      // la vraie manette.
       faceCenterOnDpad = false;
-      L.add(_stick(TouchCluster.left, 'Stick', 0, tall ? 0 : -60, 52, digital: !analog));
-      L.add(_cross(TouchCluster.left, 0, tall ? 150 : 76, 104));
+      L.add(_stick(TouchCluster.left, 'Stick', 0, tall ? 0 : -80, 52, digital: !analog));
+      L.add(_cross(TouchCluster.left, 0, tall ? 150 : 56, 104));
       F.addAll(
         _face('diamond', [
           ('Y', _bit(x), const Color(0xFF8D8B99), null),
           ('X', _bit(a), const Color(0xFF8D8B99), null),
           ('A', _bit(b), const Color(0xFF2F9E44), null),
           ('B', _bit(y), const Color(0xFFD62828), null),
-        ], fdy: tall ? 0 : -48),
+        ], fdy: tall ? 0 : -36),
       );
       F.add(
         _stick(
           TouchCluster.right,
           'C',
-          0,
-          tall ? 150 : 76,
+          tall ? 0 : -70,
+          tall ? 150 : 64,
           40,
           digital: !analog,
           rightStick: true,

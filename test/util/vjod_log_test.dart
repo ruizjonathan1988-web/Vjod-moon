@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/util/vjod_log.dart';
 
@@ -27,6 +28,26 @@ void main() {
       expect(redactIptvSecrets('http://x/Videos/1/stream?static=true&api_key=abc123'),
           'http://x/Videos/1/stream?static=true&api_key=[REDACTED]');
       expect(redactIptvSecrets('http://x/master.m3u8?ApiKey=abc123&a=1'), 'http://x/master.m3u8?ApiKey=[REDACTED]&a=1');
+    });
+
+    test('la clé Ma TV dans le chemin des services relayés', () {
+      expect(
+        redactIptvSecrets('https://x/tv/api/svc/CleFictiveDeTest_0123ab/seerr/api/v1/request?take=20'),
+        'https://x/tv/api/svc/[REDACTED]/seerr/api/v1/request?take=20',
+      );
+      expect(redactIptvSecrets('uri = https://x/tv/api/svc/Cle%2BFictive'), 'uri = https://x/tv/api/svc/[REDACTED]');
+    });
+
+    test('une erreur notée par VJOD', () {
+      final lines = <String?>[];
+      final original = debugPrint;
+      debugPrint = (message, {wrapWidth}) => lines.add(message);
+      try {
+        vjodLogError('Essai', 'GET http://x/movie/jean/secret123/42.mkv?k=CleFictive : 500');
+      } finally {
+        debugPrint = original;
+      }
+      expect(lines, ['[VJOD] Essai: GET http://x/movie/[REDACTED]/[REDACTED]/42.mkv?k=[REDACTED] : 500']);
     });
 
     test('le reste ne bouge pas', () {
