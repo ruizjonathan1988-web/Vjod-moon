@@ -19,6 +19,7 @@ import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
 import '../../widgets/vjod/vjod_card_lines.dart';
+import '../../widgets/vjod/vjod_retry.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../../navigation/tab_scroll_memory.dart';
 
@@ -76,7 +77,10 @@ class _BientotScreenState extends State<BientotScreen> {
   late final ScrollController _tabScroll = TabScrollMemory.controller('bientot');
   List<_Coming>? _all;
   List<_Coming> _sport = const [];
+
+  /// Seerr, or Sportarr, left something unanswered.
   bool _failed = false;
+  bool _sportFailed = false;
   int _filter = 0;
 
   late final arr.SportarrClient? _arr =
@@ -106,7 +110,20 @@ class _BientotScreenState extends State<BientotScreen> {
       if (mounted) setState(() => _sport = list);
     } catch (e) {
       debugPrint('[Bientot] Sportarr: $e');
+      if (mounted) setState(() => _sportFailed = true);
     }
+  }
+
+  void _retry() {
+    final seerr = _failed, sport = _sportFailed;
+    setState(() => _failed = _sportFailed = false);
+    if (seerr) unawaited(_load());
+    if (sport) unawaited(_loadSport());
+  }
+
+  void _pickFilter(int i) {
+    setState(() => _filter = i);
+    if (_failed || _sportFailed) _retry();
   }
 
   Future<void> _load() async {
@@ -114,19 +131,25 @@ class _BientotScreenState extends State<BientotScreen> {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
       if (!repo.isAvailable) throw StateError('Seerr unavailable');
+      // A page that didn't come leaves the five others on screen.
+      Future<SeerrDiscoverPage?> orNull(Future<SeerrDiscoverPage> page) =>
+          page.then<SeerrDiscoverPage?>((p) => p, onError: (Object _) => null);
       final pages = await Future.wait([
         for (var p = 1; p <= 3; p++) ...[
-          repo.getUpcomingMovies(page: p),
-          repo.getUpcomingTv(page: p),
+          orNull(repo.getUpcomingMovies(page: p)),
+          orNull(repo.getUpcomingTv(page: p)),
         ],
       ]);
+      if (pages.every((page) => page == null)) {
+        throw StateError('Seerr unavailable');
+      }
       final today = DateTime.now();
       final start = DateTime(today.year, today.month, today.day);
       final seen = <String>{};
       final all = <_Coming>[];
       for (final (i, page) in pages.indexed) {
         final isTv = i.isOdd;
-        for (final item in page.results) {
+        for (final item in page?.results ?? const <SeerrDiscoverItem>[]) {
           if (item.adult) continue;
           final raw = isTv ? item.firstAirDate : item.releaseDate;
           final date = raw == null ? null : DateTime.tryParse(raw);
@@ -137,7 +160,10 @@ class _BientotScreenState extends State<BientotScreen> {
       }
       all.sort((a, b) => a.date.compareTo(b.date));
       if (!mounted) return;
-      setState(() => _all = all);
+      setState(() {
+        _all = all;
+        _failed = pages.contains(null);
+      });
     } catch (e) {
       debugPrint('[Bientot] Failed to load upcoming titles: $e');
       if (mounted) setState(() => _failed = true);
@@ -220,7 +246,7 @@ class _BientotScreenState extends State<BientotScreen> {
               if (_sportOn) vjodText(context, fr: 'Sport', en: 'Sport', ru: 'Спорт', zh: '体育'),
             ],
             selected: _filter,
-            onSelect: (i) => setState(() => _filter = i),
+            onSelect: _pickFilter,
           ),
           Text(
             l10n.vjodSoonHint,
@@ -236,10 +262,29 @@ class _BientotScreenState extends State<BientotScreen> {
     Widget content;
     if (all == null) {
       content = _failed
-          ? Center(child: Text(l10n.enRouteFailed))
+          ? Center(
+              child: VjodRetry(
+                message: l10n.enRouteFailed,
+                onRetry: _retry,
+                scale: s,
+                autofocus: PlatformDetection.isTV,
+              ),
+            )
           : const Center(child: CircularProgressIndicator());
     } else {
       final cardW = 165 * s * (isMobile ? 1.0 : 1);
+      // What the chosen filter is missing, said under what did come.
+      final missing = _failed && _filter != 3
+          ? l10n.enRouteFailed
+          : _sportFailed && (_filter == 0 || _filter == 3)
+          ? vjodText(
+              context,
+              fr: 'Impossible de joindre Sportarr pour le moment.',
+              en: 'Sportarr can\'t be reached right now.',
+              ru: 'Sportarr сейчас недоступен.',
+              zh: '暂时无法连接 Sportarr。',
+            )
+          : null;
       content = VjodCardPage(
         controller: _tabScroll,
         margin: left,
@@ -279,6 +324,19 @@ class _BientotScreenState extends State<BientotScreen> {
               },
             ),
           ],
+          if (missing != null)
+            Padding(
+              padding: EdgeInsets.only(top: 24 * s),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: VjodRetry(
+                  message: missing,
+                  onRetry: _retry,
+                  scale: s,
+                  alignment: CrossAxisAlignment.start,
+                ),
+              ),
+            ),
         ],
       );
     }

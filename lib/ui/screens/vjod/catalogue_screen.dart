@@ -30,6 +30,7 @@ import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
 import '../../widgets/vjod/provider_play.dart';
 import '../../widgets/vjod/vjod_card_lines.dart';
+import '../../widgets/vjod/vjod_retry.dart';
 import '../../widgets/vjod/vjod_wide_card.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../vjod_tv/ma_tv_player_screen.dart';
@@ -83,9 +84,13 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   Map<String, String> _tvReplayNames = const {};
   bool _tvLoading = false;
 
+  /// Ma TV left something unanswered, asked again as the filter is picked.
+  bool _tvFailed = false;
+
   // « Bientôt »: what comes out, the Bientôt tab's calendar for this kind.
   List<SeerrDiscoverItem>? _upcoming;
   bool _upcomingLoading = false;
+  bool _upcomingFailed = false;
 
   // A weak device (old Fire TV) loads one page at a time: fewer posters to
   // fetch and decode at once.
@@ -119,13 +124,14 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   DirectKind get _kind => widget.isTv ? DirectKind.series : DirectKind.film;
 
   Future<void> _loadTv() async {
-    if (_tvLoading || _tvReplay != null) return;
+    if (_tvLoading || (_tvReplay != null && !_tvFailed)) return;
     final client = MaTvClient();
     if (!client.isConfigured) {
       setState(() => _tvReplay = const []);
       return;
     }
     _tvLoading = true;
+    if (_tvFailed) setState(() => _tvFailed = false);
     try {
       final kids = GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled);
       final page = await MaTvReplay().page(kids: kids);
@@ -149,39 +155,54 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       ];
       if (!mounted) return;
       setState(() {
-        _tvReplay = replay.take(30).toList();
-        _tvReplayNames = {if (page != null) for (final c in page.channels) c.chan: c.name};
-        _tvNow = live.take(12).toList();
-        _tvNext = next.take(12).toList();
+        // Null is Ma TV not answering, not an evening with nothing on.
+        _tvFailed = page == null || cats == null || (themes.isNotEmpty && chans == null);
+        if (page != null) {
+          _tvReplay = replay.take(30).toList();
+          _tvReplayNames = {for (final c in page.channels) c.chan: c.name};
+        }
+        if (chans != null) {
+          _tvNow = live.take(12).toList();
+          _tvNext = next.take(12).toList();
+        }
       });
     } catch (e) {
       debugPrint('[Catalogue] Télé et replay : $e');
-      if (mounted) setState(() => _tvReplay = const []);
+      if (mounted) setState(() => _tvFailed = true);
     } finally {
       _tvLoading = false;
     }
   }
 
   Future<void> _loadUpcoming() async {
-    if (_upcomingLoading || _upcoming != null) return;
+    if (_upcomingLoading || (_upcoming != null && !_upcomingFailed)) return;
     _upcomingLoading = true;
+    if (_upcomingFailed) setState(() => _upcomingFailed = false);
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
       if (!repo.isAvailable) throw StateError('Seerr unavailable');
       final pages = await Future.wait([
-        for (var p = 1; p <= 2; p++) widget.isTv ? repo.getUpcomingTv(page: p) : repo.getUpcomingMovies(page: p),
+        for (var p = 1; p <= 2; p++)
+          (widget.isTv ? repo.getUpcomingTv(page: p) : repo.getUpcomingMovies(page: p))
+              .then<SeerrDiscoverPage?>((page) => page, onError: (Object _) => null),
       ]);
+      if (pages.every((page) => page == null)) throw StateError('Seerr unavailable');
       final seen = <int>{};
       final list = [
         for (final page in pages)
-          for (final item in page.results)
+          for (final item in page?.results ?? const <SeerrDiscoverItem>[])
             if (!item.adult && seen.add(item.id)) item,
       ];
-      if (mounted) setState(() => _upcoming = list);
+      if (mounted) {
+        setState(() {
+          _upcoming = list;
+          _upcomingFailed = pages.contains(null);
+        });
+      }
     } catch (e) {
       debugPrint('[Catalogue] Bientôt : $e');
-      if (mounted) setState(() => _upcoming = const []);
+      if (mounted) setState(() => _upcomingFailed = true);
     } finally {
       _upcomingLoading = false;
     }
@@ -189,8 +210,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
 
   void _pickFilter(int i) {
     setState(() => _filter = i);
-    if (i == _tvFilter) unawaited(_loadTv());
+    if (i == _tvFilter || i == 0) unawaited(_loadTv());
     if (i == _soonFilter) unawaited(_loadUpcoming());
+    if (_failed) _retry();
   }
 
   Future<void> _playChannel(List<MaTvChannel> list, int index) async {
@@ -434,24 +456,11 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       // de réessayer au lieu de laisser la page vide.
       content = _failed
           ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(l10n.enRouteFailed, style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 16 * s)),
-                  SizedBox(height: 14 * s),
-                  VjodFocusable(
-                    autofocus: PlatformDetection.isTV,
-                    onTap: _retry,
-                    builder: (context, focused) => VjodButton(
-                      label: l10n.retry,
-                      icon: Icons.refresh_rounded,
-                      compact: true,
-                      ringed: focused,
-                      scale: s,
-                      onTap: _retry,
-                    ),
-                  ),
-                ],
+              child: VjodRetry(
+                message: l10n.enRouteFailed,
+                onRetry: _retry,
+                scale: s,
+                autofocus: PlatformDetection.isTV,
               ),
             )
           : const Center(child: CircularProgressIndicator());
@@ -482,6 +491,11 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         padding: EdgeInsets.only(top: 24 * s, bottom: 10 * s),
         child: Text(title, style: TextStyle(color: vjodInk, fontSize: 22 * s, fontWeight: FontWeight.w700)),
       );
+      // A short word in place of the cards, at the start of the line.
+      Widget note(Widget child) => Padding(
+        padding: EdgeInsets.only(top: 24 * s),
+        child: Align(alignment: Alignment.centerLeft, child: child),
+      );
       // « Tout »: what the server has first, then the rest.
       final children = <Widget>[];
       if (simple) {
@@ -503,10 +517,22 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         final gap = isMobile ? 12 * s : 16 * s;
         final tvW = isMobile ? ((width - 2 * left - gap) / 2).floorToDouble() : 300 * s;
         final cards = _tvCards(s, tvW);
-        if (cards.isEmpty) {
-          children.add(Padding(
-            padding: EdgeInsets.only(top: 24 * s),
-            child: _tvReplay == null
+        if (cards.isEmpty && _tvFailed) {
+          children.add(note(VjodRetry(
+            message: vjodText(
+              context,
+              fr: 'Ma TV ne répond pas pour le moment.',
+              en: 'Ma TV can\'t be reached right now.',
+              ru: 'Ma TV сейчас недоступен.',
+              zh: '暂时无法连接 Ma TV。',
+            ),
+            onRetry: () => unawaited(_loadTv()),
+            scale: s,
+            alignment: CrossAxisAlignment.start,
+          )));
+        } else if (cards.isEmpty) {
+          children.add(note(
+            _tvLoading || _tvReplay == null
                 ? const CircularProgressIndicator()
                 : Text(
                     vjodText(
@@ -531,8 +557,15 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         }
       } else if (_filter == _soonFilter) {
         final soon = _upcoming;
-        if (soon == null) {
-          children.add(Padding(padding: EdgeInsets.only(top: 24 * s), child: const CircularProgressIndicator()));
+        if (_upcomingFailed && (soon == null || soon.isEmpty)) {
+          children.add(note(VjodRetry(
+            message: l10n.enRouteFailed,
+            onRetry: () => unawaited(_loadUpcoming()),
+            scale: s,
+            alignment: CrossAxisAlignment.start,
+          )));
+        } else if (soon == null) {
+          children.add(note(const CircularProgressIndicator()));
         } else {
           children.add(grid([for (final item in soon) (item, _availabilityOf(item))], first: true));
           children.add(Padding(
