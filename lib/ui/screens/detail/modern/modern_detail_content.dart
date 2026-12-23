@@ -1,4 +1,5 @@
 import '../../../widgets/vjod/provider_play.dart';
+import '../../vjod/season_recap_screen.dart';
 import '../../../../data/services/vjod/simple_mode.dart' show vjodSimpleMode;
 import '../../../../data/services/vjod/iptv_episodes.dart' show iptvEpisodeServer, iptvNextEpisode;
 import 'dart:async';
@@ -31,6 +32,7 @@ import '../../../../util/detail_playback_info.dart';
 import '../../../../util/detail_track_highlight.dart';
 import '../../../../util/direct_play_reasons_formatter.dart';
 import '../../../../util/episode_playability.dart';
+import '../../../../util/vjod_season_recap.dart';
 import '../../../../util/item_watch_state.dart';
 import '../../../../util/media_source_summary.dart';
 import '../../../../util/overview_text.dart';
@@ -6282,11 +6284,27 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     final shown = groups[current]!;
     final nextUpId = iptvNext?.id ?? _vm.nextUp?.id;
     final focusIndex = shown.indexWhere((e) => e.id == nextUpId);
+    // « Prêt pour la nouvelle saison » : seulement avec les épisodes du
+    // serveur, dont les résumés et les « vu » sont sûrs.
+    final recap = _vm.isSeerrOnly || _vm.iptvSeries != null
+        ? null
+        : SeasonRecap.of(eps, upcoming: _vm.upcomingEpisode, now: DateTime.now());
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _vjodRow(top: true, [
+        if (recap != null) ...[
+          _vjodRow(top: true, [
+            _vjodChip(
+              label: 'Prêt pour la saison ${recap.season} ? Le résumé en ${recap.minutes} min',
+              selected: true,
+              focusNode: first,
+              onTap: () => unawaited(_vjodOpenRecap(item, recap, eps)),
+            ),
+          ]),
+          SizedBox(height: 14 * _vjodU),
+        ],
+        _vjodRow(top: recap == null, [
           // Série du serveur montrée dans sa version Ma TV : retour à celle
           // du serveur.
           if (!_vm.isSeerrOnly && _vm.iptvSeries != null)
@@ -6300,7 +6318,9 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
             _vjodChip(
               label: l10n.vjodSeason(k),
               selected: k == current,
-              focusNode: i == 0 && (_vm.isSeerrOnly || _vm.iptvSeries == null) ? first : null,
+              focusNode: i == 0 && recap == null && (_vm.isSeerrOnly || _vm.iptvSeries == null)
+                  ? first
+                  : null,
               onTap: () => setState(() => _vjodSeasonPick = k),
             ),
           for (final n in missing)
@@ -6334,6 +6354,31 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
         ]),
       ],
     );
+  }
+
+  /// Le résumé des saisons vues, puis le premier épisode si on le demande.
+  Future<void> _vjodOpenRecap(
+    AggregatedItem item,
+    SeasonRecap recap,
+    List<AggregatedItem> episodes,
+  ) async {
+    final play = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => SeasonRecapScreen(
+          title: item.name,
+          recap: recap,
+          imageOf: (e) => e.primaryImageTag == null
+              ? null
+              : _vm.imageApi.getPrimaryImageUrl(e.id, maxHeight: 1080, tag: e.primaryImageTag),
+        ),
+      ),
+    );
+    final first = recap.firstEpisode;
+    if (play != true || first == null || !mounted) return;
+    await _vjodPlayEpisode(first, [
+      for (final e in episodes)
+        if (e.parentIndexNumber == recap.season) e,
+    ]);
   }
 
   final FocusNode _vjodEpisodeFocus = FocusNode(debugLabel: 'vjodEpisode');
