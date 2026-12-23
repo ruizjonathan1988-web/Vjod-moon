@@ -216,12 +216,16 @@ class MediaBarViewModel extends ChangeNotifier {
     super.dispose();
   }
 
+  /// Whether the last load failed, with or without older slides to show
+  /// instead: any [load] may then try again, [force] or not.
+  bool _failed = false;
+
   Future<void> load({
     BuildContext? context,
     bool preserveCurrent = true,
     bool force = false,
   }) async {
-    if (_state is! MediaBarLoading && !force) return;
+    if (_state is! MediaBarLoading && !_failed && !force) return;
     if (_isLoading) return;
     _isLoading = true;
     final loadGeneration = ++_loadGeneration;
@@ -234,13 +238,18 @@ class MediaBarViewModel extends ChangeNotifier {
     _galleryDetails.clear();
     _galleryDetailInFlight.clear();
     _ratingsInFlight.clear();
-    if (!preserveCurrent || previousReady == null) {
+    // A try nobody asked for leaves the « Réessayer » panel, and the focus on
+    // it, where they are.
+    if (!preserveCurrent ||
+        (previousReady == null && (force || _state is! MediaBarError))) {
       _state = const MediaBarLoading();
       notifyListeners();
     }
 
     try {
-      var fallback = previousReady;
+      // Kids Mode just changed: a failure must not bring back the slides
+      // picked for the other side.
+      var fallback = preserveCurrent ? previousReady : null;
       if (!_triedCache && previousReady == null) {
         _triedCache = true;
         final mode = _prefs.get(UserPreferences.mediaBarMode);
@@ -259,6 +268,7 @@ class MediaBarViewModel extends ChangeNotifier {
 
       final nextState = await _repository.loadItems();
       if (loadGeneration != _loadGeneration) return;
+      _failed = nextState is MediaBarError;
       StartupTimeline.mark('Bandeau à jour');
       if (nextState is MediaBarReady) {
         unawaited(_cache.write(_cacheKey(), nextState.items));
@@ -269,14 +279,7 @@ class MediaBarViewModel extends ChangeNotifier {
         return;
       }
 
-      if (nextState is MediaBarError &&
-          previousReady != null &&
-          preserveCurrent) {
-        _state = previousReady;
-      } else {
-        _state = nextState;
-      }
-
+      _state = nextState;
       notifyListeners();
 
       if (_state is MediaBarReady) {
