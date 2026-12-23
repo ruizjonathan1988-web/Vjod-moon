@@ -1,5 +1,6 @@
 // La fiche d'un jeu demandé : l'état continue de se mettre à jour après une
 // coupure, et une demande échouée ou refusée le dit.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -20,6 +21,9 @@ class _FakeSeerrng implements HttpClientAdapter {
   List<Map<String, Object?>>? requests = const [];
   int reads = 0;
 
+  /// Retient la prochaine lecture des demandes.
+  Completer<void>? hold;
+
   @override
   Future<ResponseBody> fetch(RequestOptions options, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
     final Object body;
@@ -28,6 +32,9 @@ class _FakeSeerrng implements HttpClientAdapter {
       reads++;
       status = requests == null ? 503 : 200;
       body = {'results': requests ?? const []};
+      await hold?.future;
+    } else if (options.method == 'POST') {
+      body = _entry(9, 'pending');
     } else if (options.uri.path.endsWith('/catalog/systems')) {
       body = {
         'results': [
@@ -117,6 +124,21 @@ void main() {
     expect(find.text('Demander'), findsOneWidget);
     seerr.requests = [_entry(1, 'pending')];
     await later(tester);
+    expect(find.text('Retirer la demande'), findsOneWidget);
+  });
+
+  testWidgets('une lecture partie avant « Demander » n’efface pas la demande', (tester) async {
+    seerr.requests = null;
+    await openDetail(tester);
+    seerr
+      ..requests = const []
+      ..hold = Completer<void>();
+    await tester.pump(const Duration(seconds: 16));
+    await tester.tap(find.text('Demander'));
+    await tester.pumpAndSettle();
+    expect(find.text('Retirer la demande'), findsOneWidget);
+    seerr.hold!.complete();
+    await tester.pumpAndSettle();
     expect(find.text('Retirer la demande'), findsOneWidget);
   });
 

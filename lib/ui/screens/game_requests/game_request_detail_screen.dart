@@ -7,6 +7,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 import '../../../data/services/game_requests/game_request_models.dart';
 import '../../../data/services/game_requests/seerrng_games_client.dart';
 import '../../../util/platform_detection.dart';
+import '../../../util/vjod_log.dart' show redactIptvSecrets;
 import '../../widgets/fullscreen_backdrop_switcher.dart';
 import '../../widgets/seerr/seerr_status_dot.dart';
 import '../../widgets/vjod/vjod_request_button.dart';
@@ -41,6 +42,10 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
 
   /// La dernière lecture des demandes a raté : l'état affiché date.
   bool _outOfDate = false;
+
+  /// Change à chaque demande ou retrait : une lecture partie avant ne compte
+  /// plus.
+  int _generation = 0;
   Timer? _poll;
 
   @override
@@ -65,9 +70,10 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
   }
 
   Future<void> _loadRequest() async {
+    final generation = _generation;
     try {
       final list = await widget.client.requests();
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _outOfDate = false;
         _request = followedRequestFor(list, _game, widget.system);
@@ -76,7 +82,7 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
       // Sans la liste, on propose « Demander » : un doublon est refusé
       // proprement par SeerrNG. Un état déjà connu reste, et la lecture
       // reprend toute seule.
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() => _outOfDate = true);
     }
     _schedulePoll();
@@ -97,6 +103,8 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
     String message;
     try {
       final created = await widget.client.request(_game, widget.system);
+      _generation++;
+      _outOfDate = false;
       if (mounted) setState(() => _request = created);
       _schedulePoll();
       message = created.status == GameRequestStatus.pending
@@ -118,6 +126,7 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
     String message;
     try {
       await widget.client.cancel(request);
+      _generation++;
       _poll?.cancel();
       if (mounted) setState(() => _request = null);
       message = request.canWithdraw
@@ -365,7 +374,7 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
         ? 'La demande a été refusée.'
         : 'La demande a échoué.';
     final why = request.message;
-    return why == null ? what : '$what Explication de SeerrNG : $why';
+    return why == null ? what : '$what Explication de SeerrNG : ${redactIptvSecrets(why)}';
   }
 
   Widget _buildBody() {
