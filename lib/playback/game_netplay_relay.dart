@@ -525,7 +525,9 @@ class NetplayRelayHost {
     _opening = true;
     try {
       final room = await openRoom();
-      if (room == null || _closed) return false;
+      if (room == null) return false;
+      // Fermé entre-temps : le pont s'ouvre quand même, pour rendre aussitôt
+      // le salon à Ma TV, qui le proposerait sinon encore trois minutes.
       var arrived = false;
       NetplayClosable? bridge;
       bridge = await openBridge(
@@ -540,13 +542,12 @@ class NetplayRelayHost {
           _bridges.remove(bridge);
           if (arrived) {
             _guests--;
-            // Une place s'est libérée : un nouveau salon.
-            unawaited(_openNext());
-            return;
+          } else if (_openCode == room.code) {
+            _setCode(null);
           }
-          if (_openCode == room.code) _setCode(null);
-          // Le salon a fermé sans ami (Ma TV l'a coupé) : un autre, sans
-          // s'acharner.
+          // Une place s'est libérée, ou Ma TV a coupé le salon : un autre, mais
+          // pas tout de suite. Si c'était le dernier ami, la partie est finie
+          // et l'écran de jeu ferme tout ([close]) avant.
           unawaited(
             Future<void>.delayed(retryDelay, () => _openNext()),
           );

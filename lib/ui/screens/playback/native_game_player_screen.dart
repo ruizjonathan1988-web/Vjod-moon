@@ -607,8 +607,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     unawaited(_phonePads?.stop());
     _phonePads = null;
     _speedTimer?.cancel();
-    unawaited(_relayBridge?.close());
-    unawaited(_relayHost?.close());
+    _closeRelay();
     _inputNoticeTimer?.cancel();
     _overlayScroll.dispose();
     _settingsScroll.dispose();
@@ -1666,7 +1665,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             ),
         onCode: (code) {
           _shareArenaCode(code);
-          if (mounted) setState(() => _relayCode = code);
+          // Null en fermant : [_closeRelay] a déjà vidé [_relayHost], et l'écran
+          // est peut-être en train de partir.
+          if (mounted && _relayHost != null) setState(() => _relayCode = code);
         },
       );
       if (!await relayHost.start()) {
@@ -1681,6 +1682,19 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (bridge == null) return null;
     _relayBridge = bridge;
     return setup.localJoin(bridge.localPort);
+  }
+
+  /// La partie en ligne est finie, ou n'a pas pu s'ouvrir : le moteur n'écoute
+  /// plus. Sans ça, un salon resterait ouvert chez Ma TV, avec un code qui ne
+  /// mène nulle part.
+  void _closeRelay() {
+    final host = _relayHost;
+    final bridge = _relayBridge;
+    _relayHost = null;
+    _relayBridge = null;
+    _relayCode = null;
+    unawaited(host?.close());
+    unawaited(bridge?.close());
   }
 
   // VJOD Arena : les images du match pour la chaîne Arena.
@@ -1724,7 +1738,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   Future<void> _beginNetplay(NetplaySetup setup) async {
     if (setup.viaMaTv) {
       final relayed = await _relaySetup(setup);
-      if (!mounted) return;
+      if (!mounted) {
+        // Écran quitté pendant l'ouverture : [dispose] est déjà passé.
+        _closeRelay();
+        return;
+      }
       if (relayed == null) {
         _showTransientMessage(
           setup.isHost
@@ -1743,6 +1761,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     final ok = await _netplay.begin(setup);
     if (!mounted) return;
     if (!ok) {
+      _closeRelay();
       _showTransientMessage(
         setup.isHost
             ? 'Impossible d\'ouvrir la partie à deux : tu joues seul.'
@@ -1823,6 +1842,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _netplayEndTimer = Timer(const Duration(seconds: 8), () {
       if (mounted) setState(() => _netplayEndHidden = true);
     });
+    _closeRelay();
     _menuRowsChanged();
     if (!_joinedFriend) await _playOwnGame();
   }
