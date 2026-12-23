@@ -77,10 +77,12 @@ class ServerPlaybackTrouble {
     _lastPosition = _manager.state.position;
     _pauseWatch?.cancel();
     _pauseWatch = Timer.periodic(const Duration(seconds: 2), (watch) {
-      if (_manager.state.playWhenReady != false) return;
+      if (!_manager.isPausedOnPurpose) return;
       watch.cancel();
       _pausedBeforePicture = true;
-      _trouble.failed();
+      // Dix secondes d'écran noir puis pause : la personne en a eu assez, et
+      // la fermeture le signale. Plus tôt, il n'y a rien à dire.
+      _trouble.close();
     });
   }
 
