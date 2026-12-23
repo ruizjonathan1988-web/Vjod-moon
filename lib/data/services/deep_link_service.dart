@@ -100,6 +100,8 @@ class DeepLinkService {
     final query = params.entries
         .map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}')
         .join('&');
-    return query.isEmpty ? '/item/$id' : '/item/$id?$query';
+    // Encodé, l'identifiant reste un seul morceau du chemin.
+    final path = '/item/${Uri.encodeComponent(id)}';
+    return query.isEmpty ? path : '$path?$query';
   }
 }
