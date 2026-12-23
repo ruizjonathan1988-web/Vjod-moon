@@ -366,6 +366,7 @@ String netplayLabel(
   NetplayStatus status, {
   List<String> invite = const [],
   String? roomCode,
+  bool viaMaTv = false,
   bool slowLink = false,
 }) {
   switch (status.phase) {
@@ -373,6 +374,9 @@ String netplayLabel(
       if (roomCode != null) {
         return 'En attente de tes amis… Code de la partie : $roomCode '
             '(ils la trouvent aussi dans Jeux › Jouer en ligne).';
+      }
+      if (viaMaTv) {
+        return 'Ta partie se rouvre sur Ma TV… Un nouveau code arrive.';
       }
       if (invite.isEmpty) {
         return 'En attente de ton ami… Installe Tailscale pour qu\'il te '

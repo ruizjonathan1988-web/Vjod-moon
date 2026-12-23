@@ -1918,6 +1918,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       status,
       invite: _netplayInvite,
       roomCode: _relayCode,
+      viaMaTv: _relayHost != null,
       slowLink: (_relayBridge?.slow ?? false) || (_relayHost?.slow ?? false),
     );
     final alert = status.phase != NetplayPhase.playing || status.stalled;

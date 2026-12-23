@@ -501,6 +501,10 @@ class NetplayRelayHost {
   bool _closed = false;
   int _guests = 0;
 
+  /// Le premier salon s'est ouvert : la partie est lancée.
+  bool _started = false;
+  Timer? _retry;
+
   /// Le code du salon qui attend un ami, s'il y en a un.
   String? get code => _openCode;
 
@@ -523,6 +527,7 @@ class NetplayRelayHost {
       return _openCode != null;
     }
     _opening = true;
+    var opened = false;
     try {
       final room = await openRoom();
       if (room == null) return false;
@@ -559,12 +564,20 @@ class NetplayRelayHost {
       }
       _bridges.add(bridge);
       if (!arrived) _setCode(room.code);
+      _started = opened = true;
       return true;
     } finally {
       _opening = false;
       if (_again) {
         _again = false;
         unawaited(_openNext());
+      } else if (!opened && _started && !_closed) {
+        // Ma TV redémarre, ou le Wi-Fi a sauté : sans nouvel essai, plus
+        // personne ne pourrait rejoindre cette partie.
+        _retry ??= Timer(retryDelay, () {
+          _retry = null;
+          unawaited(_openNext());
+        });
       }
     }
   }
@@ -578,6 +591,7 @@ class NetplayRelayHost {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _retry?.cancel();
     _setCode(null);
     final bridges = List.of(_bridges);
     _bridges.clear();
