@@ -3,6 +3,11 @@ name: Verif perso
 
 on:
   workflow_dispatch:
+    inputs:
+      complet:
+        description: "Lancer aussi toute la suite de tests (celle héritée de Moonfin comprise) et l'analyse approfondie"
+        type: boolean
+        default: false
   push:
     branches: [perso-wip]
 
@@ -102,3 +107,81 @@ jobs:
             git commit -qm "Captures ${GITHUB_SHA::7}"
             git push -qf origin HEAD:captures
           fi
+
+  # Tous les fichiers de test, quand la liste du dessus n'en lance qu'une
+  # partie : à la demande (case « complet »), avant une grosse publication.
+  suite:
+    if: ${{ inputs.complet }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+
+      - run: flutter pub get
+
+      - name: Toute la suite, partie ${{ matrix.part }}
+        run: |
+          set +e
+          # vjod_preview_test dessine des captures, il ne vérifie rien.
+          find test -name '*_test.dart' ! -path 'test/vjod/*' | sort | awk "NR % 4 == ${{ matrix.part }}" > fichiers.txt
+          wc -l < fichiers.txt
+          timeout 2700 flutter test $(cat fichiers.txt) --file-reporter json:resultats.json --reporter compact > tests.txt 2>&1
+          status=$?
+          python3 tool/bilan_tests.py resultats.json
+          [ $status -eq 124 ] && echo '::error::Suite arrêtée après 45 min'
+          exit $status
+
+  # Des règles que l'analyse de tous les jours ne regarde pas : abonnements
+  # jamais coupés, flux jamais fermés, écran utilisé après une attente…
+  # Informative : elle liste, elle ne bloque pas.
+  approfondie:
+    if: ${{ inputs.complet }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+
+      - run: flutter pub get
+
+      - name: Analyse approfondie
+        run: |
+          set +e
+          cat >> analysis_options.yaml <<'REGLES'
+              cancel_subscriptions: true
+              close_sinks: true
+              use_build_context_synchronously: true
+              unawaited_futures: true
+              avoid_slow_async_io: true
+              avoid_void_async: true
+              no_self_assignments: true
+              unrelated_type_equality_checks: true
+              collection_methods_unrelated_type: true
+              empty_catches: true
+              control_flow_in_finally: true
+              throw_in_finally: true
+              test_types_in_equals: true
+              hash_and_equals: true
+              literal_only_boolean_expressions: true
+              no_duplicate_case_values: true
+              avoid_type_to_string: true
+              use_late_for_private_fields_and_variables: true
+              unnecessary_statements: true
+              avoid_dynamic_calls: true
+              only_throw_errors: true
+          REGLES
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib packages > approfondie.txt 2>&1
+          grep -o '• [a-z_]*$' approfondie.txt | sort | uniq -c | sort -rn
+          grep -E '• (cancel_subscriptions|close_sinks|use_build_context_synchronously|unrelated_type_equality_checks|collection_methods_unrelated_type|control_flow_in_finally|throw_in_finally|hash_and_equals|literal_only_boolean_expressions|no_duplicate_case_values|no_self_assignments|unnecessary_statements|avoid_slow_async_io|only_throw_errors|unawaited_futures|avoid_void_async|empty_catches|avoid_type_to_string|dead_code|unused_[a-z_]*|invalid_[a-z_]*|must_[a-z_]*|unnecessary_[a-z_]*)$' approfondie.txt | sed 's/^ *//'
+          true
