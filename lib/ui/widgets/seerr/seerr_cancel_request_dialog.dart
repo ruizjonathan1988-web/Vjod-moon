@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 
 import '../../../data/services/seerr/seerr_api_models.dart';
+import '../../../data/services/seerr/seerr_error.dart';
 import '../../../data/viewmodels/seerr_discover_view_model.dart';
 import '../../../data/viewmodels/seerr_media_detail_view_model.dart';
 import '../../../l10n/app_localizations.dart';
 import '../adaptive/adaptive_dialog.dart';
+import '../floating_notification.dart';
 import '../overlay_sheet.dart';
 
 /// Confirms taking back the open requests on one quality track, then cancels
@@ -44,7 +46,7 @@ Future<void> showSeerrCancelRequestDialog({
         TextButton(
           onPressed: () {
             Navigator.pop(ctx);
-            _cancel(vm, active);
+            _cancel(context, vm, active);
           },
           style: TextButton.styleFrom(foregroundColor: Colors.red[300]),
           child: Text(cancelLabel),
@@ -54,12 +56,57 @@ Future<void> showSeerrCancelRequestDialog({
   );
 }
 
+/// Says how taking a request back went. [announceSuccess] is for a cancel that
+/// changes nothing else on screen.
+void showSeerrCancelOutcome(
+  BuildContext context,
+  SeerrMediaDetailViewModel vm,
+  SeerrCancelOutcome outcome, {
+  bool announceSuccess = true,
+}) {
+  final l10n = AppLocalizations.of(context);
+  switch (outcome) {
+    case SeerrCancelOutcome.cancelled:
+      if (!announceSuccess) return;
+      FloatingNotification.show(
+        context,
+        l10n.requestUndone,
+        '',
+        null,
+        icon: Icons.undo_rounded,
+      );
+    case SeerrCancelOutcome.downloadMayContinue:
+      FloatingNotification.show(
+        context,
+        l10n.requestUndone,
+        'Le téléchargement n’a pas pu être arrêté : il peut continuer.',
+        null,
+        icon: Icons.warning_amber_rounded,
+      );
+    case SeerrCancelOutcome.failed:
+      FloatingNotification.show(
+        context,
+        'La demande n’a pas été annulée',
+        vm.state.requestErrorKind == SeerrRequestErrorKind.permission
+            ? 'Seerr ne t’autorise pas à l’annuler.'
+            : 'Seerr n’a pas accepté ou n’a pas répondu. Réessaie dans un moment.',
+        null,
+        icon: Icons.error_outline_rounded,
+      );
+  }
+}
+
 Future<void> _cancel(
+  BuildContext context,
   SeerrMediaDetailViewModel vm,
   List<SeerrRequest> requests,
 ) async {
-  await vm.cancelRequests(requests.map((r) => r.id).toList());
-  if (vm.state.requestError != null) return;
+  final outcome = await vm.cancelRequests(requests.map((r) => r.id).toList());
+  // The page's own button changes once the request is gone.
+  if (context.mounted) {
+    showSeerrCancelOutcome(context, vm, outcome, announceSuccess: false);
+  }
+  if (outcome == SeerrCancelOutcome.failed) return;
 
   // Discover caches the rows that still list this request, so drop them before
   // the viewer lands back on one.

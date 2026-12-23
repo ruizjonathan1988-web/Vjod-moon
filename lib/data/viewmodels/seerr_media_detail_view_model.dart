@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 
 import '../../preference/seerr_preferences.dart';
+import '../../util/vjod_log.dart';
 import '../repositories/seerr_repository.dart';
 import '../services/seerr/arr_links.dart';
 import '../services/seerr/for_you_service.dart';
@@ -355,6 +356,17 @@ class SeerrMediaDetailState {
         onUserWatchlist: onUserWatchlist ?? this.onUserWatchlist,
         watchlistError: watchlistError,
       );
+}
+
+/// How taking a request back went, for the screen to say.
+enum SeerrCancelOutcome {
+  cancelled,
+
+  /// The request is gone but its download may go on.
+  downloadMayContinue,
+
+  /// Seerr kept the request; the reason is in the state's request error.
+  failed,
 }
 
 class SeerrMediaDetailViewModel extends ChangeNotifier {
@@ -709,9 +721,9 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> cancelRequests(List<int> requestIds) async {
+  Future<SeerrCancelOutcome> cancelRequests(List<int> requestIds) async {
     if (_state.isRequesting) {
-      return;
+      return SeerrCancelOutcome.failed;
     }
 
     _state = _state.copyWith(isRequesting: true, requestError: null, requestSuccess: null);
@@ -726,18 +738,25 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
       tmdbId: _state.tmdbId,
       tvdbId: _state.mediaInfo?.tvdbId ?? _state.externalIds?.tvdbId,
     );
+    var outcome = SeerrCancelOutcome.cancelled;
     try {
       for (final id in requestIds) {
         await _repo.deleteRequest(id);
       }
       // Seerr only deletes the request; Radarr / Sonarr would go on (VJOD 5.15
       // and before): Ma TV stops the download. Without it nothing more happens.
-      if (stop != null) await SeerrCancelDownload.stop(stop);
+      if (stop != null &&
+          await SeerrCancelDownload.stop(stop) == SeerrDownloadStop.failed) {
+        outcome = SeerrCancelOutcome.downloadMayContinue;
+      }
       await _reloadDetails('Request cancelled');
     } catch (e) {
+      vjodLogError('Annulation d’une demande', e);
+      outcome = SeerrCancelOutcome.failed;
       _setRequestFailure(e);
     }
     notifyListeners();
+    return outcome;
   }
 
   Future<void> approveRequest(int requestId) async {

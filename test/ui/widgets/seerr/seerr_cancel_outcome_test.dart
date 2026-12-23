@@ -1,0 +1,130 @@
+// Annuler une demande : l'appli ne dit « annulée » que si elle l'est, et
+// prévient quand le téléchargement peut continuer.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:moonfin/data/repositories/seerr_repository.dart';
+import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
+import 'package:moonfin/data/services/seerr/seerr_error.dart';
+import 'package:moonfin/data/services/vjod/ma_tv.dart';
+import 'package:moonfin/data/services/vjod/seerr_cancel_download.dart';
+import 'package:moonfin/data/services/vjod/tv_sources.dart';
+import 'package:moonfin/data/viewmodels/seerr_media_detail_view_model.dart';
+import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/preference/seerr_preferences.dart';
+import 'package:moonfin/ui/widgets/seerr/seerr_cancel_request_dialog.dart';
+
+class _FakeSeerr extends Fake implements SeerrRepository {
+  Object? refusal;
+
+  SeerrMovieDetails get _details => const SeerrMovieDetails(
+    id: 42,
+    title: 'Dune',
+    mediaInfo: SeerrMediaInfo(
+      status: 2,
+      requests: [
+        SeerrRequest(id: 7, status: SeerrRequest.statusPending, type: 'movie', is4k: false, requestedBy: SeerrUser(id: 1)),
+      ],
+    ),
+  );
+
+  @override
+  Future<void> ensureInitialized({bool force = false}) async {}
+
+  @override
+  Future<Map<String, dynamic>> getPublicSettings() async => const {};
+
+  @override
+  Future<SeerrUser> getCurrentUser() async => const SeerrUser(id: 1, permissions: 2);
+
+  @override
+  Future<(SeerrMovieDetails, bool)> getMovieDetailsWithWatchlist(int tmdbId) async => (_details, false);
+
+  @override
+  Future<SeerrMovieDetails> getMovieDetails(int tmdbId) async => _details;
+
+  @override
+  Future<void> deleteRequest(int requestId) async {
+    if (refusal case final refusal?) throw refusal;
+  }
+}
+
+class _FakePrefs extends Fake implements SeerrPreferences {}
+
+void main() {
+  late _FakeSeerr seerr;
+
+  setUp(() async {
+    await GetIt.instance.reset();
+    seerr = _FakeSeerr();
+    SeerrCancelDownload.serverOf = () => const TvSourcesServer(url: 'https://exemple.test/iptv', key: 'K');
+    SeerrCancelDownload.httpClient = MockClient((_) async => http.Response('{"downloads":1}', 200));
+  });
+
+  tearDown(() {
+    SeerrCancelDownload.serverOf = () => MaTvClient().server;
+    SeerrCancelDownload.httpClient = null;
+  });
+
+  /// Ouvre la fenêtre d'annulation et confirme.
+  Future<SeerrMediaDetailViewModel> cancel(WidgetTester tester) async {
+    final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
+    late BuildContext page;
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('fr'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(body: Builder(builder: (context) {
+        page = context;
+        return const SizedBox();
+      })),
+    ));
+    await vm.load('42', 'movie');
+    showSeerrCancelRequestDialog(context: page, vm: vm, is4k: false);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextButton).last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    return vm;
+  }
+
+  /// Le message part tout seul : on le laisse finir, puis la fiche se ferme.
+  Future<void> finish(WidgetTester tester, SeerrMediaDetailViewModel vm) async {
+    vm.dispose();
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('Seerr refuse : la demande n’est pas dite annulée', (tester) async {
+    seerr.refusal = const SeerrRequestException(SeerrRequestErrorKind.permission);
+    final vm = await cancel(tester);
+    expect(find.text('La demande n’a pas été annulée'), findsOneWidget);
+    expect(find.text('Seerr ne t’autorise pas à l’annuler.'), findsOneWidget);
+    await finish(tester, vm);
+  });
+
+  testWidgets('le téléchargement n’a pas pu être arrêté : on le dit', (tester) async {
+    SeerrCancelDownload.httpClient = MockClient((_) async => http.Response('erreur', 500));
+    final vm = await cancel(tester);
+    expect(find.text('Demande annulée'), findsOneWidget);
+    expect(find.textContaining('il peut continuer'), findsOneWidget);
+    await finish(tester, vm);
+  });
+
+  testWidgets('tout s’est bien passé : pas d’alerte', (tester) async {
+    final vm = await cancel(tester);
+    expect(find.textContaining('annulée'), findsNothing);
+    await finish(tester, vm);
+  });
+
+  test('« Annuler » du message après une demande reçoit le vrai résultat', () async {
+    final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
+    addTearDown(vm.dispose);
+    await vm.load('42', 'movie');
+    expect(await vm.cancelRequests([7]), SeerrCancelOutcome.cancelled);
+    seerr.refusal = Exception('coupure');
+    expect(await vm.cancelRequests([7]), SeerrCancelOutcome.failed);
+  });
+}
