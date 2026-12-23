@@ -138,5 +138,8 @@ void main() {
     expect(manifest, contains('android.permission.RECEIVE_BOOT_COMPLETED'));
     expect(manifest, contains('ScheduledNotificationBootReceiver'));
     expect(manifest, contains('android.intent.action.BOOT_COMPLETED'));
+    // Reposer aussi à chaque mise à jour ferait sonner les vieux matchs que
+    // l'ancienne version a laissés, avant que VJOD ait pu les oublier.
+    expect(manifest, isNot(contains('MY_PACKAGE_REPLACED')));
   });
 }

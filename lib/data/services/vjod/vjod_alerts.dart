@@ -78,6 +78,7 @@ class VjodAlerts {
   static Future<void> _check() async {
     final notify = _notify;
     if (notify == null || _kids) return;
+    await _forgetOldPosts();
     await _checkContribution(notify);
     await _checkNewEpisodes(notify);
     await _checkWatchHere();
@@ -124,6 +125,7 @@ class VjodAlerts {
 
   /// Jusqu'à la 5.95 : les numéros des matchs seulement, sans l'heure.
   static const _oldPostedKey = 'vjod_alerts_kickoffs_scheduled';
+  static Set<String> _oldPosted = const {};
   static Map<String, KickOffMark> _posted = {};
   static bool _postedRead = false;
 
@@ -139,10 +141,14 @@ class VjodAlerts {
   /// suite, sans attendre le prochain passage (on peut fermer VJOD aussitôt).
   static Future<void> syncKickOffs({SportEvent? event}) async {
     if (!PlatformDetection.isMobile || _kids) return;
-    if (event != null) return _syncKickOffs([event], full: false);
+    await _forgetOldPosts();
+    // D'abord avec ce que le téléphone sait, même sans réseau : ce qui n'est
+    // plus suivi se retire, et le match touché se pose.
+    await _syncKickOffs([?event], full: false);
+    if (event != null) return;
     try {
       final c = SportsChoices.read();
-      if (!_followsSomething(c)) return await _syncKickOffs(const [], full: true);
+      if (!_followsSomething(c)) return;
       final client = MaTvClient();
       if (!client.isConfigured) return;
       final data = await client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams), limit: 120);
@@ -152,6 +158,25 @@ class VjodAlerts {
       debugPrint('[Alertes] coups d’envoi : $e');
     }
   }
+
+  /// Une seule fois, en venant de la 5.95 ou d'avant : tout ce qui était posé
+  /// est retiré, puis reposé par ce passage. Le greffon gardait aussi des
+  /// alertes de vieux matchs, perdues dans un redémarrage, que le récepteur de
+  /// démarrage ferait sonner d'un coup.
+  static Future<void> _forgetOldPosts() => _queue = _queue.then((_) async {
+    if (!PlatformDetection.isMobile) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final old = prefs.getStringList(_oldPostedKey);
+      if (old == null) return;
+      await LocalNotificationBootstrap.instance.plugin.cancelAllPendingNotifications();
+      _oldPosted = old.toSet();
+      _contribReposted = false;
+      await prefs.remove(_oldPostedKey);
+    } catch (e) {
+      debugPrint('[Alertes] anciennes alertes : $e');
+    }
+  });
 
   /// VJOD 5.54 : le coup d'envoi des matchs suivis est programmé sur le
   /// téléphone, l'alerte sonne même si VJOD est fermé ou en veille.
@@ -171,29 +196,40 @@ class VjodAlerts {
       final c = SportsChoices.read();
       final now = DateTime.now();
       final plugin = LocalNotificationBootstrap.instance.plugin;
-      final old = full ? prefs.getStringList(_oldPostedKey) : null;
-      if (old != null) {
-        final known = {for (final e in events) e.id: e};
-        for (final id in old) {
-          final e = known[id];
-          if (e != null) {
-            _posted.putIfAbsent(id, () => KickOffMark.of(e));
-          } else if (!_followsSomething(c)) {
-            await plugin.cancel(id: _kickOffId(id));
-          }
+      if (full && _oldPosted.isNotEmpty) {
+        // Déjà sonnées avec l'ancienne version : pas de deuxième annonce.
+        for (final e in events) {
+          if (_oldPosted.contains(e.id) && !e.start.isAfter(now)) _posted.putIfAbsent(e.id, () => KickOffMark.of(e));
         }
+        _oldPosted = const {};
       }
       final plan = kickOffPlan(_posted, events, now, c, repost: full && !_reposted);
+      // La mémoire suit chaque geste réussi : si le téléphone en refuse un, le
+      // prochain passage reprend celui-là, et lui seul.
+      final next = {...plan.keep};
+      var failed = false;
       for (final id in plan.cancel) {
-        await plugin.cancel(id: _kickOffId(id));
+        try {
+          await plugin.cancel(id: _kickOffId(id));
+        } catch (e) {
+          failed = true;
+          next[id] = _posted[id]!;
+          debugPrint('[Alertes] $id non retirée : $e');
+        }
       }
       for (final e in plan.add) {
-        await _postKickOff(plugin, e);
+        try {
+          await _postKickOff(plugin, e);
+        } catch (error) {
+          failed = true;
+          final before = _posted[e.id];
+          before == null ? next.remove(e.id) : next[e.id] = before;
+          debugPrint('[Alertes] ${e.id} non posée : $error');
+        }
       }
-      _posted = plan.keep;
+      _posted = next;
       await prefs.setString(_postedKey, writeKickOffMarks(_posted));
-      if (old != null) await prefs.remove(_oldPostedKey);
-      if (full) _reposted = true;
+      if (full && !failed) _reposted = true;
     } catch (e) {
       // Le prochain passage réessaie.
       debugPrint('[Alertes] coups d’envoi : $e');
