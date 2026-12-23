@@ -44,6 +44,10 @@ static uint32_t netplay_acc_120;
 // cœurs.
 static int sram_mode;
 static int sram_held;
+// Comme Genesis Plus GX : la plus grande pile possible avant la première image,
+// la vraie taille ensuite.
+static int sram_grows;
+static int sram_ran;
 // Quand le nom du jeu contient « cadence » : à la dixième image, le jeu passe
 // de 60 à 15 images par seconde, comme un choix « 50/60 Hz » en plus marqué.
 static int timing_mode;
@@ -624,6 +628,8 @@ bool retro_load_game(const struct retro_game_info *game) {
   netplay_mode = game && game->path && strstr(game->path, "netplay") != NULL;
   sram_mode = game && game->path && strstr(game->path, "pile") != NULL;
   sram_held = 0;
+  sram_grows = game && game->path && strstr(game->path, "pilevariable") != NULL;
+  sram_ran = 0;
   timing_mode = game && game->path && strstr(game->path, "cadence") != NULL;
   timing_runs = 0;
   // Le cœur reste chargé d'un jeu à l'autre : une cartouche neuve est vide.
@@ -871,6 +877,7 @@ void retro_run(void) {
   if (!no_poll_mode) input_poll_cb();
   int16_t mask =
       input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK);
+  sram_ran = 1;
   if (sram_mode) {
     const int pressed = (mask & (1 << RETRO_DEVICE_ID_JOYPAD_START)) != 0;
     if (pressed && !sram_held) sram[0]++;
@@ -1023,7 +1030,8 @@ void *retro_get_memory_data(unsigned id) {
   return id == RETRO_MEMORY_SAVE_RAM ? sram : NULL;
 }
 size_t retro_get_memory_size(unsigned id) {
-  return id == RETRO_MEMORY_SAVE_RAM ? sizeof(sram) : 0;
+  if (id != RETRO_MEMORY_SAVE_RAM) return 0;
+  return sram_grows && sram_ran ? 8 : sizeof(sram);
 }
 
 // Unused libretro entry points.

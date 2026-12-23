@@ -1949,9 +1949,11 @@ static void test_sram_is_kept(const char *core_path, const char *work_dir) {
   tap_start(host);
   open_menu(host);
   CHECK(srm_first_byte(srm) == 77, "une écriture ratée laisse l'ancienne pile");
+  CHECK(g_sram_not_written == 1, "le joueur est prévenu, une seule fois");
+  // Il rouvre le menu pour quitter : c'est là qu'il faut le lui redire.
   close_menu(host);
   open_menu(host);
-  CHECK(g_sram_not_written == 1, "le joueur est prévenu, une seule fois");
+  CHECK(g_sram_not_written == 2, "et de nouveau au menu suivant");
 
   remove_dir(tmp);
   lh_stop(host);
@@ -1970,8 +1972,92 @@ static void test_sram_is_kept(const char *core_path, const char *work_dir) {
   tap_start(host);
   lh_stop(host);
   lh_destroy(host);
-  CHECK(g_sram_not_written == 1, "et rien n'essaie de la remplacer");
+  CHECK(g_sram_not_written == 2, "et rien n'essaie de la remplacer");
   remove_dir(srm);
+  remove(rom);
+}
+
+static long file_size(const char *path) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return -1;
+  fseek(f, 0, SEEK_END);
+  const long size = ftell(f);
+  fclose(f);
+  return size;
+}
+
+// Avant la première image, un cœur comme Genesis Plus GX annonce la plus grande
+// pile possible. La ranger alors ferait croire, au lancement suivant, que le
+// joueur a sauvegardé dans le jeu.
+static void test_sram_waits_for_first_frame(const char *core_path,
+                                            const char *work_dir) {
+  printf("la pile attend la première image:\n");
+  char rom[1024];
+  char srm[1024];
+  snprintf(rom, sizeof(rom), "%s/jeu_pilevariable.rom", work_dir);
+  snprintf(srm, sizeof(srm), "%s/varpile.srm", work_dir);
+  write_rom(rom, "pile");
+  lh_callbacks cb = make_callbacks();
+  lh_av_info av;
+
+  // Jamais joué : démarré, mis en pause aussitôt, puis quitté. Si une image a
+  // eu le temps de tourner, la pile a déjà sa vraie taille : c'est bon aussi.
+  remove(srm);
+  lh_host *host = lh_create(LH_FORMAT_RGBA8888, cb);
+  CHECK(lh_load(host, core_path, rom, work_dir, work_dir, "varpile", NULL,
+                NULL, 0, &av) == 0,
+        "le jeu se charge");
+  lh_start(host);
+  lh_pause(host);
+  msleep(200);
+  CHECK(file_size(srm) <= 8, "Accueil pendant le chargement n'écrit pas de "
+                             "remplissage");
+  lh_destroy(host);
+  CHECK(file_size(srm) <= 8, "quitter sans jouer non plus");
+  remove(srm);
+  host = lh_create(LH_FORMAT_RGBA8888, cb);
+  lh_load(host, core_path, rom, work_dir, work_dir, "varpile", NULL, NULL, 0,
+          &av);
+  lh_destroy(host);
+  CHECK(file_size(srm) == -1, "chargé sans démarrer, rien n'est écrit");
+
+  // Joué une première fois : la pile prend sa vraie taille.
+  host = lh_create(LH_FORMAT_RGBA8888, cb);
+  lh_load(host, core_path, rom, work_dir, work_dir, "varpile", NULL, NULL, 0,
+          &av);
+  lh_start(host);
+  tap_start(host);
+  open_menu(host);
+  CHECK(file_size(srm) == 8 && srm_first_byte(srm) == 1,
+        "en jeu, la pile est rangée à sa vraie taille");
+  uint8_t state[256];
+  const size_t state_size = lh_serialize_size(host);
+  CHECK(state_size <= sizeof(state) &&
+            lh_serialize(host, state, state_size) == 0,
+        "la partie est sauvegardée");
+  close_menu(host);
+  tap_start(host);
+  lh_destroy(host);
+  CHECK(file_size(srm) == 8 && srm_first_byte(srm) == 2,
+        "le joueur sauvegarde ensuite dans le jeu");
+
+  // Relancé, Accueil avant la première image : le fichier reste le même.
+  host = lh_create(LH_FORMAT_RGBA8888, cb);
+  lh_load(host, core_path, rom, work_dir, work_dir, "varpile", NULL, NULL, 0,
+          &av);
+  lh_start(host);
+  lh_pause(host);
+  msleep(200);
+  CHECK(file_size(srm) == 8 && srm_first_byte(srm) == 2,
+        "Accueil pendant le chargement ne change pas la pile");
+  // La sauvegarde VJOD reprise à ce moment-là apporte bien la sienne.
+  CHECK(lh_unserialize(host, state, state_size) == 0, "la partie est reprise");
+  CHECK(file_size(srm) == 8 && srm_first_byte(srm) == 1,
+        "sa pile est rangée, sans remplissage");
+  lh_destroy(host);
+  CHECK(file_size(srm) == 8 && srm_first_byte(srm) == 1,
+        "et quitter n'y ajoute rien");
+  remove(srm);
   remove(rom);
 }
 
@@ -2851,6 +2937,7 @@ int main(int argc, char **argv) {
   test_short_sram_is_quiet(core_path, rom_path, work_dir);
 
   test_sram_is_kept(core_path, work_dir);
+  test_sram_waits_for_first_frame(core_path, work_dir);
 
   test_timing_change_is_followed(core_path, work_dir);
 

@@ -489,6 +489,7 @@ struct lh_host {
   int sram_busy;        // la pile avait déjà changé au relevé précédent
   int sram_unreadable;  // fichier là mais illisible : on n'y touche pas
   int sram_warned;      // l'échec a déjà été dit au joueur
+  int sram_played;      // une image a tourné : la taille annoncée est la vraie
 
   // Jobs. jobs_open says whether the thread is still there to drain them, so
   // a job queued as the loop exits is never left waiting.
@@ -2526,6 +2527,7 @@ static void sram_load(struct lh_host *h) {
   h->sram_synced = 1;
   h->sram_busy = 0;
   h->sram_unreadable = 0;
+  h->sram_played = 0;
   if (!h->sram_path || !h->core.get_memory_size || !h->core.get_memory_data) {
     return;
   }
@@ -2587,6 +2589,13 @@ static void sram_flush(struct lh_host *h, int idle) {
   size_t size = h->core.get_memory_size(RETRO_MEMORY_SAVE_RAM);
   void *mem = h->core.get_memory_data(RETRO_MEMORY_SAVE_RAM);
   if (size == 0 || !mem) return;
+  if (!h->sram_played) {
+    // Accueil pendant le chargement, ou quitté sans jouer : le cœur annonce
+    // encore la plus grande pile possible (voir sram_load). Ce remplissage
+    // ferait croire que le joueur a sauvegardé dans le jeu.
+    if (!h->sram_saved) return;
+    if (size > h->sram_saved_size) size = h->sram_saved_size;
+  }
   const int changed = !h->sram_saved || h->sram_saved_size != size ||
                       memcmp(h->sram_saved, mem, size) != 0;
   // Des jeux travaillent sans arrêt dans leur pile : attendre le disque à
@@ -2596,8 +2605,9 @@ static void sram_flush(struct lh_host *h, int idle) {
   h->sram_busy = changed;
   if (!changed && h->sram_synced) return;
   if (sram_write(h, mem, size, sync) != 0) {
-    // On réessaie au prochain relevé ; le joueur n'est prévenu qu'une fois.
-    if (!h->sram_warned) {
+    // On réessaie au prochain relevé. En jeu, le joueur n'est prévenu qu'une
+    // fois ; à chaque menu ouvert, là où il peut le lire avant de quitter.
+    if (idle || !h->sram_warned) {
       h->sram_warned = 1;
       host_log(h, "La sauvegarde faite dans le jeu n'a pas pu être "
                   "enregistrée. Reste-t-il de la place sur l'appareil ?");
@@ -2793,6 +2803,7 @@ static void np_replay(void *user, const lh_np_pad pads[LH_NP_MAX_PLAYERS]) {
   np_publish_pads(h, pads);
   h->replaying = 1;
   if (h->core.run) h->core.run();
+  h->sram_played = 1;
   h->replaying = 0;
 }
 
@@ -2934,6 +2945,7 @@ static void run_loop(struct lh_host *h) {
       atomic_store(&h->skip_video, skip);
       const uint64_t run_start = now_ns();
       if (h->core.run) h->core.run();
+      h->sram_played = 1;
       if (h->netplay) smooth(&h->np_run_ns, (double)(now_ns() - run_start));
       atomic_store(&h->skip_video, 0);
       atomic_fetch_add(&h->stat_frames, 1u);
