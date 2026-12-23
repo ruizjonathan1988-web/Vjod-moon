@@ -20,8 +20,10 @@ List<Object> _shapes(PlacedControl p) {
 }
 
 bool _hit(Object a, Object b) {
-  if (a is Rect && b is Rect) return a.overlaps(b);
   // A circle is encoded as a zero-height rect whose width is the diameter.
+  if (a is Rect && b is Rect && a.height != 0 && b.height != 0) {
+    return a.overlaps(b);
+  }
   Rect rect;
   Rect circ;
   if (a is Rect && a.height == 0) {
