@@ -769,6 +769,8 @@ class _SearchScreenState extends State<SearchScreen>
         if (mounted) setState(() {});
         return;
       }
+      // « cherche Coco » : le mot de commande ne se cherche pas.
+      if (command != null && command.searchOnly) result = command.query;
     }
     final query = result.trim();
     _searchController.text = query;

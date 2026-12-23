@@ -42,11 +42,15 @@ class VoiceCommand {
   /// [_consoles], ou null.
   final String? console;
 
+  /// Vrai quand la phrase demande seulement de chercher (« cherche Coco »).
+  final bool searchOnly;
+
   const VoiceCommand(
     this.query, {
     required this.play,
     this.kind = VoiceKind.any,
     this.console,
+    this.searchOnly = false,
   });
 
   /// Ce que VJOD lance directement : films, séries (prochain épisode) et
@@ -58,6 +62,13 @@ class VoiceCommand {
     'est ce que tu peux mettre',
     'tu peux mettre',
     'peux tu mettre',
+    'est ce que tu peux me mettre',
+    'tu peux me mettre',
+    'peux tu me mettre',
+    'tu peux lancer',
+    'peux tu lancer',
+    'j aimerais regarder',
+    'j aimerais voir',
     'je voudrais regarder',
     'je voudrais voir',
     'je veux regarder',
@@ -66,6 +77,11 @@ class VoiceCommand {
     'regardons',
     'mets moi',
     'met moi',
+    'mets nous',
+    'remets moi',
+    'remets nous',
+    'remets',
+    'allume',
     'mettre',
     'mets',
     'met',
@@ -83,6 +99,9 @@ class VoiceCommand {
     'reprendre',
   ];
 
+  // Pas « recherche » : « Recherche Susan désespérément » est un film.
+  static const _searchVerbs = <String>['cherche moi', 'cherche', 'trouve moi', 'trouve'];
+
   static const _kinds = <String>[
     'le dessin anime',
     'les dessins animes',
@@ -92,6 +111,7 @@ class VoiceCommand {
     'la serie',
     'l episode',
     'le prochain episode de',
+    'l episode suivant de',
     'la suite de',
     'un film',
     'une serie',
@@ -217,10 +237,16 @@ class VoiceCommand {
       }
     }
 
+    final search = _matchPrefix(lower(), _searchVerbs);
+    if (search != null) {
+      play = false;
+      words = _dropWords(words, search.split(' ').length);
+    }
+
     var kind = VoiceKind.any;
     final verb = _matchPrefix(lower(), const [..._verbs, ..._gameVerbs, ..._channelVerbs]);
     if (verb != null) {
-      play = true;
+      play = search == null;
       words = _dropWords(words, verb.split(' ').length);
       if (_gameVerbs.contains(verb)) {
         kind = VoiceKind.game;
@@ -284,7 +310,7 @@ class VoiceCommand {
         words = words.replaceFirst(RegExp(r'^canal plus(?= )', caseSensitive: false), 'Canal+');
       }
     }
-    return VoiceCommand(words, play: play, kind: kind, console: console);
+    return VoiceCommand(words, play: play, kind: kind, console: console, searchOnly: search != null);
   }
 
   /// Décide quoi lancer. Une liste null n'a pas encore répondu ; avec
@@ -311,7 +337,7 @@ class VoiceCommand {
     }
     if (wantsChannel) {
       if (channels == null && !lastCall) return const VoiceDecision.waiting();
-      final index = pickChannel(query, channels ?? const [], byNumber: kind == VoiceKind.channel);
+      final index = _askedChannel(channels ?? const []);
       if (index != null) return VoiceDecision.launch(VoiceKind.channel, index);
     }
     if (wantsGame) {
@@ -331,9 +357,31 @@ class VoiceCommand {
     return const VoiceDecision.letChoose();
   }
 
+  /// La chaîne demandée, aussi quand on dit « mets sur TF1 » ou « mets-moi sur
+  /// la 2 ». Le « sur » ne s'enlève qu'ici, face aux vraies chaînes : « Sur
+  /// écoute » et « Sur la route de Madison » sont des titres.
+  int? _askedChannel(List<VoiceChannel> channels) {
+    final named = pickChannel(
+      query.replaceFirst(RegExp(r'^num[ée]ro ', caseSensitive: false), ''),
+      channels,
+      byNumber: kind == VoiceKind.channel,
+    );
+    if (named != null || !play) return named;
+    final said = normalize(query);
+    if (!said.startsWith('sur ')) return null;
+    final rest = said.substring(4);
+    final spoken = _spokenChannels[rest];
+    if (spoken != null) return pickChannel(spoken, channels);
+    final number = RegExp(r'^(?:la |la chaine |la chaine numero )?(\d{1,4})$').firstMatch(rest);
+    if (number != null) return pickChannel(number.group(1)!, channels, byNumber: true);
+    return pickChannel(rest, channels) ??
+        (rest.startsWith('la chaine ') ? pickChannel(rest.substring(10), channels) : null);
+  }
+
   /// La chaîne demandée : son nom exact (la française d'abord, puis le plus
   /// petit numéro), son numéro si [byNumber], ou la seule grande chaîne
-  /// française dont le nom commence ainsi (« BFM » pour BFM TV).
+  /// française dont le nom commence ainsi (« BFM » pour BFM TV). « La Chaîne
+  /// Météo » se retrouve aussi quand la phrase a perdu « la chaîne ».
   static int? pickChannel(String query, List<VoiceChannel> channels, {bool byNumber = false}) {
     if (byNumber) {
       final number = int.tryParse(query.trim());
@@ -344,17 +392,19 @@ class VoiceCommand {
     }
     final wanted = _channelKey(query);
     if (wanted.length < 2) return null;
-    int? best;
+    int? best, prefixed;
     final known = <String, int>{};
     for (var i = 0; i < channels.length; i++) {
       final key = _channelKey(channels[i].name);
       if (key == wanted) {
         if (best == null || _channelRank(channels[i]) < _channelRank(channels[best])) best = i;
+      } else if (byNumber && key == 'chaine$wanted') {
+        if (prefixed == null || _channelRank(channels[i]) < _channelRank(channels[prefixed])) prefixed = i;
       } else if (key.startsWith(wanted) && frenchChannelRank(channels[i].name) != null) {
         known.putIfAbsent(key, () => i);
       }
     }
-    return best ?? (known.length == 1 ? known.values.first : null);
+    return best ?? prefixed ?? (known.length == 1 ? known.values.first : null);
   }
 
   static int _channelRank(VoiceChannel c) {
