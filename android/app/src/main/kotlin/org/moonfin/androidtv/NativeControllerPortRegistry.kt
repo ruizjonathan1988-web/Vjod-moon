@@ -59,7 +59,19 @@ internal class NativeControllerPortRegistry {
     /** Durable user assignment: profile id -> port. Supplied from Dart. */
     private var pins: Map<String, Int> = emptyMap()
 
+    /** Ports played from a phone. Supplied from Dart, cleared with the session. */
+    private var reserved: Set<Int> = emptySet()
+
     private var sessionActive = false
+
+    /**
+     * Keeps the pads that turn up later off the ports played from a phone. Live
+     * pads stay put, and a pin still wins: the user chose that port, so Dart
+     * moves the phone instead.
+     */
+    fun setReservedPorts(ports: Collection<Int>) {
+        reserved = ports.filter { it in 0 until MAX_PORTS }.toSet()
+    }
 
     /** Applies the user's durable player assignment, reallocating immediately mid-session. */
     fun setPins(next: Map<String, Int>): List<NativeControllerConnection> {
@@ -76,6 +88,7 @@ internal class NativeControllerPortRegistry {
 
     fun deactivate(candidates: Collection<NativeControllerCandidate>): List<NativeControllerConnection> {
         sessionActive = false
+        reserved = emptySet()
         connections.clear()
         profilePortHints.clear()
         for (candidate in candidates) {
@@ -170,7 +183,7 @@ internal class NativeControllerPortRegistry {
 
         // Pass 2 -- fill the lowest free ports in discovery order.
         for (candidate in eligible.filterNot { it.deviceId in placed }.sortedWith(DISCOVERY_ORDER)) {
-            val slot = slots.indexOfFirst { it == null }.takeIf { it >= 0 } ?: break
+            val slot = slots.indices.firstOrNull { slots[it] == null && it !in reserved } ?: break
             slots[slot] = candidate
             placed += candidate.deviceId
         }
@@ -203,6 +216,7 @@ internal class NativeControllerPortRegistry {
         for (connection in connections.values) connection.port?.let { used[it] = true }
         val pinned = pins[profileId]
         if (pinned != null && !used[pinned]) return pinned
+        for (port in reserved) used[port] = true
         val hint = profilePortHints[profileId]
         if (hint != null && !used[hint]) return hint
         return (0 until MAX_PORTS).firstOrNull { !used[it] }

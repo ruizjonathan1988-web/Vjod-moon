@@ -196,6 +196,29 @@ class PhonePadServer {
     _watch ??= Timer.periodic(silence ~/ 3, (_) => _checkSilence());
   }
 
+  /// Une vraie manette a pris la place d'un téléphone (le joueur lui a réservé
+  /// ce numéro) : le téléphone passe à la première place libre.
+  void giveWay() {
+    final busy = busyPorts();
+    var moved = false;
+    for (final phone in List.of(_phones.values)) {
+      final from = _seats.portOf(phone.client);
+      if (from == null || !busy.contains(from)) continue;
+      moved = true;
+      onState(from, const PhonePadState(0));
+      _seats.leave(phone.client);
+      final to = _seats.join(phone.client, busy);
+      try {
+        phone.socket.add(encodePhonePadWelcome(to));
+      } catch (_) {}
+      if (to == null) {
+        _phones.remove(phone.client);
+        unawaited(phone.socket.close());
+      }
+    }
+    if (moved) onSeatsChanged?.call(ports);
+  }
+
   void _checkSilence() {
     for (final phone in List.of(_phones.values)) {
       final quiet = phone.quiet.elapsed;

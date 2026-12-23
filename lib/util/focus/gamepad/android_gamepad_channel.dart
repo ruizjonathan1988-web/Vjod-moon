@@ -83,6 +83,13 @@ class AndroidGamepadChannel {
     });
   }
 
+  /// Ports played from a phone (« Tout le monde joue »): a pad plugged in later
+  /// takes another one.
+  static Future<void> setReservedPorts(List<int> ports) async {
+    if (!PlatformDetection.isAndroid) return;
+    await _channel.invokeMethod('setReservedPorts', {'ports': ports});
+  }
+
   /// Captures the next physical button from [deviceId] instead of forwarding
   /// it to libretro. Used only while the native mapping overlay is rebinding.
   static Future<void> setControllerMappingCapture(

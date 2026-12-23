@@ -180,6 +180,24 @@ void main() {
     await again.close();
   });
 
+  test('une vraie manette réclame sa place : le téléphone en change', () async {
+    final (socket, it) = await phone();
+    expect(await next(it), {'p': 1});
+    socket.add('{"b":128}');
+    await settle();
+    busy = {0};
+    server.giveWay();
+    expect(states.last, (0, const PhonePadState(0)));
+    expect(await next(it), {'p': 2});
+    expect(server.ports, [1]);
+    expect(seats.last, [1]);
+    final changes = seats.length;
+    server.giveWay();
+    expect(server.ports, [1], reason: 'rien à céder, personne ne bouge');
+    expect(seats.length, changes);
+    await socket.close();
+  });
+
   test('arrêt : les téléphones reçoivent « terminé »', () async {
     final (_, it) = await phone();
     expect(await next(it), {'p': 1});

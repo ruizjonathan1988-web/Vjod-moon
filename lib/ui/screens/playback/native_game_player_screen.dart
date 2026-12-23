@@ -885,6 +885,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _phonePadPorts = const [];
       });
     }
+    unawaited(AndroidGamepadChannel.setReservedPorts(const []));
     await server?.stop();
   }
 
@@ -897,6 +898,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (!mounted) return;
     final joined = ports.length > _phonePadPorts.length;
     setState(() => _phonePadPorts = ports);
+    // Une manette allumée après coup prendra une autre place.
+    unawaited(AndroidGamepadChannel.setReservedPorts(ports));
     if (joined) {
       // Sur une box, rien d'autre ne demande au moteur quelles places lisent un
       // vrai joystick : celui du téléphone ne ferait que la croix.
@@ -3192,6 +3195,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _controllerDevices = devices;
         _controllerMappings = Map.unmodifiable(mappings);
       });
+      // Sauf si le joueur lui a réservé une place : le téléphone la lui laisse.
+      _phonePads?.giveWay();
       await _syncControllerMappings();
       if (_controllerTypesByPort.isNotEmpty) {
         await _syncControllerTypes();
