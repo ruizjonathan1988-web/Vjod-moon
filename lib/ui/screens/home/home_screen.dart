@@ -400,7 +400,7 @@ class _HomeShellState extends State<_HomeShell>
         lastFullLoad: _viewModel.lastFullLoadAt,
         now: DateTime.now(),
       )) {
-        _viewModel.refresh(preserveExisting: true);
+        _viewModel.refresh(preserveExisting: true, lazily: true);
       } else {
         unawaited(_viewModel.refreshResumeAndNextUp());
       }

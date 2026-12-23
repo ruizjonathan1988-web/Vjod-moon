@@ -12,8 +12,10 @@ import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/row_data_source.dart';
 import 'package:moonfin/data/viewmodels/media_bar_view_model.dart';
 import 'package:moonfin/preference/home_section_config.dart';
+import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/preference/seerr_preferences.dart';
 import 'package:moonfin/preference/user_preferences.dart';
+import 'package:moonfin/ui/screens/home/home_arrange.dart';
 import 'package:moonfin/ui/screens/home/home_view_model.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -226,6 +228,131 @@ void main() {
     await first;
 
     expect(loaded.where((id) => id == idOf(0)), hasLength(2));
+  });
+
+  group('les rangées que personne ne voit', () {
+    /// Dix rangées, puis deux sections d'origine : l'Accueil n'en montre que
+    /// huit, le reste attend derrière « Plus d'idées ».
+    setUp(() async {
+      await prefs.setHomeSectionsConfig([
+        for (final cfg in HomeSectionConfig.defaults())
+          cfg.type == HomeSectionType.playlists
+              ? cfg.copyWith(enabled: true, order: 50)
+              : cfg.copyWith(enabled: false),
+        const HomeSectionConfig(type: HomeSectionType.audioAlbums, order: 51),
+        for (var n = 0; n < 10; n++) collection(n),
+      ]);
+      await prefs.set(UserPreferences.displayPlaylistsRows, true);
+      await prefs.set(UserPreferences.displayAudioRows, true);
+      Future<HomeRow> answer(String id, HomeRowType type) async {
+        loaded.add(id);
+        return HomeRow(
+          id: id,
+          title: id,
+          rowType: type,
+          items: [
+            AggregatedItem(id: 'neuf', serverId: 'server', rawData: {'Name': id}),
+          ],
+        );
+      }
+
+      when(
+        () => source.loadPlaylists(
+          any(),
+          sortBy: any(named: 'sortBy'),
+          sortOrder: any(named: 'sortOrder'),
+        ),
+      ).thenAnswer((_) => answer('playlists', HomeRowType.playlists));
+      when(
+        () => source.loadAudioAlbums(
+          any(),
+          sortBy: any(named: 'sortBy'),
+          sortOrder: any(named: 'sortOrder'),
+        ),
+      ).thenAnswer((_) => answer('audioAlbums', HomeRowType.audioAlbums));
+    });
+
+    HomeRow old(String id, HomeRowType type) => HomeRow(
+      id: id,
+      title: id,
+      rowType: type,
+      items: [
+        AggregatedItem(id: 'ancien', serverId: 'server', rawData: {'Name': id}),
+      ],
+    );
+
+    /// L'Accueil tel qu'il était la dernière fois.
+    List<HomeRow> lastTime() => [
+      for (var n = 0; n < 10; n++) populated(idOf(n)),
+      old('playlists', HomeRowType.playlists),
+      old('audioAlbums', HomeRowType.audioAlbums),
+    ];
+
+    String itemOf(HomeViewModel vm, String id) =>
+        vm.rows.singleWhere((row) => row.id == id).items.single.id;
+
+    test('derrière « Plus d\'idées », elles attendent d\'approcher de l\'écran', () async {
+      final vm = model(cached: lastTime());
+      await vm.load();
+
+      expect(loaded, [for (var n = 0; n < 8; n++) idOf(n)]);
+      // Rien ne change pour la personne : ni le compte, ni les rangées.
+      expect(vm.homeRows, hasLength(homeIdeasShown + 1));
+      expect(
+        vm.homeRows.last.items.first.rawData['VjodWhy'],
+        '4 rangées de plus',
+      );
+      expect(itemOf(vm, 'playlists'), 'ancien');
+
+      vm.loadSectionsNear(vm.homeRows);
+      await pumpEventQueue();
+      expect(loaded, isNot(contains('playlists')));
+
+      vm.showAllIdeas();
+      vm.loadSectionsNear(vm.homeRows);
+      await pumpEventQueue();
+      expect(loaded, containsAll(['playlists', 'audioAlbums']));
+      expect(itemOf(vm, 'playlists'), 'neuf');
+    });
+
+    test('une rangée masquée n\'est demandée que si la personne la rend', () async {
+      await prefs.set(UserPreferences.vjodHomeHidden, '${idOf(0)}|playlists');
+      final vm = model(
+        cached: [populated(idOf(0)), old('playlists', HomeRowType.playlists)],
+      );
+      await vm.load();
+      expect(loaded, isNot(contains(idOf(0))));
+      expect(loaded, isNot(contains('playlists')));
+
+      await vm.showHomeRow('playlists');
+      vm.showAllIdeas();
+      vm.loadSectionsNear(vm.homeRows);
+      await pumpEventQueue();
+      expect(itemOf(vm, 'playlists'), 'neuf');
+      expect(loaded, isNot(contains(idOf(0))));
+    });
+
+    test('sans rien en mémoire, elles se chargent toutes', () async {
+      await prefs.set(UserPreferences.vjodHomeHidden, 'playlists');
+      final vm = model();
+      await vm.load();
+
+      expect(loaded, containsAll([idOf(0), 'playlists', 'audioAlbums']));
+    });
+
+    test('un changement de réglage redemande tout, un simple retour non', () async {
+      final vm = model();
+      await vm.load();
+
+      loaded.clear();
+      await vm.refresh(lazily: true);
+      expect(loaded, contains(idOf(0)));
+      expect(loaded, isNot(contains('playlists')));
+
+      loaded.clear();
+      await vm.refresh();
+      expect(loaded, containsAll([idOf(0), 'playlists', 'audioAlbums']));
+    });
   });
 
   test('the parsed layout follows the saved one and stays read only', () async {

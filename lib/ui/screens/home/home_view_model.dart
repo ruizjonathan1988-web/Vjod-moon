@@ -283,6 +283,7 @@ class HomeViewModel extends ChangeNotifier {
   bool _pendingReloadPreserveExisting = true;
   bool _pendingReloadForceRefresh = false;
   bool _pendingReloadNewSectionsOnly = true;
+  bool _pendingReloadLazily = true;
 
   /// How many sections from the top load with Home. The single row sections
   /// below them, such as collections, genres and playlists, wait in
@@ -722,10 +723,14 @@ class HomeViewModel extends ChangeNotifier {
         DateTime.now().difference(at) < const Duration(minutes: 1);
   }
 
+  /// [lazily] leaves for later the sections whose row Home holds without
+  /// showing it, as a Home painted from the disk always does
+  /// ([_leaveUnseenForLater]).
   Future<void> load({
     bool preserveExisting = false,
     bool forceRefresh = false,
     bool newSectionsOnly = false,
+    bool lazily = false,
   }) async {
     if (_disposedVjod) return;
     _checkAndTriggerDailyExternalRowsRefresh();
@@ -737,6 +742,8 @@ class HomeViewModel extends ChangeNotifier {
           _pendingReloadForceRefresh || forceRefresh;
       _pendingReloadNewSectionsOnly =
           _pendingReloadNewSectionsOnly && newSectionsOnly;
+      _pendingReloadLazily =
+          _pendingReloadLazily && (lazily || newSectionsOnly);
       return;
     }
     newSectionsOnly = newSectionsOnly && _rows.isNotEmpty;
@@ -958,6 +965,7 @@ class HomeViewModel extends ChangeNotifier {
           _rows = reconciledRows;
           notifyListeners();
         }
+        if (lazily || hydratedFromCache) _leaveUnseenForLater(sectionsToLoad);
       }
 
       Future<void> loadConfigItem(HomeSectionConfig cfg) async {
@@ -1123,14 +1131,17 @@ class HomeViewModel extends ChangeNotifier {
         final nextPreserveExisting = _pendingReloadPreserveExisting;
         final nextForceRefresh = _pendingReloadForceRefresh;
         final nextNewSectionsOnly = _pendingReloadNewSectionsOnly;
+        final nextLazily = _pendingReloadLazily;
         _reloadRequestedWhileLoading = false;
         _pendingReloadPreserveExisting = true;
         _pendingReloadForceRefresh = false;
         _pendingReloadNewSectionsOnly = true;
+        _pendingReloadLazily = true;
         await load(
           preserveExisting: nextPreserveExisting,
           forceRefresh: nextForceRefresh,
           newSectionsOnly: nextNewSectionsOnly,
+          lazily: nextLazily,
         );
       }
     }
@@ -1152,6 +1163,42 @@ class HomeViewModel extends ChangeNotifier {
           .then((_) => _saveRowCache()),
     );
   }
+
+  /// Puts off the sections of [due] whose row nobody sees: hidden by the
+  /// viewer, or behind « Plus d'idées ». The row keeps what it held, so
+  /// neither the count on that card nor « Ranger l'Accueil » changes, and it
+  /// loads once it comes near the screen.
+  void _leaveUnseenForLater(List<HomeSectionConfig> due) {
+    final shown = {for (final row in homeRows) row.id};
+    final unseen = {
+      for (final row in rows)
+        if (row.items.isNotEmpty && !shown.contains(row.id)) row.id,
+    };
+    if (unseen.isEmpty) return;
+    due.removeWhere((cfg) {
+      if (_loadsUnseen.contains(cfg.type) ||
+          _emptyIsMeaningful.contains(cfg.type)) {
+        return false;
+      }
+      final held = _rowsForConfig(_rows, cfg);
+      if (held.length != 1 || !unseen.contains(held.single.id)) return false;
+      _deferredSections[held.single.id] = cfg;
+      return true;
+    });
+  }
+
+  /// Sections that load whether or not their rows show. Some draw a row per
+  /// library or per title, and one of those could be new; the others do more
+  /// than fill their row, like « Pour toi » and its questionnaire.
+  static const _loadsUnseen = {
+    HomeSectionType.latestMedia,
+    HomeSectionType.recentlyReleased,
+    HomeSectionType.seerrBecause,
+    HomeSectionType.seerrForYou,
+    HomeSectionType.mediaBar,
+    HomeSectionType.libraryTilesSmall,
+    HomeSectionType.libraryButtons,
+  };
 
   /// Single row sections, which a layout can hold hundreds of, and whose row
   /// takes the section's id. Only those: a section with no placeholder row
@@ -1484,11 +1531,13 @@ class HomeViewModel extends ChangeNotifier {
     bool preserveExisting = true,
     bool newMediaBar = false,
     bool newSectionsOnly = false,
+    bool lazily = false,
   }) async {
     if (newMediaBar) unawaited(_mediaBarViewModel.load(force: true));
     await load(
       preserveExisting: preserveExisting,
       newSectionsOnly: newSectionsOnly,
+      lazily: lazily,
     );
   }
 
@@ -6806,7 +6855,7 @@ class HomeViewModel extends ChangeNotifier {
         if (futures.isNotEmpty) {
           await Future.wait(futures);
           debugPrint('[DailyRefresh] Background cache refresh complete. Reloading HomeViewModel rows...');
-          await load(preserveExisting: true);
+          await load(preserveExisting: true, lazily: true);
         }
       } catch (e) {
         debugPrint('[DailyRefresh] Error during background refresh: $e');
