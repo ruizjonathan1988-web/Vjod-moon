@@ -171,6 +171,42 @@ void main() {
     }
   });
 
+  test('GameCube : tout tient à l\'horizontale, même sur un écran plus bas', () {
+    for (final (size, safe) in const [
+      (Size(844, 390), EdgeInsets.zero),
+      (Size(844, 390), EdgeInsets.only(left: 47, right: 47, bottom: 21)),
+      (Size(800, 360), EdgeInsets.zero),
+    ]) {
+      final placed = placeTouchPad(
+        touchPadLayoutFor('gamecube'),
+        size,
+        safe,
+        gamePictureRect(size, safe, 4 / 3, portrait: false),
+        portrait: false,
+      );
+      for (final p in placed) {
+        expect(
+          p.rect.top >= 0 &&
+              p.rect.left >= safe.left &&
+              p.rect.right <= size.width - safe.right &&
+              p.rect.bottom <= size.height - safe.bottom,
+          isTrue,
+          reason: '$size ${p.control.label} at ${p.rect}',
+        );
+      }
+      for (var i = 0; i < placed.length; i++) {
+        for (var j = i + 1; j < placed.length; j++) {
+          final a = placed[i], b = placed[j];
+          expect(
+            _shapes(a).any((sa) => _shapes(b).any((sb) => _hit(sa, sb))),
+            isFalse,
+            reason: '$size : ${a.control.label} chevauche ${b.control.label}',
+          );
+        }
+      }
+    }
+  });
+
   test('upright, the DualShock sticks share a row centred under the pads', () {
     const size = Size(390, 844);
     final picture = gamePictureRect(
