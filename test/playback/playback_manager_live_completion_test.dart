@@ -2339,4 +2339,40 @@ void main() {
       });
     });
   });
+
+  test('an end held back by a prompt is remembered until playback goes on', () async {
+    final backend = _TestBackend();
+    final manager = _manager(
+      backend,
+      _TestResolver(),
+      _TestService(),
+      _Clock(),
+    );
+    addTearDown(manager.dispose);
+    await manager.playItems(<dynamic>[
+      <String, dynamic>{'Id': 'movie-1', 'Type': 'Movie'},
+    ]);
+
+    manager.suppressAutoNext = true;
+    expect(manager.endedWhileSuppressed, isFalse);
+
+    backend.emitCompleted();
+    await pumpEventQueue();
+    expect(manager.endedWhileSuppressed, isTrue);
+
+    // Media3 takes its word back when the file is shorter than announced.
+    backend._completed.add(false);
+    await pumpEventQueue();
+    expect(manager.endedWhileSuppressed, isTrue);
+
+    // A seek back starts the item again.
+    backend.emitPlaying();
+    await pumpEventQueue();
+    expect(manager.endedWhileSuppressed, isFalse);
+
+    backend.emitCompleted();
+    await pumpEventQueue();
+    manager.suppressAutoNext = false;
+    expect(manager.endedWhileSuppressed, isFalse);
+  });
 }
