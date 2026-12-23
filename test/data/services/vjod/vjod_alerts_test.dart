@@ -4,6 +4,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
+import 'package:moonfin/data/services/seerr_notification_service.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_recordings.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_sports.dart';
 import 'package:moonfin/data/services/vjod/vjod_alerts.dart';
@@ -20,6 +21,28 @@ void main() {
     expect(newlyReadyRecordings(items, {}).map((r) => r.id), ['a', 'c']);
     expect(newlyReadyRecordings(items, {'a'}).map((r) => r.id), ['c']);
     expect(newlyReadyRecordings(items, {'a', 'c'}), isEmpty);
+  });
+
+  test('plusieurs enregistrements prêts : une seule alerte qui les nomme', () {
+    expect(readyRecordingsText(const []), isNull);
+    expect(readyRecordingsText([_rec('PSG – OM', 'done')]), (title: 'Enregistrement prêt', body: 'PSG – OM'));
+    expect(
+      readyRecordingsText([for (final t in ['a', 'b', 'c', 'd', 'e']) _rec(t, 'done')]),
+      (title: '5 enregistrements prêts', body: 'a, b, c et 2 autres'),
+    );
+  });
+
+  test('deux alertes vers le même écran gardent chacune leur place', () {
+    expect(notificationId('/guide', key: 'matv:1'), isNot(notificationId('/guide', key: 'matv:2')));
+    expect(notificationId('/guide', key: 'matv:1'), notificationId('/guide', key: 'matv:1'));
+    expect(notificationId('/guide'), '/guide'.hashCode);
+  });
+
+  test('les bandeaux passent l’un après l’autre', () {
+    final now = DateTime(2026, 12, 23, 21);
+    expect(bannerDelay(null, now), Duration.zero);
+    expect(bannerDelay(now.subtract(const Duration(seconds: 1)), now), Duration.zero);
+    expect(bannerDelay(now.add(const Duration(seconds: 7)), now), const Duration(seconds: 7));
   });
 
   test('« Me prévenir » pose l’alerte sur le téléphone tout de suite, « Ne plus » la retire', () async {

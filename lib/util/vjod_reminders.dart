@@ -101,3 +101,10 @@ List<NewEpisodeAlert> newEpisodeAlerts(Iterable<dynamic> episodes, Set<String> f
       }(),
   ];
 }
+
+/// « A, B, C et 2 autres » : plusieurs choses dans une seule alerte.
+String alertList(List<String> names) {
+  if (names.length <= 3) return names.join(', ');
+  final more = names.length - 3;
+  return '${names.take(3).join(', ')} et $more autre${more > 1 ? 's' : ''}';
+}
