@@ -1993,12 +1993,11 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> loadMoreForRow(int rowIndex) async {
-    final displayedRows = rows;
-    if (rowIndex < 0 || rowIndex >= displayedRows.length) return;
-    // Placeholders of sections expected to be empty are hidden, so the index
-    // on screen can differ from the one the paging loaders use.
-    rowIndex = _rows.indexWhere((row) => row.id == displayedRows[rowIndex].id);
+  /// Loads the next page of the row called [rowId]. By id rather than by
+  /// position: hidden rows, placeholders and the order the viewer chose make a
+  /// position on screen differ from the one the paging loaders use.
+  Future<void> loadMoreForRow(String rowId) async {
+    final rowIndex = _rows.indexWhere((row) => row.id == rowId);
     if (rowIndex < 0) return;
     final row = _rows[rowIndex];
     if (!row.hasMore || _inFlightPagingRowIds.contains(row.id)) return;

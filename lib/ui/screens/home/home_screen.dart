@@ -3195,7 +3195,7 @@ class _ContentRowsState extends State<_ContentRows>
     if (!widget.viewModel.homeRows[rowIndex].hasMore) return;
     final remaining = controller.position.maxScrollExtent - controller.offset;
     if (remaining <= _loadMoreTriggerDistance) {
-      widget.viewModel.loadMoreForRow(rowIndex);
+      widget.viewModel.loadMoreForRow(rowId);
     }
   }
 
@@ -6279,7 +6279,7 @@ class _ContentRowsState extends State<_ContentRows>
             _finishSharedPreview();
           }
           if (index >= row.items.length - 8) {
-            widget.viewModel.loadMoreForRow(rowIndex);
+            widget.viewModel.loadMoreForRow(row.id);
           }
         },
         onLongPress: (_, item) => _onItemLongPress(item),

@@ -186,7 +186,7 @@ void main() {
 
     final refreshing = vm.refresh();
     await resumeStarted.future;
-    await vm.loadMoreForRow(0);
+    await vm.loadMoreForRow('nextUp');
 
     verify(
       () => source.loadMore(
@@ -201,6 +201,34 @@ void main() {
 
     resume.complete(emptyResume);
     await refreshing;
+  });
+
+  test('la suite chargée est celle de la rangée affichée, même quand une rangée est masquée au-dessus', () async {
+    when(
+      () => source.loadMore(
+        row: any(named: 'row'),
+        serverId: any(named: 'serverId'),
+        offset: any(named: 'offset'),
+      ),
+    ).thenAnswer((_) async => (const <AggregatedItem>[], 10));
+    final vm = model();
+    final loading = vm.load();
+    await resumeStarted.future;
+    resume.complete(populated('resume', HomeRowType.resume, totalCount: 10));
+    await loading;
+    await vm.hideHomeRow('resume');
+    expect(vm.homeRows.first.id, 'nextUp');
+
+    await vm.loadMoreForRow(vm.homeRows.first.id);
+
+    final asked = verify(
+      () => source.loadMore(
+        row: captureAny(named: 'row'),
+        serverId: any(named: 'serverId'),
+        offset: any(named: 'offset'),
+      ),
+    ).captured;
+    expect([for (final row in asked) (row as HomeRow).id], ['nextUp']);
   });
 
   test('a page lands on its row after an earlier section settles', () async {
@@ -218,7 +246,7 @@ void main() {
     await pumpEventQueue();
     expect(ids(vm), ['resume', 'nextUp']);
 
-    final paging = vm.loadMoreForRow(1);
+    final paging = vm.loadMoreForRow('nextUp');
     resume.complete(emptyResume);
     await loading;
     final more = populated('more', HomeRowType.nextUp).items;
