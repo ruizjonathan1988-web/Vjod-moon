@@ -16,6 +16,7 @@ import '../../l10n/current_app_localizations.dart';
 import '../../ui/navigation/app_router.dart';
 import '../../ui/navigation/destinations.dart';
 import '../../ui/navigation/home_refresh_bus.dart';
+import '../../ui/navigation/player_route.dart';
 import '../../ui/screensaver/screensaver_controller.dart';
 import '../../ui/widgets/overlay_sheet.dart';
 import '../../ui/widgets/floating_notification.dart';
@@ -52,6 +53,7 @@ import '../../playback/headless_session_bootstrap.dart';
 import '../../playback/last_playback_session_store.dart';
 import '../../playback/media_browse_service.dart';
 import '../../playback/remote_play_yield.dart';
+import '../../playback/remote_queue.dart';
 import '../../preference/preference_constants.dart';
 import '../../preference/user_preferences.dart';
 import '../../syncplay/syncplay_manager.dart';
@@ -153,6 +155,11 @@ class SessionRepository {
       : _router.state.uri.path;
 
   String? get activeServerId => _activeServerId;
+
+  /// A remote command needs a signed-in server, which a test has no other way
+  /// to set.
+  @visibleForTesting
+  void useServerForTest(String id) => _activeServerId = id;
   String? get activeUserId => _activeUserId;
 
   // save or clear the auto login target based on the chosen behavior.
@@ -864,33 +871,44 @@ class SessionRepository {
       }),
     );
     final items = loaded.whereType<AggregatedItem>().toList(growable: false);
-
-    if (items.isEmpty) {
-      return;
-    }
-
-    final startIndex = message.startIndex.clamp(0, items.length - 1).toInt();
     final manager = GetIt.instance<PlaybackManager>();
     final command = message.playCommand.toLowerCase();
 
+    if (items.isEmpty) {
+      await _sayRemoteItemFailed();
+      return;
+    }
+
     switch (command) {
-      case 'playnow':
-        await _playRemoteItems(manager, items, startIndex, message);
-        break;
       case 'playnext':
         for (final item in items.reversed) {
           manager.queueService.insertNext(item);
         }
+        if (items.length < loaded.length) await _sayRemoteItemFailed();
         break;
       case 'playlast':
       case 'enqueue':
         manager.queueService.addItems(items);
+        if (items.length < loaded.length) await _sayRemoteItemFailed();
         break;
+      case 'playnow':
       default:
-        await _playRemoteItems(manager, items, startIndex, message);
+        final queue = alignLoadedQueue(loaded, message.startIndex);
+        if (queue == null) {
+          await _sayRemoteItemFailed();
+          return;
+        }
+        await _playRemoteItems(manager, queue.items, queue.startIndex, message);
         break;
     }
   }
+
+  /// The phone that sent the title only sees that nothing starts, so this
+  /// screen says why.
+  Future<void> _sayRemoteItemFailed() => _showRemoteMessage(
+    'Un titre envoyé n’a pas pu être chargé. Réessaie dans un instant.',
+    'Envoi vers cet appareil',
+  );
 
   Future<void> _playRemoteItems(
     PlaybackManager manager,
@@ -909,7 +927,7 @@ class SessionRepository {
         : true;
 
     await RemotePlayYield.closeAll();
-    _ensurePlayerRouteForItem(item);
+    showPlayerFor(appRouter, item);
     await manager.playItems(
       items,
       startIndex: startIndex,
@@ -917,6 +935,10 @@ class SessionRepository {
           _durationFromTicks(message.startPositionTicks) ?? Duration.zero,
       audioStreamIndex: message.audioStreamIndex,
       subtitleStreamIndex: message.subtitleStreamIndex,
+      // The sender's tracks are a choice, not a hint: without this the
+      // selectors pick again from this device's own preferences.
+      audioSelectionExplicit: message.audioStreamIndex != null,
+      subtitleSelectionExplicit: message.subtitleStreamIndex != null,
       mediaSourceId: message.mediaSourceId,
       enableDirectPlay: allowDirect,
       enableDirectStream: allowDirect,
@@ -925,31 +947,12 @@ class SessionRepository {
   }
 
   bool _isLiveTvItem(AggregatedItem item) {
+    // A recording also carries the channel and timer it came from, and it is a
+    // file like any other, so only the type can tell.
     final type = item.type;
     return type == 'TvChannel' ||
         type == 'LiveTvChannel' ||
-        type == 'Program' ||
-        item.rawData['ChannelId'] != null ||
-        item.rawData['TimerId'] != null;
-  }
-
-  void _ensurePlayerRouteForItem(AggregatedItem item) {
-    final currentPath = appRouter.routerDelegate.currentConfiguration.uri.path;
-    if (currentPath == Destinations.videoPlayer ||
-        currentPath == Destinations.audioPlayer) {
-      return;
-    }
-
-    final mediaType = item.rawData['MediaType'] as String?;
-    final isAudio =
-        item.type == 'Audio' ||
-        item.type == 'MusicAlbum' ||
-        item.type == 'AudioBook' ||
-        mediaType == 'Audio';
-
-    appRouter.push(
-      isAudio ? Destinations.audioPlayer : Destinations.videoPlayer,
-    );
+        type == 'Program';
   }
 
   Future<void> _handlePlaystateMessage(PlaystateMessage message) async {

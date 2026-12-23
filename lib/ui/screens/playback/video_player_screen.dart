@@ -8746,6 +8746,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       item: item,
       queueItems: queueItems.length > 1 ? queueItems : null,
       startPositionTicks: positionTicks,
+      mediaSourceId: _manager.currentResolution?.mediaSourceId,
       audioStreamIndex: _manager.audioStreamIndex,
       subtitleStreamIndex: _manager.subtitleStreamIndex,
     );
@@ -8799,6 +8800,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         item: item,
         queueItems: next.length > 1 ? next : null,
         startPositionTicks: _state.position.inMicroseconds * 10,
+        // The track numbers belong to this version of the film.
+        mediaSourceId: _manager.currentResolution?.mediaSourceId,
         audioStreamIndex: _manager.audioStreamIndex,
         subtitleStreamIndex: _manager.subtitleStreamIndex,
       );
