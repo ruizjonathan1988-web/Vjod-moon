@@ -2619,11 +2619,9 @@ class HomeViewModel extends ChangeNotifier {
           ),
         ];
       case HomeSectionType.liveTv:
-        try {
-          if (!await _dataSource.hasLiveTvChannels()) return [];
-        } catch (_) {
-          return [];
-        }
+        // A server that didn't answer is not a server without channels: the
+        // error goes up, and the row already on Home stays.
+        if (!await _dataSource.hasLiveTvChannels()) return [];
         final rows = <HomeRow>[
           HomeRow(
             id: 'liveTv',
@@ -3760,9 +3758,7 @@ class HomeViewModel extends ChangeNotifier {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       final seerrPrefs = GetIt.instance<SeerrPreferences>();
       await repo.ensureInitialized();
-      if (!repo.isAvailable) {
-        return [];
-      }
+      if (!repo.isAvailable) throw StateError('Seerr did not sign in');
 
       final blockNsfw = seerrPrefs.blockNsfw;
       final limit = seerrPrefs.fetchLimit.limit;
@@ -3888,6 +3884,12 @@ class HomeViewModel extends ChangeNotifier {
       ];
     } catch (e) {
       debugPrint('[SeerrHomeRow] Failed to load Seerr row $type: $e');
+      // An empty answer takes these two off Home ([_emptyIsMeaningful]), so a
+      // failure must not pass for one.
+      if (type == SeerrRowType.recentRequests ||
+          type == SeerrRowType.yourWatchlist) {
+        rethrow;
+      }
       return [];
     }
   }
@@ -4556,7 +4558,7 @@ class HomeViewModel extends ChangeNotifier {
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
-      if (!repo.isAvailable) return [];
+      if (!repo.isAvailable) throw StateError('Seerr did not sign in');
       final seerrPrefs = GetIt.instance<SeerrPreferences>();
 
       final user = await repo.getCurrentUser();
@@ -4646,7 +4648,9 @@ class HomeViewModel extends ChangeNotifier {
       ];
     } catch (e) {
       debugPrint('[SeerrHomeRow] Failed to load My Requests row: $e');
-      return [];
+      // No request left takes the row off Home ([_emptyIsMeaningful]), so a
+      // failure must not pass for it.
+      rethrow;
     }
   }
 
