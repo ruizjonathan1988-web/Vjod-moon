@@ -41,6 +41,7 @@ void main() {
     expect(valider, contains(r'[ "$libelle" != "$title" ]'));
     expect(valider, contains('for f in moonfin-fold.apk moonfin-tv.apk; do'),
         reason: 'jamais de validation sans les deux APK principaux');
+    expect(valider, contains('cmp -s avant.tsv apres.tsv'), reason: 'ni pendant une publication');
     expect(RegExp('delete-asset perso-latest (\\S+)').allMatches(valider).map((m) => m[1]), ['moonfin-tv-arm32.apk']);
   });
 }

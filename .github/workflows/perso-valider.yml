@@ -26,11 +26,19 @@ jobs:
         run: |
           set -e
           mkdir essai && cd essai
+          etat() { gh release view perso-beta --repo "$REPO" --json name,assets -q '.name, (.assets[] | [.name, .label // "", .updatedAt] | @tsv)'; }
+          etat > avant.tsv
           gh release download perso-beta --repo "$REPO" --pattern '*.apk'
           gh release download perso-beta --repo "$REPO" --pattern 'nouveautes.txt' || true
           ls -la
           title=$(gh release view perso-beta --repo "$REPO" --json name -q .name)
           notes=$(gh release view perso-beta --repo "$REPO" --json body -q .body)
+          # Une version publiée pendant ce téléchargement mélangerait deux versions.
+          etat > apres.tsv
+          if ! cmp -s avant.tsv apres.tsv; then
+            echo "::error::La version d'essai vient de changer : attendre la fin de « APK perso », puis valider à nouveau."
+            exit 1
+          fi
           # Une publication interrompue peut avoir laissé un appareil sans APK.
           for f in moonfin-fold.apk moonfin-tv.apk; do
             if [ ! -f "$f" ]; then
