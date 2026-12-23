@@ -160,6 +160,16 @@ void main() {
       expect(of(rec('PSG – OM', from, to, chan: 'tf1')), isNull);
     });
 
+    test('le match d’avant sur la même chaîne n’est pas celui-ci', () {
+      final before = tv.SportEvent(
+        id: 'avant', sport: 'football', sportName: 'Football', competition: 'Ligue 1', country: 'France',
+        home: 'Lyon', away: 'Nice', start: kick.subtract(const Duration(hours: 2)), state: 'live', channels: canal,
+      );
+      final r = rec('Lyon – Nice', const Duration(hours: -2), const Duration(minutes: 30));
+      expect(sportRecordingOf(live, MaTvRecordings(items: [r]), day: [before, live]), isNull);
+      expect(sportRecordingOf(before, MaTvRecordings(items: [r]), day: [before, live]), r);
+    });
+
     test('un autre PSG – OM, des semaines plus tard, n’est pas celui-ci', () {
       expect(of(rec('PSG – OM', const Duration(days: 30), const Duration(days: 30, hours: 2), status: 'scheduled')), isNull);
     });

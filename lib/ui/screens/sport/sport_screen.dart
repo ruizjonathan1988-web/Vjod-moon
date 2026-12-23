@@ -164,7 +164,7 @@ class _SportScreenState extends State<SportScreen> {
     if (mounted && r != null) setState(() => _recs = r);
   }
 
-  MaTvRecording? _recordingOf(tv.SportEvent e) => sportRecordingOf(e, _recs);
+  MaTvRecording? _recordingOf(tv.SportEvent e) => sportRecordingOf(e, _recs, day: _live);
 
   bool _recorded(tv.SportEvent e) => _recordingOf(e) != null;
 
@@ -294,7 +294,9 @@ class _SportScreenState extends State<SportScreen> {
     String msg;
     if (known != null) {
       // Déjà commencé, ou pas demandé depuis Sport : on dit ce qui s'arrête.
-      if ((known.recording || known.title != title) && !await _confirmStop(known)) return;
+      // La liste a jusqu'à une minute de retard : l'heure compte aussi.
+      final running = known.recording || !known.start.isAfter(DateTime.now());
+      if ((running || known.title != title) && !await _confirmStop(known, running: running)) return;
       msg = await recorder.remove(known.id) ? 'Enregistrement annulé.' : 'Ma TV ne répond pas pour le moment.';
     } else {
       final now = DateTime.now();
@@ -315,18 +317,18 @@ class _SportScreenState extends State<SportScreen> {
     await _loadRecordings();
   }
 
-  Future<bool> _confirmStop(MaTvRecording r) async {
+  Future<bool> _confirmStop(MaTvRecording r, {required bool running}) async {
     final choice = await showVjodActionSheet(
       context,
-      title: r.recording ? 'Arrêter l’enregistrement ?' : 'Annuler l’enregistrement ?',
+      title: running ? 'Arrêter l’enregistrement ?' : 'Annuler l’enregistrement ?',
       subtitle: [
         r.title,
         r.channelName,
-        if (r.recording) 'ce qui est déjà enregistré sera perdu',
+        if (running) 'ce qui est déjà enregistré sera perdu',
       ].where((x) => x.isNotEmpty).join(' · '),
       actions: [
         const VjodSheetAction('keep', Icons.fiber_manual_record_rounded, 'Continuer l’enregistrement', accent: true),
-        VjodSheetAction('stop', Icons.close_rounded, r.recording ? 'Arrêter et effacer' : 'Annuler'),
+        VjodSheetAction('stop', Icons.close_rounded, running ? 'Arrêter et effacer' : 'Annuler'),
       ],
     );
     return mounted && choice == 'stop';
