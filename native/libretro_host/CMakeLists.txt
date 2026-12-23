@@ -102,5 +102,10 @@ if(LIBRETRO_HOST_TESTS)
     add_test(
       NAME libretro_host_netplay_e2e
       COMMAND libretro_host_netplay_e2e $<TARGET_FILE:stub_core> ${CMAKE_CURRENT_BINARY_DIR})
+
+    # Limites du jeu en réseau, face à un appareil qui envoie n'importe quoi.
+    # Le test comprend lh_netplay.c pour en voir l'intérieur.
+    add_executable(libretro_host_netplay_limits test/test_netplay_limits.c)
+    add_test(NAME libretro_host_netplay_limits COMMAND libretro_host_netplay_limits)
   endif()
 endif()
