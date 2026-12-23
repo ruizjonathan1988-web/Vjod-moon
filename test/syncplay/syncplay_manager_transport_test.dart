@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/syncplay/syncplay_manager.dart';
+import 'package:moonfin/ui/navigation/app_router.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 
@@ -94,6 +96,8 @@ class _Player extends Fake implements PlayerBackend {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late _Api api;
   late _Player player;
   late PlaybackManager playback;
@@ -192,12 +196,37 @@ void main() {
     expect(party.errorMessage, isNull);
   });
 
-  test('chaque échec compte, même deux fois le même', () async {
+  test('un appui plus récent l’emporte sur le repli d’un ancien', () async {
+    final slow = Completer<void>();
+    api.answer = () => slow.future;
+    final paused = playback.pause();
+    api.answer = () async {};
+    await playback.resume();
+    slow.completeError(StateError('réseau'));
+    await paused;
+
+    expect(player.done, isNot(contains('pause')));
+  });
+
+  testWidgets('l’échec se voit où qu’on soit dans l’appli', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: appRouter.routerDelegate.navigatorKey,
+        // The app wraps its navigator in an overlay the same way.
+        builder: (_, child) =>
+            Overlay(initialEntries: [OverlayEntry(builder: (_) => child!)]),
+        home: const Text('accueil'),
+      ),
+    );
     api.answer = broken['injoignable']!;
     await playback.pause();
-    await playback.pause();
+    await tester.pump(const Duration(milliseconds: 300));
 
-    expect(party.errorCount, 2);
+    expect(find.textContaining('pause sur cet appareil'), findsOneWidget);
+    party.dispose();
+    party = _Manager(playback);
+    await tester.pumpAndSettle(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 10));
   });
 
   test('« Ignorer l’attente » ne passe pas au groupe suivant', () async {

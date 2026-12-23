@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show Icons;
 import 'package:get_it/get_it.dart';
 import 'package:logger/logger.dart';
 import 'package:playback_core/playback_core.dart';
@@ -13,6 +14,7 @@ import '../playback/media_kit_player_backend.dart';
 import '../preference/user_preferences.dart';
 import '../ui/navigation/app_router.dart';
 import '../ui/navigation/destinations.dart';
+import '../ui/widgets/floating_notification.dart';
 import '../ui/widgets/video_mini_player.dart';
 import 'sync_correction_policy.dart';
 import 'syncplay_state.dart';
@@ -224,14 +226,36 @@ class SyncPlayManager extends ChangeNotifier {
 
   void _setError(String? message) {
     _errorMessage = message;
-    if (message != null) _errorCount++;
+    if (message != null) _showError(message);
     notifyListeners();
   }
 
-  /// Goes up with every error, so the player can tell the same one happening
-  /// again from one it has already shown.
-  int get errorCount => _errorCount;
-  int _errorCount = 0;
+  String? _shownError;
+  DateTime? _shownErrorAt;
+
+  /// Only the group screen has a banner for [errorMessage], and most errors
+  /// happen in the player or on the home screen: the message comes up over
+  /// whatever is showing.
+  void _showError(String message) {
+    final now = DateTime.now();
+    final shownAt = _shownErrorAt;
+    if (message == _shownError &&
+        shownAt != null &&
+        now.difference(shownAt) < const Duration(seconds: 3)) {
+      return;
+    }
+    final context = appRouter.routerDelegate.navigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
+    _shownError = message;
+    _shownErrorAt = now;
+    FloatingNotification.show(
+      context,
+      'Regarder ensemble',
+      message,
+      null,
+      icon: Icons.groups_rounded,
+    );
+  }
 
   /// One line per SyncPlay event, at debug level, so a stuck handshake can be
   /// read off a log rather than guessed at. Debug builds only: the logger's
@@ -555,7 +579,9 @@ class SyncPlayManager extends ChangeNotifier {
         _resetState();
         break;
       case SyncPlayGroupUpdateType.libraryAccessDenied:
-        _setError('Tu n’as pas accès à un ou plusieurs titres de ce groupe.');
+        // The dialog below says it to the viewer.
+        _errorMessage =
+            'Tu n’as pas accès à un ou plusieurs titres de ce groupe.';
         _uiEventsController
             .add(const SyncPlayUiEvent.libraryAccessDenied());
         _resetState();
@@ -1234,19 +1260,29 @@ class SyncPlayManager extends ChangeNotifier {
     _playbackManager.setTransportInterceptor(null);
   }
 
+  int _transportPress = 0;
+
   Future<bool> _interceptTransport(
     TransportAction action, {
     Duration? position,
   }) async {
     if (!_state.enabled || !syncPlayEnabled) return false;
     if (_applyingRemoteCommand) return false;
+    final press = ++_transportPress;
+    final item = _playbackManager.queueService.currentItem;
+    // The answer can take seconds. By then the viewer may have pressed
+    // something else or opened another title, and falling back on this press
+    // would undo it.
+    bool superseded() =>
+        press != _transportPress ||
+        !identical(_playbackManager.queueService.currentItem, item);
     _trace(() => 'local ${action.name} intercepted');
     // Play, pause and stop fall back to this device when the group can't be
     // reached: the button has to do what it says. The others would take this
     // player somewhere the group is not, so they are only reported.
     switch (action) {
       case TransportAction.resume:
-        return requestUnpause();
+        return await requestUnpause() || superseded();
       case TransportAction.pause:
         // Handing the press to the group swallows the local pause, and a
         // waiting group has no Pause command to send back, so the press would
@@ -1255,7 +1291,7 @@ class SyncPlayManager extends ChangeNotifier {
         if (_state.groupState == SyncPlayGroupState.waiting) {
           _applyLocalPause();
         }
-        return requestPause();
+        return await requestPause() || superseded();
       case TransportAction.seek:
         final target = position ?? _playbackManager.state.position;
         // Swallowed either way: under SyncPlay the player only moves on the
@@ -1263,7 +1299,7 @@ class SyncPlayManager extends ChangeNotifier {
         if (!_isEchoOfGroupSeek(target)) _scheduleSeekRequest(target);
         return true;
       case TransportAction.stop:
-        return requestStop();
+        return await requestStop() || superseded();
       case TransportAction.next:
         await requestNext();
         return true;
@@ -1574,7 +1610,7 @@ class SyncPlayManager extends ChangeNotifier {
   Future<bool> requestPause() {
     _trace(() => 'requesting Pause');
     return _askGroup(
-      'Le groupe ne répond pas : pause sur cet appareil seulement.',
+      'Le groupe ne répond pas : pause sur cet appareil.',
       (api) => api.sendPause(),
     );
   }
@@ -1582,7 +1618,7 @@ class SyncPlayManager extends ChangeNotifier {
   Future<bool> requestUnpause() {
     _trace(() => 'requesting Unpause');
     return _askGroup(
-      'Le groupe ne répond pas : lecture sur cet appareil seulement.',
+      'Le groupe ne répond pas : lecture sur cet appareil.',
       (api) => api.sendUnpause(),
     );
   }
@@ -1590,23 +1626,23 @@ class SyncPlayManager extends ChangeNotifier {
   Future<bool> requestSeek(Duration position) {
     _trace(() => 'requesting Seek to ${position.inMilliseconds}ms');
     return _askGroup(
-      'Le groupe ne répond pas : impossible de changer de moment.',
+      'Le groupe tarde à répondre. Réessaie si rien ne bouge.',
       (api) => api.sendSeek(SyncPlayUtils.msToTicks(position.inMilliseconds)),
     );
   }
 
   Future<bool> requestStop() => _askGroup(
-    'Le groupe ne répond pas : arrêt sur cet appareil seulement.',
+    'Le groupe ne répond pas : arrêt sur cet appareil.',
     (api) => api.sendStop(),
   );
 
   Future<bool> requestNext() => _askGroup(
-    'Le groupe n’a pas pu passer au titre suivant.',
+    'Le groupe tarde à passer au titre suivant. Réessaie si rien ne bouge.',
     (api) => api.nextItem(_requirePlaylistItemId()),
   );
 
   Future<bool> requestPrevious() => _askGroup(
-    'Le groupe n’a pas pu revenir au titre précédent.',
+    'Le groupe tarde à revenir au titre précédent. Réessaie si rien ne bouge.',
     (api) => api.previousItem(_requirePlaylistItemId()),
   );
 
