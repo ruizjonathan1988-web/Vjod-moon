@@ -898,6 +898,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     final joined = ports.length > _phonePadPorts.length;
     setState(() => _phonePadPorts = ports);
     if (joined) {
+      // Sur une box, rien d'autre ne demande au moteur quelles places lisent un
+      // vrai joystick : celui du téléphone ne ferait que la croix.
+      unawaited(_refreshAnalogPorts());
       // La carte reste le temps que les autres scannent, puis s'efface.
       _phonePadCardTimer?.cancel();
       _phonePadCardTimer = Timer(const Duration(seconds: 20), () {
