@@ -564,17 +564,31 @@ class LibraryBrowseViewModel extends ChangeNotifier {
       _seriesFilter.name,
       _favoriteFilter,
       _libraryFilter,
+      for (final group in LibraryFilterGroup.values)
+        (_filterGroup(group).$1.map((v) => v is Enum ? v.name : '$v').toList()
+              ..sort())
+            .join(','),
       // a child's mode or blocked ratings never get a page saved without them
       _prefs.get(UserPreferences.kidsModeEnabled),
       _prefs.get(UserPreferences.blockedParentalRatings),
     ].join('|');
   }
 
-  Future<bool> _showSaved() async {
+  /// Each [load] takes the next number. An answer that comes back for an
+  /// earlier one belongs to a list no longer on screen and is dropped.
+  int _loadGeneration = 0;
+
+  bool _isCurrentLoad(int generation) =>
+      !_disposed && _loadGeneration == generation;
+
+  /// The first page is on its way: nothing to page further until it lands.
+  bool _loadingFirstPage = false;
+
+  Future<bool> _showSaved(int generation) async {
     final key = _savedKey;
     if (key == null) return false;
     final j = await VjodSnapshots.read(key);
-    if (j is! Map || j['items'] is! List || _disposed) return false;
+    if (j is! Map || j['items'] is! List || !_isCurrentLoad(generation)) return false;
     final items = [
       for (final x in j['items'] as List)
         if (x is Map && x['Id'] != null)
@@ -590,8 +604,8 @@ class LibraryBrowseViewModel extends ChangeNotifier {
     return true;
   }
 
-  void _saveFirstPage() {
-    final key = _savedKey;
+  /// [key] is the one the page was asked with: the sort may have changed since.
+  void _saveFirstPage(String? key) {
     if (key == null || _items.isEmpty) return;
     unawaited(VjodSnapshots.write(key, {
       'items': [for (final i in _items.take(_firstPageSize)) i.rawData],
@@ -604,13 +618,16 @@ class LibraryBrowseViewModel extends ChangeNotifier {
   Future<void> load() async {
     // Any page walk still running belongs to the list we are about to drop.
     _pageWalkGeneration++;
+    final generation = ++_loadGeneration;
+    _loadingFirstPage = true;
     _filteredOutCount = 0;
     _fetchedCount = 0;
     _renderedItemIds.clear();
     _playlistCategoryMap.clear();
     _totalCountKnown = true;
     _hasMoreFromPageSize = false;
-    final shownSaved = await _showSaved();
+    final shownSaved = await _showSaved(generation);
+    if (!_isCurrentLoad(generation)) return;
     if (!shownSaved) {
       _state = LibraryBrowseState.loading;
       _items = const [];
@@ -636,6 +653,7 @@ class LibraryBrowseViewModel extends ChangeNotifier {
           try {
             final parentData = await _client.itemsApi
                 .getItem(libraryId, fields: _libraryMetaFields);
+            if (!_isCurrentLoad(generation)) return;
             _collectionType = (parentData['CollectionType'] as String?)
                 ?.toLowerCase();
           } catch (_) {}
@@ -645,6 +663,7 @@ class LibraryBrowseViewModel extends ChangeNotifier {
         try {
           final parentData = await _client.itemsApi
               .getItem(libraryId, fields: _libraryMetaFields);
+          if (!_isCurrentLoad(generation)) return;
           _libraryName = parentData['Name'] as String? ?? '';
           _collectionType = (parentData['CollectionType'] as String?)
               ?.toLowerCase();
@@ -677,10 +696,13 @@ class LibraryBrowseViewModel extends ChangeNotifier {
       _refreshPosterSizeFromScope();
 
       await imageTypeSync;
-      await _fetchPage(0);
+      if (!_isCurrentLoad(generation)) return;
+      final key = _savedKey;
+      if (!await _fetchPage(0, generation)) return;
       _state = LibraryBrowseState.ready;
-      _saveFirstPage();
+      _saveFirstPage(key);
     } catch (e) {
+      if (!_isCurrentLoad(generation)) return;
       // The saved page stays up when the server can't be reached.
       if (!shownSaved) {
         _error = e;
@@ -688,6 +710,7 @@ class LibraryBrowseViewModel extends ChangeNotifier {
         _state = LibraryBrowseState.error;
       }
     }
+    _loadingFirstPage = false;
     notifyListeners();
     if (isGrouping || _prefs.get(UserPreferences.showAlphabeticalFilters)) {
       unawaited(ensureAllItemsLoaded());
@@ -705,7 +728,7 @@ class LibraryBrowseViewModel extends ChangeNotifier {
       // return without loading, and the walk used to stop there, leaving the
       // search box to filter only the first pages (« la recherche ne trouve
       // rien »). Wait for it instead.
-      while (_loadingMore) {
+      while (_loadingMore || _loadingFirstPage) {
         await Future.delayed(const Duration(milliseconds: 30));
         if (!stillWanted()) return;
       }
@@ -737,7 +760,7 @@ class LibraryBrowseViewModel extends ChangeNotifier {
         if (!stillWanted()) return false;
         // A scroll triggered page may be in flight, and calling loadMore now
         // would return without loading and end the walk early.
-        while (_loadingMore) {
+        while (_loadingMore || _loadingFirstPage) {
           await Future.delayed(const Duration(milliseconds: 30));
           if (!stillWanted()) return false;
         }
@@ -754,16 +777,21 @@ class LibraryBrowseViewModel extends ChangeNotifier {
   }
 
   Future<void> loadMore({int? pageSizeOverride, bool notify = true}) async {
-    if (_loadingMore || !hasMore) return;
+    if (_loadingMore || _loadingFirstPage || !hasMore) return;
+    final generation = _loadGeneration;
     _loadingMore = true;
     if (notify) notifyListeners();
 
     final previouslyFetched = _fetchedCount;
     try {
-      await _fetchPage(_fetchedCount, pageSizeOverride: pageSizeOverride);
+      final applied = await _fetchPage(
+        _fetchedCount,
+        generation,
+        pageSizeOverride: pageSizeOverride,
+      );
       // Stop on a page the server had nothing left for, not on one that only
       // repeated what is already shown, which a random sort does by chance.
-      if (_fetchedCount <= previouslyFetched) {
+      if (applied && _fetchedCount <= previouslyFetched) {
         _totalCount = _items.length;
         _hasMoreFromPageSize = false;
       }
@@ -773,7 +801,13 @@ class LibraryBrowseViewModel extends ChangeNotifier {
     if (notify) notifyListeners();
   }
 
-  Future<void> _fetchPage(int startIndex, {int? pageSizeOverride}) async {
+  /// Fetches a page and puts it in the list. False, with nothing touched, when
+  /// [load] was called again while it was on its way.
+  Future<bool> _fetchPage(
+    int startIndex,
+    int generation, {
+    int? pageSizeOverride,
+  }) async {
     final pageSize = pageSizeOverride ?? (startIndex == 0 ? _firstPageSize : _pageSize);
     final filters = <String>[];
     if (_playedFilter == PlayedStatusFilter.watched) {
@@ -1020,8 +1054,6 @@ class LibraryBrowseViewModel extends ChangeNotifier {
         directories = (results.last['Items'] as List?) ?? const [];
       }
     }
-    if (startIndex == 0) _directoryCount = directories.length;
-
     final rawItems = (response['Items'] as List?) ?? [];
     var mapped = [...directories, ...rawItems]
         .whereType<Map>()
@@ -1039,6 +1071,9 @@ class LibraryBrowseViewModel extends ChangeNotifier {
         .toList();
 
     var filtered = await _filterLibraryItems(mapped);
+    if (!_isCurrentLoad(generation)) return false;
+
+    if (startIndex == 0) _directoryCount = directories.length;
 
     // Counted for every browse, not just playlists. A dropped item is gone for
     // good, so the total has to shrink with it or the grid keeps asking for
@@ -1074,6 +1109,7 @@ class LibraryBrowseViewModel extends ChangeNotifier {
     } else {
       _items = [..._items, ...filtered];
     }
+    return true;
   }
 
   /// Loads every item the user rated, ordered by their score, through the
@@ -1233,6 +1269,8 @@ class LibraryBrowseViewModel extends ChangeNotifier {
       try {
         final parentData = await _client.itemsApi
             .getItem(value, fields: _libraryMetaFields);
+        // Another library was picked meanwhile, and loads on its own.
+        if (_libraryFilter != value) return;
         _collectionType = (parentData['CollectionType'] as String?)
             ?.toLowerCase();
       } catch (_) {}
