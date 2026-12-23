@@ -254,13 +254,23 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// remplace, on ne sait pas ce qu'on effacerait.
   bool _storedSaveKnown = false;
 
+  /// On a essayé de la lire, sans réponse : le joueur doit le savoir.
+  bool _storedSaveUnread = false;
+
   /// La sauvegarde remplacée en dernier est gardée sur cet appareil.
   bool _hasPreviousSave = false;
 
   /// Lit la sauvegarde rangée et la retient. Lève une erreur si la source ne
   /// répond pas.
   Future<Uint8List?> _fetchStoredSave(GamesApi games) async {
-    final save = await _readSavedState(games);
+    final List<int>? save;
+    try {
+      save = await _readSavedState(games);
+    } catch (_) {
+      _storedSaveUnread = !_storedSaveKnown;
+      rethrow;
+    }
+    _storedSaveUnread = false;
     if (save == null || save.isEmpty) {
       _storedSave = null;
     } else {
@@ -321,7 +331,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       );
       return;
     }
-    if (save != null && !await _player.loadState(save)) {
+    // Le joueur a pu partir pendant la lecture : le moteur s'arrête déjà.
+    if (save == null || !mounted || _exiting) return;
+    if (!await _player.loadState(save)) {
       _showTransientMessage(
         'Ta sauvegarde n\'a pas pu être reprise : le jeu part du début. '
         'Elle n\'est pas perdue.',
@@ -344,11 +356,20 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   // Le message de fin reste affiché quelques secondes, puis disparaît.
   bool _netplayEndShown = false;
   bool _netplayEndHidden = false;
+  Timer? _netplayEndTimer;
 
   /// L'invité joue la partie de l'hôte : sa propre sauvegarde n'est ni
   /// chargée au départ, ni remplacée depuis le menu ou en quittant.
   bool get _isNetplayGuest =>
       widget.netplay != null && !widget.netplay!.isHost;
+
+  /// L'invité est entré chez son ami : ce qui se joue vient de l'hôte, même
+  /// une fois celui-ci parti.
+  bool _joinedFriend = false;
+
+  /// L'invité joue chez lui : il n'a pas pu entrer, ou il a recommencé le jeu
+  /// une fois la partie de son ami finie. Sa sauvegarde est de nouveau à lui.
+  bool _guestAlone = false;
 
   /// La partie en ligne est ouverte : tous les appareils vont au même pas.
   bool get _netplayLive {
@@ -359,7 +380,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   bool get _isArena => widget.arena != null;
 
   /// La sauvegarde du joueur reste comme elle était.
-  bool get _leavesSaveAlone => _isNetplayGuest || _isArena;
+  bool get _leavesSaveAlone => _isArena || (_isNetplayGuest && !_guestAlone);
   String? _inputNotice;
   Timer? _inputNoticeTimer;
   int? _textureId;
@@ -579,6 +600,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _startHoldTimer?.cancel();
     _coreMessageTimer?.cancel();
     _netplayTimer?.cancel();
+    _netplayEndTimer?.cancel();
     _arenaBroadcast?.stop();
     _arenaApi?.close();
     _phonePadCardTimer?.cancel();
@@ -1709,6 +1731,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
               ? 'Ma TV ne répond pas : impossible d\'ouvrir la partie à deux, tu joues seul.'
               : 'Partie introuvable (code faux ou partie terminée) : tu joues seul.',
         );
+        await _playOwnGame();
         return;
       }
       setup = relayed;
@@ -1725,12 +1748,46 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             ? 'Impossible d\'ouvrir la partie à deux : tu joues seul.'
             : 'Adresse de ton ami illisible : tu joues seul.',
       );
+      await _playOwnGame();
       return;
     }
     await _pollNetplay();
+    // Partie refusée d'entrée, ou écran déjà fermé : plus rien à relever.
+    if (!mounted || _netplayEndShown) return;
     _netplayTimer = Timer.periodic(
       const Duration(milliseconds: 500),
       (_) => unawaited(_pollNetplay()),
+    );
+  }
+
+  /// L'invité n'est jamais entré chez son ami : il joue seul, avec sa partie à
+  /// lui, comme s'il avait simplement ouvert le jeu.
+  Future<void> _playOwnGame() async {
+    final games = _gamesApi;
+    if (!_isNetplayGuest || _isArena || _guestAlone || games == null) return;
+    _guestAlone = true;
+    _menuRowsChanged();
+    unawaited(_lookForPreviousSave());
+    if (!widget.startFresh) await _resumeFromSave(games);
+  }
+
+  /// Recommencer relit la pile du joueur : une fois la partie de l'ami finie,
+  /// c'est de nouveau son jeu à lui.
+  void _ownGameAfterRestart() {
+    if (!_isNetplayGuest || _netplayLive || _guestAlone || !mounted) return;
+    setState(() => _guestAlone = true);
+    unawaited(_lookForPreviousSave());
+  }
+
+  /// Des lignes du menu, peut-être ouvert, viennent d'apparaître ou de partir :
+  /// la sélection revient sur la première, qui ne fait jamais de dégât.
+  void _menuRowsChanged() {
+    if (!mounted) return;
+    setState(() => _selected = 0);
+    ensureGamePlaybackMenuSelectionVisible(
+      _overlayScroll,
+      0,
+      rowExtent: _rowExtent,
     );
   }
 
@@ -1753,14 +1810,21 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     final status = await _netplay.status();
     if (!mounted || status == null) return;
-    if (status.phase == NetplayPhase.ended && !_netplayEndShown) {
-      _netplayEndShown = true;
-      _netplayTimer?.cancel();
-      Timer(const Duration(seconds: 8), () {
-        if (mounted) setState(() => _netplayEndHidden = true);
-      });
+    if (_isNetplayGuest &&
+        (status.phase == NetplayPhase.playing ||
+            status.frame > 0 ||
+            status.myPorts != 0)) {
+      _joinedFriend = true;
     }
     setState(() => _netplayStatus = status);
+    if (status.phase != NetplayPhase.ended || _netplayEndShown) return;
+    _netplayEndShown = true;
+    _netplayTimer?.cancel();
+    _netplayEndTimer = Timer(const Duration(seconds: 8), () {
+      if (mounted) setState(() => _netplayEndHidden = true);
+    });
+    _menuRowsChanged();
+    if (!_joinedFriend) await _playOwnGame();
   }
 
   Widget _buildNetplayBadge(Rect pictureRect) {
@@ -2644,10 +2708,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     return true;
   }
 
-  String get _saveFailedMessage => _storedSaveKnown
-      ? 'Impossible de sauvegarder la partie.'
-      : 'Ta sauvegarde d\'avant est injoignable : VJOD ne la remplace pas. '
-            'Réessaie dans un moment.';
+  String get _saveFailedMessage => _storedSaveUnread
+      ? 'Ta sauvegarde d\'avant est injoignable : VJOD ne la remplace pas. '
+            'Réessaie dans un moment.'
+      : 'Impossible de sauvegarder la partie.';
 
   Future<void> _saveState() async {
     var saved = false;
@@ -2720,6 +2784,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       }
       await _persistOptions();
       await _player.restart();
+      _ownGameAfterRestart();
     } on PlatformException catch (e) {
       _showTransientMessage(
         e.code == 'restart_unavailable'
@@ -2757,6 +2822,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       });
       await _persistOptions();
       await _player.restart();
+      _ownGameAfterRestart();
     } catch (_) {
       _showTransientMessage('Impossible de réinitialiser les réglages de l\'émulateur.');
     } finally {
@@ -3978,8 +4044,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (_leavesSaveAlone) {
       return 'Tu joues la partie de ton ami : ta sauvegarde à toi ne change pas.';
     }
-    if (!_storedSaveKnown && !widget.startFresh) {
-      return 'Ta sauvegarde n\'a pas pu être lue au lancement. '
+    if (_storedSaveUnread) {
+      return 'Ta sauvegarde d\'avant n\'a pas pu être lue. '
           '« Quitter sans sauvegarder » la laisse comme elle est.';
     }
     return 'Quitter ce jeu ? Sans sauvegarder, la progression depuis la '

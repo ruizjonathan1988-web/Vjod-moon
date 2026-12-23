@@ -1021,6 +1021,62 @@ void main() {
     }
   });
 
+  testWidgets('invité resté dehors : il retrouve sa partie et peut sauvegarder', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      // L'ami est injoignable : la partie finit sans avoir commencé.
+      mockNetplay(() => guestStatus(phase: 3, end: 2));
+      await openGame(tester, netplay: const NetplaySetup.join('100.64.0.2'));
+      expect(player.loadedStates, [
+        [9, 9, 9],
+      ]);
+
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Sauvegarder la partie'), findsOneWidget);
+      expect(find.text('Charger la sauvegarde'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('ami parti : rien de sa partie n\'est gardé, recommencer rend la '
+      'sienne à l\'invité', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      var phase = 2;
+      mockNetplay(
+        () => guestStatus(
+          phase: phase,
+          end: phase == 3 ? 1 : 0,
+          frame: 120,
+          myPorts: 2,
+        ),
+      );
+      await openGame(tester, netplay: const NetplaySetup.join('100.64.0.2'));
+
+      phase = 3;
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(player.loadedStates, isEmpty);
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Sauvegarder la partie'), findsNothing);
+
+      await tester.tap(find.text('Recommencer'));
+      await tester.pumpAndSettle();
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Sauvegarder la partie'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('« Quitter sans sauvegarder » laisse la sauvegarde intacte', (
     tester,
   ) async {
@@ -1116,10 +1172,7 @@ void main() {
       expect(find.textContaining('le jeu part du début'), findsWidgets);
 
       await openExitChoices(tester);
-      expect(
-        find.textContaining('n\'a pas pu être lue au lancement'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('n\'a pas pu être lue'), findsOneWidget);
       await tester.tap(find.text('Sauvegarder et quitter'));
       await tester.pumpAndSettle();
       expect(find.byType(NativeGamePlayerScreen), findsOneWidget);

@@ -412,7 +412,8 @@ String netplayEndMessage(NetplayEnd end, {required bool isHost}) {
     case NetplayEnd.peerLeft:
       return isHost
           ? 'Tes amis sont partis : tu continues seul.'
-          : 'La partie de ton ami s\'est arrêtée : tu continues seul.';
+          : 'La partie de ton ami s\'est arrêtée : tu peux la finir seul, mais '
+                'elle ne sera pas gardée.';
     case NetplayEnd.unreachable:
       return 'Impossible de joindre ton ami. Vérifie le code de la partie.';
     case NetplayEnd.otherGame:

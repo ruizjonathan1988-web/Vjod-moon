@@ -39,6 +39,11 @@ static int netplay_mode;
 static uint32_t netplay_acc;
 // Le cumul pris à l'image 120, pour comparer deux appareils à image égale.
 static uint32_t netplay_acc_120;
+// Quand le nom du jeu contient « pile » : chaque appui sur START avance le
+// premier octet de la pile, et l'état la contient, comme pour la plupart des
+// cœurs.
+static int sram_mode;
+static int sram_held;
 static int32_t speed_fast;
 static int32_t pattern_mode;
 static enum retro_pixel_format pixel_fmt;
@@ -613,6 +618,10 @@ bool retro_load_game(const struct retro_game_info *game) {
   tid_load = stub_thread_id();
   shutdown_frame = 0;
   netplay_mode = game && game->path && strstr(game->path, "netplay") != NULL;
+  sram_mode = game && game->path && strstr(game->path, "pile") != NULL;
+  sram_held = 0;
+  // Le cœur reste chargé d'un jeu à l'autre : une cartouche neuve est vide.
+  if (sram_mode) memset(sram, 0, sizeof(sram));
   netplay_acc = 0;
   netplay_acc_120 = 0;
   did_shutdown = 0;
@@ -856,6 +865,11 @@ void retro_run(void) {
   if (!no_poll_mode) input_poll_cb();
   int16_t mask =
       input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK);
+  if (sram_mode) {
+    const int pressed = (mask & (1 << RETRO_DEVICE_ID_JOYPAD_START)) != 0;
+    if (pressed && !sram_held) sram[0]++;
+    sram_held = pressed;
+  }
   if (analog_check_mode) probe_analog();
   if (analog_query_mode) probe_analog_query();
   if (repeat_geometry_mode) {
@@ -955,7 +969,7 @@ void retro_reset(void) { frame_counter = 0; }
 
 size_t retro_serialize_size(void) {
   tid_job = stub_thread_id();
-  return sizeof(frame_counter) * 6;
+  return sizeof(frame_counter) * 6 + (sram_mode ? sizeof(sram) : 0);
 }
 
 bool retro_serialize(void *data, size_t size) {
@@ -967,6 +981,10 @@ bool retro_serialize(void *data, size_t size) {
   state[1] = speed_fast;
   state[2] = stash_recheck;
   state[3] = (int32_t)controller_devices[0];
+  if (sram_mode) {
+    if (size < sizeof(frame_counter) * 6 + sizeof(sram)) return false;
+    memcpy(state + 6, sram, sizeof(sram));
+  }
   return true;
 }
 
@@ -979,6 +997,9 @@ bool retro_unserialize(const void *data, size_t size) {
   if (size >= sizeof(frame_counter) * 6) {
     netplay_acc = (uint32_t)state[4];
     netplay_acc_120 = (uint32_t)state[5];
+  }
+  if (sram_mode && size >= sizeof(frame_counter) * 6 + sizeof(sram)) {
+    memcpy(sram, state + 6, sizeof(sram));
   }
   return true;
 }

@@ -577,7 +577,9 @@ struct lh_host {
   // reçoit une place dans la partie, dans l'ordre.
   atomic_int np_local_ports;
   // L'invité joue avec la mémoire de sauvegarde de l'hôte : elle ne doit pas
-  // remplacer la sienne. Reste posé jusqu'à la fin de la session.
+  // remplacer la sienne. Posé quand il reçoit la partie de l'hôte, pas avant :
+  // tant qu'il n'a pas pu entrer, il joue chez lui. Levé si le jeu
+  // recommence une fois cette partie finie (voir restart_core).
   atomic_int sram_locked;
 };
 
@@ -2547,8 +2549,19 @@ static int np_save_state(void *user, void *dst, size_t size) {
 static int np_load_state(void *user, const void *src, size_t size) {
   struct lh_host *h = (struct lh_host *)user;
   if (!h->core.unserialize) return -1;
+  // Chez l'invité, cet état est celui de son ami, la pile du jeu comprise : la
+  // sienne n'est plus enregistrée.
+  const int first = !atomic_load(&h->np_is_host) &&
+                    !atomic_exchange(&h->sram_locked, 1);
   const uint64_t start = now_ns();
-  if (!h->core.unserialize(src, size)) return -1;
+  if (!h->core.unserialize(src, size)) {
+    // État refusé avant même d'entrer : l'invité reste chez lui, avec sa pile.
+    if (first) {
+      sram_load(h);
+      atomic_store(&h->sram_locked, 0);
+    }
+    return -1;
+  }
   smooth(&h->np_load_ns, (double)(now_ns() - start));
   return 0;
 }
@@ -3530,6 +3543,9 @@ static int restart_core(struct lh_host *h) {
   // waiting for the top of the loop. Before lh_start, run_loop does it.
   if (rc == 0 && h->running) rc = hw_bring_up(h);
   if (rc == 0) reapply_controller_devices(h);
+  // La pile vient d'être relue dans le fichier du joueur : si la partie de
+  // l'ami est finie, elle est de nouveau à lui.
+  if (rc == 0 && !h->netplay) atomic_store(&h->sram_locked, 0);
   if (rc != 0) {
     // Same unwind a failed lh_load performs, but restart_core keeps
     // g_session and the load paths alive (a later restart attempt reuses
@@ -3932,7 +3948,6 @@ int lh_netplay_join(lh_host *h, const char *address, int port) {
   if (lh_np_content_id(h->rom_path, id, sizeof(id)) != 0) return -1;
   lh_np *np = lh_np_join(address, port, id, np_ops_for(h));
   if (!np) return -1;
-  atomic_store(&h->sram_locked, 1);
   atomic_store(&h->np_is_host, 0);
   atomic_store(&h->np_state, LH_NP_CONNECTING);
   atomic_store(&h->np_reason, LH_NP_END_NONE);
