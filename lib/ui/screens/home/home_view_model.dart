@@ -495,24 +495,7 @@ class HomeViewModel extends ChangeNotifier {
 
   /// Sections drawn from Seerr, so only shown by a server that has it.
   static bool _drawsFromSeerr(HomeSectionConfig c) =>
-      _isSeerrSectionType(c.type) ||
-      isSeerrSliderSection(c) ||
-      // The VJOD rows drawn from Seerr; the two "ready tonight" ones read the
-      // library alone.
-      (c.type.isVjodRow && !c.type.isVjodLibraryRow) ||
-      const {
-        HomeSectionType.seerrForYou,
-        HomeSectionType.seerrMyRequests,
-        HomeSectionType.seerrSagas,
-        HomeSectionType.seerrGems,
-        HomeSectionType.seerrUpcoming,
-        HomeSectionType.seerrBecause,
-        HomeSectionType.top10Movies,
-        HomeSectionType.top10Series,
-        HomeSectionType.frenchMovies,
-        HomeSectionType.frenchSeries,
-        HomeSectionType.frenchClassics,
-      }.contains(c.type);
+      c.type.drawsFromSeerr || isSeerrSliderSection(c);
 
   static bool _isTmdbSectionType(HomeSectionType type) =>
       UserPreferences.isTmdbSectionType(type);
