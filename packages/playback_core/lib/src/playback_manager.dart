@@ -228,7 +228,21 @@ class PlaybackManager implements AudioOwnable {
   SubtitleRendererMode _subtitleRendererMode = SubtitleRendererMode.native;
   bool _isAutoNexting = false;
   bool _isManualNexting = false;
-  bool suppressAutoNext = false;
+  bool _suppressAutoNext = false;
+
+  /// Holds back what the end of an item sets off, while a prompt is asking the
+  /// viewer what comes next.
+  bool get suppressAutoNext => _suppressAutoNext;
+  set suppressAutoNext(bool value) {
+    if (value != _suppressAutoNext) _endedWhileSuppressed = false;
+    _suppressAutoNext = value;
+  }
+
+  bool _endedWhileSuppressed = false;
+
+  /// Whether the item finished while [suppressAutoNext] held its end back. The
+  /// engine says it once, so nothing else follows if the prompt is just closed.
+  bool get endedWhileSuppressed => _endedWhileSuppressed;
   bool autoAdvanceEnabled = true;
   bool _isOfflinePlayback = false;
   bool _forceTranscodeForQueue = false;
@@ -346,6 +360,11 @@ class PlaybackManager implements AudioOwnable {
   /// a viewer pause from a stall on their own, so the manager tracks the
   /// viewer's own last pause/resume call and falls back to it.
   bool _viewerPaused = false;
+
+  /// Whether playback stands still because someone asked for it, on every
+  /// engine. [PlayerState.isPaused] can't tell on one that reports no intent:
+  /// it reads true there whenever nothing is moving.
+  bool get isPausedOnPurpose => state.playWhenReady == false || _viewerPaused;
 
   /// Whether a frame has rendered since the current live stream opened.
   /// Reset at each fresh open, set the first time `playing` reports true.
@@ -1283,6 +1302,10 @@ class PlaybackManager implements AudioOwnable {
       backend.playingStream.listen((playing) {
         // The intent is read from the backend at the same moment, so a
         // progress report can tell a viewer pause from a starved stream.
+        // Going again, after a seek back for instance. A `false` on the
+        // completed stream proves nothing: Media3 sends one right after the
+        // end when the file is a little shorter than announced.
+        if (playing) _endedWhileSuppressed = false;
         state.setPlayWhenReady(backend.playWhenReady);
         state.setPlaying(playing);
         _onProgressStreamsUpdated();
@@ -1401,6 +1424,7 @@ class PlaybackManager implements AudioOwnable {
         _isAutoNexting ||
         _isManualNexting ||
         suppressAutoNext) {
+      _endedWhileSuppressed = suppressAutoNext;
       _logCompletion('suppressed');
       return;
     }
