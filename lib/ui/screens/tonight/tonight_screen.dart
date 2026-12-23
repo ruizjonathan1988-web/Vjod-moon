@@ -12,6 +12,10 @@ import '../../../data/services/tonight/evening_planner.dart';
 import '../../../data/services/tonight/tonight_engine.dart';
 import '../../../data/services/tonight/tonight_models.dart';
 import '../../../data/services/tonight/tonight_service.dart';
+import '../../../data/services/vjod/iptv_progress.dart';
+import '../../../data/services/vjod/ma_tv.dart' show MaTvDevice;
+import '../../../data/services/vjod/provider_catalog_access.dart';
+import '../../../data/services/vjod/xtream_catalog.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/clock_format.dart';
@@ -19,9 +23,11 @@ import '../../layout/screen_form.dart';
 import '../../navigation/destinations.dart';
 import '../../navigation/playback_launcher.dart';
 import '../../widgets/bounded_network_image.dart';
+import '../../widgets/vjod/vjod_source_color.dart';
 import '../detail/item_detail_screen.dart'
     show shouldForceTranscodeForDolbyVisionQueue;
 import '../taste/taste_questionnaire_screen.dart';
+import '../vjod/provider_player_screen.dart' show providerPlayerTitle;
 
 part 'tonight_evening.dart';
 
@@ -240,6 +246,13 @@ class _TonightScreenState extends State<TonightScreen> {
       }
     }
 
+    // Without its route (the IPTV was just taken away), it is asked for.
+    if (tonightIptvRoute(c) case final route?) {
+      await _service.launched(pick, over: _passedOver(pick));
+      if (mounted) _close(route);
+      return;
+    }
+
     if (c.availability == TonightAvailability.requested) {
       await _service.launched(pick, over: _passedOver(pick));
       setState(() => _requests[c.key] = _RequestState.requested);
@@ -260,6 +273,9 @@ class _TonightScreenState extends State<TonightScreen> {
   }
 
   /// Plays both titles of [plan] in a row, then leaves Tonight.
+  ///
+  /// An IPTV film has a player of its own: it opens once the server's closes,
+  /// if the first title was watched to its end.
   Future<void> _playPlan(TonightPlan plan) async {
     if (_planStarting) return;
     setState(() {
@@ -271,7 +287,8 @@ class _TonightScreenState extends State<TonightScreen> {
     try {
       final items = await _service.planItems(plan);
       if (!mounted) return;
-      if (items == null) {
+      final film = tonightIptvRoute(plan.second.candidate);
+      if (items == null || (plan.endsOnIptv && film == null)) {
         failed = true;
       } else {
         await _service.launched(plan.main);
@@ -297,9 +314,20 @@ class _TonightScreenState extends State<TonightScreen> {
                 enableDirectStream: !transcode,
               ),
             );
+            // The player sets this from the viewer's settings as it opens.
+            // Here both titles were asked for, and the IPTV film comes after
+            // the first one, not the series' next season.
+            manager.autoAdvanceEnabled = !plan.endsOnIptv;
             return true;
           },
         );
+        if (started &&
+            film != null &&
+            mounted &&
+            await _service.watchedToTheEnd(items.first.id) &&
+            mounted) {
+          await context.push(film);
+        }
       }
     } catch (e) {
       debugPrint('[Tonight] Plan failed to start: $e');
@@ -953,14 +981,19 @@ class _Hero extends StatelessWidget {
             _Pill(
               icon: switch (c.availability) {
                 TonightAvailability.inLibrary => Icons.check_circle_rounded,
+                TonightAvailability.iptv => Icons.play_circle_rounded,
                 TonightAvailability.requested => Icons.schedule_rounded,
                 TonightAvailability.requestable => Icons.bolt_rounded,
               },
               label: switch (c.availability) {
                 TonightAvailability.inLibrary => l10n.tonightInLibrary,
+                TonightAvailability.iptv => VjodHeroSource.iptv.label,
                 TonightAvailability.requested => l10n.tonightAlreadyRequested,
                 TonightAvailability.requestable => l10n.tonightRequestable,
               },
+              color: c.availability == TonightAvailability.iptv
+                  ? vjodIptvColor
+                  : Colors.white,
             ),
             if (pick.isJoker) ...[
               const SizedBox(width: 8),
@@ -1172,14 +1205,15 @@ class _Hero extends StatelessWidget {
     }
     if (c.inProgress) return l10n.tonightResume(c.nextEpisodeLabel ?? '');
     return switch (c.availability) {
-      TonightAvailability.inLibrary => l10n.tonightPlay,
+      TonightAvailability.inLibrary ||
+      TonightAvailability.iptv => l10n.tonightPlay,
       TonightAvailability.requested => l10n.tonightAlreadyRequested,
       TonightAvailability.requestable => l10n.tonightRequest,
     };
   }
 
   IconData _primaryIcon(TonightCandidate c) {
-    if (ready || c.availability == TonightAvailability.inLibrary) {
+    if (ready || c.startsNow || c.availability == TonightAvailability.inLibrary) {
       return Icons.play_arrow_rounded;
     }
     return Icons.download_rounded;
@@ -1280,8 +1314,13 @@ String tonightSlotLabel(AppLocalizations l10n, TonightSlot slot) {
 class _Pill extends StatelessWidget {
   final IconData icon;
   final String label;
+  final Color color;
 
-  const _Pill({required this.icon, required this.label});
+  const _Pill({
+    required this.icon,
+    required this.label,
+    this.color = Colors.white,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1295,7 +1334,7 @@ class _Pill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 15, color: Colors.white),
+          Icon(icon, size: 15, color: color),
           const SizedBox(width: 5),
           Text(
             label,
@@ -1548,9 +1587,13 @@ class _PosterCardState extends State<_PosterCard> {
                           child: Icon(
                             widget.pick.isJoker
                                 ? Icons.casino_rounded
+                                : c.iptv != null
+                                ? Icons.play_circle_rounded
                                 : Icons.bolt_rounded,
                             size: 18,
-                            color: Colors.white,
+                            color: c.iptv != null && !widget.pick.isJoker
+                                ? vjodIptvColor
+                                : Colors.white,
                             shadows: const [
                               Shadow(blurRadius: 6, color: Colors.black),
                             ],
