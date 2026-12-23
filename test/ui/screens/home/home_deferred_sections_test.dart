@@ -28,7 +28,10 @@ class _MultiServer extends Mock implements MultiServerRepository {}
 
 class _PluginSync extends Mock implements PluginSyncService {}
 
-class _SeerrPrefs extends Mock implements SeerrPreferences {}
+class _SeerrPrefs extends Mock implements SeerrPreferences {
+  @override
+  String get vjodTvSourcesJson => '';
+}
 
 class _Cache extends Fake implements HomeRowCacheStore {
   _Cache(this.cached);

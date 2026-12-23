@@ -297,12 +297,18 @@ void main() {
       ),
     ];
 
+    // VJOD opens on the French TV order, the last option, with nothing below.
+    final first = ChannelSortBy.values.first;
+    await GetIt.instance<UserPreferences>().set(
+      UserPreferences.liveTvChannelSortBy,
+      first,
+    );
+
     await pumpGuide(tester);
     await tester.tap(find.byIcon(Icons.sort));
     await tester.pumpAndSettle();
     expect(_alertDialog, findsOneWidget);
 
-    final first = ChannelSortBy.values.first;
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
 

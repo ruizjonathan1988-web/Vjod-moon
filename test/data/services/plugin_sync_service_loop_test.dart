@@ -143,15 +143,26 @@ void main() {
   });
 
   test('a genuinely changed remote value still lands and notifies', () async {
-    adapter.resolvedProfile = {'use24HourClock': false};
-    expect(prefs.get(UserPreferences.use24HourClock), isTrue);
+    final before = prefs.get(UserPreferences.useDetailedSubHeadings);
+    adapter.resolvedProfile = {'useDetailedSubHeadings': !before};
 
     var notified = false;
     prefs.addListener(() => notified = true);
     await service.handleServerEvent(client, {'type': 'settingsUpdated'});
 
-    expect(prefs.get(UserPreferences.use24HourClock), isFalse);
+    expect(prefs.get(UserPreferences.useDetailedSubHeadings), !before);
     expect(notified, isTrue);
+  });
+
+  // VJOD : l'horloge fait partie des réglages d'ambiance, propres à l'appareil.
+  test('the clock format is never taken from the server', () async {
+    adapter.resolvedProfile = {'use24HourClock': false};
+    expect(prefs.get(UserPreferences.use24HourClock), isTrue);
+
+    await service.handleServerEvent(client, {'type': 'settingsUpdated'});
+
+    expect(resolvedCount(), 1);
+    expect(prefs.get(UserPreferences.use24HourClock), isTrue);
   });
 
   test('a real local change still pushes after the debounce', () async {
