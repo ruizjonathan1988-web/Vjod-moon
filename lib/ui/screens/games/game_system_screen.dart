@@ -648,7 +648,11 @@ class _GameSystemScreenState extends State<GameSystemScreen>
             children: [
               Text(l10n.failedToLoadLibrary, textAlign: TextAlign.center),
               const SizedBox(height: 12),
-              FilledButton(onPressed: _browse.load, child: Text(l10n.retry)),
+              FilledButton(
+                autofocus: true,
+                onPressed: () => unawaited(_loadGamesAndArtwork()),
+                child: Text(l10n.retry),
+              ),
             ],
           ),
         ),

@@ -37,7 +37,13 @@ class GameSearchScreen extends StatefulWidget {
 
 class _GameSearchScreenState extends State<GameSearchScreen> {
   final _field = TextEditingController();
+
+  /// Les jeux lus jusqu'ici, null avant les premiers.
   List<GameSearchItem>? _all;
+
+  /// Les consoles pas encore lues, et si certaines n'ont pas répondu.
+  int _left = 0;
+  bool _missing = false;
   String _query = '';
   Timer? _debounce;
 
@@ -58,8 +64,23 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
   }
 
   Future<void> _load() async {
-    final items = <GameSearchItem>[];
     final scope = gameSearchScope(rommLibrary: _romm, localLibrary: _localOnly);
+    final device = scope.device && !widget.pick
+        ? await loadLocalGameItems()
+        : const <GameSearchItem>[];
+    void show(List<GameSearchItem> items, {int left = 0, bool missing = false}) {
+      if (!mounted) return;
+      setState(() {
+        _all = [
+          for (final item in items)
+            if (!widget.pick || gameCoreSupported(item.game.core)) item,
+          ...device,
+        ];
+        _left = left;
+        _missing = missing;
+      });
+    }
+
     // Mêmes sources, dans le même ordre, que les rangées de l'écran Jeux :
     // ce qu'elles ont déjà lu resservira ici.
     final sources = <VjodGameSource>[];
@@ -76,14 +97,19 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
         sources.add((libraryId: widget.libraryId, api: server, systems: null));
       }
     }
-    if (sources.isNotEmpty) {
-      items.addAll(await VjodGameShelvesLoader.searchItems(sources));
-    }
-    if (scope.device && !widget.pick) {
-      items.addAll(await loadLocalGameItems());
-    }
-    if (widget.pick) items.removeWhere((i) => !gameCoreSupported(i.game.core));
-    if (mounted) setState(() => _all = items);
+    if (sources.isEmpty) return show(const []);
+    // Chaque console s'ajoute dès qu'elle est lue : on peut chercher avant que
+    // la plus lente ait répondu.
+    final read = await VjodGameShelvesLoader.searchItems(
+      sources,
+      onProgress: (items, left) => show(items, left: left),
+    );
+    show(read.items, missing: read.missing);
+  }
+
+  void _retry() {
+    setState(() => _missing = false);
+    unawaited(_load());
   }
 
   void _open(GameSearchItem item) {
@@ -142,10 +168,11 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
                 onSubmitted: (text) {
                   setState(() => _query = text);
                   final list = all == null ? const <GameSearchItem>[] : searchGameItems(all, text);
-                  if (list.length == 1) _open(list.first);
+                  if (list.length == 1 && _left == 0) _open(list.first);
                 },
               ),
               const SizedBox(height: 14),
+              if (_left > 0 || _missing) _status(),
               Expanded(child: _results(all, found, mobile)),
             ],
           ),
@@ -153,6 +180,32 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
       ),
     );
   }
+
+  /// Ce qui manque encore à la liste.
+  Widget _status() => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Wrap(
+          spacing: 14,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              _missing
+                  ? 'Certaines consoles n\'ont pas répondu.'
+                  : _left == 1
+                  ? 'Encore une console à lire…'
+                  : 'Encore $_left consoles à lire…',
+              style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 15),
+            ),
+            if (_missing)
+              VjodFocusable(
+                onTap: _retry,
+                builder: (context, focused) =>
+                    VjodButton(label: 'Réessayer', compact: true, ringed: focused, onTap: _retry),
+              ),
+          ],
+        ),
+      );
 
   Widget _message(String text) => Center(
         child: Text(
@@ -162,13 +215,23 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
         ),
       );
 
+  static String _keyOf(GameSearchItem item) => 'trouve-${item.libraryId}-${item.game.id}';
+
   Widget _results(List<GameSearchItem>? all, List<GameSearchItem> found, bool mobile) {
     if (all == null) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
-    if (all.isEmpty) return _message('Aucun jeu à chercher pour l’instant.');
-    if (_query.trim().isEmpty) return _message('Tape quelques lettres.\n${all.length} jeux en tout.');
-    if (found.isEmpty) return _message('Aucun jeu trouvé.');
+    if (all.isEmpty) {
+      return _left > 0
+          ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+          : _message('Aucun jeu à chercher pour l’instant.');
+    }
+    if (_query.trim().isEmpty) {
+      return _message('Tape quelques lettres.\n${all.length} jeux ${_left > 0 ? 'pour l’instant' : 'en tout'}.');
+    }
+    if (found.isEmpty) {
+      return _message(_left > 0 ? 'Aucun jeu trouvé pour l’instant.' : 'Aucun jeu trouvé.');
+    }
     final cardW = mobile ? 108.0 : 150.0;
     final imageH = cardW * RetroArtworkShape.portraitHeightRatio;
     final textScale = MediaQuery.textScalerOf(context).scale(1);
@@ -181,10 +244,17 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
         mainAxisExtent: imageH * 1.1 + 6 + 62 * textScale,
       ),
       itemCount: found.length,
+      // Une console lue plus tard s'insère dans la liste : la jaquette choisie
+      // à la télécommande la suit au lieu de perdre la sélection.
+      findChildIndexCallback: (key) {
+        final at = found.indexWhere((item) => ValueKey(_keyOf(item)) == key);
+        return at < 0 ? null : at;
+      },
       itemBuilder: (context, i) {
         final item = found[i];
         final local = item.local;
         return Column(
+          key: ValueKey(_keyOf(item)),
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(

@@ -164,26 +164,55 @@ const String _errorPrefix = '\u0000';
 /// de l'appareil lu en place).
 ///
 /// Lance une [GameArchiveException] pour une entrée au nom dangereux ;
-/// renvoie null pour une archive sans fichier.
+/// renvoie null pour une archive sans fichier. Dans les deux cas, comme pour
+/// toute erreur, [removeArchive] efface aussi le .zip du cache : il est
+/// souvent arrivé coupé, l'essai suivant doit le retélécharger.
 Future<String?> extractGameArchive(
   File zip,
   Directory cacheDir, {
   bool removeArchive = false,
-}) async {
+}) {
+  final running = _extracting[cacheDir.path];
+  if (running != null) return running;
+  final extraction = _extract(zip, cacheDir, removeArchive).whenComplete(() {
+    _extracting.remove(cacheDir.path);
+  });
+  _extracting[cacheDir.path] = extraction;
+  return extraction;
+}
+
+/// Les extractions en cours, par dossier : le lecteur intégré et la
+/// préparation pour un émulateur installé qui arrivent ensemble partagent la
+/// même, au lieu de s'effacer l'un l'autre les fichiers.
+final Map<String, Future<String?>> _extracting = {};
+
+Future<String?> _extract(
+  File zip,
+  Directory cacheDir,
+  bool removeArchive,
+) async {
   final reused = await reusableGameExtraction(cacheDir);
   if (reused != null) return reused;
 
   final zipPath = zip.path;
   final cachePath = cacheDir.path;
-  final result = await Isolate.run(
-    () => extractGameArchiveInIsolate(zipPath, cachePath),
-  );
-  if (result.startsWith(_errorPrefix)) {
+  final inCache = removeArchive && p.isWithin(cachePath, zipPath);
+  final String result;
+  try {
+    result = await Isolate.run(
+      () => extractGameArchiveInIsolate(zipPath, cachePath),
+    );
+  } catch (_) {
+    await _dropBrokenExtraction(cachePath, inCache ? zip : null);
+    rethrow;
+  }
+  if (result.isEmpty || result.startsWith(_errorPrefix)) {
+    await _dropBrokenExtraction(cachePath, inCache ? zip : null);
+    if (result.isEmpty) return null;
     throw GameArchiveException(result.substring(_errorPrefix.length));
   }
-  if (result.isEmpty) return null;
 
-  if (removeArchive && p.isWithin(cachePath, zipPath)) {
+  if (inCache) {
     try {
       await zip.delete();
     } on FileSystemException {
@@ -191,6 +220,18 @@ Future<String?> extractGameArchive(
     }
   }
   return result;
+}
+
+/// Après une extraction ratée : ni le début extrait, ni l'archive du cache ne
+/// serviront, et ils prennent de la place.
+Future<void> _dropBrokenExtraction(String cachePath, File? zip) async {
+  try {
+    final partial = Directory(p.join(cachePath, gameArchiveFolder));
+    if (await partial.exists()) await partial.delete(recursive: true);
+    if (zip != null && await zip.exists()) await zip.delete();
+  } on FileSystemException {
+    // L'essai suivant recommence de toute façon par un dossier vide.
+  }
 }
 
 /// Le travail de [extractGameArchive], fait dans l'isolat : ne reçoit et ne

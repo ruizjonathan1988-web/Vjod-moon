@@ -368,13 +368,26 @@ bool get usesOnScreenControls =>
 /// A state produced by one core cannot safely be loaded by another. The
 /// backend prefix also prevents the native libretro and EmulatorJS state
 /// formats from colliding for the same game/core pair.
+///
+/// VJOD : [romm] pour un jeu de RomM, que l'émulateur intégré joue même si
+/// son moteur n'est pas encore téléchargé : c'est déjà sa sauvegarde qu'il
+/// faut chercher.
 String gameStateKey(
   String gameId,
   String core, {
   bool forceEmulatorJs = false,
-}) => !forceEmulatorJs && usesNativeGameBackendFor(core)
+  bool romm = false,
+}) => _stateIsNative(core, forceEmulatorJs: forceEmulatorJs, romm: romm)
     ? 'lr-$core-$gameId'
     : 'ejs-$core-$gameId';
+
+bool _stateIsNative(
+  String core, {
+  required bool forceEmulatorJs,
+  required bool romm,
+}) =>
+    !forceEmulatorJs &&
+    (usesNativeGameBackendFor(core) || (romm && nativeGameCanStart(core)));
 
 /// The save-state key [gameStateKey] replaced. The native backend used to key
 /// by game id alone (`lr-$gameId`, no core segment) and EmulatorJS used the
@@ -385,8 +398,10 @@ String legacyGameStateKey(
   String gameId,
   String core, {
   bool forceEmulatorJs = false,
-}) =>
-    !forceEmulatorJs && usesNativeGameBackendFor(core) ? 'lr-$gameId' : gameId;
+  bool romm = false,
+}) => _stateIsNative(core, forceEmulatorJs: forceEmulatorJs, romm: romm)
+    ? 'lr-$gameId'
+    : gameId;
 
 /// Reads a game's save state, transparently migrating it off the legacy key
 /// scheme ([legacyGameStateKey]) the first time it's found.
@@ -403,8 +418,14 @@ Future<List<int>?> loadGameStateWithMigration(
   String gameId,
   String core, {
   bool forceEmulatorJs = false,
+  bool romm = false,
 }) async {
-  final newKey = gameStateKey(gameId, core, forceEmulatorJs: forceEmulatorJs);
+  final newKey = gameStateKey(
+    gameId,
+    core,
+    forceEmulatorJs: forceEmulatorJs,
+    romm: romm,
+  );
   final current = await games.getSave(newKey);
   if (current != null && current.isNotEmpty) return current;
 
@@ -412,6 +433,7 @@ Future<List<int>?> loadGameStateWithMigration(
     gameId,
     core,
     forceEmulatorJs: forceEmulatorJs,
+    romm: romm,
   );
   if (legacyKey == newKey) return current;
   final legacy = await games.getSave(legacyKey);
@@ -559,16 +581,27 @@ String coreSettingsKey(String coreId) => 'moonfin-native-$coreId';
 /// the core's own defaults. A single newline byte, not an empty list: the
 /// settings parser already treats it as "no saved options", and it avoids
 /// sending a zero-byte PUT body, which some HTTP stacks and servers mishandle.
-Future<void> resetCoreSettings(GamesApi games, String coreId) =>
-    games.putSave(coreSettingsKey(coreId), const [10], kind: 'settings');
+Future<void> resetCoreSettings(
+  GamesApi games,
+  String coreId, {
+  String? saveId,
+}) => games.putSave(
+  saveId ?? coreSettingsKey(coreId),
+  const [10],
+  kind: 'settings',
+);
 
 /// Reads [coreId]'s persisted options as id -> value. One `id=value` per line;
 /// a line with no `=`, or `=` at position zero, is skipped.
 Future<Map<String, String>> readCoreSettings(
   GamesApi games,
-  String coreId,
-) async {
-  final blob = await games.getSave(coreSettingsKey(coreId), kind: 'settings');
+  String coreId, {
+  String? saveId,
+}) async {
+  final blob = await games.getSave(
+    saveId ?? coreSettingsKey(coreId),
+    kind: 'settings',
+  );
   if (blob == null || blob.isEmpty) return const {};
   final map = <String, String>{};
   for (final line in utf8.decode(blob).split('\n')) {
@@ -583,15 +616,68 @@ Future<Map<String, String>> readCoreSettings(
 Future<void> writeCoreSettings(
   GamesApi games,
   String coreId,
-  Map<String, String> values,
-) {
-  if (values.isEmpty) return resetCoreSettings(games, coreId);
+  Map<String, String> values, {
+  String? saveId,
+}) {
+  if (values.isEmpty) return resetCoreSettings(games, coreId, saveId: saveId);
   final blob = values.entries.map((e) => '${e.key}=${e.value}').join('\n');
   return games.putSave(
-    coreSettingsKey(coreId),
+    saveId ?? coreSettingsKey(coreId),
     utf8.encode(blob),
     kind: 'settings',
   );
+}
+
+/// VJOD : les réglages de [coreId] cherchés dans tous les [stores]. Le serveur
+/// garde ceux de ses jeux, l'appareil ceux des jeux RomM et des siens.
+/// [saveId] : ceux d'un seul jeu, qui passent devant ceux de la console.
+///
+/// Rend aussi les endroits qui ont répondu : écrire dans un autre remplacerait
+/// des réglages qu'on n'a pas pu lire.
+Future<({Map<String, String> values, List<GamesApi> stores})>
+readCoreSettingsEverywhere(
+  List<GamesApi> stores,
+  String coreId, {
+  String? saveId,
+}) async {
+  var values = const <String, String>{};
+  final answered = <GamesApi>[];
+  Object? failure;
+  for (final store in stores) {
+    try {
+      var own = await readCoreSettings(store, coreId, saveId: saveId);
+      if (own.isEmpty && saveId != null) {
+        own = await readCoreSettings(store, coreId);
+      }
+      if (values.isEmpty) values = own;
+      answered.add(store);
+    } catch (e) {
+      failure = e;
+    }
+  }
+  if (answered.isEmpty && failure != null) throw failure;
+  return (values: values, stores: answered);
+}
+
+/// Écrit [values] dans tous les [stores]. Lance l'erreur si aucun ne les a eus
+/// (un serveur sans jeux refuse toujours : l'appareil suffit).
+Future<void> writeCoreSettingsEverywhere(
+  List<GamesApi> stores,
+  String coreId,
+  Map<String, String> values, {
+  String? saveId,
+}) async {
+  var kept = false;
+  Object? failure;
+  for (final store in stores) {
+    try {
+      await writeCoreSettings(store, coreId, values, saveId: saveId);
+      kept = true;
+    } catch (e) {
+      failure = e;
+    }
+  }
+  if (!kept && failure != null) throw failure;
 }
 
 /// The libretro core id for an EmulatorJS core name, or null if there's no
@@ -634,6 +720,29 @@ bool _nativeOnSmallAndroid(String core) {
     return false;
   }
 }
+
+/// VJOD : la réponse de [usesNativeGameBackendFor] une fois le moteur de
+/// [core] téléchargé, ce que l'émulateur intégré fait tout seul au premier
+/// lancement. Un appareil neuf n'a encore aucun moteur : rien n'y proposait
+/// de jouer à plusieurs.
+bool nativeGameCanStart(String core) =>
+    nativeCanPlay(core) &&
+    (_nativeCoreIsAvailable(core) || supportsCoreDownloads) &&
+    (usesNativeGameBackend || _nativeOnSmallAndroid(core));
+
+/// VJOD : si le jeu s'ouvre dans l'émulateur intégré plutôt que dans le
+/// lecteur web. Toujours pour RomM ([romm]), là où cet émulateur existe ; et
+/// pour jouer à plusieurs ([together] : en ligne ou dans l'Arena), ce que le
+/// lecteur web ne sait pas faire.
+bool opensNativeGamePlayer(
+  String core, {
+  required bool romm,
+  bool forceEmulatorJs = false,
+  bool together = false,
+}) =>
+    (romm && nativeGameBackendSupported) ||
+    (!forceEmulatorJs && usesNativeGameBackendFor(core)) ||
+    (together && nativeGameCanStart(core));
 
 /// Si [core] est une console lourde, qui demande la recompilation. Pur, testé.
 bool heavyNativeCore(String core) {

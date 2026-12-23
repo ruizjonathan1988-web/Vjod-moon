@@ -35,6 +35,8 @@ import '../../../preference/user_preferences.dart';
 import '../../../util/game_cores.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/game_cleanup.dart';
+import '../../../util/games/game_download.dart';
+import '../../../util/games/game_keep.dart';
 import '../../../util/touch_gamepad_layout.dart';
 import 'touch_gamepad.dart';
 import '../settings/emulator_core_settings_screen.dart';
@@ -635,9 +637,16 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   @override
   Future<void> pauseForAudioClaim() => _pauseGame();
 
+  /// Le jeu en train d'arriver, pour l'arrêter si on repart avant la fin.
+  GameDownload? _romDownload;
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _romDownload?.leave();
+    // Un match, une partie d'invité ou une sauvegarde ratée laissent leur jeu
+    // sur l'appareil : la limite de place se vérifie donc ici aussi.
+    unawaited(trimKeptGames());
     _releaseGameplayArtworkBlock();
     _releaseScreensaverBlock();
     releaseGameAudio();
@@ -1429,14 +1438,17 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         widget.libraryId,
         widget.gameId,
       );
-      await GameStorage.writeMeta(cacheDir, detail.title, detail.system);
+      await GameStorage.writeMeta(cacheDir, detail.title, detail.systemLabel);
       // Five awaited IO calls happened since the last mounted check above, and
       // only one native libretro session can exist per process -- so backing
       // out mid-extraction must not let a later step start a session on a
       // torn-down screen.
       if (!mounted) return;
 
-      setState(() => _status = 'Téléchargement…');
+      setState(() {
+        _status = 'Téléchargement…';
+        _progress = null;
+      });
       // The server names these files; a traversal or absolute path here means
       // the server is hostile or compromised. Reject rather than sanitize
       // (same decision as the native host's lh_load game_id guard) and
@@ -1457,18 +1469,33 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       final extracted = isArcadeFamilyCore(widget.core)
           ? null
           : await reusableGameExtraction(cacheDir);
-      if (extracted == null && !await romFile.exists()) {
-        await games.downloadRom(
-          widget.libraryId,
-          widget.gameId,
-          romFile.path,
+      if (!mounted) return;
+      if (extracted == null) {
+        final download = _romDownload = GameDownload.start(
+          games,
+          libraryId: widget.libraryId,
+          gameId: widget.gameId,
+          file: romFile,
+          expectedBytes: detail.sizeBytes,
+          keepsArchive: isArcadeFamilyCore(widget.core),
           onProgress: (received, total) {
             if (mounted && total > 0) {
               setState(() => _progress = received / total);
             }
           },
         );
+        try {
+          await download.done;
+        } on GameDownloadCancelled {
+          return; // L'écran est parti : dispose() a tout rendu.
+        } on GameDownloadException catch (e) {
+          _setFatalError(e.message);
+          return;
+        } finally {
+          _romDownload = null;
+        }
       }
+      unawaited(markGameUsed(cacheDir));
 
       for (final bios in detail.bios) {
         final String biosFileName;
@@ -1793,12 +1820,24 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (ref == null) return;
     // Un client à part : ce mot part aussi quand l'écran se ferme.
     final api = ArenaApi();
+    final turn = ++_arenaCodeTurn;
     unawaited(
       api
-          .act(_jellyfinName(), ref.cup, 'salon', {'match': ref.match, 'salon': code ?? ''})
+          .shareRoom(
+            _jellyfinName(),
+            ref,
+            code ?? '',
+            wanted: () => turn == _arenaCodeTurn,
+          )
+          .then((said) {
+            if (said.isNotEmpty) _showTransientMessage(said);
+          })
           .whenComplete(api.close),
     );
   }
+
+  /// Le dernier code compte : un envoi qui insiste ne remet pas l'ancien.
+  int _arenaCodeTurn = 0;
 
   Future<void> _beginNetplay(NetplaySetup setup) async {
     if (setup.viaMaTv) {

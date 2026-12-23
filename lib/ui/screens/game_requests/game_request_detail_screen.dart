@@ -8,6 +8,7 @@ import '../../../data/services/game_requests/game_request_models.dart';
 import '../../../data/services/game_requests/seerrng_games_client.dart';
 import '../../../util/platform_detection.dart';
 import '../../widgets/fullscreen_backdrop_switcher.dart';
+import '../../widgets/overlay_sheet.dart';
 import '../../widgets/seerr/seerr_status_dot.dart';
 import '../../widgets/vjod/vjod_request_button.dart';
 
@@ -78,7 +79,8 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
       _schedulePoll();
     } on GameRequestsException {
       // Sans la liste, on propose « Demander » : un doublon est refusé
-      // proprement par SeerrNG.
+      // proprement par SeerrNG. Une coupure ne fige pas le pourcentage.
+      if (mounted) _schedulePoll();
     }
   }
 
@@ -87,7 +89,15 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
     _poll?.cancel();
     final status = _request?.status;
     if (status == null || !status.isOpen) return;
-    _poll = Timer(const Duration(seconds: 15), _loadRequest);
+    _poll = Timer(const Duration(seconds: 15), () {
+      // VJOD caché : un téléchargement dure des heures, on attend le retour.
+      final life = WidgetsBinding.instance.lifecycleState;
+      if (life == AppLifecycleState.hidden || life == AppLifecycleState.paused) {
+        _schedulePoll();
+      } else {
+        unawaited(_loadRequest());
+      }
+    });
   }
 
   Future<void> _ask() async {
@@ -110,9 +120,46 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
     _say(message);
   }
 
+  /// Le bouton prend le focus dès que l'état arrive : sans question, l'appui
+  /// destiné à « Demander » arrêterait le jeu qu'un autre attend.
+  Future<bool> _confirmCancel(GameRequest request) async {
+    final who = request.requestedBy ?? '';
+    final yes = await showFocusRestoringDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          request.canWithdraw
+              ? 'Retirer la demande ?'
+              : 'Arrêter le téléchargement ?',
+        ),
+        content: Text(
+          [
+            '« ${_game.title} » n’arrivera pas dans la bibliothèque Jeux.',
+            if (who.isNotEmpty) 'Demandé par $who.',
+          ].join('\n'),
+        ),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Garder'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(request.canWithdraw ? 'Retirer' : 'Arrêter'),
+          ),
+        ],
+      ),
+    );
+    return yes == true;
+  }
+
   Future<void> _cancel() async {
-    final request = _request;
-    if (request == null || _sending) return;
+    final asked = _request;
+    if (asked == null || _sending) return;
+    if (!await _confirmCancel(asked) || !mounted || _sending) return;
+    // L'état a pu avancer pendant la question.
+    final request = _request ?? asked;
     setState(() => _sending = true);
     String message;
     try {

@@ -114,6 +114,21 @@ void main() {
   });
 
   group('scan d\'un dossier', () {
+    // Ils étaient recopiés dans la mémoire de l'appareil au premier jeu lancé.
+    test('un jeu dans un format non lu n\'est pas pris pour un BIOS', () async {
+      write('PSP/Daxter.cso');
+      write('PSP/ppge_atlas.zim', 'bios');
+      write('PSP/Patapon.chd');
+      write('PSP/Lumines.7z');
+      write('PSP/Tekken.dat').openSync(mode: FileMode.append)
+        ..truncateSync(33 * 1024 * 1024)
+        ..closeSync();
+
+      final scan = await scanLocalGames(tmp);
+      expect(scan.games.single.biosPaths, [abs('PSP/ppge_atlas.zim')]);
+      expect(scan.skipped, 3);
+    });
+
     test('jeux, BIOS, .cue, .m3u, fichiers inconnus et cachés', () async {
       write('SNES/Super Mario World (USA) [!].sfc', 'snes rom');
       write('SNES/readme.txt');

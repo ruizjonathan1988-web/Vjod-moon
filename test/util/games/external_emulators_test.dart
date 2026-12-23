@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/util/game_cores.dart';
 import 'package:moonfin/util/games/emulator_install.dart';
@@ -151,6 +152,30 @@ void main() {
         Uri.parse('https://dl.dolphin-emu.org/releases/2609b/dolphin-2609b.apk'),
       );
       expect(findApkLink('<p>rien</p>', dolphin.pattern!, Uri.parse(dolphin.page!)), isNull);
+    });
+
+    // Le panneau des réglages a son propre navigateur : sa page se fermait, et
+    // « Téléchargement… » restait affiché pour toujours.
+    testWidgets('installer depuis les réglages ferme la fenêtre, pas la page', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Navigator(
+          onGenerateRoute: (_) => MaterialPageRoute<void>(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => installEmulatorWithProgress(
+                  context,
+                  externalEmulatorsByCore['gamecube']!.first,
+                ),
+                child: const Text('Installer'),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('Installer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Installer'), findsOneWidget);
+      expect(find.text('Installation de Dolphin'), findsNothing);
     });
 
     test('chaque émulateur proposé a sa source officielle', () {

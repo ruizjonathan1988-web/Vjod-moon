@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:server_core/server_core.dart';
 
@@ -20,6 +21,11 @@ const String rommLibraryId = 'romm';
 
 /// Si [libraryId] est la bibliothèque RomM.
 bool isRommLibrary(String libraryId) => libraryId == rommLibraryId;
+
+/// La console telle qu'on peut la montrer, vide pour un simple numéro : les
+/// jeux RomM étaient notés ainsi avant qu'on garde le nom de leur console.
+String shownGameSystem(String system) =>
+    int.tryParse(system) == null ? system : '';
 
 /// Le nom donné au jeton que VJOD crée dans RomM (visible dans le profil
 /// RomM, où on peut le révoquer).
@@ -300,11 +306,21 @@ class RommRom {
   final int platformId;
   final String platformFsSlug;
   final String platformSlug;
+
+  /// Le nom de la console, comme dans RomM (« Game Boy Advance »).
+  final String platformName;
   final String name;
   final String fsName;
   final String fsNameNoExt;
   final int sizeBytes;
   final bool multipleFiles;
+
+  /// Seul fichier de son propre dossier : [fsName] est alors le nom du
+  /// dossier, et le vrai nom n'est que dans [files].
+  final bool inFolder;
+
+  /// Les fichiers du jeu. Vide tant qu'il n'a été lu que dans une liste.
+  final List<String> files;
   final String coverPath;
   final String summary;
   final List<String> genres;
@@ -327,10 +343,13 @@ class RommRom {
     required this.fsName,
     this.platformFsSlug = '',
     this.platformSlug = '',
+    this.platformName = '',
     this.name = '',
     this.fsNameNoExt = '',
     this.sizeBytes = 0,
     this.multipleFiles = false,
+    this.inFolder = false,
+    this.files = const [],
     this.coverPath = '',
     this.summary = '',
     this.genres = const [],
@@ -353,8 +372,13 @@ class RommRom {
 
   /// Le fichier que VJOD met en cache. Un jeu en plusieurs fichiers (CD en
   /// .cue + .bin, dossier) arrive de RomM en une archive .zip, que le lecteur
-  /// ouvre déjà.
-  String get fileName => multipleFiles ? '$fsName.zip' : fsName;
+  /// ouvre déjà. Seul dans son dossier, il arrive tel quel : sans son vrai
+  /// nom, il perdait son extension et ne démarrait pas.
+  String get fileName {
+    final zipped = files.isEmpty ? multipleFiles : files.length > 1;
+    if (zipped) return '$fsName.zip';
+    return files.isEmpty ? fsName : files.single;
+  }
 
   /// Le nom à mettre dans l'adresse de téléchargement.
   String get contentName => fileName;
@@ -372,11 +396,26 @@ class RommRom {
       platformId: _int(json['platform_id']),
       platformFsSlug: _str(json['platform_fs_slug']),
       platformSlug: _str(json['platform_slug']),
+      platformName: [
+        for (final key in [
+          'platform_custom_name',
+          'platform_display_name',
+          'platform_name',
+        ])
+          if (_str(json[key]).isNotEmpty) _str(json[key]),
+      ].firstOrNull ?? '',
       name: _str(json['name']),
       fsName: _str(json['fs_name']),
       fsNameNoExt: _str(json['fs_name_no_ext']),
       sizeBytes: _int(json['fs_size_bytes']),
       multipleFiles: json['has_multiple_files'] == true,
+      inFolder: json['has_nested_single_file'] == true,
+      files: [
+        if (json['files'] case final List<dynamic> all)
+          for (final file in all)
+            if (file is Map && _str(file['file_name']).isNotEmpty)
+              _str(file['file_name']),
+      ],
       coverPath: _str(json['path_cover_small']).isNotEmpty
           ? _str(json['path_cover_small'])
           : _str(json['path_cover_large']),
@@ -395,6 +434,7 @@ class RommRom {
     id: '$id',
     title: title,
     system: '$platformId',
+    systemName: platformName,
     core: system ?? '',
     fileName: fileName,
   );
@@ -407,6 +447,8 @@ class RommRom {
       id: '$id',
       title: title,
       system: '$platformId',
+      systemName: platformName,
+      fromRomm: true,
       core: system ?? '',
       fileName: fileName,
       sizeBytes: sizeBytes,
@@ -454,27 +496,59 @@ class RommRomPage {
 /// liste pour les anciennes versions de RomM.
 RommRomPage parseRommRomPage(String body) {
   try {
-    final json = jsonDecode(body);
-    final List raw;
-    int total;
-    if (json is Map) {
-      raw = json['items'] is List ? json['items'] as List : const [];
-      total = _int(json['total']);
-    } else if (json is List) {
-      raw = json;
-      total = json.length;
-    } else {
-      return const RommRomPage([], 0);
-    }
-    final items = [
-      for (final item in raw)
-        if (item is Map) RommRom.fromJson(item.cast<String, dynamic>()),
-    ];
-    if (total < items.length) total = items.length;
-    return RommRomPage(items, total);
+    return _romPage(jsonDecode(body)) ?? const RommRomPage([], 0);
   } catch (_) {
     return const RommRomPage([], 0);
   }
+}
+
+/// La même page, depuis les octets reçus, ou null si ce n'est pas une liste
+/// de jeux (page d'erreur). À lire à part (`compute`) : RomM rend la fiche
+/// complète de chaque jeu, plusieurs Mo par page.
+RommRomPage? readRommRomPage(Uint8List body) {
+  try {
+    return _romPage(
+      const Utf8Decoder(
+        allowMalformed: true,
+      ).fuse(const JsonDecoder()).convert(body),
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+RommRomPage? _romPage(Object? json) {
+  final List raw;
+  int total;
+  if (json is Map && json['items'] is List) {
+    raw = json['items'] as List;
+    total = _int(json['total']);
+  } else if (json is List) {
+    raw = json;
+    total = json.length;
+  } else {
+    return null;
+  }
+  final items = [
+    for (final item in raw)
+      if (item is Map) RommRom.fromJson(item.cast<String, dynamic>()),
+  ];
+  if (total < items.length) total = items.length;
+  return RommRomPage(items, total);
+}
+
+/// Ces titres en une seule recherche RomM (« a|b », compris depuis RomM 4.7).
+/// Le plus long morceau sans ponctuation suffit : « Zelda: Ocarina » et
+/// « Zelda - Ocarina » se trouvent pareil. Pur, testé.
+String rommSearchOf(Iterable<String> titles) {
+  final sign = RegExp(r'[^\p{L}\p{N}\s]+', unicode: true);
+  return {
+    for (final title in titles)
+      title
+          .split(sign)
+          .map((part) => part.trim())
+          .fold('', (longest, part) => part.length > longest.length ? part : longest),
+  }.where((part) => part.length > 1).join('|');
 }
 
 /// Un jeu seul, de `GET /api/roms/{id}`, ou null.
@@ -512,10 +586,12 @@ int? rommRomIdFromSaveKey(String key) {
 /// Le nom du fichier d'état que VJOD range dans RomM pour [key]. Toujours le
 /// même pour un jeu, un émulateur et une personne : RomM remplace l'ancien
 /// au lieu d'en ajouter un. Sur le compte partagé, [owner] (voir
-/// [rommOwnerTag]) sépare les parties de chacun.
-String rommStateFileName(String key, {String owner = ''}) {
+/// [rommOwnerTag]) sépare les parties de chacun. [other] : la partie mise de
+/// côté quand deux appareils ont joué chacun la leur.
+String rommStateFileName(String key, {String owner = '', bool other = false}) {
   final safe = key.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-  return owner.isEmpty ? '$safe.state' : '$safe--$owner.state';
+  final name = owner.isEmpty ? safe : '$safe--$owner';
+  return other ? '$name--autre.state' : '$name.state';
 }
 
 /// Un état rangé dans RomM.
@@ -562,6 +638,93 @@ RommState? rommStateFor(
   }
   return best;
 }
+
+/// La date (`updated_at`) de l'état que RomM vient de ranger, ou ''.
+String parseRommStateDate(String body) {
+  try {
+    final json = jsonDecode(body);
+    return json is Map ? _str(json['updated_at']) : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+/// Deux dates de RomM qui désignent la même version : sa base arrondit
+/// parfois à la seconde ce qu'il a répondu au dixième.
+bool sameRommVersion(String a, String b) {
+  if (a.isEmpty || b.isEmpty) return false;
+  if (a == b) return true;
+  final x = DateTime.tryParse(a);
+  final y = DateTime.tryParse(b);
+  if (x == null || y == null) return false;
+  return x.difference(y).abs() <= const Duration(seconds: 1);
+}
+
+/// Ce que l'appareil note, à côté de sa copie d'une partie, sur celle rangée
+/// dans RomM : la dernière version vue d'ici, et si la copie attend encore
+/// d'y partir. Sans ça, une partie finie pendant que RomM est coupé serait
+/// remplacée par l'ancienne au lancement suivant.
+class RommSaveNote {
+  /// La clé de sauvegarde du lecteur et la personne, pour renvoyer la copie
+  /// sans rouvrir le jeu.
+  final String key;
+  final String owner;
+
+  /// `updated_at` de la version lue ou envoyée d'ici en dernier ('' : aucune).
+  final String seen;
+
+  /// Quand la copie a été faite, tant que RomM ne l'a pas ('' : il l'a).
+  final String pendingSince;
+
+  const RommSaveNote({
+    this.key = '',
+    this.owner = '',
+    this.seen = '',
+    this.pendingSince = '',
+  });
+
+  bool get pending => pendingSince.isNotEmpty;
+
+  /// [state] vient d'un autre appareil : on ne l'a jamais lu ici.
+  bool isNews(RommState state) => !sameRommVersion(state.updatedAt, seen);
+
+  /// Un autre appareil a joué après la copie qui attend.
+  bool isOutrunBy(RommState state) {
+    final theirs = DateTime.tryParse(state.updatedAt);
+    final ours = DateTime.tryParse(pendingSince);
+    return isNews(state) &&
+        theirs != null &&
+        ours != null &&
+        theirs.isAfter(ours);
+  }
+
+  String encode() => jsonEncode({
+    'cle': key,
+    'qui': owner,
+    'vu': seen,
+    'a_envoyer': pendingSince,
+  });
+
+  factory RommSaveNote.decode(String raw) {
+    try {
+      final json = jsonDecode(raw);
+      if (json is! Map) return const RommSaveNote();
+      return RommSaveNote(
+        key: _str(json['cle']),
+        owner: _str(json['qui']),
+        seen: _str(json['vu']),
+        pendingSince: _str(json['a_envoyer']),
+      );
+    } catch (_) {
+      return const RommSaveNote();
+    }
+  }
+}
+
+/// Dit quand RomM n'a pas reçu la partie mais qu'elle est à l'abri ici.
+const String rommSaveKeptMessage =
+    'RomM n\'a pas reçu ta partie : elle est gardée sur cet appareil et '
+    'partira toute seule.';
 
 /// La version de RomM dans la réponse de `GET /api/heartbeat`
 /// (`SYSTEM.VERSION`) : '' si c'est bien RomM sans version lisible, null si

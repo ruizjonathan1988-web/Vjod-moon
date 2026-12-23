@@ -150,6 +150,18 @@ void main() {
       expect(detail.bios, isEmpty);
     });
 
+    test('la console se montre par son nom, pas par son numéro', () {
+      final rom = RommRom.fromJson({
+        ..._rom(42),
+        'platform_display_name': 'Super Nintendo',
+      });
+      expect(rom.toSummary().system, '3');
+      expect(rom.toSummary().systemLabel, 'Super Nintendo');
+      expect(rom.toDetail().systemLabel, 'Super Nintendo');
+      expect(shownGameSystem('3'), isEmpty);
+      expect(shownGameSystem('snes'), 'snes');
+    });
+
     test('sans nom trouvé, le titre est le nom du fichier', () {
       expect(RommRom.fromJson(_rom(1, fsName: 'Zelda.sfc')).title, 'Zelda');
     });
@@ -157,6 +169,43 @@ void main() {
     test('un jeu en plusieurs fichiers arrive en .zip', () {
       final rom = RommRom.fromJson(_rom(5, fsName: 'Final Fantasy VII', multi: true));
       expect(rom.fileName, 'Final Fantasy VII.zip');
+    });
+
+    test('un jeu seul dans son dossier garde le vrai nom de son fichier', () async {
+      final nested = {
+        ..._rom(7, fsName: 'Crash Bandicoot (Europe)', fsSlug: 'psx'),
+        'has_nested_single_file': true,
+      };
+      final fake = _FakeRomm(
+        (o) => o.uri.path.endsWith('/roms/7')
+            ? _json({
+                ...nested,
+                'files': [
+                  {'file_name': 'Crash Bandicoot (Europe).chd'},
+                ],
+              })
+            : _json({
+                'items': [nested],
+                'total': 1,
+              }),
+      );
+      final api = RommGamesApi('https://h', 'rmm_jeton', dio: _dio(fake));
+      // Déjà vu dans la liste, qui ne donne que le nom du dossier.
+      await api.getFirstGames('3', limit: 48);
+      final detail = await api.getGame('romm', '7');
+      expect(detail?.fileName, 'Crash Bandicoot (Europe).chd');
+
+      // Avec d'autres fichiers à côté, RomM envoie une archive.
+      expect(
+        RommRom.fromJson({
+          ...nested,
+          'files': [
+            {'file_name': 'Crash Bandicoot (Europe).chd'},
+            {'file_name': 'notice.pdf'},
+          ],
+        }).fileName,
+        'Crash Bandicoot (Europe).zip',
+      );
     });
 
     test('une page de jeux et une ancienne liste se lisent', () {
@@ -267,6 +316,61 @@ void main() {
         'https://h/romm/assets/romm/resources/roms/3/7/cover/small.png',
       );
       expect(api.thumbUrl(libraryId: rommLibraryId, gameId: '9999'), '');
+    });
+
+    test('une rangée ne demande que ses jaquettes, sans les calculs du site de RomM', () async {
+      final fake = _FakeRomm(
+        (_) => _json({
+          'items': [_rom(1), _rom(2, fsSlug: 'ps2')],
+          'total': 900,
+        }),
+      );
+      final api = RommGamesApi('https://h', 'rmm_jeton', dio: _dio(fake));
+      final games = await api.getFirstGames('3', limit: 48);
+      expect(games.map((g) => g.id), ['1']);
+      final asked = fake.requests.single.uri.queryParameters;
+      expect(asked['platform_ids'], '3');
+      expect(asked['limit'], '48');
+      expect(asked['with_char_index'], 'false');
+      expect(asked['with_rom_id_index'], 'false');
+      expect(asked['with_filter_values'], 'false');
+    });
+
+    test('chercher quels jeux on a déjà ne lit pas toute la console', () async {
+      final fake = _FakeRomm(
+        (_) => _json({
+          'items': [_rom(9, name: 'Kirby\'s Dream Land')],
+          'total': 1,
+        }),
+      );
+      final api = RommGamesApi('https://h', 'rmm_jeton', dio: _dio(fake));
+      final games = await api.findGames('3', [
+        'Kirby\'s Dream Land',
+        'The Legend of Zelda: Link\'s Awakening',
+        'Tetris',
+      ]);
+      expect(games.single.title, 'Kirby\'s Dream Land');
+      expect(
+        fake.requests.single.uri.queryParameters['search_term'],
+        's Dream Land|The Legend of Zelda|Tetris',
+      );
+      expect(await api.findGames('3', const []), isEmpty);
+      expect(fake.requests, hasLength(1));
+    });
+
+    test('une page d\'erreur n\'est pas une console vide', () async {
+      final fake = _FakeRomm(
+        (_) => ResponseBody.fromString('<html>502</html>', 200),
+      );
+      final api = RommGamesApi('https://h', 'rmm_jeton', dio: _dio(fake));
+      await expectLater(
+        api.getGames(rommLibraryId, system: '3'),
+        throwsA(isA<RommException>()),
+      );
+      await expectLater(
+        api.getSystems(rommLibraryId),
+        throwsA(isA<RommException>()),
+      );
     });
 
     test('le téléchargement prend le fichier du jeu', () async {
