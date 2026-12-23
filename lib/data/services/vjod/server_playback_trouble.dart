@@ -21,7 +21,7 @@ class ServerPlaybackTrouble {
       _manager.bringupStateStream.listen(onBringup),
       _manager.sessionEndedStream.listen((_) => _closeSoon()),
       _manager.state.bufferingStream.listen(_trouble.buffering),
-      _manager.state.positionStream.listen(_trouble.position),
+      _manager.state.positionStream.listen(onPosition),
     ];
   }
 
@@ -31,13 +31,68 @@ class ServerPlaybackTrouble {
   late final List<StreamSubscription<Object?>> _subs;
   Timer? _closing;
 
+  /// Le film que le lecteur dit prêt, tant que son image n'est pas là. Media3
+  /// se dit prêt dès l'ouverture, parfois bien avant : le croire faisait passer
+  /// un démarrage de deux minutes pour un démarrage immédiat.
+  AggregatedItem? _awaitingPicture;
+  Duration _lastPosition = Duration.zero;
+
+  /// Mis en pause avant l'image : l'attente ne veut plus rien dire. Rien
+  /// n'annonce cette pause (la position ne bouge pas encore), alors on regarde.
+  bool _pausedBeforePicture = false;
+  Timer? _pauseWatch;
+
+  /// Un pas plus grand est un saut (la reprise), pas l'image qui avance.
+  static const _playingStep = Duration(seconds: 5);
+
+  static const _live = {'Program', 'TvChannel', 'LiveTvChannel'};
+
   String get playerName =>
       (_manager.backend?.runtimeType.toString() ?? '').replaceAll('PlayerBackend', '').replaceAll('Backend', '');
 
   /// Ni la musique, ni les bandes-annonces, ni les génériques de lancement.
   static const _watched = {'Movie', 'Episode', 'Video', 'MusicVideo', 'Recording', 'Program', 'TvChannel', 'LiveTvChannel'};
 
+  /// L'image est là quand la position avance d'elle-même.
+  void onPosition(Duration p) {
+    final item = _awaitingPicture;
+    final last = _lastPosition;
+    _lastPosition = p;
+    if (item != null) {
+      final step = p - last;
+      if (step > Duration.zero && step <= _playingStep) {
+        if (_pausedBeforePicture) _open(item);
+        _stopAwaiting();
+        _trouble.picture();
+      }
+    }
+    _trouble.position(p);
+  }
+
+  void _open(AggregatedItem item) => _trouble.open(item.id, title: item.displayTitle, source: 'serveur');
+
+  void _awaitPicture(AggregatedItem item) {
+    _awaitingPicture = item;
+    _pausedBeforePicture = false;
+    _lastPosition = _manager.state.position;
+    _pauseWatch?.cancel();
+    _pauseWatch = Timer.periodic(const Duration(seconds: 2), (watch) {
+      if (_manager.state.playWhenReady != false) return;
+      watch.cancel();
+      _pausedBeforePicture = true;
+      _trouble.failed();
+    });
+  }
+
+  void _stopAwaiting() {
+    _pauseWatch?.cancel();
+    _pauseWatch = null;
+    _awaitingPicture = null;
+    _pausedBeforePicture = false;
+  }
+
   void onBringup(PlaybackBringupState s) {
+    if (s.phase != PlaybackBringupPhase.ready) _stopAwaiting();
     if (s.phase == PlaybackBringupPhase.idle) {
       _closeSoon();
       return;
@@ -52,10 +107,15 @@ class ServerPlaybackTrouble {
           PlaybackBringupPhase.waitingForReady ||
           PlaybackBringupPhase.seekingResume:
         _closing?.cancel();
-        _trouble.open(item.id, title: item.displayTitle, source: 'serveur');
+        _open(item);
       case PlaybackBringupPhase.ready:
         _closing?.cancel();
-        _trouble.picture();
+        // En direct, la position peut rester sur place : on croit le lecteur.
+        if (_live.contains(item.type)) {
+          _trouble.picture();
+          return;
+        }
+        _awaitPicture(item);
       case PlaybackBringupPhase.failed:
         _closing?.cancel();
         _trouble.failed();
@@ -95,6 +155,7 @@ class ServerPlaybackTrouble {
 
   void dispose() {
     _closing?.cancel();
+    _stopAwaiting();
     _trouble.close();
     for (final s in _subs) {
       unawaited(s.cancel());
