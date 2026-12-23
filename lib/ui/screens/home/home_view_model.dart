@@ -710,6 +710,9 @@ class HomeViewModel extends ChangeNotifier {
   /// The sections whose source failed, or came back empty when that most
   /// likely means it didn't answer, since the last full [load].
   final Map<String, HomeSectionConfig> _gaveNothing = {};
+
+  /// Whether one of the two sources of « Continuer » didn't answer last time.
+  bool _continueIncomplete = false;
   bool _disposedVjod = false;
 
   void _retryEmptySectionsSoon() {
@@ -724,6 +727,7 @@ class HomeViewModel extends ChangeNotifier {
       final due = _gaveNothing.values.toList();
       _gaveNothing.clear();
       _loadDue(due, 2);
+      if (_continueIncomplete) unawaited(_loadResumeAndNextUpInBackground());
     });
   }
 
@@ -3826,18 +3830,36 @@ class HomeViewModel extends ChangeNotifier {
   /// resume row. Resume items win the dedupe.
   void _applyMergedResumeRows(HomeRow? resumeRow, HomeRow? nextUpRow) {
     if (_disposedVjod) return;
-    if (resumeRow == null && nextUpRow == null) return;
+    final existing = _rows.firstWhereOrNull((r) => r.id == 'resume');
+    _continueIncomplete = resumeRow == null || nextUpRow == null;
+    if (_continueIncomplete) _retryEmptySectionsSoon();
+    if (resumeRow == null && nextUpRow == null) {
+      // A place that never had a title in it would spin until the next visit.
+      if (existing != null && existing.items.isEmpty) {
+        _rows = List.of(_rows)..remove(existing);
+        notifyListeners();
+      }
+      return;
+    }
+    // A source that didn't answer keeps what it has on screen: the titles
+    // under way are Continue Watching's, the others Next Up's.
+    List<AggregatedItem> onScreen({required bool underWay}) => [
+      for (final item in existing?.items ?? const <AggregatedItem>[])
+        if ((item.playbackPositionTicks ?? 0) > 0
+            ? underWay
+            : !underWay && !item.isPlayed)
+          item,
+    ];
+    final resumeItems = resumeRow?.items ?? onScreen(underWay: true);
+    final nextUpItems = nextUpRow?.items ?? onScreen(underWay: false);
     final merged = <String, AggregatedItem>{};
-    for (final item in _prefs.filterContinueWatching(
-      resumeRow?.items ?? const [],
-    )) {
+    for (final item in _prefs.filterContinueWatching(resumeItems)) {
       merged[item.id] = item;
     }
-    for (final item in _prefs.filterNextUp(nextUpRow?.items ?? const [])) {
+    for (final item in _prefs.filterNextUp(nextUpItems)) {
       merged.putIfAbsent(item.id, () => item);
     }
     final sorted = merged.values.toList()..sort(_byLastPlayedDate);
-    final existing = _rows.firstWhereOrNull((r) => r.id == 'resume');
     if (existing != null &&
         keepsPagedRow(
           pagedDuringLoad: _rowsPagedThisLoad.contains('resume'),
@@ -3852,7 +3874,9 @@ class HomeViewModel extends ChangeNotifier {
     _rowOffsets['resume'] = _rowPageSize;
     _applyMergedResumeResult(
       sorted,
-      totalCount: (resumeRow?.totalCount ?? 0) + (nextUpRow?.totalCount ?? 0),
+      totalCount:
+          (resumeRow?.totalCount ?? resumeItems.length) +
+          (nextUpRow?.totalCount ?? nextUpItems.length),
     );
   }
 

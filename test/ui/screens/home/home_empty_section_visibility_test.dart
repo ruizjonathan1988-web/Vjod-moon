@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -396,6 +397,76 @@ void main() {
         RecentGame(route: 'jeu', title: 'Jeu', at: DateTime.now()),
       );
     }
+
+    /// Des titres et où chacun en est.
+    HomeRow titles(HomeRowType type, Map<String, int> positions) => HomeRow(
+      id: type == HomeRowType.resume ? 'resume' : 'nextUp',
+      title: '',
+      rowType: type,
+      totalCount: positions.length,
+      items: [
+        for (final MapEntry(:key, :value) in positions.entries)
+          AggregatedItem(
+            id: key,
+            serverId: 'server',
+            rawData: {
+              'Name': key,
+              'UserData': {'PlaybackPositionTicks': value},
+            },
+          ),
+      ],
+    );
+
+    void nextUpGives(Future<HomeRow> Function() answer) => when(
+      () => source.loadNextUp('http://server'),
+    ).thenAnswer((_) => answer());
+
+    test('garde les titres de la liste qui ne répond pas', () async {
+      List<String> shown(HomeViewModel vm) =>
+          [for (final item in vm.rows.single.items) item.id];
+      nextUpGives(() async => titles(HomeRowType.nextUp, {'épisode 2': 0}));
+      final vm = model();
+      await vm.load();
+      await resumeStarted.future;
+      resume.complete(titles(HomeRowType.resume, {'film': 600}));
+      await pumpEventQueue();
+      expect(shown(vm), unorderedEquals(['film', 'épisode 2']));
+
+      nextUpGives(() async => titles(HomeRowType.nextUp, {'épisode 3': 0}));
+      expectResumeLoad();
+      var back = vm.refreshResumeAndNextUp();
+      await resumeStarted.future;
+      resume.completeError(Exception('coupure'));
+      await back;
+      expect(shown(vm), unorderedEquals(['film', 'épisode 3']));
+
+      nextUpGives(() => Future.error(Exception('coupure')));
+      expectResumeLoad();
+      back = vm.refreshResumeAndNextUp();
+      await resumeStarted.future;
+      resume.complete(titles(HomeRowType.resume, {'autre film': 60}));
+      await back;
+      expect(shown(vm), unorderedEquals(['autre film', 'épisode 3']));
+    });
+
+    test('sans réponse, sa place ne tourne pas sans fin et se remplit au second essai', () {
+      fakeAsync((async) {
+        Future<HomeRow> down() => Future.error(Exception('coupure'));
+        nextUpGives(down);
+        when(() => source.loadResume('http://server'))
+            .thenAnswer((_) => down());
+        final vm = model();
+        unawaited(vm.load());
+        async.flushMicrotasks();
+        expect(ids(vm), isEmpty);
+
+        when(() => source.loadResume('http://server')).thenAnswer(
+          (_) async => titles(HomeRowType.resume, {'film': 600}),
+        );
+        async.elapse(const Duration(seconds: 31));
+        expect(ids(vm), ['resume']);
+      });
+    });
 
     test('revient quand un film est commencé après coup', () async {
       final vm = model();
