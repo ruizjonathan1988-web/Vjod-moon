@@ -99,13 +99,21 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     // VJOD 5.49 : les derniers jeux joués dans un émulateur installé se
     // préparent en Wi-Fi, quelques secondes après l'ouverture.
     if (ExternalEmulators.supported) {
-      // Pastille « Prêt » sur les jaquettes des jeux déjà sur l'appareil.
-      unawaited(GameReady.scanReady().then((ready) {
-        if (mounted && ready.isNotEmpty) setState(() {});
-      }));
-      unawaited(Future<void>.delayed(const Duration(seconds: 4), GameReady.prefetchRecents));
+      _refreshReadyBadges();
+      unawaited(Future<void>.delayed(
+        const Duration(seconds: 4),
+        () => mounted ? GameReady.prefetchRecents(this) : null,
+      ));
     }
     _load();
+  }
+
+  /// Pastille « Prêt » sur les jaquettes des jeux déjà sur l'appareil.
+  void _refreshReadyBadges() {
+    if (!ExternalEmulators.supported) return;
+    unawaited(GameReady.scanReady().then((_) {
+      if (mounted) setState(() {});
+    }));
   }
 
   /// Le PC de jeu d'un ami est réglé : sa carte se met en tête, sous « Tous ».
@@ -256,11 +264,14 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   void didPopNext() {
     _routeIsCovered = false;
     if (mounted) setState(() {});
+    // Un jeu a pu être préparé, ou effacé dans les réglages.
+    _refreshReadyBadges();
   }
 
   @override
   void dispose() {
     if (_observedRoute != null) routeLifecycleObserver.unsubscribe(this);
+    GameReady.stopPrefetch(this);
     _retroArtworkTransport?.dispose();
     disposeGridFocusNodes();
     super.dispose();

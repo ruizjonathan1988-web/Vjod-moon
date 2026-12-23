@@ -261,12 +261,24 @@ class MoonbaseGamesApi implements GamesApi {
   }) async {
     final lib = Uri.encodeComponent(libraryId);
     final id = Uri.encodeComponent(gameId);
-    await _dio.download(
-      '/Moonfin/Games/$lib/Rom/$id',
-      destPath,
-      onReceiveProgress: onProgress,
-    );
+    final cancel = _romDownloads[destPath] = CancelToken();
+    try {
+      await _dio.download(
+        '/Moonfin/Games/$lib/Rom/$id',
+        destPath,
+        onReceiveProgress: onProgress,
+        cancelToken: cancel,
+      );
+    } finally {
+      _romDownloads.remove(destPath);
+    }
   }
+
+  /// ROM downloads in flight, by destination.
+  final Map<String, CancelToken> _romDownloads = {};
+
+  @override
+  void cancelRomDownload(String destPath) => _romDownloads[destPath]?.cancel();
 
   @override
   Future<void> downloadBios(

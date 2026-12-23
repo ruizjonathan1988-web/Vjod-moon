@@ -425,25 +425,34 @@ class RommGamesApi extends GamesApi {
     String destPath, {
     void Function(int received, int total)? onProgress,
   }) async {
-    final rom = await _rom(gameId);
-    if (rom == null) throw RommException('Jeu introuvable dans RomM.');
-    final uri = _uri(
-      '/roms/${rom.id}/content/${Uri.encodeComponent(rom.contentName)}',
-    );
+    final cancel = _romDownloads[destPath] = CancelToken();
     try {
+      final rom = await _rom(gameId);
+      if (rom == null) throw RommException('Jeu introuvable dans RomM.');
       await _dio.downloadUri(
-        uri,
+        _uri('/roms/${rom.id}/content/${Uri.encodeComponent(rom.contentName)}'),
         destPath,
         options: Options(
           headers: _auth,
-          receiveTimeout: const Duration(minutes: 30),
+          // Entre deux morceaux, pas pour tout le jeu : une coupure muette se
+          // voit vite, un gros jeu a tout son temps.
+          receiveTimeout: const Duration(seconds: 45),
         ),
         onReceiveProgress: onProgress,
+        cancelToken: cancel,
       );
     } catch (e) {
       throw _error(e);
+    } finally {
+      _romDownloads.remove(destPath);
     }
   }
+
+  /// Les téléchargements en cours, par fichier, pour pouvoir les arrêter.
+  final Map<String, CancelToken> _romDownloads = {};
+
+  @override
+  void cancelRomDownload(String destPath) => _romDownloads[destPath]?.cancel();
 
   /// VJOD 5.62 : l'adresse du fichier du jeu pour le lecteur du navigateur
   /// (version web), ou null si RomM ne passe pas par Ma TV.

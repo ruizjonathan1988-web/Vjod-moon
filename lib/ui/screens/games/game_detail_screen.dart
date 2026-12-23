@@ -166,6 +166,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       routeLifecycleObserver.unsubscribe(this);
       _observedRoute = null;
     }
+    GameReady.stopPrefetch(this);
     _retroArtworkDataSource?.removeSnapshotListener(_onArtworkChanged);
     _retroArtworkDataSource?.dispose();
     _retroArtworkTransport?.dispose();
@@ -316,7 +317,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
         // en Wi-Fi pendant qu'on lit la fiche, et Jouer part aussitôt.
         await GameReady.readyPath(widget.libraryId, game.id);
         if (mounted) setState(() {});
-        await GameReady.prefetch(widget.libraryId, game.id, game.core);
+        await GameReady.prefetch(widget.libraryId, game.id, game.core, this);
         if (mounted) setState(() {});
       }));
 
