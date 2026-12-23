@@ -204,9 +204,17 @@ class ArenaMatchCard extends StatelessWidget {
           ArenaMatchState.waiting => 'À venir',
           ArenaMatchState.bye => 'Passe au tour suivant',
           ArenaMatchState.ready => match.has(me) ? 'À toi de jouer' : 'Prêt',
-          ArenaMatchState.playing => match.live ? 'En direct' : 'En cours',
+          ArenaMatchState.playing => _playing,
           ArenaMatchState.done => 'Terminé',
         };
+  }
+
+  String get _playing {
+    if (match.awaits(me)) {
+      if (match.online && match.room.isNotEmpty) return '${match.host} t’attend';
+      if (match.openingAt(DateTime.now())) return '${match.host} ouvre la partie…';
+    }
+    return match.live ? 'En direct' : 'En cours';
   }
 
   @override

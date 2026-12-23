@@ -1618,12 +1618,24 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (ref == null) return;
     // Un client à part : ce mot part aussi quand l'écran se ferme.
     final api = ArenaApi();
+    final turn = ++_arenaCodeTurn;
     unawaited(
       api
-          .act(_jellyfinName(), ref.cup, 'salon', {'match': ref.match, 'salon': code ?? ''})
+          .shareRoom(
+            _jellyfinName(),
+            ref,
+            code ?? '',
+            wanted: () => turn == _arenaCodeTurn,
+          )
+          .then((said) {
+            if (said.isNotEmpty) _showTransientMessage(said);
+          })
           .whenComplete(api.close),
     );
   }
+
+  /// Le dernier code compte : un envoi qui insiste ne remet pas l'ancien.
+  int _arenaCodeTurn = 0;
 
   Future<void> _beginNetplay(NetplaySetup setup) async {
     if (setup.viaMaTv) {

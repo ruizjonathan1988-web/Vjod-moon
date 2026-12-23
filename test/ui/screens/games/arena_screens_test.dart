@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _MaTv {
   String etat = 'encours';
   String formule = 'elim';
+  List<String> joueurs = ['Jon', 'Maximilienne-Alexandrine', 'Juan', 'Phil'];
   Map<String, Object?> demi = {'id': '1-1', 'tour': 1, 'nom': 'Demi-finale', 'etat': 'pret', 'j1': 'Jon', 'j2': 'Maximilienne-Alexandrine'};
   final gestes = <Map<String, dynamic>>[];
 
@@ -27,7 +28,7 @@ class _MaTv {
     'par': 'Jon',
     'etat': etat,
     'champion': etat == 'fini' ? 'Jon' : null,
-    'joueurs': ['Jon', 'Maximilienne-Alexandrine', 'Juan', 'Phil'],
+    'joueurs': joueurs,
     'matchs': etat == 'inscription'
         ? []
         : [
@@ -125,6 +126,57 @@ void main() {
     await tester.pumpAndSettle();
     expect(tv.gestes.single, containsPair('gagnant', 'Jon'));
     expect(find.text('Terminé'), findsOneWidget);
+    await _leave(tester);
+  });
+
+  // Z5-18 : le bouton choisi devenait « Lancer le tournoi » au deuxième inscrit.
+  testWidgets('à la télécommande : OK sur « Ajouter un joueur » n’est jamais « Lancer »', (tester) async {
+    final tv = _MaTv()
+      ..etat = 'inscription'
+      ..joueurs = ['Jon'];
+    await _show(tester, const Size(960, 540), ArenaCupScreen(cupId: 'ab12', me: 'Jon', api: tv.api()));
+    expect(find.text('Lancer le tournoi'), findsNothing);
+    // Phil s'inscrit de chez lui : la page se relit.
+    tv.joueurs = ['Jon', 'Phil'];
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    expect(find.text('Lancer le tournoi'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(tv.gestes, isEmpty);
+    await tester.tap(find.text('Annuler'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Lancer le tournoi'));
+    await tester.pumpAndSettle();
+    expect(find.text('LANCER AVEC 2 JOUEURS ?'), findsOneWidget);
+    expect(tv.gestes, isEmpty);
+    await tester.tap(find.text('Lancer'));
+    await tester.pumpAndSettle();
+    expect(tv.gestes.single, containsPair('action', 'lancer'));
+    await _leave(tester);
+  });
+
+  testWidgets('l’adversaire voit que la partie s’ouvre, puis qu’on l’attend', (tester) async {
+    final tv = _MaTv();
+    tv.demi = {
+      ...tv.demi,
+      'etat': 'encours',
+      'enligne': true,
+      'salon': '',
+      'hote': 'Maximilienne-Alexandrine',
+      'debut': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    };
+    await _show(tester, const Size(960, 540), ArenaCupScreen(cupId: 'ab12', me: 'Jon', api: tv.api()));
+    expect(find.textContaining('ouvre la partie'), findsOneWidget);
+    tv.demi = {...tv.demi, 'salon': '4827'};
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    expect(find.textContaining('t’attend'), findsOneWidget);
     await _leave(tester);
   });
 
