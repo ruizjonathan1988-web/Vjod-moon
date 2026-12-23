@@ -68,6 +68,12 @@ void main() {
       expect(followsTeam(e, ''), isFalse);
     });
 
+    test('suivre une équipe ne suit pas les épreuves sans adversaire', () {
+      final race = SportEvent.fromJson({..._json(), 'home': 'Grand Prix de Monaco', 'away': ''});
+      expect(followsTeam(race, 'Marseille'), isFalse);
+      expect(followsTeam(race, 'Grand Prix de Monaco'), isTrue);
+    });
+
     test('jamais de cotes en mode enfants', () {
       expect(showSportOdds(wanted: true, kids: false), isTrue);
       expect(showSportOdds(wanted: true, kids: true), isFalse);
