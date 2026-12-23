@@ -59,6 +59,7 @@ import 'ui/screensaver/screensaver_controller.dart';
 import 'ui/screensaver/screensaver_host.dart';
 import 'util/achievement_icons.dart';
 import 'util/app_exit.dart';
+import 'util/focus/arrow_focus.dart';
 import 'util/focus/dpad_keys.dart';
 import 'util/focus/siri_remote_glide.dart';
 import 'util/fullscreen_helper.dart';
@@ -1039,6 +1040,10 @@ class _GlobalShortcutScopeState extends State<_GlobalShortcutScope>
     if ((key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.select) && !altPressed) {
       return activateFocusedTarget(context);
     }
+
+    // Everywhere else Flutter does this itself. The players read the arrows
+    // their own way.
+    if (kIsWeb && !_isPlayerRoute()) return moveFocusWithArrow(event);
 
     return KeyEventResult.ignored;
   }

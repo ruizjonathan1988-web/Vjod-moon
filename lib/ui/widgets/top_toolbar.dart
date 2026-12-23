@@ -957,7 +957,9 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
                   }
                 }
               }
-              if ((PlatformDetection.isTV || PlatformDetection.isDesktop) &&
+              if ((PlatformDetection.isTV ||
+                      PlatformDetection.isDesktop ||
+                      PlatformDetection.isWeb) &&
                   event is KeyDownEvent &&
                   (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
                       event.logicalKey == LogicalKeyboardKey.arrowRight)) {
