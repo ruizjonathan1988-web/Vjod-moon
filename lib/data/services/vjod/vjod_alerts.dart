@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart' show Icons, debugPrint, visibleForTesting;
+import 'package:flutter/material.dart' show AppLifecycleState, Icons, WidgetsBinding, debugPrint, visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get_it/get_it.dart';
@@ -432,6 +432,10 @@ class VjodAlerts {
   static Future<void> _checkNewEpisodes(SeerrNotificationService notify) async {
     final getIt = GetIt.instance;
     if (!getIt.isRegistered<MediaServerClient>()) return;
+    // En arrière-plan, le bandeau passerait sans être vu et l'épisode serait
+    // noté : la tâche de fond s'en charge, ou le retour dans l'appli.
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (PlatformDetection.isMobile && state != null && state != AppLifecycleState.resumed) return;
     final now = DateTime.now();
     // Toutes les 15 minutes suffisent : le serveur n'ajoute pas plus vite.
     if (_episodesCheckedAt != null && now.difference(_episodesCheckedAt!) < const Duration(minutes: 15)) return;
