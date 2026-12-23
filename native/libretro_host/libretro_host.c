@@ -2063,6 +2063,12 @@ static double buffered_seconds(struct lh_host *h) {
   return h->av.sample_rate > 0 ? (double)frames / h->av.sample_rate : 0;
 }
 
+// En réseau, les deux appareils vont au même pas : l'avance rapide ne compte
+// pas, son compris.
+static int speed_factor(struct lh_host *h) {
+  return h->netplay ? 1 : h->fast_forward;
+}
+
 static size_t RETRO_CALLCONV audio_batch_cb(const int16_t *data,
                                             size_t frames) {
   struct lh_host *h = g_session;
@@ -2073,7 +2079,7 @@ static size_t RETRO_CALLCONV audio_batch_cb(const int16_t *data,
   // reports anything close to this many frames in one callback; this is
   // purely a guard against untrusted core input.
   size_t clamped = frames > (size_t)(INT_MAX / 2) ? (size_t)(INT_MAX / 2) : frames;
-  if (h->fast_forward <= 1 && !h->replaying) audio_push(h, data, (int)clamped);
+  if (speed_factor(h) <= 1 && !h->replaying) audio_push(h, data, (int)clamped);
   return frames;
 }
 
@@ -2867,8 +2873,7 @@ static void run_loop(struct lh_host *h) {
       continue;
     }
     pause_flushed = 0;
-    // Pas d'avance rapide à deux : les deux appareils vont au même pas.
-    int iterations = h->netplay ? 1 : h->fast_forward;
+    int iterations = speed_factor(h);
     int np_waiting = 0;
     // Le saut d'images ne sert qu'au jeu seul, à vitesse normale : à deux,
     // les deux appareils doivent dessiner les mêmes images.

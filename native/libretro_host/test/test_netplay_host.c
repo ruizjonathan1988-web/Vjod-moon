@@ -225,11 +225,19 @@ static void test_guest_inside(const char *core, const char *rom,
   write_sram(srm, 9);
   lh_host *h = open_game(core, rom, dir, "np_pile_hote");
   int played = 0;
+  int sound = 0;
   if (h) {
+    // L'avance rapide laissée allumée ne compte pas à deux, son compris.
+    lh_set_fast_forward(h, 4);
     if (lh_netplay_host(h, port, 3) == 0) {
       lh_start(h);
       if (wait_netplay(h, LH_NP_PLAYING, 40)) press_start(h);
+      int16_t pcm[2 * 64];
+      // Vide ce qui date d'avant la partie, puis écoute la partie elle-même.
+      while (lh_read_audio(h, pcm, 64) > 0) {
+      }
       played = wait_netplay(h, LH_NP_PLAYING, 300);
+      sound = lh_read_audio(h, pcm, 64) > 0;
     }
     lh_stop(h);
     lh_destroy(h);
@@ -240,6 +248,7 @@ static void test_guest_inside(const char *core, const char *rom,
   int status = 0;
   waitpid(child, &status, 0);
   CHECK(played && got == (ssize_t)sizeof(seen), "les deux jouent ensemble");
+  CHECK(sound, "le son passe, même avec l'avance rapide restée allumée");
   CHECK(first_byte(srm) == 10, "la pile de l'hôte est enregistrée");
   CHECK(seen[0] == 10, "l'invité joue avec celle de l'hôte");
   CHECK(seen[1] == 5, "le fichier de l'invité n'a pas bougé");
