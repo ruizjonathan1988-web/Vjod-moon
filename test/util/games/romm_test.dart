@@ -171,6 +171,43 @@ void main() {
       expect(rom.fileName, 'Final Fantasy VII.zip');
     });
 
+    test('un jeu seul dans son dossier garde le vrai nom de son fichier', () async {
+      final nested = {
+        ..._rom(7, fsName: 'Crash Bandicoot (Europe)', fsSlug: 'psx'),
+        'has_nested_single_file': true,
+      };
+      final fake = _FakeRomm(
+        (o) => o.uri.path.endsWith('/roms/7')
+            ? _json({
+                ...nested,
+                'files': [
+                  {'file_name': 'Crash Bandicoot (Europe).chd'},
+                ],
+              })
+            : _json({
+                'items': [nested],
+                'total': 1,
+              }),
+      );
+      final api = RommGamesApi('https://h', 'rmm_jeton', dio: _dio(fake));
+      // Déjà vu dans la liste, qui ne donne que le nom du dossier.
+      await api.getFirstGames('3', limit: 48);
+      final detail = await api.getGame('romm', '7');
+      expect(detail?.fileName, 'Crash Bandicoot (Europe).chd');
+
+      // Avec d'autres fichiers à côté, RomM envoie une archive.
+      expect(
+        RommRom.fromJson({
+          ...nested,
+          'files': [
+            {'file_name': 'Crash Bandicoot (Europe).chd'},
+            {'file_name': 'notice.pdf'},
+          ],
+        }).fileName,
+        'Crash Bandicoot (Europe).zip',
+      );
+    });
+
     test('une page de jeux et une ancienne liste se lisent', () {
       final page = parseRommRomPage(
         jsonEncode({'items': [_rom(1), _rom(2)], 'total': 7}),

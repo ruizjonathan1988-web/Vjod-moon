@@ -481,7 +481,10 @@ class RommGamesApi extends GamesApi {
 
   Future<RommRom?> _rom(String gameId) async {
     final cached = _roms[gameId];
-    if (cached != null) return cached;
+    // Seul dans son dossier : la liste ne donne pas le nom du fichier.
+    if (cached != null && (!cached.inFolder || cached.files.isNotEmpty)) {
+      return cached;
+    }
     if (int.tryParse(gameId) == null) return null;
     final rom = parseRommRom(await _getText('/roms/$gameId'));
     if (rom != null) _roms[gameId] = rom;

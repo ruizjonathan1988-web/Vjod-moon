@@ -314,6 +314,13 @@ class RommRom {
   final String fsNameNoExt;
   final int sizeBytes;
   final bool multipleFiles;
+
+  /// Seul fichier de son propre dossier : [fsName] est alors le nom du
+  /// dossier, et le vrai nom n'est que dans [files].
+  final bool inFolder;
+
+  /// Les fichiers du jeu. Vide tant qu'il n'a été lu que dans une liste.
+  final List<String> files;
   final String coverPath;
   final String summary;
   final List<String> genres;
@@ -341,6 +348,8 @@ class RommRom {
     this.fsNameNoExt = '',
     this.sizeBytes = 0,
     this.multipleFiles = false,
+    this.inFolder = false,
+    this.files = const [],
     this.coverPath = '',
     this.summary = '',
     this.genres = const [],
@@ -363,8 +372,13 @@ class RommRom {
 
   /// Le fichier que VJOD met en cache. Un jeu en plusieurs fichiers (CD en
   /// .cue + .bin, dossier) arrive de RomM en une archive .zip, que le lecteur
-  /// ouvre déjà.
-  String get fileName => multipleFiles ? '$fsName.zip' : fsName;
+  /// ouvre déjà. Seul dans son dossier, il arrive tel quel : sans son vrai
+  /// nom, il perdait son extension et ne démarrait pas.
+  String get fileName {
+    final zipped = files.isEmpty ? multipleFiles : files.length > 1;
+    if (zipped) return '$fsName.zip';
+    return files.isEmpty ? fsName : files.single;
+  }
 
   /// Le nom à mettre dans l'adresse de téléchargement.
   String get contentName => fileName;
@@ -395,6 +409,13 @@ class RommRom {
       fsNameNoExt: _str(json['fs_name_no_ext']),
       sizeBytes: _int(json['fs_size_bytes']),
       multipleFiles: json['has_multiple_files'] == true,
+      inFolder: json['has_nested_single_file'] == true,
+      files: [
+        if (json['files'] case final List<dynamic> all)
+          for (final file in all)
+            if (file is Map && _str(file['file_name']).isNotEmpty)
+              _str(file['file_name']),
+      ],
       coverPath: _str(json['path_cover_small']).isNotEmpty
           ? _str(json['path_cover_small'])
           : _str(json['path_cover_large']),

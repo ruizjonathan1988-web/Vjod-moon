@@ -12,6 +12,11 @@ import 'package:moonfin/ui/screens/games/arena/arena_cup_screen.dart';
 import 'package:moonfin/ui/screens/games/arena/arena_home_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Une image valable, d'un seul point.
+final _point = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=',
+);
+
 /// Une Ma TV de poche : un tournoi à 4, dont on peut dire le résultat.
 class _MaTv {
   String etat = 'encours';
@@ -19,6 +24,9 @@ class _MaTv {
   List<String> joueurs = ['Jon', 'Maximilienne-Alexandrine', 'Juan', 'Phil'];
   Map<String, Object?> demi = {'id': '1-1', 'tour': 1, 'nom': 'Demi-finale', 'etat': 'pret', 'j1': 'Jon', 'j2': 'Maximilienne-Alexandrine'};
   final gestes = <Map<String, dynamic>>[];
+
+  /// Combien d'images le match envoie (0 : il est fini).
+  int images = 0;
 
   Map<String, Object?> get cup => {
     'id': 'ab12',
@@ -55,7 +63,11 @@ class _MaTv {
       } else if (r.url.path.endsWith('/tournoi')) {
         body = cup;
       } else if (r.url.path.endsWith('/image')) {
-        return http.Response('{}', 404);
+        if (images == 0) return http.Response('{}', 404);
+        final n = int.parse(r.url.queryParameters['apres']!) + 1;
+        // Après la dernière, Ma TV garde la demande.
+        await Future<void>.delayed(n > images ? const Duration(minutes: 1) : const Duration(milliseconds: 200));
+        return http.Response.bytes(_point, 200, headers: {'x-arena-n': '$n'});
       } else {
         body = {
           'tournois': [cup],
@@ -187,6 +199,25 @@ void main() {
     await tester.pump();
     expect(find.textContaining('t’attend'), findsOneWidget);
     await _leave(tester);
+  });
+
+  testWidgets('la chaîne Arena ne garde en mémoire que l’image à l’écran', (tester) async {
+    final cache = PaintingBinding.instance.imageCache;
+    await _show(
+      tester,
+      const Size(960, 540),
+      ArenaChannelScreen(initial: const ArenaMatchRef('ab12', '1-2'), api: (_MaTv()..images = 6).api()),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    cache.clear();
+    // Les cinq suivantes, une par une.
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage), findsOneWidget);
+    expect(cache.pendingImageCount + cache.currentSize, lessThanOrEqualTo(1));
+    await _leave(tester);
+    await tester.pump(const Duration(minutes: 2));
   });
 
   testWidgets('la chaîne Arena sans match le dit, et se ferme proprement', (tester) async {
