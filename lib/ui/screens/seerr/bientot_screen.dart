@@ -146,7 +146,7 @@ class _BientotScreenState extends State<BientotScreen> {
   void _open(_Coming c) {
     final item = c.item;
     if (item == null) {
-      context.go(Destinations.sport);
+      context.navigateTopLevel(Destinations.sport);
       return;
     }
     context.push(
