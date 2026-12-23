@@ -15,7 +15,7 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
-  VjodRelease('5.96', [
+  VjodRelease('5.97', [
     'VJOD arrive sur les ordinateurs Windows, avec son propre installateur. Il se met à jour depuis l’appli, comme sur Mac.',
   ]),
   VjodRelease('5.95', [
