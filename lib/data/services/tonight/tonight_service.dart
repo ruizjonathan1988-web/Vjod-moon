@@ -7,6 +7,7 @@ import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../../preference/seerr_preferences.dart';
+import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
 import '../../models/aggregated_item.dart';
 import '../../repositories/seerr_repository.dart';
@@ -403,11 +404,18 @@ class TonightService {
     final feedback = TasteFeedback.decode(_prefs.tasteFeedbackJson);
     final blockAdult = _prefs.blockNsfw;
 
+    // Kids Mode keeps to the library: nothing says the age of what Seerr
+    // would add.
+    final kidsMode =
+        GetIt.instance.isRegistered<UserPreferences>() &&
+        GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled);
     SeerrRepository? repo;
     try {
-      final r = await GetIt.instance.getAsync<SeerrRepository>();
-      await r.ensureInitialized();
-      if (r.isAvailable) repo = r;
+      if (!kidsMode) {
+        final r = await GetIt.instance.getAsync<SeerrRepository>();
+        await r.ensureInitialized();
+        if (r.isAvailable) repo = r;
+      }
     } catch (e) {
       debugPrint('[Tonight] Seerr unavailable: $e');
     }
@@ -599,7 +607,7 @@ class TonightService {
       answers: answers,
       precision: precision,
       plans: plans,
-      stalled: await _stalledRequest(source, serverId),
+      stalled: kidsMode ? null : await _stalledRequest(source, serverId),
     );
   }
 

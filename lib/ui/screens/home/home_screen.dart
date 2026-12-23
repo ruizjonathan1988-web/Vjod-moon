@@ -223,6 +223,7 @@ class _HomeShellState extends State<_HomeShell>
 
   bool _lastEnableRadarrCalendar = false;
   bool _lastEnableSonarrCalendar = false;
+  bool _lastKidsMode = false;
   bool _lastMergeRadarrSonarrCalendars = false;
   bool _lastRadarrCalendarShowCinema = true;
   bool _lastRadarrCalendarShowDigital = true;
@@ -287,6 +288,7 @@ class _HomeShellState extends State<_HomeShell>
       UserPreferences.blockedParentalRatings,
     );
     _lastSeerrAvailable = _pluginSyncService.seerrAvailable;
+    _lastKidsMode = _userPrefs.get(UserPreferences.kidsModeEnabled);
     _lastEnableRadarrCalendar = _userPrefs.get(UserPreferences.enableRadarrCalendar);
     _lastEnableSonarrCalendar = _userPrefs.get(UserPreferences.enableSonarrCalendar);
     _lastMergeRadarrSonarrCalendars = _userPrefs.get(UserPreferences.mergeRadarrSonarrCalendars);
@@ -487,6 +489,13 @@ class _HomeShellState extends State<_HomeShell>
       _lastSonarrCalendarShowDate = currentShowSonarrDate;
 
       _viewModel.refresh();
+    }
+    final kidsMode = _userPrefs.get(UserPreferences.kidsModeEnabled);
+    if (kidsMode != _lastKidsMode) {
+      _lastKidsMode = kidsMode;
+      // Kids Mode lets few rows through: none of the others may stay on screen
+      // while the new ones load.
+      _viewModel.refresh(preserveExisting: false);
     }
     _maybeRegisterThemeMusic();
     setState(() {});
@@ -1034,7 +1043,9 @@ class _ContentRowsState extends State<_ContentRows>
 
   /// The mock-up closes Home with a band that leads to Explorer.
   bool get _showVjodExploreBand =>
-      _vjodTheme && GetIt.instance<PluginSyncService>().seerrAvailable;
+      _vjodTheme &&
+      GetIt.instance<PluginSyncService>().seerrAvailable &&
+      !GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled);
 
   /// Down from the last row: scroll to the band and focus its first chip.
   Future<void> _focusVjodExploreBand() async {

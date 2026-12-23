@@ -33,7 +33,8 @@ class MediaBarViewModel extends ChangeNotifier {
       '${_client.baseUrl}|${_client.userId}|${_prefs.get(UserPreferences.mediaBarMode)}'
       '|${_prefs.get(UserPreferences.mediaBarContentType)}'
       '|${_prefs.get(UserPreferences.mediaBarItemCount)}'
-      '|${_prefs.get(UserPreferences.mediaBarSourceType)}';
+      '|${_prefs.get(UserPreferences.mediaBarSourceType)}'
+      '${_prefs.get(UserPreferences.kidsModeEnabled) ? '|kids' : ''}';
 
   final _ratings = <String, Map<String, double>>{};
   final _bookshelfDetails = <String, BookshelfDetail>{};
@@ -50,6 +51,7 @@ class MediaBarViewModel extends ChangeNotifier {
   late String _lastContentType;
   late String _lastItemCount;
   late String _lastSource;
+  late bool _lastKidsMode;
 
   List<MediaBarSlideItem> get items =>
       _state is MediaBarReady ? (_state as MediaBarReady).items : const [];
@@ -133,6 +135,7 @@ class MediaBarViewModel extends ChangeNotifier {
     _lastContentType = _prefs.get(UserPreferences.mediaBarContentType);
     _lastItemCount = _prefs.get(UserPreferences.mediaBarItemCount);
     _lastSource = _prefs.get(UserPreferences.mediaBarSourceType);
+    _lastKidsMode = _prefs.get(UserPreferences.kidsModeEnabled);
     _prefs.addListener(_onPrefsChanged);
     TonightService.instance.answersChanged.addListener(_onTonightChanged);
   }
@@ -173,17 +176,24 @@ class MediaBarViewModel extends ChangeNotifier {
     final contentType = _prefs.get(UserPreferences.mediaBarContentType);
     final itemCount = _prefs.get(UserPreferences.mediaBarItemCount);
     final source = _prefs.get(UserPreferences.mediaBarSourceType);
+    final kidsMode = _prefs.get(UserPreferences.kidsModeEnabled);
+    final kidsModeChanged = kidsMode != _lastKidsMode;
 
     if (mode != _lastMode ||
         contentType != _lastContentType ||
         itemCount != _lastItemCount ||
-        source != _lastSource) {
+        source != _lastSource ||
+        kidsModeChanged) {
       _lastMode = mode;
       _lastContentType = contentType;
       _lastItemCount = itemCount;
       _lastSource = source;
+      _lastKidsMode = kidsMode;
       _tonightRetries = 0;
-      load(force: true);
+      // The slides picked on the other side of Kids Mode go at once, those of
+      // a load still out included.
+      if (kidsModeChanged) _isLoading = false;
+      load(force: true, preserveCurrent: !kidsModeChanged);
     }
   }
 

@@ -210,6 +210,8 @@ class _SearchScreenState extends State<SearchScreen>
   void didPushNext() => widget.remoteSearch?.close();
 
   Future<void> _initSeerr() async {
+    // Kids Mode: nothing says the age of what Seerr finds, so it isn't asked.
+    if (_userPreferences.get(UserPreferences.kidsModeEnabled)) return;
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
@@ -1320,7 +1322,7 @@ class _SearchScreenState extends State<SearchScreen>
         return _buildResults();
       case SearchState.ready
           when _vm.results.isEmpty &&
-              _vm.seerrResults.isEmpty &&
+              !_hasSeerr &&
               _vm.gameResults.isEmpty &&
               _vm.providerResults.isEmpty &&
               !_hasChannels:
@@ -1426,7 +1428,7 @@ class _SearchScreenState extends State<SearchScreen>
     );
     final totalCount =
         _vm.results.fold<int>(0, (s, g) => s + g.items.length) +
-        _vm.seerrResults.length +
+        (_hasSeerr ? _vm.seerrResults.length : 0) +
         _vm.gameResults.length +
         _vm.providerResults.length +
         _channelHits.length +
@@ -1617,7 +1619,7 @@ class _SearchScreenState extends State<SearchScreen>
 
     final groups = _vm.results;
 
-    final hasSeerr = _vm.seerrResults.isNotEmpty;
+    final hasSeerr = _hasSeerr;
     final hasGames = _vm.gameResults.isNotEmpty;
     final hasProvider = _hasProvider;
     final channels = _channelHits;

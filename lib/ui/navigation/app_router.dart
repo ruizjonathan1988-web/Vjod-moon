@@ -247,9 +247,7 @@ final appRouter = GoRouter(
     // The hard gate for Kids Mode. Hiding a nav entry is presentation, but a
     // deep link reaches these screens without one.
     if (getIt<UserPreferences>().get(UserPreferences.kidsModeEnabled) &&
-        (path.startsWith('/admin') ||
-            path.startsWith('/seerr') ||
-            path.startsWith('/live-tv'))) {
+        Destinations.closedInKidsMode(path)) {
       return Destinations.home;
     }
 

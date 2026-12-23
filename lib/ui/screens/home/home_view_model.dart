@@ -393,7 +393,9 @@ class HomeViewModel extends ChangeNotifier {
     // an offline home (and vice versa).
     final offline = _isOffline;
     final shape = RowDataSource.fieldShapeToken;
-    return '$_serverId|$userId|$sections|$multiServer|$merge|$blocked|offline:$offline|fields:$shape';
+    // The rows saved before Kids Mode was turned on must not be painted in it.
+    final kids = _prefs.get(UserPreferences.kidsModeEnabled) ? '|kids' : '';
+    return '$_serverId|$userId|$sections|$multiServer|$merge|$blocked|offline:$offline|fields:$shape$kids';
   }
 
   /// Called again when the resume and next up rows refresh on their own, or

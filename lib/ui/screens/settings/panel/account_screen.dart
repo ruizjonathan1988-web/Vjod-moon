@@ -163,6 +163,13 @@ Future<void> _enableKidsMode(BuildContext context) async {
   // the mode has just taken away. Drop back to the panel, where the only entry
   // left is the way out.
   navigator.popUntil((route) => route.isFirst);
+
+  // The pages under the panel stay as they are: one the mode closes (Films,
+  // Explorer…) would still be there once the panel is.
+  final pages = appRouter.routerDelegate.currentConfiguration.matches;
+  if (pages.any((page) => Destinations.closedInKidsMode(page.matchedLocation))) {
+    appRouter.go(Destinations.home);
+  }
 }
 
 class _ClientCertificatesScreen extends StatefulWidget {
