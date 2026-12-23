@@ -13,7 +13,7 @@ import '../../data/services/vjod/ma_tv_reports.dart';
 import '../../l10n/app_localizations.dart';
 import '../../util/platform_detection.dart';
 import '../../util/vjod_text.dart';
-import '../navigation/app_router.dart' show appRouter;
+import '../navigation/app_router.dart' show PlayerRouteObserver, appRouter;
 import '../screensaver/screensaver_controller.dart';
 import 'track_selector_dialog.dart';
 
@@ -293,8 +293,10 @@ Future<void> _downloadAndInstallWindowsUpdate(
   );
 }
 
-/// Whether a film or a channel is being watched.
+/// Whether a film or a channel is being watched, paused or not.
 bool updateWouldInterrupt() {
+  // A paused film is no longer « playing », but its screen is still there.
+  if (PlayerRouteObserver.instance.isPlayerActive.value) return true;
   final getIt = GetIt.instance;
   return getIt.isRegistered<ScreensaverController>() && getIt<ScreensaverController>().playbackActive;
 }
