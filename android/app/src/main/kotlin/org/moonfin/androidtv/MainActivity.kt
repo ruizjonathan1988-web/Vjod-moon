@@ -677,10 +677,6 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
                     nativePad?.setControllerAssignments(call.argument<String>("assignments") ?: "{}")
                     result.success(true)
                 }
-                "setReservedPorts" -> {
-                    nativePad?.setReservedPorts(call.argument<List<Int>>("ports") ?: emptyList())
-                    result.success(true)
-                }
                 "setStickSnap" -> {
                     val modes = call.argument<Map<String, String>>("modes") ?: emptyMap()
                     nativePad?.setStickSnap(modes)
