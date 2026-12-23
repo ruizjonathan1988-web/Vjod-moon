@@ -155,6 +155,13 @@ enum {
 #define RING 256
 #define PAD_BYTES 14
 #define MAX_MESSAGE (96u << 20)
+// Un invité n'envoie que de petits messages : le plus long est son bonjour,
+// avec l'identifiant du jeu.
+#define MAX_GUEST_MESSAGE 512u
+// Au-delà, un état est encore en route, ou l'autre ne lit plus.
+#define BUSY_BYTES 65536u
+// Un invité n'a jamais autant de manettes en attente d'envoi.
+#define GUEST_OUT_MAX (1u << 20)
 #define CONNECT_TIMEOUT_MS 15000
 #define HANDSHAKE_TIMEOUT_MS 30000
 #define SILENCE_TIMEOUT_MS 20000
@@ -451,6 +458,10 @@ static int flush_out(np_link *l) {
   }
   l->out_off = l->out_len = 0;
   return 0;
+}
+
+static int is_busy(const np_link *l) {
+  return l->out_len - l->out_off > BUSY_BYTES;
 }
 
 // --- Manettes ------------------------------------------------------------------
@@ -1016,6 +1027,11 @@ static void measure_drift(lh_np *np) {
 
 // --- Réception -------------------------------------------------------------
 
+// Deux appareils d'une même partie restent à quelques images l'un de l'autre.
+static int is_near(const lh_np *np, uint32_t frame) {
+  return after(np->frame + RING / 2, frame) && !after(np->frame, frame + RING / 2);
+}
+
 static void host_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
                         uint32_t len) {
   switch (type) {
@@ -1079,7 +1095,7 @@ static void host_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
       host_compare(np, l, get_u32(p));
       break;
     case MSG_PING:
-      send_msg(l, MSG_PONG, p, len);
+      if (len == 8 && !is_busy(l)) send_msg(l, MSG_PONG, p, len);
       break;
     case MSG_PONG:
       if (len >= 8) {
@@ -1112,6 +1128,10 @@ static void guest_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
     case MSG_STATE: {
       if (len < 4) break;
       uint32_t frame = get_u32(p);
+      if (np->st.state == LH_NP_PLAYING && !is_near(np, frame)) {
+        end_session(np, LH_NP_END_PROTOCOL);
+        break;
+      }
       if (len > 4 && np->ops.load_state(np->ops.user, p + 4, len - 4) != 0) {
         uint8_t bye = 0;
         send_msg(l, MSG_BYE, &bye, 1);
@@ -1157,8 +1177,13 @@ static void guest_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
         break;
       }
       int port = p[0];
+      uint32_t first = get_u32(p + 1);
+      if (!is_near(np, first)) {
+        end_session(np, LH_NP_END_PROTOCOL);
+        break;
+      }
       np->my_ports |= (uint8_t)(1u << port);
-      np->known_upto[port] = get_u32(p + 1) - 1u;
+      np->known_upto[port] = first - 1u;
       np->st.my_ports = np->my_ports;
       break;
     }
@@ -1170,7 +1195,7 @@ static void guest_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
       if (len >= 5) np->host_delay = p[4];
       break;
     case MSG_PING:
-      send_msg(l, MSG_PONG, p, len);
+      if (len == 8) send_msg(l, MSG_PONG, p, len);
       break;
     case MSG_PONG:
       if (len >= 8) {
@@ -1190,8 +1215,11 @@ static void guest_handle(lh_np *np, np_link *l, uint8_t type, const uint8_t *p,
 
 // Lit ce qui est arrivé sur [l]. -1 si la liaison est coupée ou illisible.
 static int read_in(lh_np *np, np_link *l) {
+  const uint32_t longest = np->is_host ? MAX_GUEST_MESSAGE : MAX_MESSAGE;
   int broken = 0;
   for (int round = 0; round < 64; round++) {
+    // De quoi tenir un message entier : la suite attendra l'image suivante.
+    if (l->in_len > longest + 65536u) break;
     if (l->in_cap - l->in_len < 65536) {
       size_t cap = l->in_cap ? l->in_cap * 2 : 131072;
       uint8_t *p = (uint8_t *)realloc(l->in, cap);
@@ -1215,7 +1243,7 @@ static int read_in(lh_np *np, np_link *l) {
   while (l->in_len - off >= 5) {
     uint8_t type = l->in[off];
     uint32_t len = get_u32(l->in + off + 1);
-    if (len > MAX_MESSAGE) {
+    if (len > longest) {
       broken = 1;
       if (!np->is_host) end_session(np, LH_NP_END_PROTOCOL);
       break;
@@ -1391,6 +1419,10 @@ static void guest_pump(lh_np *np) {
     end_session(np, LH_NP_END_PEER_LEFT);
     return;
   }
+  if (l->out_len - l->out_off > GUEST_OUT_MAX) {
+    end_session(np, LH_NP_END_PEER_LEFT);
+    return;
+  }
   if (read_in(np, l) != 0) end_session(np, LH_NP_END_PEER_LEFT);
   if (np->st.state == LH_NP_ENDED) {
     // Un adieu préparé en lisant (état illisible…) part quand même.
@@ -1437,7 +1469,8 @@ static void host_between_frames(lh_np *np, const lh_np_pad *local) {
   }
   for (int i = 0; i < LINKS; i++) {
     np_link *l = &np->links[i];
-    if (l->stage == LINK_PLAYING && !l->dead && l->resync_pending) {
+    // Un seul état à la fois : le suivant part quand celui d'avant est arrivé.
+    if (l->stage == LINK_PLAYING && !l->dead && l->resync_pending && !is_busy(l)) {
       l->resync_pending = 0;
       l->has_resynced = 1;
       l->last_resync_frame = np->frame;
