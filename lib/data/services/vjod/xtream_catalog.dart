@@ -10,12 +10,14 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../util/accent_folding.dart';
 import 'tv_playlists.dart';
 import 'xtream_cache_store.dart';
+import '../../../util/vjod_log.dart';
 import '../../../util/vjod_timings.dart';
 
 enum XtreamKind { movie, series }
@@ -946,13 +948,51 @@ class XtreamCatalog {
 
   /// When each catalogue (by [_cacheKey]) last failed to load. A failed one
   /// is passed over for a while so another source can stand in.
-  static final _failedAt = <String, DateTime>{};
-  static const failurePause = Duration(minutes: 30);
+  static final _failures = <String, ({DateTime at, int count})>{};
 
-  /// Whether this catalogue failed to load a short while ago.
-  bool get recentlyFailed {
-    final at = _failedAt[_cacheKey];
-    return at != null && DateTime.now().difference(at) < failurePause;
+  /// How long a failed catalogue is passed over: a one-off hiccup only briefly,
+  /// one that keeps failing for longer each time.
+  static const failurePauses = [
+    Duration(minutes: 1),
+    Duration(minutes: 5),
+    Duration(minutes: 30),
+  ];
+
+  /// The catalogues being checked right now, by [_cacheKey].
+  static final _checking = <String>{};
+
+  static void _noteFailure(String key) {
+    final count = (_failures[key]?.count ?? 0) + 1;
+    _failures[key] = (at: clock.now(), count: count);
+  }
+
+  static bool _resting(String key) {
+    final failure = _failures[key];
+    if (failure == null) return false;
+    if (_checking.contains(key)) return true;
+    final last = failurePauses.length - 1;
+    final pause = failurePauses[failure.count > last ? last : failure.count - 1];
+    return clock.now().difference(failure.at) < pause;
+  }
+
+  /// Ma TV's catalogue at [account], or null while it is passed over after a
+  /// failure. Once the pause is over it is checked again, and comes back as
+  /// soon as it answers.
+  static XtreamCatalog? maTvUnlessResting(XtreamAccount account) {
+    final key = catalogCacheKey(normalizePortal(account.portal), account.username);
+    // Known before building it: the other source stays the current catalogue.
+    if (_resting(key)) return null;
+    final catalog = forPlaylists([account.toPlaylist()]);
+    if (catalog == null || !_failures.containsKey(key)) return catalog;
+    unawaited(catalog._checkMaTv());
+    return null;
+  }
+
+  @visibleForTesting
+  static void resetFailuresForTesting() {
+    _failures.clear();
+    _checking.clear();
+    status.value = '';
   }
 
   /// Where this catalogue is read from, in words.
@@ -1059,8 +1099,9 @@ class XtreamCatalog {
   }
 
   /// Checks that Ma TV answers and has a catalogue, for the settings line.
-  /// A Ma TV without one is passed over for a while (see [recentlyFailed]).
+  /// A Ma TV without one is passed over for a while (see [maTvUnlessResting]).
   Future<void> _checkMaTv() async {
+    if (!_checking.add(_cacheKey)) return;
     try {
       final answer = await _maTvGet('langs', const {});
       final langs = answer is Map && answer['langs'] is List
@@ -1073,14 +1114,19 @@ class XtreamCatalog {
       if (langs.isEmpty) {
         throw StateError('catalogue pas encore construit (Relire films et séries)');
       }
-      _failedAt.remove(_cacheKey);
+      final wasFailing = _failures.remove(_cacheKey) != null;
       status.value =
           'Ma TV : $total titres en ${langs.length} langues, cherchés sur la seedbox';
       // What an earlier version downloaded of it is no longer needed.
       unawaited(deleteCatalogCache(_cacheKey));
+      // The pages drawn meanwhile look again.
+      if (wasFailing) loaded.value++;
     } catch (e) {
-      _failedAt[_cacheKey] = DateTime.now();
+      vjodLogError('Catalogue Ma TV', e);
+      _noteFailure(_cacheKey);
       status.value = 'Ma TV : échec (${_why(e)})';
+    } finally {
+      _checking.remove(_cacheKey);
     }
   }
 
@@ -1100,8 +1146,7 @@ class XtreamCatalog {
 
   static String _why(Object e) {
     if (e is TimeoutException) return 'trop long à arriver';
-    final text = e.toString();
-    return text.startsWith('Bad state: ') ? text.substring(11) : text;
+    return e is StateError ? e.message : vjodErrorText(e);
   }
 
   Map<String, List<XtreamTitle>>? _byTmdb;
@@ -1113,7 +1158,7 @@ class XtreamCatalog {
       (m['${t.kind.name}:${t.tmdbId}'] ??= []).add(t);
     }
     _byTmdb = m;
-    _failedAt.remove(_cacheKey);
+    _failures.remove(_cacheKey);
     _loadedStatus(all, note: _statusNote);
     loaded.value++;
   }
@@ -1321,7 +1366,8 @@ class XtreamCatalog {
     }
     future.catchError((Object e) {
       if (identical(_titles, future)) _titles = null;
-      _failedAt[_cacheKey] = DateTime.now();
+      vjodLogError('Catalogue $sourceName', e);
+      _noteFailure(_cacheKey);
       status.value = '$sourceName : échec (${_why(e)})';
       return <XtreamTitle>[];
     });

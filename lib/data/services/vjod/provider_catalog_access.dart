@@ -138,11 +138,11 @@ XtreamCatalog? currentProviderCatalog() {
     if (maTv == null || !webMayUseCatalog(isMaTv: true, portal: maTv.portal)) return null;
   }
   if (maTv != null) {
-    final catalog = XtreamCatalog.forPlaylists([maTv.toPlaylist()]);
+    final catalog = XtreamCatalog.maTvUnlessResting(maTv);
     // A Ma TV that failed to hand its catalogue a short while ago (not built
-    // yet, unreachable, too slow) gives way to the other sources until it is
-    // tried again.
-    if (catalog != null && !catalog.recentlyFailed) {
+    // yet, unreachable, too slow) gives way to the other sources until it
+    // answers again.
+    if (catalog != null) {
       catalog.serverCatalogUrl = '';
       catalog.onServerAccount = null;
       return catalog;
