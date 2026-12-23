@@ -822,7 +822,14 @@ class HomeViewModel extends ChangeNotifier {
       if (_rows.isEmpty) {
         final cached = await _cacheStore.read(_homeCacheKey());
         if (cached != null && _rows.isEmpty) {
-          _rows = cached;
+          // Nothing tells the age of what is on television: it never shows
+          // under a filter, so no place waits for it there.
+          _rows = activeParentalFilter.isActive
+              ? [
+                  for (final row in cached)
+                    if (row.id != tvNowRowId) row,
+                ]
+              : cached;
           hydratedFromCache = true;
           StartupTimeline.mark('Rangées affichées (mémoire) : ${cached.length}');
           notifyListeners();
@@ -1038,6 +1045,13 @@ class HomeViewModel extends ChangeNotifier {
           _leaveUnseenForLater(sectionsToLoad);
         }
       }
+      // What was on when Home was saved is over: asked first, not after every
+      // other row.
+      unawaited(
+        refreshLiveRows(
+          olderThan: newSectionsOnly ? const Duration(minutes: 2) : null,
+        ),
+      );
 
       Future<void> loadConfigItem(HomeSectionConfig cfg) async {
         if (_disposedVjod) return;
@@ -1125,7 +1139,7 @@ class HomeViewModel extends ChangeNotifier {
             final willRemove =
                 (placeholder != null && r.id == placeholder.id) ||
                 loadedIds.contains(r.id) ||
-                _rowBelongsToConfig(r, cfg);
+                (_rowBelongsToConfig(r, cfg) && !_liveRowIds.contains(r.id));
             if (willRemove) {
               pastSection = true;
             } else if (pastSection) {
@@ -1159,7 +1173,8 @@ class HomeViewModel extends ChangeNotifier {
               // prior load but were not included in the fresh result. This
               // prevents phantom rows when the section's row-set changes
               // (e.g. library added/removed, latestItemsExcludes updated).
-              _rowBelongsToConfig(r, cfg),
+              // The live rows come and go on their own.
+              (_rowBelongsToConfig(r, cfg) && !_liveRowIds.contains(r.id)),
         );
 
         if (loadedRows.isNotEmpty) {
@@ -1200,7 +1215,7 @@ class HomeViewModel extends ChangeNotifier {
       if (!showMergedResume && !_rows.any((r) => r.id == replayRowId)) {
         unawaited(refreshReplay());
       }
-      unawaited(refreshLiveRows());
+      unawaited(refreshLiveRows(olderThan: const Duration(minutes: 2)));
       unawaited(StartupTimeline.finish('Toutes les rangées chargées'));
       _topShelf.update(_rows);
       _watchNext.update(_rows);
@@ -1837,19 +1852,26 @@ class HomeViewModel extends ChangeNotifier {
     try {
       final ids = <String>{...MaTvMemory.favorites, ...MaTvMemory.recent}.toList();
       List<MaTvChannel>? chans;
-      if (ids.isNotEmpty) chans = await client.channelsByIds(ids).timeout(const Duration(seconds: 8), onTimeout: () => null);
+      var answered = true;
+      if (ids.isNotEmpty) {
+        chans = await client.channelsByIds(ids).timeout(const Duration(seconds: 8), onTimeout: () => null);
+        answered = chans != null;
+      }
       final now = DateTime.now();
       // Tes chaînes d'abord ; s'il y en a peu, le premier thème complète.
       if (directNowRow(chans ?? const [], now).length < 6) {
         final cats = await client.categories().timeout(const Duration(seconds: 8), onTimeout: () => null);
+        answered = answered && cats != null;
         final themes = directThemes(cats ?? const [], hasFavorites: false, hasRecent: false);
         if (themes.isNotEmpty) {
           final more = await client.channels(themes.first.id).timeout(const Duration(seconds: 8), onTimeout: () => null);
+          answered = answered && more != null;
           final seen = {for (final c in chans ?? const <MaTvChannel>[]) c.id};
           chans = [...?chans, for (final c in more ?? const <MaTvChannel>[]) if (seen.add(c.id)) c];
         }
       }
       final row = directNowRow(chans ?? const [], now, limit: 12);
+      if (row.isEmpty && !answered) throw StateError('Ma TV ne répond pas');
       if (row.isEmpty) return null;
       final rowIds = [for (final c in row) c.id];
       final cards = [
@@ -1875,7 +1897,7 @@ class HomeViewModel extends ChangeNotifier {
       return _seerrRow(tvNowRowId, 'En ce moment à la télé', cards, totalCount: cards.length);
     } catch (e) {
       debugPrint('[Home] En ce moment : $e');
-      return null;
+      rethrow;
     }
   }
 
@@ -1887,7 +1909,7 @@ class HomeViewModel extends ChangeNotifier {
       final data = await MaTvClient()
           .sports(kinds: choices.kinds, teams: tv.sportServerTeams(choices.teams), limit: 60)
           .timeout(const Duration(seconds: 8), onTimeout: () => null);
-      if (data == null) return null;
+      if (data == null) throw StateError('Ma TV ne répond pas');
       final now = DateTime.now();
       // VJOD 5.77 : le score d'un match enregistré reste caché tant qu'il n'est pas vu.
       if (MaTvRecorder.last == null) await MaTvRecorder().list();
@@ -1916,7 +1938,7 @@ class HomeViewModel extends ChangeNotifier {
       return _seerrRow(sportLiveRowId, 'Sport en direct', cards, totalCount: cards.length);
     } catch (e) {
       debugPrint('[Home] Sport en direct : $e');
-      return null;
+      rethrow;
     }
   }
 
@@ -1924,6 +1946,13 @@ class HomeViewModel extends ChangeNotifier {
   /// (or first), or takes it away when there is nothing on.
   void _placeLiveRow(String id, HomeRow? row) {
     final index = _rows.indexWhere((r) => r.id == id);
+    if (index >= 0 &&
+        _rows[index].items.isNotEmpty &&
+        rowInUse?.call() == id &&
+        !_prefs.get(UserPreferences.kidsModeEnabled) &&
+        !sameCards(_rows[index], row)) {
+      return;
+    }
     if (row == null) {
       if (index >= 0) {
         _rows = List.of(_rows)..removeAt(index);
@@ -1948,13 +1977,77 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Both live rows, brought up to date (after the rows load, and every few
-  /// minutes while the Home is open).
-  Future<void> refreshLiveRows() async {
-    final rows = await Future.wait([_loadSportLiveRow(), _loadTvNowRow(), _loadRecordingsRow()]);
-    _placeLiveRow(sportLiveRowId, rows[0]);
-    _placeLiveRow(tvNowRowId, rows[1]);
-    _placeLiveRow(recordingsRowId, rows[2]);
+  /// The row the remote or the pointer is on, as the screen knows it. A live
+  /// row in use may tell what is on now, but its cards don't become others,
+  /// and it doesn't go, until the viewer has left it.
+  String? Function()? rowInUse;
+
+  /// Whether [after] holds the cards of [before], in the same places.
+  static bool sameCards(HomeRow before, HomeRow? after) =>
+      after != null &&
+      listEquals(
+        [for (final item in before.items) item.id],
+        [for (final item in after.items) item.id],
+      );
+
+  static const _liveRowIds = {sportLiveRowId, tvNowRowId, recordingsRowId};
+  DateTime? _liveAskedAt;
+  final Map<String, DateTime> _liveAnsweredAt = {};
+
+  /// The live rows, brought up to date: as the rows load, then every few
+  /// minutes while Home is on screen, and when it is come back to. Nothing is
+  /// asked if that was done less than [olderThan] ago.
+  Future<void> refreshLiveRows({Duration? olderThan}) async {
+    final asked = _liveAskedAt;
+    final now = DateTime.now();
+    if (olderThan != null && asked != null && now.difference(asked) < olderThan) {
+      return;
+    }
+    // Its address may still be on its way, right after a sign-in: the next
+    // call asks then, however soon.
+    _liveAskedAt = MaTvClient().isConfigured ? now : null;
+    Future<(HomeRow?, bool)> ask(Future<HomeRow?> Function() load) async {
+      try {
+        return (await load(), true);
+      } catch (_) {
+        return (null, false);
+      }
+    }
+
+    // The place kept from last time doesn't wait long for its cards: when it
+    // comes first, the remote's focus waits with it.
+    bool placeWaits() =>
+        _rows.any((r) => r.id == tvNowRowId && r.items.isEmpty);
+    final giveUp = placeWaits()
+        ? Timer(const Duration(seconds: 4), () {
+            if (placeWaits()) _placeLiveRow(tvNowRowId, null);
+          })
+        : null;
+    final answers = await Future.wait([
+      ask(_loadSportLiveRow),
+      ask(_loadTvNowRow),
+      ask(_loadRecordingsRow),
+    ]);
+    giveUp?.cancel();
+    for (final (i, id) in const [sportLiveRowId, tvNowRowId, recordingsRowId].indexed) {
+      final (row, answered) = answers[i];
+      if (answered) {
+        _liveAnsweredAt[id] = DateTime.now();
+      } else if (_liveRowStillHolds(id)) {
+        continue;
+      }
+      _placeLiveRow(id, row);
+    }
+  }
+
+  /// Whether the row [id] can stay when Ma TV didn't answer: a slow moment
+  /// shouldn't take it away, nor should it tell of programmes long over.
+  bool _liveRowStillHolds(String id) {
+    if (!_rows.any((r) => r.id == id && r.items.isNotEmpty)) return false;
+    if (id == recordingsRowId) return true;
+    final at = _liveAnsweredAt[id];
+    return at != null &&
+        DateTime.now().difference(at) < const Duration(minutes: 10);
   }
 
   /// VJOD 5.37 : « Mes enregistrements », ce que la seedbox a enregistré
@@ -1969,7 +2062,8 @@ class HomeViewModel extends ChangeNotifier {
     try {
       final recorder = MaTvRecorder(client: client);
       final recs = await recorder.list().timeout(const Duration(seconds: 8), onTimeout: () => null);
-      final ready = [for (final r in recs?.items ?? const <MaTvRecording>[]) if (r.playable) r]
+      if (recs == null) throw StateError('Ma TV ne répond pas');
+      final ready = [for (final r in recs.items) if (r.playable) r]
         ..sort((a, b) => b.start.compareTo(a.start));
       if (ready.isEmpty) return null;
       final cards = [
@@ -1995,7 +2089,7 @@ class HomeViewModel extends ChangeNotifier {
       return _seerrRow(recordingsRowId, 'Mes enregistrements', cards, totalCount: cards.length);
     } catch (e) {
       debugPrint('[Home] Enregistrements : $e');
-      return null;
+      rethrow;
     }
   }
 

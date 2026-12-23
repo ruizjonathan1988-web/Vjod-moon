@@ -58,6 +58,39 @@ void main() {
     expect(rows?.map((r) => r.rowType), [HomeRowType.resume]);
   });
 
+  test('la télé du moment garde sa place sans ses programmes, le match d’hier s’en va', () async {
+    await store.write('key', [
+      _row('resume', HomeRowType.resume),
+      _row('vjod_sport_live', HomeRowType.pluginDynamic),
+      _row('vjod_tv_now', HomeRowType.pluginDynamic),
+      _row('top10_movies', HomeRowType.pluginDynamic),
+    ]);
+
+    final rows = await store.read('key');
+
+    expect(rows?.map((r) => r.id), ['resume', 'vjod_tv_now', 'top10_movies']);
+    final place = rows![1];
+    expect(place.items, isEmpty);
+    expect(place.isLoading, isTrue);
+    expect(place.hasMore, isFalse);
+  });
+
+  test('la place reste gardée si l’Accueil s’enregistre avant la réponse', () async {
+    await store.write('key', [
+      _row('resume', HomeRowType.resume),
+      const HomeRow(
+        id: 'vjod_tv_now',
+        title: 'En ce moment à la télé',
+        rowType: HomeRowType.pluginDynamic,
+        isLoading: true,
+      ),
+    ]);
+
+    final rows = await store.read('key');
+
+    expect(rows?.map((r) => r.id), ['resume', 'vjod_tv_now']);
+  });
+
   // The home saves once its sections load and again when the resume row
   // refreshes behind them, and the bigger first save takes longer to encode.
   test('a newer save lands after an older one still encoding', () async {

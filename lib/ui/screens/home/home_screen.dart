@@ -121,6 +121,7 @@ import '../vjod_tv/ma_tv_open.dart';
 import '../vjod_tv/ma_tv_widgets.dart' show MaTvColors;
 import '../../../data/services/vjod/ma_tv_replay.dart' show ReplayOrder;
 import '../../../util/vjod_light.dart';
+import '../../../util/while_seen.dart';
 import 'home_arrange.dart';
 
 Color get _homeBackground => AppColorScheme.background;
@@ -233,11 +234,20 @@ class _HomeShellState extends State<_HomeShell>
   static const _selectionDelay = Duration(milliseconds: 150);
   static const _backdropDelay = Duration(milliseconds: 200);
 
+  final _whileSeen = WhileSeen();
+
+  /// What is on television and the match under way change while Home stays
+  /// open, or while the viewer is elsewhere.
+  void _refreshLiveRows() => unawaited(
+    _viewModel.refreshLiveRows(olderThan: const Duration(minutes: 2)),
+  );
+
   @override
   void initState() {
     super.initState();
     InlineBackInterceptor.push(_backToTabs);
     _viewModel = GetIt.instance<HomeViewModel>();
+    _whileSeen.every(const Duration(minutes: 4), _refreshLiveRows);
     // The IPTV provider's catalogue loads only once home and its artwork are
     // up, then refreshes daily.
     ProviderCatalogRefresher.start(homeReady: () => !_viewModel.isLoading);
@@ -321,6 +331,7 @@ class _HomeShellState extends State<_HomeShell>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _whileSeen.follow(context);
     final route = ModalRoute.of(context);
     if (route == null || route == _observedRoute) return;
     if (_observedRoute != null) {
@@ -353,6 +364,7 @@ class _HomeShellState extends State<_HomeShell>
 
   @override
   void dispose() {
+    _whileSeen.dispose();
     InlineBackInterceptor.remove(_backToTabs);
     ProviderCatalogRefresher.webMaTvAddress.removeListener(_onWebMaTvAddress);
     if (_observedRoute != null) {
@@ -391,6 +403,7 @@ class _HomeShellState extends State<_HomeShell>
         _viewModel.refresh(preserveExisting: true, lazily: true);
       } else {
         unawaited(_viewModel.refreshResumeAndNextUp());
+        _refreshLiveRows();
       }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
@@ -610,6 +623,7 @@ class _HomeShellState extends State<_HomeShell>
     // empty, so once it lands, re-assert focus in case it held the focused row.
     Future.delayed(const Duration(milliseconds: 300), () async {
       if (!mounted) return;
+      _refreshLiveRows();
       await _viewModel.refreshResumeAndNextUp();
       if (!mounted) return;
       _contentRowsKey.currentState?.ensureFocusAfterReturnRefresh();
@@ -1418,6 +1432,10 @@ class _ContentRowsState extends State<_ContentRows>
         oldWidget.viewModel.onTastePrompt = null;
       }
       widget.viewModel.onTastePrompt = _promptTaste;
+      if (oldWidget.viewModel.rowInUse == _rowInUse) {
+        oldWidget.viewModel.rowInUse = null;
+      }
+      widget.viewModel.rowInUse = _rowInUse;
     }
     final rowsChanged = !listEquals(oldWidget.viewModel.rows, widget.viewModel.homeRows);
     if (rowsChanged || oldWidget.prefs != widget.prefs) {
@@ -1668,6 +1686,7 @@ class _ContentRowsState extends State<_ContentRows>
     super.initState();
     widget.viewModel.onRequestsReady = _announceReadyRequests;
     widget.viewModel.onTastePrompt = _promptTaste;
+    widget.viewModel.rowInUse = _rowInUse;
     HardwareKeyboard.instance.addHandler(_handleGlobalHardwareKey);
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addObserver(this);
@@ -1739,6 +1758,15 @@ class _ContentRowsState extends State<_ContentRows>
       _checkAllRowsFillViewport();
       _scheduleRowPrefetch();
     });
+  }
+
+  /// The id of the row in use. A finger doesn't rest on any.
+  String? _rowInUse() {
+    if (PlatformDetection.useMobileUi) return null;
+    final at = _activeFocusedRowIndex;
+    return at != null && at >= 0 && at < _rowOffsetIds.length
+        ? _rowOffsetIds[at]
+        : null;
   }
 
   /// Rows land one after another, and one landing or leaving above the row in
@@ -1892,6 +1920,9 @@ class _ContentRowsState extends State<_ContentRows>
     }
     if (widget.viewModel.onTastePrompt == _promptTaste) {
       widget.viewModel.onTastePrompt = null;
+    }
+    if (widget.viewModel.rowInUse == _rowInUse) {
+      widget.viewModel.rowInUse = null;
     }
     HardwareKeyboard.instance.removeHandler(_handleGlobalHardwareKey);
     _rowPrefetchDebounce?.cancel();
@@ -3703,8 +3734,20 @@ class _ContentRowsState extends State<_ContentRows>
     final mediaBarEnabled = _isMediaBarEnabledByMode();
     final mediaBarState = widget.mediaBarViewModel.state;
     final firstRowIndex = rows.indexWhere(_rowHasFocusableItems);
+    final bannerReady =
+        mediaBarEnabled &&
+        mediaBarState is MediaBarReady &&
+        mediaBarState.items.isNotEmpty;
 
-    if (firstRowIndex > 0 && rows.take(firstRowIndex).any((r) => r.isLoading)) {
+    if (firstRowIndex > 0 &&
+        rows
+            .take(firstRowIndex)
+            .any(
+              // The banner has no reason to wait for what is on television.
+              (r) =>
+                  r.isLoading &&
+                  !(bannerReady && r.id == HomeViewModel.tvNowRowId),
+            )) {
       return;
     }
 
