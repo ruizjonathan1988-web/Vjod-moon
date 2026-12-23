@@ -35,6 +35,10 @@ enum GameRequestStatus {
       this == downloading ||
       this == importing;
 
+  /// La demande s'est arrêtée sans donner le jeu : on le dit, et on peut
+  /// redemander.
+  bool get isRefusal => this == failed || this == declined;
+
   /// Le statut Seerr qui donne la même pastille sur l'affiche
   /// (SeerrMediaStatus : 2 demandé, 3 en route, 5 prêt), ou null.
   int? get seerrMediaStatus => switch (this) {
@@ -238,6 +242,37 @@ class GameRequest {
     return system == null || platformSlug == null || platformSlug == system.slug;
   }
 }
+
+/// Les demandes à montrer : celles en cours ou prêtes, puis celles qui ont
+/// échoué ou été refusées, si rien n'a été redemandé depuis pour ce jeu sur
+/// cette console.
+List<GameRequest> followedRequests(List<GameRequest> requests) {
+  String about(GameRequest r) => '${r.catalogId}|${r.platformSlug}';
+  final live = [
+    for (final r in requests)
+      if (r.status.isOpen || r.status == GameRequestStatus.available) r,
+  ];
+  final covered = {for (final r in live) about(r)};
+  final last = <String, GameRequest>{};
+  for (final r in requests) {
+    final known = last[about(r)];
+    if (known == null || r.id > known.id) last[about(r)] = r;
+  }
+  return [
+    ...live,
+    for (final MapEntry(:key, :value) in last.entries)
+      if (value.status.isRefusal && !covered.contains(key)) value,
+  ];
+}
+
+/// La demande à montrer pour [game] sur [system], s'il y en a une.
+GameRequest? followedRequestFor(
+  List<GameRequest> requests,
+  CatalogGame game,
+  GameSystem? system,
+) => followedRequests(
+  requests,
+).where((r) => r.matches(game, system)).firstOrNull;
 
 /// Image utilisable par l'appli : adresse complète, https forcé pour les
 /// adresses « //images.igdb.com », relative complétée par [baseUrl].

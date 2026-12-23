@@ -15,6 +15,7 @@ import 'package:get_it/get_it.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../preference/seerr_preferences.dart';
+import '../../../util/vjod_log.dart';
 
 /// Where IPTV Checker's "Ma TV" answers, and the key its TV routes expect.
 class TvSourcesServer {
@@ -384,7 +385,8 @@ bool maTvAccessCut() {
   }
 }
 
-DateTime? _enrolledAt;
+/// When each profile last asked, so switching profile asks at once.
+final _enrolledAt = <String, DateTime>{};
 
 /// Asks Ma TV for this profile's own key, showing the profile's Jellyfin
 /// token, which Ma TV has Jellyfin check. Kept for the profile; asked again
@@ -395,34 +397,46 @@ Future<bool> enrollMaTv({required String? token, http.Client? client, bool force
   final getIt = GetIt.instance;
   if (!getIt.isRegistered<SeerrPreferences>() || token == null || token.isEmpty) return false;
   final now = DateTime.now();
-  if (!force && _enrolledAt != null && now.difference(_enrolledAt!) < const Duration(minutes: 30)) return false;
   final prefs = getIt<SeerrPreferences>();
+  final profile = prefs.profileId;
+  final last = _enrolledAt[profile];
+  if (!force && last != null && now.difference(last) < const Duration(minutes: 30)) return false;
   final base = sharedTvServer(prefs);
   if (base == null) return false;
-  _enrolledAt = now;
+  _enrolledAt[profile] = now;
   try {
     final uri = base.endpoint('/tv/api/enroll');
     const headers = {'Content-Type': 'application/json'};
     final body = jsonEncode({'token': token});
     final r = await (client?.post(uri, headers: headers, body: body) ?? http.post(uri, headers: headers, body: body))
         .timeout(const Duration(seconds: 15));
+    // The profile changed meanwhile: this answer isn't for the new one.
+    if (prefs.profileId != profile) {
+      _enrolledAt.remove(profile);
+      return false;
+    }
     final before = prefs.vjodTvPersonalJson;
     String next;
     if (r.statusCode == 200) {
       final j = jsonDecode(utf8.decode(r.bodyBytes));
       final key = j is Map ? (j['key']?.toString() ?? '') : '';
-      if (key.isEmpty) return false;
+      if (key.isEmpty) throw const FormatException('réponse sans clé');
       next = jsonEncode({'url': base.url, 'key': key});
     } else if (r.statusCode == 403) {
       next = jsonEncode({'url': base.url, 'cut': true});
-    } else {
-      // 404 (Ma TV before 3.60), Jellyfin unreachable…: nothing changes.
+    } else if (r.statusCode == 404) {
+      // Ma TV before 3.60: nothing changes.
       return false;
+    } else {
+      throw StateError('Ma TV a répondu ${r.statusCode}');
     }
     if (next == before) return false;
     await prefs.setVjodTvPersonalJson(next);
     return true;
-  } catch (_) {
+  } catch (e) {
+    vjodLogError('Ma TV : clé du profil', e);
+    // A passing failure: asked again at the next chance, not in half an hour.
+    _enrolledAt.remove(profile);
     return false;
   }
 }

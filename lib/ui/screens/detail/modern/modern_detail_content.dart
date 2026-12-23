@@ -62,6 +62,7 @@ import '../../../../data/services/seerr/seerr_api_models.dart';
 import '../../../../data/services/plugin_sync_service.dart';
 import '../../../../data/services/book_reader_service.dart';
 import '../detail_layout_metrics.dart';
+import '../play_episode.dart';
 import '../playlist_sort_filter_bar.dart';
 import '../item_detail_screen.dart'
     show
@@ -5690,30 +5691,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
       _vjodOpen(ep);
       return;
     }
-    final manager = GetIt.instance<PlaybackManager>();
-    final hasProgress = !ep.isPlayed &&
-        ((ep.playbackPosition?.inMilliseconds ?? 0) > 0 ||
-            (ep.playedPercentage ?? 0) > 0);
-    final at = shown.indexWhere((e) => e.id == ep.id);
-    final queue = at < 0 ? [ep] : shown.sublist(at);
-    await launchPlayerWhilePreparing(
-      context,
-      manager: manager,
-      destination: Destinations.videoPlayer,
-      startPlayback: (launchSession) async {
-        await runPlaybackStart(
-          launchSession,
-          () => manager.playItems(
-            queue,
-            startIndex: 0,
-            startPosition: hasProgress
-                ? (ep.playbackPosition ?? Duration.zero)
-                : Duration.zero,
-          ),
-        );
-        return true;
-      },
-    );
+    await playEpisodeThenNext(context, ep, shown);
   }
 
   void _vjodOpen(AggregatedItem entry) {

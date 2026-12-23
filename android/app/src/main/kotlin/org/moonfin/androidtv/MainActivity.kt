@@ -539,7 +539,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             PersoApkInstaller.CHANNEL,
-        ).setMethodCallHandler { call, result ->
+        ).also { PersoApkInstaller.channel = it }.setMethodCallHandler { call, result ->
             when (call.method) {
                 "installApk" -> {
                     val path = call.argument<String>("path")
