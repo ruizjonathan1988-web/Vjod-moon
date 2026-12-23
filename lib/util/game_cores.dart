@@ -581,16 +581,27 @@ String coreSettingsKey(String coreId) => 'moonfin-native-$coreId';
 /// the core's own defaults. A single newline byte, not an empty list: the
 /// settings parser already treats it as "no saved options", and it avoids
 /// sending a zero-byte PUT body, which some HTTP stacks and servers mishandle.
-Future<void> resetCoreSettings(GamesApi games, String coreId) =>
-    games.putSave(coreSettingsKey(coreId), const [10], kind: 'settings');
+Future<void> resetCoreSettings(
+  GamesApi games,
+  String coreId, {
+  String? saveId,
+}) => games.putSave(
+  saveId ?? coreSettingsKey(coreId),
+  const [10],
+  kind: 'settings',
+);
 
 /// Reads [coreId]'s persisted options as id -> value. One `id=value` per line;
 /// a line with no `=`, or `=` at position zero, is skipped.
 Future<Map<String, String>> readCoreSettings(
   GamesApi games,
-  String coreId,
-) async {
-  final blob = await games.getSave(coreSettingsKey(coreId), kind: 'settings');
+  String coreId, {
+  String? saveId,
+}) async {
+  final blob = await games.getSave(
+    saveId ?? coreSettingsKey(coreId),
+    kind: 'settings',
+  );
   if (blob == null || blob.isEmpty) return const {};
   final map = <String, String>{};
   for (final line in utf8.decode(blob).split('\n')) {
@@ -605,15 +616,68 @@ Future<Map<String, String>> readCoreSettings(
 Future<void> writeCoreSettings(
   GamesApi games,
   String coreId,
-  Map<String, String> values,
-) {
-  if (values.isEmpty) return resetCoreSettings(games, coreId);
+  Map<String, String> values, {
+  String? saveId,
+}) {
+  if (values.isEmpty) return resetCoreSettings(games, coreId, saveId: saveId);
   final blob = values.entries.map((e) => '${e.key}=${e.value}').join('\n');
   return games.putSave(
-    coreSettingsKey(coreId),
+    saveId ?? coreSettingsKey(coreId),
     utf8.encode(blob),
     kind: 'settings',
   );
+}
+
+/// VJOD : les réglages de [coreId] cherchés dans tous les [stores]. Le serveur
+/// garde ceux de ses jeux, l'appareil ceux des jeux RomM et des siens.
+/// [saveId] : ceux d'un seul jeu, qui passent devant ceux de la console.
+///
+/// Rend aussi les endroits qui ont répondu : écrire dans un autre remplacerait
+/// des réglages qu'on n'a pas pu lire.
+Future<({Map<String, String> values, List<GamesApi> stores})>
+readCoreSettingsEverywhere(
+  List<GamesApi> stores,
+  String coreId, {
+  String? saveId,
+}) async {
+  var values = const <String, String>{};
+  final answered = <GamesApi>[];
+  Object? failure;
+  for (final store in stores) {
+    try {
+      var own = await readCoreSettings(store, coreId, saveId: saveId);
+      if (own.isEmpty && saveId != null) {
+        own = await readCoreSettings(store, coreId);
+      }
+      if (values.isEmpty) values = own;
+      answered.add(store);
+    } catch (e) {
+      failure = e;
+    }
+  }
+  if (answered.isEmpty && failure != null) throw failure;
+  return (values: values, stores: answered);
+}
+
+/// Écrit [values] dans tous les [stores]. Lance l'erreur si aucun ne les a eus
+/// (un serveur sans jeux refuse toujours : l'appareil suffit).
+Future<void> writeCoreSettingsEverywhere(
+  List<GamesApi> stores,
+  String coreId,
+  Map<String, String> values, {
+  String? saveId,
+}) async {
+  var kept = false;
+  Object? failure;
+  for (final store in stores) {
+    try {
+      await writeCoreSettings(store, coreId, values, saveId: saveId);
+      kept = true;
+    } catch (e) {
+      failure = e;
+    }
+  }
+  if (!kept && failure != null) throw failure;
 }
 
 /// The libretro core id for an EmulatorJS core name, or null if there's no

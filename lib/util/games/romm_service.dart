@@ -590,7 +590,11 @@ class RommGamesApi extends GamesApi {
 
   /// La copie des parties sur l'appareil. Null sur le web : pas de dossier,
   /// les parties ne vont que dans RomM.
-  Future<LocalDeviceGamesApi?> _device() async {
+  Future<LocalDeviceGamesApi?> _device() => deviceSaves();
+
+  /// Là où l'appareil garde les parties RomM et les réglages de leurs moteurs,
+  /// que RomM soit branché ou non.
+  static Future<LocalDeviceGamesApi?> deviceSaves() async {
     if (kIsWeb) return null;
     final dir = await GameStorage.saveDir();
     return LocalDeviceGamesApi('${dir.path}/romm');

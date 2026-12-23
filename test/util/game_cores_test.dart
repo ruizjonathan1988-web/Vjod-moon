@@ -12,6 +12,30 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _MockGamesApi extends Mock implements GamesApi {}
 
+/// Un endroit où des réglages sont gardés, ou un serveur muet.
+class _Store extends Fake implements GamesApi {
+  _Store({this.down = false});
+
+  final bool down;
+  final Map<String, List<int>> saves = {};
+
+  @override
+  Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async {
+    if (down) throw Exception('muet');
+    return saves[gameId];
+  }
+
+  @override
+  Future<void> putSave(
+    String gameId,
+    List<int> data, {
+    String kind = 'state',
+  }) async {
+    if (down) throw Exception('muet');
+    saves[gameId] = data;
+  }
+}
+
 void main() {
   _coreOptionDefaultsTests();
 
@@ -450,6 +474,52 @@ void main() {
       ).thenAnswer((_) async => null);
 
       expect(await readCoreSettings(games, 'mupen64plus_next'), isEmpty);
+    });
+
+    // Z5-42 : la page ne connaissait que le serveur Jellyfin.
+    test('les réglages d\'une console valent aussi pour RomM et l\'appareil', () async {
+      final server = _Store();
+      final romm = _Store();
+      await writeCoreSettings(server, 'snes9x', const {'a': '1'});
+
+      final found = await readCoreSettingsEverywhere([server, romm], 'snes9x');
+      expect(found.values, {'a': '1'});
+      await writeCoreSettingsEverywhere(found.stores, 'snes9x', const {'a': '2'});
+      expect(await readCoreSettings(romm, 'snes9x'), {'a': '2'});
+
+      // Serveur muet : l'appareil suffit, et le serveur n'est pas écrasé.
+      final silent = _Store(down: true);
+      final without = await readCoreSettingsEverywhere([silent, romm], 'snes9x');
+      expect(without.values, {'a': '2'});
+      expect(without.stores, [romm]);
+      await expectLater(
+        readCoreSettingsEverywhere([silent], 'snes9x'),
+        throwsA(isA<Exception>()),
+      );
+      await expectLater(
+        writeCoreSettingsEverywhere([silent], 'snes9x', const {'a': '3'}),
+        throwsA(isA<Exception>()),
+      );
+    });
+
+    test('ouverts depuis un jeu, ce sont ses réglages à lui qui changent', () async {
+      final store = _Store();
+      const game = 'moonfin-native-snes9x-7-box';
+      await writeCoreSettings(store, 'snes9x', const {'a': 'console'});
+
+      // Rien pour ce jeu : il suit sa console.
+      final first = await readCoreSettingsEverywhere([store], 'snes9x', saveId: game);
+      expect(first.values, {'a': 'console'});
+
+      await writeCoreSettingsEverywhere(
+        first.stores,
+        'snes9x',
+        const {'a': 'jeu'},
+        saveId: game,
+      );
+      expect(await readCoreSettings(store, 'snes9x'), {'a': 'console'});
+      final again = await readCoreSettingsEverywhere([store], 'snes9x', saveId: game);
+      expect(again.values, {'a': 'jeu'});
     });
   });
 }

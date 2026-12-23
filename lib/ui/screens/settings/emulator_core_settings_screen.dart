@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 
+import '../../../data/services/games/local_games.dart';
 import '../../../playback/native_game_player.dart';
 import '../../../util/game_cores.dart';
 import '../../../util/game_storage.dart';
+import '../../../util/games/romm_service.dart';
 import '../../widgets/focus/dpad_list_tile.dart';
 import '../../widgets/overlay_sheet.dart';
 
@@ -19,12 +21,20 @@ class EmulatorCoreSettingsScreen extends StatefulWidget {
     super.key,
     required this.coreId,
     required this.system,
+    this.games,
+    this.saveId,
   });
 
   final String coreId;
 
   /// The user-facing system name ("Nintendo 64"), for the title.
   final String system;
+
+  /// Ouvert depuis un jeu qui ne démarre pas : là où il garde ses réglages, et
+  /// sous quel nom. Ils passent devant ceux de la console, qui ne le
+  /// répareraient donc pas.
+  final GamesApi? games;
+  final String? saveId;
 
   @override
   State<EmulatorCoreSettingsScreen> createState() =>
@@ -33,7 +43,9 @@ class EmulatorCoreSettingsScreen extends StatefulWidget {
 
 class _EmulatorCoreSettingsScreenState
     extends State<EmulatorCoreSettingsScreen> {
-  final MediaServerClient _client = GetIt.instance<MediaServerClient>();
+  /// Les endroits où un jeu de cette console cherche ses réglages, et qui ont
+  /// répondu.
+  List<GamesApi> _stores = const [];
 
   List<GameCoreOption> _options = const [];
   Map<String, String> _values = {};
@@ -52,6 +64,15 @@ class _EmulatorCoreSettingsScreenState
     _load();
   }
 
+  Future<List<GamesApi>> _findStores() async {
+    final own = widget.games;
+    if (own != null) return [own];
+    final server = GetIt.instance<MediaServerClient>().gamesApi;
+    final romm = await RommGamesApi.deviceSaves();
+    final device = await GameStorage.saveDir();
+    return [?server, ?romm, LocalDeviceGamesApi(device.path)];
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -63,7 +84,7 @@ class _EmulatorCoreSettingsScreenState
         if (!mounted) return;
         setState(() {
           _loading = false;
-          _error = 'This core is not downloaded yet.';
+          _error = 'Ce moteur n\'est pas encore téléchargé.';
         });
         return;
       }
@@ -72,14 +93,17 @@ class _EmulatorCoreSettingsScreenState
       final probed = await player.probeOptions(corePath, systemDir.path);
 
       // Saved values win over defaults, as a real load does.
-      final games = _client.gamesApi;
-      final saved = games == null
-          ? const <String, String>{}
-          : await readCoreSettings(games, widget.coreId);
+      final found = await readCoreSettingsEverywhere(
+        await _findStores(),
+        widget.coreId,
+        saveId: widget.saveId,
+      );
+      final saved = found.values;
       final effective = withCoreOptionDefaults(widget.coreId, saved) ?? saved;
 
       if (!mounted) return;
       setState(() {
+        _stores = found.stores;
         _options = probed;
         _values = {
           for (final o in probed) o.id: effective[o.id] ?? o.current,
@@ -92,17 +116,16 @@ class _EmulatorCoreSettingsScreenState
         // Empty covers both "the core has no options" and "this platform
         // cannot probe" -- only Android implements it so far. Reset still
         // works either way, so point at that rather than dead-ending.
-        // TODO: Localize this.
         _error = probed.isEmpty
-            ? 'This core\'s settings cannot be read on this device. '
-                'You can still reset them to defaults below.'
+            ? 'Les réglages de ce moteur ne se lisent pas sur cet appareil. '
+                'Tu peux quand même les remettre par défaut, en bas.'
             : null;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Could not read this core\'s settings.';
+        _error = 'Impossible de lire les réglages de ce moteur.';
       });
     }
   }
@@ -150,18 +173,19 @@ class _EmulatorCoreSettingsScreenState
   }
 
   Future<void> _save() async {
-    final games = _client.gamesApi;
-    if (games == null) return;
+    if (_stores.isEmpty) return;
     setState(() => _saving = true);
     try {
-      await writeCoreSettings(games, widget.coreId, {
-        ..._loadTimeOnly,
-        ..._values,
-      });
+      await writeCoreSettingsEverywhere(
+        _stores,
+        widget.coreId,
+        {..._loadTimeOnly, ..._values},
+        saveId: widget.saveId,
+      );
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not save these settings.')),
+          const SnackBar(content: Text('Réglage pas enregistré. Réessaie.')),
         );
       }
     } finally {
@@ -170,30 +194,39 @@ class _EmulatorCoreSettingsScreenState
   }
 
   Future<void> _resetToDefaults() async {
-    final games = _client.gamesApi;
-    if (games == null) return;
+    if (_stores.isEmpty) return;
     setState(() => _saving = true);
+    // Show what the next load will actually use.
+    final defaults =
+        withCoreOptionDefaults(widget.coreId, const {}) ?? const {};
+    final values = {
+      for (final o in _options) o.id: defaults[o.id] ?? o.current,
+    };
     try {
-      await resetCoreSettings(games, widget.coreId);
+      await writeCoreSettingsEverywhere(
+        _stores,
+        widget.coreId,
+        // Vide, un jeu reprendrait ceux de sa console : écrits en toutes
+        // lettres pour lui.
+        widget.saveId == null ? const {} : values,
+        saveId: widget.saveId,
+      );
       if (!mounted) return;
-      // Show what the next load will actually use.
-      final defaults =
-          withCoreOptionDefaults(widget.coreId, const {}) ?? const {};
       setState(() {
-        _values = {
-          for (final o in _options) o.id: defaults[o.id] ?? o.current,
-        };
+        _values = values;
         _loadTimeOnly = {};
         _saving = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Settings reset to defaults.')),
+        const SnackBar(content: Text('Réglages remis par défaut.')),
       );
     } catch (_) {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not reset these settings.')),
+        const SnackBar(
+          content: Text('Réglages pas remis par défaut. Réessaie.'),
+        ),
       );
     }
   }
@@ -203,7 +236,7 @@ class _EmulatorCoreSettingsScreenState
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text('${widget.system} settings'),
+        title: Text('Réglages de l\'émulateur · ${widget.system}'),
         actions: [
           if (_saving)
             const Padding(
@@ -248,7 +281,7 @@ class _EmulatorCoreSettingsScreenState
                     child: OutlinedButton.icon(
                       onPressed: _saving ? null : _resetToDefaults,
                       icon: const Icon(Icons.settings_backup_restore),
-                      label: const Text('Reset to defaults'),
+                      label: const Text('Remettre par défaut'),
                     ),
                   ),
                 ),
@@ -282,9 +315,10 @@ class _WarningBanner extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'These are the emulator core\'s own settings. Some combinations '
-              'can stop a game from starting, or close the app while it runs. '
-              'If something breaks, use Reset to defaults below.',
+              'Ce sont les réglages techniques de l\'émulateur. Certains '
+              'peuvent empêcher un jeu de démarrer, ou fermer l\'appli pendant '
+              'qu\'il tourne. Si quelque chose ne va plus, choisis « Remettre '
+              'par défaut » en bas.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onTertiaryContainer,
               ),
