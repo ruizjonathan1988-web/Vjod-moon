@@ -273,6 +273,8 @@ bool followsTeam(SportEvent e, String team) {
   if (k.isEmpty) return false;
   for (final side in [e.home, e.away]) {
     final n = _norm(side);
+    // Un sport sans adversaire (Formule 1) : le camp vide n'est suivi par personne.
+    if (n.isEmpty) continue;
     if (n == k || n.split(' ').contains(k) || k.contains(n)) return true;
   }
   return false;

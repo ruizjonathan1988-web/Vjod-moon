@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart' show Icons, debugPrint;
+import 'package:flutter/material.dart' show Icons, debugPrint, visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get_it/get_it.dart';
@@ -78,7 +78,6 @@ class VjodAlerts {
   static Future<void> _check() async {
     final notify = _notify;
     if (notify == null || _kids) return;
-    await _forgetOldPosts();
     await _checkContribution(notify);
     await _checkNewEpisodes(notify);
     await _checkWatchHere();
@@ -125,7 +124,6 @@ class VjodAlerts {
 
   /// Jusqu'à la 5.95 : les numéros des matchs seulement, sans l'heure.
   static const _oldPostedKey = 'vjod_alerts_kickoffs_scheduled';
-  static Set<String> _oldPosted = const {};
   static Map<String, KickOffMark> _posted = {};
   static bool _postedRead = false;
 
@@ -141,7 +139,6 @@ class VjodAlerts {
   /// suite, sans attendre le prochain passage (on peut fermer VJOD aussitôt).
   static Future<void> syncKickOffs({SportEvent? event}) async {
     if (!PlatformDetection.isMobile || _kids) return;
-    await _forgetOldPosts();
     // D'abord avec ce que le téléphone sait, même sans réseau : ce qui n'est
     // plus suivi se retire, et le match touché se pose.
     await _syncKickOffs([?event], full: false);
@@ -159,30 +156,30 @@ class VjodAlerts {
     }
   }
 
-  /// Une seule fois, en venant de la 5.95 ou d'avant : tout ce qui était posé
-  /// est retiré, puis reposé par ce passage. Le greffon gardait aussi des
+  /// Une seule fois, en venant de la 5.95 ou d'avant, quand on a de quoi
+  /// reposer : ce qui était posé est retiré. Le greffon gardait aussi des
   /// alertes de vieux matchs, perdues dans un redémarrage, que le récepteur de
-  /// démarrage ferait sonner d'un coup.
-  static Future<void> _forgetOldPosts() => _queue = _queue.then((_) async {
-    if (!PlatformDetection.isMobile) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final old = prefs.getStringList(_oldPostedKey);
-      if (old == null) return;
-      await LocalNotificationBootstrap.instance.plugin.cancelAllPendingNotifications();
-      _oldPosted = old.toSet();
-      _contribReposted = false;
-      await prefs.remove(_oldPostedKey);
-    } catch (e) {
-      debugPrint('[Alertes] anciennes alertes : $e');
+  /// démarrage ferait sonner d'un coup. Rend les numéros de ces matchs.
+  static Future<Set<String>> _forgetOldPosts(SharedPreferences prefs, FlutterLocalNotificationsPlugin plugin) async {
+    final old = prefs.getStringList(_oldPostedKey);
+    if (old == null) return const {};
+    final mine = {_contribId, for (final id in _posted.keys) _kickOffId(id)};
+    for (final p in await plugin.pendingNotificationRequests()) {
+      if (!mine.contains(p.id)) await plugin.cancel(id: p.id);
     }
-  });
+    await prefs.remove(_oldPostedKey);
+    return old.toSet();
+  }
 
   /// VJOD 5.54 : le coup d'envoi des matchs suivis est programmé sur le
   /// téléphone, l'alerte sonne même si VJOD est fermé ou en veille.
   /// [full] : [events] est tout ce que Ma TV connaît, pas un seul match.
   static Future<void> _syncKickOffs(List<SportEvent> events, {required bool full}) =>
       _queue = _queue.then((_) => _applyKickOffs(events, full: full));
+
+  /// Un passage complet, comme si Ma TV avait répondu [events].
+  @visibleForTesting
+  static Future<void> kickOffsPass(List<SportEvent> events) => _syncKickOffs(events, full: true);
 
   static Future<void> _applyKickOffs(List<SportEvent> events, {required bool full}) async {
     if (!PlatformDetection.isMobile) return;
@@ -196,12 +193,12 @@ class VjodAlerts {
       final c = SportsChoices.read();
       final now = DateTime.now();
       final plugin = LocalNotificationBootstrap.instance.plugin;
-      if (full && _oldPosted.isNotEmpty) {
+      if (full) {
+        final old = await _forgetOldPosts(prefs, plugin);
         // Déjà sonnées avec l'ancienne version : pas de deuxième annonce.
         for (final e in events) {
-          if (_oldPosted.contains(e.id) && !e.start.isAfter(now)) _posted.putIfAbsent(e.id, () => KickOffMark.of(e));
+          if (old.contains(e.id) && !e.start.isAfter(now)) _posted.putIfAbsent(e.id, () => KickOffMark.of(e));
         }
-        _oldPosted = const {};
       }
       final plan = kickOffPlan(_posted, events, now, c, repost: full && !_reposted);
       // La mémoire suit chaque geste réussi : si le téléphone en refuse un, le

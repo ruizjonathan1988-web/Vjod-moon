@@ -34,11 +34,18 @@ void main() {
     await store.init();
     GetIt.instance.registerSingleton<UserPreferences>(UserPreferences(store));
     final calls = <String>[];
+    final cancelled = <int>[];
     var refuse = false;
     const channel = MethodChannel('dexterous.com/flutter/local_notifications');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
+      if (call.method == 'cancel') cancelled.add((call.arguments as Map)['id'] as int);
+      if (call.method == 'pendingNotificationRequests') {
+        return [
+          {'id': 5, 'title': 'vieux match', 'body': '', 'payload': ''},
+        ];
+      }
       if (refuse && call.method == 'zonedSchedule') throw PlatformException(code: 'refus');
       return null;
     });
@@ -55,19 +62,30 @@ void main() {
       'state': 'pre',
       'start': DateTime.now().add(const Duration(hours: 3)).millisecondsSinceEpoch ~/ 1000,
     });
-    await SportsChoices.toggleReminder(e.id, event: e);
+    SportsChoices.onFollowChanged = (event) => VjodAlerts.syncKickOffs(event: event);
+    addTearDown(() => SportsChoices.onFollowChanged = null);
+
     refuse = true;
-    await VjodAlerts.syncKickOffs(event: e);
-    expect(calls, ['cancelAllPendingNotifications', 'zonedSchedule'], reason: 'les vieilles alertes sont oubliées une fois');
-
+    await SportsChoices.toggleReminder(e.id, event: e);
+    await VjodAlerts.kickOffsPass([e]);
     refuse = false;
+    calls.clear();
+    await VjodAlerts.kickOffsPass([e]);
+    expect(calls, ['zonedSchedule'], reason: 'refusée la première fois, elle se repose');
+
+    calls.clear();
     await VjodAlerts.syncKickOffs(event: e);
-    expect(calls.skip(2), ['zonedSchedule'], reason: 'refusée la première fois, elle se repose');
-    await VjodAlerts.syncKickOffs(event: e);
-    expect(calls, hasLength(3), reason: 'déjà posée');
+    expect(calls, isEmpty, reason: 'déjà posée');
 
     await SportsChoices.toggleReminder(e.id, event: e);
     await VjodAlerts.syncKickOffs(event: e);
-    expect(calls.last, 'cancel');
+    expect(calls, ['cancel']);
+
+    calls.clear();
+    await SportsChoices.toggleReminder(e.id, event: e);
+    await VjodAlerts.syncKickOffs(event: e);
+    expect(calls, ['zonedSchedule'], reason: 'suivi à nouveau, même sans passage de Ma TV');
+    expect(cancelled.first, 5, reason: 'l’alerte d’un vieux match, laissée par l’ancienne version');
+    expect((await SharedPreferences.getInstance()).containsKey('vjod_alerts_kickoffs_scheduled'), isFalse);
   });
 }
