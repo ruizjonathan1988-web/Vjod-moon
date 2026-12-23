@@ -30,6 +30,17 @@ List<MaTvRecording> newlyReadyRecordings(List<MaTvRecording> items, Set<String> 
     if ((r.status == 'done' || r.status == 'partial') && !shown.contains(r.id)) r,
 ];
 
+/// Ce que dit l'alerte des enregistrements prêts : une seule pour tous, deux
+/// alertes vers le même écran se remplaceraient dans le volet du téléphone.
+({String title, String body})? readyRecordingsText(List<MaTvRecording> fresh) {
+  if (fresh.isEmpty) return null;
+  if (fresh.length == 1) {
+    final r = fresh.single;
+    return (title: 'Enregistrement prêt', body: r.subtitle.isEmpty ? r.title : '${r.title} · ${r.subtitle}');
+  }
+  return (title: '${fresh.length} enregistrements prêts', body: alertList([for (final r in fresh) r.title]));
+}
+
 /// VJOD 5.38 : les alertes du téléphone (et un bandeau dans l'appli sur les
 /// autres appareils), tant que VJOD est ouvert :
 /// - « C'est parti » quand un match suivi ou demandé commence ;
@@ -92,7 +103,8 @@ class VjodAlerts {
         if (_scheduled.contains(e.id)) continue;
         final chan = e.channels.isEmpty ? '' : ' sur ${e.channels.first.name}';
         notify.show('C’est parti : ${e.away.isEmpty ? e.home : '${e.home} – ${e.away}'}', '${e.competition}$chan',
-            e.channels.isEmpty ? Destinations.sport : '${Destinations.sport}?watch=${Uri.encodeQueryComponent(e.id)}');
+            e.channels.isEmpty ? Destinations.sport : '${Destinations.sport}?watch=${Uri.encodeQueryComponent(e.id)}',
+            key: 'kick:${e.id}');
       }
     } catch (_) {
       // Le prochain passage réessaie.
@@ -176,9 +188,8 @@ class VjodAlerts {
       await prefs.setStringList(_shownKey, keep.length > 200 ? keep.sublist(keep.length - 200) : keep);
       // Premier passage sur cet appareil : ce qui était déjà prêt ne sonne pas.
       if (saved == null) return;
-      for (final r in fresh) {
-        notify.show('Enregistrement prêt', r.subtitle.isEmpty ? r.title : '${r.title} · ${r.subtitle}', Destinations.home);
-      }
+      final text = readyRecordingsText(fresh);
+      if (text != null) notify.show(text.title, text.body, Destinations.home, key: 'rec:${fresh.first.id}');
     } catch (_) {
       // Le prochain passage réessaie.
     }

@@ -88,7 +88,7 @@ class MaTvAlerts {
       await prefs.setString(_shownKey, jsonEncode(next.shown));
       final notify = GetIt.instance<SeerrNotificationService>();
       for (final a in next.fresh) {
-        notify.show(a.title, a.text, Destinations.liveTvGuide);
+        notify.show(a.title, a.text, Destinations.liveTvGuide, key: 'matv:${a.id}');
       }
     } catch (_) {
       // Une alerte manquée revient à la prochaine vérification.
