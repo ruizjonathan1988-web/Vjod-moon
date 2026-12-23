@@ -144,6 +144,9 @@ class _FakeGamesApi extends GamesApi {
   /// Serveur muet : lire la partie échoue (les réglages, eux, répondent).
   bool statesUnreachable = false;
 
+  /// Serveur figé : enregistrer un réglage ne finit jamais.
+  bool settingsStall = false;
+
   @override
   Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async {
     if (statesUnreachable && kind == 'state') {
@@ -158,6 +161,7 @@ class _FakeGamesApi extends GamesApi {
     List<int> data, {
     String kind = 'state',
   }) async {
+    if (settingsStall && kind == 'settings') await Completer<void>().future;
     saves[gameId] = data;
   }
 }
@@ -1119,6 +1123,26 @@ void main() {
       expect(find.text('home'), findsOneWidget);
       expect(gamesApi.saves[key], [9, 9, 9]);
       expect(player.saveStateCount, 0);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('serveur figé : quitter n\'attend pas plus de quelques secondes', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      player.currentOptions = const {'option': 'valeur'};
+      gamesApi.settingsStall = true;
+      await openGame(tester);
+      await openExitChoices(tester);
+      await tester.tap(find.text('Quitter sans sauvegarder'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Fermeture du jeu…'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.text('home'), findsOneWidget);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

@@ -2765,6 +2765,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     );
   }
 
+  /// Before a restart: a silent server must not hold it back for minutes. The
+  /// write goes on in the background and reports its own failure.
+  Future<void> _persistOptionsBriefly() =>
+      _persistOptions().timeout(const Duration(seconds: 4), onTimeout: () {});
+
   Future<void> _persistOptions() async {
     final games = _gamesApi;
     final coreId = libretroCoreId(widget.core);
@@ -2882,7 +2887,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       for (final option in _options) {
         await _player.setOption(option.id, option.current);
       }
-      await _persistOptions();
+      await _persistOptionsBriefly();
       await _player.restart();
       _ownGameAfterRestart();
     } on PlatformException catch (e) {
@@ -2920,7 +2925,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             )
             .toList(growable: false);
       });
-      await _persistOptions();
+      await _persistOptionsBriefly();
       await _player.restart();
       _ownGameAfterRestart();
     } catch (_) {
@@ -3600,13 +3605,14 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         final coreId = libretroCoreId(widget.core);
         if (options.isNotEmpty && coreId != null) {
           // One short retry only: the user is leaving, so a long ladder here
-          // would read as a hung exit.
+          // would read as a hung exit. Capped too: against a silent server
+          // each attempt waits up to 30 s behind a menu that no longer answers.
           await _writeOptions(
             games,
             coreId,
             options.entries,
             backoff: const [Duration(milliseconds: 250)],
-          );
+          ).timeout(const Duration(seconds: 4));
         }
       }
     } catch (_) {
