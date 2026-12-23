@@ -126,7 +126,8 @@ void main() {
       final follows = ['Paris SG', 'ligue:Ligue 1', 'joueur:Ciryl Gane'];
       expect(follows.map(sportFollowLabel), ['Paris SG', 'Ligue 1', 'Ciryl Gane']);
       expect(follows.map(sportFollowKind), [SportFollowKind.team, SportFollowKind.league, SportFollowKind.player]);
-      expect(sportServerTeams(follows), ['Paris SG', 'Ciryl Gane']);
+      expect(sportServerTeams(follows, {'12', '34'}).first, 'rappel:12,34');
+      expect(sportServerTeams(follows), ['Paris SG', 'Ciryl Gane', 'ligue:Ligue 1']);
     });
   });
 

@@ -253,11 +253,16 @@ String sportFollowKey(SportFollowKind kind, String name) => switch (kind) {
   SportFollowKind.team => name.trim(),
 };
 
-/// Les noms que Ma TV sait mettre en premier (les deux camps d'un match) :
-/// équipes et joueurs, sans les compétitions.
-List<String> sportServerTeams(List<String> follows) => [
+/// Ce que Ma TV met en premier dans sa liste, coupée quand il y a beaucoup de
+/// matchs : les rappels demandés (« rappel:12,34 »), les équipes et les
+/// joueurs, les compétitions (« ligue:Ligue 1 »). Un Ma TV plus ancien ne
+/// connaît que les noms d'équipes, et ne trouve rien pour les autres.
+List<String> sportServerTeams(List<String> follows, [Set<String> reminders = const {}]) => [
+  if (reminders.isNotEmpty) 'rappel:${reminders.join(',')}',
   for (final f in follows)
     if (sportFollowKind(f) != SportFollowKind.league) sportFollowLabel(f),
+  for (final f in follows)
+    if (sportFollowKind(f) == SportFollowKind.league) f,
 ];
 
 /// Whether [team] (as followed) is one of the two sides of [e], or, for a
