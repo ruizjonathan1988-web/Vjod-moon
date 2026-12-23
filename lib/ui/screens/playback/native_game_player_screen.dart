@@ -262,9 +262,15 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   bool _netplayEndHidden = false;
 
   /// L'invité joue la partie de l'hôte : sa propre sauvegarde n'est ni
-  /// chargée au départ ni remplacée en quittant.
+  /// chargée au départ, ni remplacée depuis le menu ou en quittant.
   bool get _isNetplayGuest =>
       widget.netplay != null && !widget.netplay!.isHost;
+
+  /// La partie en ligne est ouverte : tous les appareils vont au même pas.
+  bool get _netplayLive {
+    final status = _netplayStatus;
+    return status != null && status.phase != NetplayPhase.ended;
+  }
 
   bool get _isArena => widget.arena != null;
 
@@ -2156,7 +2162,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       final l10n = AppLocalizations.of(context);
       return [
         _OverlayAction(l10n.gameKeepPlaying, _cancelExitConfirmation),
-        if (!_isArena) _OverlayAction(l10n.gameSaveAndExit, _saveAndExit),
+        if (!_leavesSaveAlone)
+          _OverlayAction(l10n.gameSaveAndExit, _saveAndExit),
         _OverlayAction(l10n.gameExitGame, _exit, danger: true),
       ];
     }
@@ -2180,16 +2187,20 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _OverlayAction('Reprendre', _closeOverlay),
     _OverlayAction('Appuyer sur Start', () => _pressButton(3)),
     _OverlayAction('Appuyer sur Select', () => _pressButton(2)),
-    // Pendant un match d'Arena : ni sauvegarde à charger, ni avance rapide.
-    if (!_isArena) ...[
+    // Un match d'Arena ou la partie d'un ami : la sauvegarde du joueur n'a
+    // rien à y faire, ni dans un sens ni dans l'autre.
+    if (!_leavesSaveAlone) ...[
       _OverlayAction('Sauvegarder la partie', _saveState),
       _OverlayAction('Charger la sauvegarde', _loadState),
+    ],
+    if (!_isArena && !_netplayLive)
       _OverlayAction(
         _fastForward > 1 ? 'Avance rapide : activée' : 'Avance rapide : désactivée',
         _toggleFastForward,
       ),
-    ],
-    _OverlayAction('Recommencer', _restart),
+    // Chez l'invité, recommencer seul ne ferait que le décaler de l'hôte.
+    if (!(_isNetplayGuest && _netplayLive))
+      _OverlayAction('Recommencer', _restart),
     // Hidden when nothing was found to remap, which covers both the Apple
     // platforms (no remapping at all) and a desktop session with no controller
     // plugged in, where the panel would open onto an empty list.
@@ -2518,6 +2529,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
   /// True only when the state actually reached the server.
   Future<bool> _persistState() async {
+    // Dernier filet : rien d'ici ne remplace la sauvegarde d'un invité.
+    if (_leavesSaveAlone) return false;
     final games = _gamesApi;
     final bytes = await _player.saveState();
     if (bytes == null || bytes.isEmpty || games == null) return false;
@@ -3921,6 +3934,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
               child: Text(
                 _isArena
                     ? 'Le match est fini ? VJOD te demandera qui a gagné.'
+                    : _leavesSaveAlone
+                    ? 'Tu joues la partie de ton ami : ta sauvegarde à toi ne change pas.'
                     : 'Quitter ce jeu ? La progression depuis la dernière sauvegarde sera perdue.',
                 style: const TextStyle(color: Colors.white70, fontSize: 18),
               ),

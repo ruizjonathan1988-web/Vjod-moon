@@ -13,6 +13,7 @@ import 'package:go_router/go_router.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/playback/game_netplay.dart';
 import 'package:moonfin/playback/native_game_player.dart';
 import 'package:moonfin/ui/screens/playback/native_controller_mapping_screen.dart';
 import 'package:moonfin/ui/screens/playback/native_game_player_screen.dart';
@@ -260,15 +261,24 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
 
   /// Null captures nothing; a completer lets a test hold the save in flight.
   Completer<Uint8List?>? pendingSaveState;
+  Uint8List? capturedState;
   int saveStateCount = 0;
 
   @override
   Future<Uint8List?> saveState() {
     saveStateCount++;
-    return pendingSaveState?.future ?? Future.value(null);
+    return pendingSaveState?.future ?? Future.value(capturedState);
   }
+
+  /// Les sauvegardes données au moteur, dans l'ordre.
+  final List<List<int>> loadedStates = [];
+  bool loadStateResult = true;
+
   @override
-  Future<bool> loadState(Uint8List data) async => false;
+  Future<bool> loadState(Uint8List data) async {
+    loadedStates.add(data);
+    return loadStateResult;
+  }
   @override
   Future<void> setFastForward(int factor) async {}
   @override
@@ -343,6 +353,102 @@ void main() {
   late _FakeNativeGamePlayer player;
   late _FakeGamesApi gamesApi;
 
+  const nativeControl = MethodChannel('moonfin/native_game_control');
+
+  /// Fait répondre le moteur en réseau : la partie s'ouvre, puis [status] dit
+  /// où elle en est à chaque relève.
+  void mockNetplay(Map<String, Object?> Function() status) {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          nativeControl,
+          (call) async => switch (call.method) {
+            'netplayHost' || 'netplayJoin' => true,
+            'netplayStatus' => status(),
+            _ => null,
+          },
+        );
+  }
+
+  /// L'état de la partie vu par un invité ([phase] : LH_NP_*).
+  Map<String, Object?> guestStatus({
+    required int phase,
+    int end = 0,
+    int frame = 0,
+    int myPorts = 0,
+  }) => {
+    'active': phase != 3,
+    'state': phase,
+    'endReason': end,
+    'isHost': false,
+    'delay': 3,
+    'pingMs': 20,
+    'resyncs': 0,
+    'waitingMs': 0,
+    'frame': frame,
+    'devices': 2,
+    'myPorts': myPorts,
+    'usedPorts': 3,
+  };
+
+  /// Ouvre le jeu depuis l'accueil et attend son image.
+  Future<void> openGame(
+    WidgetTester tester, {
+    NetplaySetup? netplay,
+    bool startFresh = false,
+  }) async {
+    final router = GoRouter(
+      initialLocation: '/home',
+      routes: [
+        GoRoute(
+          path: '/home',
+          builder: (context, state) => const Scaffold(body: Text('home')),
+        ),
+        GoRoute(
+          path: '/game',
+          builder: (context, state) => NativeGamePlayerScreen(
+            libraryId: 'lib1',
+            gameId: 'game1',
+            core: 'snes',
+            startFresh: startFresh,
+            netplay: netplay,
+            player: player,
+          ),
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp.router(
+        routerConfig: router,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+      ),
+    );
+    await tester.pumpAndSettle();
+    router.push('/game');
+    await tester.pump();
+    for (var i = 0; i < 60 && find.byType(Texture).evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.byType(Texture), findsOneWidget);
+  }
+
+  /// Menu › Quitter : les choix de sortie sont à l'écran.
+  Future<void> openExitChoices(WidgetTester tester) async {
+    player.emitMenuPressed();
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Quitter'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quitter'));
+    await tester.pumpAndSettle();
+  }
+
   setUp(() async {
     tempRoot = await Directory.systemTemp.createTemp('native_game_player_test');
     PathProviderPlatform.instance = _FakePathProviderPlatform(tempRoot);
@@ -379,6 +485,8 @@ void main() {
   });
 
   tearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(nativeControl, null);
     await GetIt.instance.reset();
     player.dispose();
     await tempRoot.delete(recursive: true);
@@ -861,6 +969,46 @@ void main() {
 
       expect(find.text('home'), findsOneWidget);
       expect(player.saveStateCount, 1);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('invité en ligne : le menu ne touche jamais à sa sauvegarde', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      mockNetplay(() => guestStatus(phase: 2, frame: 120, myPorts: 2));
+      await openGame(tester, netplay: const NetplaySetup.join('100.64.0.2'));
+      expect(player.loadedStates, isEmpty);
+
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Sauvegarder la partie'), findsNothing);
+      expect(find.text('Charger la sauvegarde'), findsNothing);
+      expect(find.textContaining('Avance rapide'), findsNothing);
+      expect(find.text('Recommencer'), findsNothing);
+      // Les lignes retirées ne sont pas seulement plus bas dans la liste.
+      expect(find.text('Réglages de l\'émulateur'), findsOneWidget);
+
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await openExitChoices(tester);
+      expect(find.text('Save & exit'), findsNothing);
+      expect(
+        find.textContaining('ta sauvegarde à toi ne change pas'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Exit game'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('home'), findsOneWidget);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+      expect(player.saveStateCount, 0);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
