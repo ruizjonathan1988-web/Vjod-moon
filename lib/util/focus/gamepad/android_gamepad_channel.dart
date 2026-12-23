@@ -203,6 +203,15 @@ class AndroidGamepadChannel {
 /// through as a motion event, invisible to Flutter's key pipeline, so it gets
 /// fed to the same synthesizer the desktop path uses.
 class AndroidStickNavigator {
+  /// A native game reads the pad before this channel does, so the stick's
+  /// return to centre would never get here: a direction held since before the
+  /// launch would keep scrolling the app, even after the game.
+  AndroidStickNavigator() {
+    GamepadSuppressor.depth.addListener(() {
+      if (GamepadSuppressor.suppressed) reset();
+    });
+  }
+
   final GamepadKeyRepeater _keys = GamepadKeyRepeater(GamepadKeySynthesizer());
   final Map<String, GamepadNavKey> _heldByAxis = <String, GamepadNavKey>{};
 
