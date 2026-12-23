@@ -504,7 +504,12 @@ class _HomeShellState extends State<_HomeShell>
       _viewModel.refresh(preserveExisting: false);
     }
     _maybeRegisterThemeMusic();
-    setState(() {});
+    // Under another page, one redraw on the way back does for them all.
+    _whileSeen.run(_redraw);
+  }
+
+  void _redraw() {
+    if (mounted) setState(() {});
   }
 
   void onItemSelected(

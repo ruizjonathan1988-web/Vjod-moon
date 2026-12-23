@@ -184,6 +184,10 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
   bool _toolbarHadFocus = false;
   bool _friendsAvailable = FriendsNavSlot.isAvailable();
   List<AggregatedLibrary> _libraries = [];
+
+  /// The multi-server switch as [_libraries] were read, null until they are.
+  bool? _librariesMultiServer;
+
   /// The server answers with live TV channels even though no Live TV library
   /// shows among the user's views (hidden from My media, or a library scope).
   bool _serverHasChannels = false;
@@ -433,7 +437,11 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
   void _onPrefsChanged() {
     if (!mounted) return;
     _updateClock();
-    _scheduleLibrariesReload();
+    // Only the multi-server switch changes where the libraries come from.
+    if (_prefs.get(UserPreferences.enableMultiServerLibraries) !=
+        _librariesMultiServer) {
+      _scheduleLibrariesReload();
+    }
     setState(() {});
   }
 
@@ -497,6 +505,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           ? await GetIt.instance<MultiServerRepository>()
                 .getAggregatedLibraries()
           : await _viewsRepo.getUserViews();
+      _librariesMultiServer = useMultiServer;
 
       unawaited(GetIt.instance<GameLibraryRegistry>().refresh());
 
