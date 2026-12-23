@@ -15,8 +15,11 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
-  VjodRelease('5.92', [
+  VjodRelease('5.94', [
     'VJOD arrive sur les ordinateurs Windows, avec son propre installateur. Il se met à jour depuis l’appli, comme sur Mac.',
+  ]),
+  VjodRelease('5.93', [
+    'Jouer en ligne sur PlayStation (Tekken…) : la partie ne se fige plus au bout de quelques secondes, et l’ami qui rejoint n’est plus déconnecté. Mettez tous VJOD à jour.',
   ]),
   VjodRelease('5.91', [
     'Plus rien à signaler toi-même : quand une chaîne, un film ou un épisode se coupe, se bloque, met trop longtemps à démarrer ou ne se lance pas, VJOD le note tout seul, avec le titre, la minute et l’appareil, pour qu’on puisse réparer.',

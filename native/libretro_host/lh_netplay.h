@@ -71,6 +71,11 @@ typedef struct {
   // Rejoue une image avec ces manettes, sans image ni son. Peut être NULL :
   // alors on attend toujours les manettes des autres.
   void (*replay)(void *user, const lh_np_pad pads[LH_NP_MAX_PLAYERS]);
+  // Empreinte de ce que voit le jeu (sa mémoire vive). Peut être NULL, ou
+  // rendre 0 si elle n'existe pas : on prend alors celle de l'état. L'état de
+  // certains cœurs (PlayStation) contient des choses propres à l'appareil et
+  // n'est jamais deux fois le même.
+  uint32_t (*fingerprint)(void *user);
 } lh_np_ops;
 
 typedef enum {
