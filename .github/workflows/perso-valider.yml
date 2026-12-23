@@ -31,6 +31,13 @@ jobs:
           ls -la
           title=$(gh release view perso-beta --repo "$REPO" --json name -q .name)
           notes=$(gh release view perso-beta --repo "$REPO" --json body -q .body)
+          # Une publication interrompue peut avoir laissé un appareil sans APK.
+          for f in moonfin-fold.apk moonfin-tv.apk; do
+            if [ ! -f "$f" ]; then
+              echo "::error::$f manque dans la version d'essai : relancer « APK perso » avant de valider."
+              exit 1
+            fi
+          done
           # Chaque APK porte son numéro (son libellé). Un fichier d'une autre version que
           # le titre ferait réinstaller la même version en boucle : on ne valide pas.
           gh release view perso-beta --repo "$REPO" --json assets -q '.assets[] | [.name, .label // ""] | @tsv' > libelles.tsv
@@ -45,12 +52,11 @@ jobs:
           done
           gh release create perso-latest --repo "$REPO" --title "$title" --notes "$notes" --prerelease || true
           gh release upload perso-latest "${fichiers[@]}" --repo "$REPO" --clobber
-          # Un APK absent de l'essai (l'allégé 32 bits) ne reste pas dans son ancienne version.
-          for vieux in $(gh release view perso-latest --repo "$REPO" --json assets -q '.assets[].name'); do
-            case "$vieux" in
-              *.apk) [ -f "$vieux" ] || gh release delete-asset perso-latest "$vieux" --repo "$REPO" --yes ;;
-            esac
-          done
+          # L'allégé 32 bits, absent de l'essai, ne reste pas dans son ancienne version.
+          presents=$(gh release view perso-latest --repo "$REPO" --json assets -q '.assets[].name')
+          if [ ! -f moonfin-tv-arm32.apk ] && grep -qx moonfin-tv-arm32.apk <<< "$presents"; then
+            gh release delete-asset perso-latest moonfin-tv-arm32.apk --repo "$REPO" --yes
+          fi
           if [ -f nouveautes.txt ]; then gh release upload perso-latest nouveautes.txt --repo "$REPO" --clobber; fi
           gh release edit perso-latest --repo "$REPO" --title "$title" --notes "$notes"
           echo "Validée : $title"

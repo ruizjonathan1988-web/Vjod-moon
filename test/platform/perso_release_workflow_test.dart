@@ -39,6 +39,8 @@ void main() {
   test('« Valider » recopie les numéros et refuse un APK d’une autre version', () {
     expect(valider, contains(r'fichiers+=("$f#$libelle")'));
     expect(valider, contains(r'[ "$libelle" != "$title" ]'));
-    expect(valider, contains('gh release delete-asset perso-latest'));
+    expect(valider, contains('for f in moonfin-fold.apk moonfin-tv.apk; do'),
+        reason: 'jamais de validation sans les deux APK principaux');
+    expect(RegExp('delete-asset perso-latest (\\S+)').allMatches(valider).map((m) => m[1]), ['moonfin-tv-arm32.apk']);
   });
 }

@@ -206,14 +206,15 @@ jobs:
           # Each APK carries its own number (its label), which the app trusts
           # over the title.
           gh release upload perso-beta "moonfin-fold.apk#$title" "moonfin-tv.apk#$title" --repo "$GITHUB_REPOSITORY" --clobber
+          present=$(gh release view perso-beta --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
           if [ -d apk/moonfin-tv-arm32 ]; then
             cp apk/moonfin-tv-arm32/*.apk moonfin-tv-arm32.apk
             gh release upload perso-beta "moonfin-tv-arm32.apk#$title" --repo "$GITHUB_REPOSITORY" --clobber
-          elif gh release view perso-beta --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx moonfin-tv-arm32.apk; then
+          elif grep -qx moonfin-tv-arm32.apk <<< "$present"; then
             # No light APK this time: the old one goes, a 32-bit box takes the full one.
             gh release delete-asset perso-beta moonfin-tv-arm32.apk --repo "$GITHUB_REPOSITORY" --yes
           fi
-          gh release upload perso-beta nouveautes.txt --repo "$GITHUB_REPOSITORY" --clobber || true
+          gh release upload perso-beta nouveautes.txt --repo "$GITHUB_REPOSITORY" --clobber
           # The title last, once every file is there.
           gh release edit perso-beta --repo "$GITHUB_REPOSITORY" --title "$title" --notes "Nouvelle version. Les nouveautés s'affichent dans l'appli."
 
