@@ -253,6 +253,7 @@ class _HomeShellState extends State<_HomeShell>
     InlineBackInterceptor.push(_backToTabs);
     _viewModel = GetIt.instance<HomeViewModel>();
     _whileSeen.every(const Duration(minutes: 4), _refreshLiveRows);
+    _whileSeen.every(const Duration(minutes: 2), _askPluginAgain);
     _viewModel.whenSeen = _whileSeen.run;
     // The IPTV provider's catalogue loads only once home and its artwork are
     // up, then refreshes daily.
@@ -435,15 +436,25 @@ class _HomeShellState extends State<_HomeShell>
     _lastCanReachServer = canReach;
     // The app itself asks Home to reload, either way the server goes.
     if (!reloads || !mounted) return;
-    // The few tries made at sign-in all missed: without another one, nothing
-    // of Seerr shows until the next launch.
-    if (_pluginSyncService.answeredAt == null) {
-      unawaited(
-        _pluginSyncService.refreshAvailability(
-          GetIt.instance<MediaServerClient>(),
-        ),
-      );
+    _askPluginAgain();
+  }
+
+  /// The few tries made at sign-in may all have missed: without others,
+  /// nothing of Seerr shows until the next launch. Asks nothing once the
+  /// server has answered.
+  void _askPluginAgain() {
+    if (!(_connectivity?.canReachServer ?? true) ||
+        !GetIt.instance.isRegistered<MediaServerClient>()) {
+      return;
     }
+    unawaited(() async {
+      final seerrCameUp = await _pluginSyncService.askAgain(
+        GetIt.instance<MediaServerClient>(),
+      );
+      if (seerrCameUp && mounted) {
+        await _viewModel.refresh(newSectionsOnly: true);
+      }
+    }());
   }
 
   void _onPrefsChanged() {

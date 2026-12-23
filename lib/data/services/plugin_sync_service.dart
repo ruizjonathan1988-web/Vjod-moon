@@ -16,6 +16,7 @@ import 'server_messages_service.dart';
 import 'settings_stream_transport.dart';
 import 'storage_path_service.dart';
 import 'synced_fields.dart';
+import 'vjod/ma_tv_reports.dart';
 import '../../ui/widgets/navigation_layout.dart';
 import '../../preference/home_section_config.dart';
 import '../../preference/preference_constants.dart' as prefs;
@@ -131,6 +132,30 @@ class PluginSyncService extends ChangeNotifier {
   /// Set while sign-in is still working out what the server holds.
   bool _readingProfileOnSignIn = false;
 
+  /// Whether the profile the server holds has yet to be read since sign-in.
+  /// Another device may have changed it: until it is read, nothing goes over
+  /// it.
+  bool _profileUnread = false;
+
+  /// What the last sign-in was given, for [askAgain].
+  String? _signInServerId;
+  String? _seerrUsername;
+
+  /// The sign-in under way, so that two tries at once make one.
+  Future<void>? _signingIn;
+  String? _signingInFor;
+
+  /// Why the last ping brought nothing, and whether the server said that it
+  /// has no such address.
+  String _pingFailure = '';
+  bool _pingNotFound = false;
+
+  /// How many [askAgain] in a row brought nothing, for whom, and whether that
+  /// was enough to go on as if the server had no plugin.
+  int _silentAsks = 0;
+  String? _silentFor;
+  bool _presumedAbsent = false;
+
   PluginSyncService(this._prefs, this._store, {@visibleForTesting Dio? dio})
     : _dio = dio ?? Dio(pluginRequestOptions()) {
     // An injected Dio brings its own adapter, so only the one built here needs
@@ -236,6 +261,8 @@ class PluginSyncService extends ChangeNotifier {
     _clientLogSupported = false;
     _activeThemeCacheServerId = null;
     if (notify) {
+      _signingIn = null;
+      _presumedAbsent = false;
       _setLocalSeerrEnabled(false);
     }
     if (notify) {
@@ -264,10 +291,13 @@ class PluginSyncService extends ChangeNotifier {
       final pingResult = await _ping(client);
       if (pingResult == null) {
         _stopSettingsStream();
+        if (_presumedAbsent) _answeredAt = DateTime.now();
         notifyListeners();
         return _PluginAvailabilityStatus.unknown;
       }
 
+      _presumedAbsent = false;
+      _silentAsks = 0;
       final installed = _readBool(pingResult, 'installed');
       if (installed != null && !installed) {
         _stopSettingsStream();
@@ -399,8 +429,71 @@ class PluginSyncService extends ChangeNotifier {
     });
   }
 
-  Future<void> syncOnLogin(MediaServerClient client, {String? serverId}) async {
+  Future<void> syncOnLogin(MediaServerClient client, {String? serverId}) {
+    final who = '${client.baseUrl}|${client.accessToken}|$serverId';
+    final running = _signingIn;
+    if (running != null && _signingInFor == who) return running;
+    _signingInFor = who;
+    late final Future<void> mine;
+    mine = _syncOnLogin(client, serverId: serverId).whenComplete(() {
+      if (identical(_signingIn, mine)) _signingIn = null;
+    });
+    return _signingIn = mine;
+  }
+
+  /// Asks again a server that hasn't said what it has, or whose profile
+  /// couldn't be read: Home does, every two minutes while it is on screen and
+  /// as soon as the server can be reached again. The few tries made at sign-in
+  /// all miss when the plugin takes a minute to start.
+  ///
+  /// Returns whether that brought Seerr up, as [configureSeerr] does.
+  Future<bool> askAgain(MediaServerClient client) async {
+    if (_answeredAt != null && !_presumedAbsent && !_profileUnread) {
+      return false;
+    }
+    final token = client.accessToken;
+    if (token == null || token.isEmpty) return false;
+    if (_silentFor != token) {
+      _silentFor = token;
+      _silentAsks = 0;
+    }
+    try {
+      await syncOnLogin(client, serverId: _signInServerId);
+      if (client.accessToken != token) return false;
+      if (_pluginAvailable) {
+        return await configureSeerr(client, username: _seerrUsername);
+      }
+      if (_answeredAt != null) return false;
+    } catch (_) {
+      // Asked again two minutes later.
+      return false;
+    }
+
+    // One missing address can be a server that is starting. About ten minutes
+    // of silence can't, nor two tries in a row that say there is no plugin:
+    // what it drew last time leaves Home, instead of staying there for good.
+    _silentAsks++;
+    if (_silentAsks < (_pingNotFound ? 2 : 5)) return false;
+    _presumedAbsent = true;
+    _answeredAt = DateTime.now();
+    MaTvReports.instance.report(
+      MaTvReport(
+        kind: 'error',
+        where: 'accueil',
+        message: 'Moonbase ne répond pas : $_pingFailure',
+      ),
+    );
+    notifyListeners();
+    return false;
+  }
+
+  Future<void> _syncOnLogin(
+    MediaServerClient client, {
+    String? serverId,
+  }) async {
     _readingProfileOnSignIn = true;
+    _profileUnread = true;
+    _signInServerId = serverId;
     try {
       _activeThemeCacheServerId = serverId;
       await _hydrateCachedThemes(client, serverId: serverId);
@@ -433,6 +526,9 @@ class PluginSyncService extends ChangeNotifier {
 
         if (availability == _PluginAvailabilityStatus.unknown) {
           _scheduleSyncRetry(client, serverId: serverId);
+        } else if (availability == _PluginAvailabilityStatus.unavailable ||
+            !_prefs.get(UserPreferences.pluginSyncEnabled)) {
+          _profileUnread = false;
         }
         return;
       }
@@ -443,6 +539,7 @@ class PluginSyncService extends ChangeNotifier {
       }
 
       if (availability != _PluginAvailabilityStatus.available) {
+        _profileUnread = false;
         await _prefs.set(syncInitializedPref, true);
         await _applyFallbackHomeRows();
         return;
@@ -693,6 +790,7 @@ class PluginSyncService extends ChangeNotifier {
   }) async {
     final token = client.accessToken;
     if (token == null || token.isEmpty) return false;
+    _seerrUsername = username;
 
     final seerrRepo = await GetIt.instance.getAsync<SeerrRepository>();
 
@@ -721,8 +819,14 @@ class PluginSyncService extends ChangeNotifier {
       if (delay > Duration.zero) await Future<void>.delayed(delay);
 
       if (!_pluginAvailable) {
-        final status = await _refreshAvailabilityStatus(client);
-        if (status == _PluginAvailabilityStatus.unavailable) return false;
+        // The ping alone would let this device send its settings without
+        // having read the server's.
+        if (_profileUnread) {
+          await syncOnLogin(client, serverId: _signInServerId);
+        } else {
+          await _refreshAvailabilityStatus(client);
+        }
+        if (_answeredAt != null && !_pluginAvailable) return false;
         if (!_pluginAvailable) continue;
       }
 
@@ -772,6 +876,7 @@ class PluginSyncService extends ChangeNotifier {
   }) async {
     if (!_pluginAvailable) return;
     if (!_prefs.get(UserPreferences.pluginSyncEnabled)) return;
+    if (_profileUnread && !force) return;
 
     if (!supportedProfiles.contains(profile)) return;
 
@@ -798,6 +903,8 @@ class PluginSyncService extends ChangeNotifier {
       );
       // Only after the POST lands, so a failed push retries on the next change.
       _lastSyncedProfileJson[snapshotKey] = payloadJson;
+      // Sent on purpose, it is now what the server holds.
+      if (profile == syncProfile) _profileUnread = false;
     } catch (_) {}
   }
 
@@ -1056,6 +1163,8 @@ class PluginSyncService extends ChangeNotifier {
     final headers = _authHeaders(client);
     if (headers == null) return null;
 
+    _pingNotFound = false;
+    _pingFailure = 'réponse illisible';
     try {
       final response = await _dio.get(
         '${client.baseUrl}/Moonfin/Ping',
@@ -1064,6 +1173,10 @@ class PluginSyncService extends ChangeNotifier {
       if (response.data is Map<String, dynamic>) {
         return response.data as Map<String, dynamic>;
       }
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      _pingNotFound = status == 404;
+      _pingFailure = '${status ?? e.type.name}';
     } catch (_) {}
     return null;
   }
@@ -1390,6 +1503,8 @@ class PluginSyncService extends ChangeNotifier {
     } finally {
       _isSyncingFromServer = false;
     }
+
+    _profileUnread = false;
 
     // Local now matches the server for every synced field, so a later push of
     // this same payload is the echo of this apply and gets skipped.
