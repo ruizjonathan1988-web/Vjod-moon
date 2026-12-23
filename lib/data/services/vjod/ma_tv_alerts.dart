@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../auth/repositories/user_repository.dart';
 import '../../../ui/navigation/destinations.dart';
+import '../../../util/vjod_reminders.dart';
 import '../seerr_notification_service.dart';
 import 'ma_tv.dart';
 
@@ -87,8 +88,14 @@ class MaTvAlerts {
       if (next.fresh.isEmpty) return;
       await prefs.setString(_shownKey, jsonEncode(next.shown));
       final notify = GetIt.instance<SeerrNotificationService>();
+      if (next.fresh.length > 3) {
+        // Beaucoup à la fois : une seule alerte, pas une minute de bandeaux.
+        notify.show('${next.fresh.length} alertes de Ma TV', alertList([for (final a in next.fresh) a.title]),
+            Destinations.liveTvGuide, key: 'matv:${next.fresh.first.id}');
+        return;
+      }
       for (final a in next.fresh) {
-        notify.show(a.title, a.text, Destinations.liveTvGuide);
+        notify.show(a.title, a.text, Destinations.liveTvGuide, key: 'matv:${a.id}');
       }
     } catch (_) {
       // Une alerte manquée revient à la prochaine vérification.
