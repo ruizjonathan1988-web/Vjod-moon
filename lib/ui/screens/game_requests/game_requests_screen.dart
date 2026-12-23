@@ -725,6 +725,7 @@ class _MessageView extends StatelessWidget {
             if (onRetry != null) ...[
               const SizedBox(height: 12),
               OutlinedButton(
+                autofocus: true,
                 onPressed: onRetry,
                 child: const Text('Réessayer'),
               ),

@@ -233,6 +233,43 @@ void main() {
     expect(find.byType(GamePosterCard), findsOneWidget);
   });
 
+  // Z5-47 : rien n'était choisi, OK ne faisait rien.
+  testWidgets('après une panne, OK à la télécommande réessaie', (tester) async {
+    var down = true;
+    when(
+      () => gamesApi.getGames(any(), system: any(named: 'system')),
+    ).thenAnswer((_) async {
+      if (down) throw StateError('coupé');
+      return const [
+        GameSummary(
+          id: 'sonic',
+          title: 'Sonic',
+          system: 'sms',
+          core: 'genesis_plus_gx',
+          fileName: 'Sonic.sms',
+        ),
+      ];
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const GameSystemScreen(libraryId: 'retro', systemId: 'sms'),
+      ),
+    );
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(find.byType(FilledButton), findsOneWidget);
+
+    down = false;
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(find.byType(GamePosterCard), findsOneWidget);
+  });
+
   testWidgets(
     'artwork loads start without waiting for the priority hint',
     (tester) async {
