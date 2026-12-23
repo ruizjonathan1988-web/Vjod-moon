@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:io' show IOException;
 
+import 'package:dio/dio.dart' show DioException, DioExceptionType;
 import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
 import 'package:http/http.dart' show ClientException;
@@ -26,6 +27,13 @@ void vjodLogError(String where, Object error) {
 /// Pourquoi une demande au serveur a échoué, en mots simples pour l'écran.
 /// Le détail technique va dans le journal ([vjodLogError]).
 String vjodErrorText(Object error) => switch (error) {
+  DioException(:final type) => switch (type) {
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.sendTimeout ||
+    DioExceptionType.receiveTimeout => 'pas de réponse à temps',
+    DioExceptionType.badResponse => 'réponse inattendue du serveur',
+    _ => 'connexion impossible',
+  },
   TimeoutException() => 'pas de réponse à temps',
   ClientException() || IOException() => 'connexion impossible',
   FormatException() => 'réponse illisible',

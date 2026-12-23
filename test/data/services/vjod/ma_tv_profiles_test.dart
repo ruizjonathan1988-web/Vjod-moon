@@ -13,8 +13,10 @@ import 'package:moonfin/auth/models/user.dart';
 import 'package:moonfin/auth/repositories/session_repository.dart';
 import 'package:moonfin/auth/repositories/user_repository.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
+import 'package:moonfin/data/services/vjod/provider_catalog_access.dart';
 import 'package:moonfin/data/services/vjod/provider_catalog_refresher.dart';
 import 'package:moonfin/data/services/vjod/tv_sources.dart';
+import 'package:moonfin/data/services/vjod/xtream_catalog.dart';
 import 'package:moonfin/preference/seerr_preferences.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -83,6 +85,23 @@ void main() {
     // Le même profil ne redemande pas à chaque fois.
     expect(await enrollMaTv(token: 'tom', client: maTv), isFalse);
     expect(asked, ['lea', 'tom']);
+  });
+
+  test('Ma TV absente un instant : la clé est redemandée à la prochaine occasion', () async {
+    profile = 'u-ana';
+    final down = MockClient((_) async => http.Response('erreur', 502));
+    expect(await enrollMaTv(token: 'ana', client: down), isFalse);
+    final back = MockClient((_) async => http.Response(jsonEncode({'key': 'cle-ana'}), 200));
+    expect(await enrollMaTv(token: 'ana', client: back), isTrue);
+  });
+
+  test('sans autre source, Ma TV reste le catalogue même après une panne', () async {
+    XtreamCatalog.resetFailuresForTesting();
+    addTearDown(XtreamCatalog.resetFailuresForTesting);
+    final down = MockClient((req) async => throw http.ClientException('coupure', req.url));
+    await http.runWithClient(() => currentProviderCatalog()!.ensureFresh(), () => down);
+    expect(XtreamCatalog.status.value, contains('échec'));
+    expect(currentProviderCatalog()?.isMaTv, isTrue);
   });
 
   test('une réponse arrivée après le changement de profil est laissée', () async {

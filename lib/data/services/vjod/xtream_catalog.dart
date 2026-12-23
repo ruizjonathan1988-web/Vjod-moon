@@ -946,7 +946,7 @@ class XtreamCatalog {
   /// where it comes from, how many films and series, or why it failed.
   static final status = ValueNotifier<String>('');
 
-  /// When each catalogue (by [_cacheKey]) last failed to load. A failed one
+  /// When each catalogue (by [_failureKey]) last failed to load. A failed one
   /// is passed over for a while so another source can stand in.
   static final _failures = <String, ({DateTime at, int count})>{};
 
@@ -958,8 +958,15 @@ class XtreamCatalog {
     Duration(minutes: 30),
   ];
 
-  /// The catalogues being checked right now, by [_cacheKey].
+  /// The catalogues being checked right now, by [_failureKey].
   static final _checking = <String>{};
+
+  /// With the key too: a profile whose key is refused says nothing of the
+  /// others.
+  static String _failureKeyOf(String base, String username, String password) =>
+      catalogCacheKey(base, '$username|$password');
+
+  String get _failureKey => _failureKeyOf(base, username, password);
 
   static void _noteFailure(String key) {
     final count = (_failures[key]?.count ?? 0) + 1;
@@ -979,12 +986,12 @@ class XtreamCatalog {
   /// failure. Once the pause is over it is checked again, and comes back as
   /// soon as it answers.
   static XtreamCatalog? maTvUnlessResting(XtreamAccount account) {
-    final key = catalogCacheKey(normalizePortal(account.portal), account.username);
-    // Known before building it: the other source stays the current catalogue.
+    final base = normalizePortal(account.portal);
+    final key = _failureKeyOf(base, account.username, account.password);
     if (_resting(key)) return null;
-    final catalog = forPlaylists([account.toPlaylist()]);
-    if (catalog == null || !_failures.containsKey(key)) return catalog;
-    unawaited(catalog._checkMaTv());
+    if (!_failures.containsKey(key)) return forPlaylists([account.toPlaylist()]);
+    // Checked apart: the other source stays the current catalogue meanwhile.
+    unawaited(XtreamCatalog._(base, account.username, account.password)._checkMaTv());
     return null;
   }
 
@@ -1101,7 +1108,7 @@ class XtreamCatalog {
   /// Checks that Ma TV answers and has a catalogue, for the settings line.
   /// A Ma TV without one is passed over for a while (see [maTvUnlessResting]).
   Future<void> _checkMaTv() async {
-    if (!_checking.add(_cacheKey)) return;
+    if (!_checking.add(_failureKey)) return;
     try {
       final answer = await _maTvGet('langs', const {});
       final langs = answer is Map && answer['langs'] is List
@@ -1114,7 +1121,7 @@ class XtreamCatalog {
       if (langs.isEmpty) {
         throw StateError('catalogue pas encore construit (Relire films et séries)');
       }
-      final wasFailing = _failures.remove(_cacheKey) != null;
+      final wasFailing = _failures.remove(_failureKey) != null;
       status.value =
           'Ma TV : $total titres en ${langs.length} langues, cherchés sur la seedbox';
       // What an earlier version downloaded of it is no longer needed.
@@ -1123,10 +1130,10 @@ class XtreamCatalog {
       if (wasFailing) loaded.value++;
     } catch (e) {
       vjodLogError('Catalogue Ma TV', e);
-      _noteFailure(_cacheKey);
+      _noteFailure(_failureKey);
       status.value = 'Ma TV : échec (${_why(e)})';
     } finally {
-      _checking.remove(_cacheKey);
+      _checking.remove(_failureKey);
     }
   }
 
@@ -1158,7 +1165,7 @@ class XtreamCatalog {
       (m['${t.kind.name}:${t.tmdbId}'] ??= []).add(t);
     }
     _byTmdb = m;
-    _failures.remove(_cacheKey);
+    _failures.remove(_failureKey);
     _loadedStatus(all, note: _statusNote);
     loaded.value++;
   }
@@ -1367,7 +1374,7 @@ class XtreamCatalog {
     future.catchError((Object e) {
       if (identical(_titles, future)) _titles = null;
       vjodLogError('Catalogue $sourceName', e);
-      _noteFailure(_cacheKey);
+      _noteFailure(_failureKey);
       status.value = '$sourceName : échec (${_why(e)})';
       return <XtreamTitle>[];
     });

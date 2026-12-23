@@ -149,7 +149,15 @@ XtreamCatalog? currentProviderCatalog() {
     }
   }
   // Never a provider read directly in a browser, even when Ma TV is resting.
-  if (kIsWeb) return null;
+  // With nothing to stand in, a resting Ma TV is still the one to ask.
+  XtreamCatalog? onlyMaTv() {
+    final catalog = maTv == null ? null : XtreamCatalog.forPlaylists([maTv.toPlaylist()]);
+    return catalog
+      ?..serverCatalogUrl = ''
+      ..onServerAccount = null;
+  }
+
+  if (kIsWeb) return onlyMaTv();
   final serverUrl = prefs.vjodCatalogServerUrl;
   final fromServer = serverUrl.isEmpty ? null : _serverAccount(prefs);
   if (serverUrl.isNotEmpty && fromServer == null) {
@@ -162,7 +170,7 @@ XtreamCatalog? currentProviderCatalog() {
     ?_jellyfinAccount(prefs)?.toPlaylist(),
     ...TvPlaylists.decode(prefs.vjodTvPlaylistsJson),
   ]);
-  if (catalog == null) return null;
+  if (catalog == null) return onlyMaTv();
   catalog.serverCatalogUrl = serverUrl;
   catalog.onServerAccount = (account) =>
       unawaited(_saveServerAccount(prefs, account));

@@ -2,6 +2,7 @@
 // avec le texte technique de l'erreur.
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -51,5 +52,11 @@ void main() {
     expect(vjodErrorText(TimeoutException('x')), 'pas de réponse à temps');
     expect(vjodErrorText(const FormatException('x')), 'réponse illisible');
     expect(vjodErrorText(StateError('x')), 'erreur inattendue');
+    final options = RequestOptions(path: '/');
+    expect(vjodErrorText(DioException(requestOptions: options)), 'connexion impossible');
+    expect(
+      vjodErrorText(DioException(requestOptions: options, type: DioExceptionType.receiveTimeout)),
+      'pas de réponse à temps',
+    );
   });
 }

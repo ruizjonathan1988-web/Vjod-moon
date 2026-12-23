@@ -65,6 +65,13 @@ void main() {
     expect(asked, 4);
   });
 
+  test('un autre profil, avec sa clé, n’attend pas', () async {
+    await firstFailure();
+    const other = XtreamAccount(portal: 'https://exemple.test/iptv/tv/xc', username: 'vjod', password: 'k2');
+    expect(await at(Duration.zero, () async => XtreamCatalog.maTvUnlessResting(other)), isNotNull);
+    expect(await ask(Duration.zero), isNull);
+  });
+
   test('une seule vérification à la fois', () async {
     await firstFailure();
     await at(const Duration(minutes: 2), () async {

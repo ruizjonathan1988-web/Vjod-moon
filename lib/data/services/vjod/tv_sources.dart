@@ -420,19 +420,23 @@ Future<bool> enrollMaTv({required String? token, http.Client? client, bool force
     if (r.statusCode == 200) {
       final j = jsonDecode(utf8.decode(r.bodyBytes));
       final key = j is Map ? (j['key']?.toString() ?? '') : '';
-      if (key.isEmpty) return false;
+      if (key.isEmpty) throw const FormatException('réponse sans clé');
       next = jsonEncode({'url': base.url, 'key': key});
     } else if (r.statusCode == 403) {
       next = jsonEncode({'url': base.url, 'cut': true});
-    } else {
-      // 404 (Ma TV before 3.60), Jellyfin unreachable…: nothing changes.
+    } else if (r.statusCode == 404) {
+      // Ma TV before 3.60: nothing changes.
       return false;
+    } else {
+      throw StateError('Ma TV a répondu ${r.statusCode}');
     }
     if (next == before) return false;
     await prefs.setVjodTvPersonalJson(next);
     return true;
   } catch (e) {
     vjodLogError('Ma TV : clé du profil', e);
+    // A passing failure: asked again at the next chance, not in half an hour.
+    _enrolledAt.remove(profile);
     return false;
   }
 }
