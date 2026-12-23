@@ -26,7 +26,7 @@ jobs:
         if: matrix.code == 'avant'
         run: |
           base=$(git merge-base origin/matv HEAD)
-          for f in $(git diff --name-only "$base" HEAD -- android packages lib); do
+          for f in $(git diff --name-only "$base" HEAD -- android packages lib native); do
             [ "$f" = lib/essai_main.dart ] && continue
             if git cat-file -e "$base:$f" 2>/dev/null; then git checkout -q "$base" -- "$f"; else rm -f "$f"; fi
             echo "$f"
