@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart' show Icons;
+import 'package:flutter/material.dart' show Icons, debugPrint;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get_it/get_it.dart';
@@ -19,6 +19,7 @@ import '../../../util/vjod_reminders.dart';
 import '../../../util/vjod_watch_here.dart';
 import '../local_notification_bootstrap.dart';
 import '../seerr_notification_service.dart';
+import 'kick_off_plan.dart';
 import 'ma_tv.dart';
 import 'ma_tv_recordings.dart';
 import 'ma_tv_sports.dart';
@@ -46,6 +47,7 @@ class VjodAlerts {
   static void start() {
     if (_started) return;
     _started = true;
+    SportsChoices.onFollowChanged = (event) => unawaited(syncKickOffs(event: event));
     Timer(const Duration(seconds: 30), () => unawaited(check()));
     Timer.periodic(const Duration(minutes: 2), (_) => unawaited(check()));
   }
@@ -60,7 +62,20 @@ class VjodAlerts {
     return getIt.isRegistered<UserPreferences>() && getIt<UserPreferences>().get(UserPreferences.kidsModeEnabled);
   }
 
+  static bool _checking = false;
+
   static Future<void> check() async {
+    // Un passage à la fois : un réseau lent ne fait pas annoncer deux fois.
+    if (_checking) return;
+    _checking = true;
+    try {
+      await _check();
+    } finally {
+      _checking = false;
+    }
+  }
+
+  static Future<void> _check() async {
     final notify = _notify;
     if (notify == null || _kids) return;
     await _checkContribution(notify);
@@ -75,7 +90,11 @@ class VjodAlerts {
   static Future<void> _checkKickOffs(SeerrNotificationService notify, MaTvClient client) async {
     try {
       final c = SportsChoices.read();
-      if (!c.on || (c.teams.isEmpty && c.reminders.isEmpty)) return;
+      if (!_followsSomething(c)) {
+        // Plus rien de suivi : l'alerte du dernier match part aussi.
+        await _syncKickOffs(const [], full: true);
+        return;
+      }
       final data = await client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams), limit: 120);
       if (data == null) return;
       // Le premier passage ne fait que noter l'état : rien n'a « commencé ».
@@ -86,10 +105,10 @@ class VjodAlerts {
         _states[e.id] = e.state;
       }
       _primed = true;
-      await _scheduleKickOffs(data.events, c);
+      await _syncKickOffs(data.events, full: true);
       for (final e in started) {
         // Déjà programmée sur le téléphone : elle a sonné toute seule.
-        if (_scheduled.contains(e.id)) continue;
+        if (_posted.containsKey(e.id)) continue;
         final chan = e.channels.isEmpty ? '' : ' sur ${e.channels.first.name}';
         notify.show('C’est parti : ${e.away.isEmpty ? e.home : '${e.home} – ${e.away}'}', '${e.competition}$chan',
             e.channels.isEmpty ? Destinations.sport : '${Destinations.sport}?watch=${Uri.encodeQueryComponent(e.id)}');
@@ -99,68 +118,114 @@ class VjodAlerts {
     }
   }
 
-  static const _scheduledKey = 'vjod_alerts_kickoffs_scheduled';
-  static Set<String> _scheduled = <String>{};
-  static bool _scheduledRead = false;
+  static bool _followsSomething(SportsChoices c) => c.on && (c.teams.isNotEmpty || c.reminders.isNotEmpty);
+
+  static const _postedKey = 'vjod_alerts_kickoffs_posted';
+
+  /// Jusqu'à la 5.95 : les numéros des matchs seulement, sans l'heure.
+  static const _oldPostedKey = 'vjod_alerts_kickoffs_scheduled';
+  static Map<String, KickOffMark> _posted = {};
+  static bool _postedRead = false;
+
+  /// Le premier passage complet de chaque ouverture repose tout.
+  static bool _reposted = false;
+
+  /// Une écriture à la fois : un appui pendant un passage ne se perd pas.
+  static Future<void> _queue = Future<void>.value();
 
   static int _kickOffId(String eventId) => ('kick:$eventId').hashCode & 0x7fffffff;
 
+  /// Ce qu'on suit vient de changer : l'alerte se pose ou se retire tout de
+  /// suite, sans attendre le prochain passage (on peut fermer VJOD aussitôt).
+  static Future<void> syncKickOffs({SportEvent? event}) async {
+    if (!PlatformDetection.isMobile || _kids) return;
+    if (event != null) return _syncKickOffs([event], full: false);
+    try {
+      final c = SportsChoices.read();
+      if (!_followsSomething(c)) return await _syncKickOffs(const [], full: true);
+      final client = MaTvClient();
+      if (!client.isConfigured) return;
+      final data = await client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams), limit: 120);
+      if (data != null) await _syncKickOffs(data.events, full: true);
+    } catch (e) {
+      // Le prochain passage réessaie.
+      debugPrint('[Alertes] coups d’envoi : $e');
+    }
+  }
+
   /// VJOD 5.54 : le coup d'envoi des matchs suivis est programmé sur le
   /// téléphone, l'alerte sonne même si VJOD est fermé ou en veille.
-  /// Un match qu'on ne suit plus est déprogrammé.
-  static Future<void> _scheduleKickOffs(List<SportEvent> events, SportsChoices c) async {
+  /// [full] : [events] est tout ce que Ma TV connaît, pas un seul match.
+  static Future<void> _syncKickOffs(List<SportEvent> events, {required bool full}) =>
+      _queue = _queue.then((_) => _applyKickOffs(events, full: full));
+
+  static Future<void> _applyKickOffs(List<SportEvent> events, {required bool full}) async {
     if (!PlatformDetection.isMobile) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (!_scheduledRead) {
-        _scheduled = (prefs.getStringList(_scheduledKey) ?? const <String>[]).toSet();
-        _scheduledRead = true;
+      if (!_postedRead) {
+        _posted = readKickOffMarks(prefs.getString(_postedKey));
+        _postedRead = true;
       }
+      // Lus ici, à notre tour : un appui a pu les changer pendant l'attente.
+      final c = SportsChoices.read();
       final now = DateTime.now();
-      final want = kickOffsToSchedule(events, now, reminders: c.reminders, teams: c.teams);
-      final wantIds = {for (final e in want) e.id};
-      final known = {for (final e in events) e.id: e};
       final plugin = LocalNotificationBootstrap.instance.plugin;
-      for (final id in _scheduled.difference(wantIds)) {
-        final e = known[id];
-        // Encore à venir mais plus suivi : on retire l'alerte.
-        if (e != null && e.state == 'pre') await plugin.cancel(id: _kickOffId(id));
+      final old = full ? prefs.getStringList(_oldPostedKey) : null;
+      if (old != null) {
+        final known = {for (final e in events) e.id: e};
+        for (final id in old) {
+          final e = known[id];
+          if (e != null) {
+            _posted.putIfAbsent(id, () => KickOffMark.of(e));
+          } else if (!_followsSomething(c)) {
+            await plugin.cancel(id: _kickOffId(id));
+          }
+        }
       }
-      for (final e in want) {
-        if (_scheduled.contains(e.id)) continue;
-        final chan = e.channels.isEmpty ? '' : ' sur ${e.channels.first.name}';
-        final route = e.channels.isEmpty
-            ? Destinations.sport
-            : '${Destinations.sport}?watch=${Uri.encodeQueryComponent(e.id)}';
-        await plugin.zonedSchedule(
-          id: _kickOffId(e.id),
-          title: 'C’est parti : ${e.away.isEmpty ? e.home : '${e.home} – ${e.away}'}',
-          body: '${e.competition}$chan',
-          scheduledDate: tz.TZDateTime.from(e.start.toUtc(), tz.UTC),
-          notificationDetails: const NotificationDetails(
-            android: AndroidNotificationDetails(
-              'vjod_kickoffs',
-              'Coups d’envoi',
-              channelDescription: 'Les matchs de tes équipes et ligues suivies qui commencent',
-              importance: Importance.high,
-              priority: Priority.high,
-              autoCancel: true,
-            ),
-            iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
-          ),
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          payload: route,
-        );
+      final plan = kickOffPlan(_posted, events, now, c, repost: full && !_reposted);
+      for (final id in plan.cancel) {
+        await plugin.cancel(id: _kickOffId(id));
       }
-      final keep = {
-        for (final id in _scheduled.union(wantIds))
-          if (wantIds.contains(id) || (known[id]?.state != 'end' && known[id] != null)) id,
-      };
-      _scheduled = keep;
-      await prefs.setStringList(_scheduledKey, keep.toList());
-    } catch (_) {
+      for (final e in plan.add) {
+        await _postKickOff(plugin, e);
+      }
+      _posted = plan.keep;
+      await prefs.setString(_postedKey, writeKickOffMarks(_posted));
+      if (old != null) await prefs.remove(_oldPostedKey);
+      if (full) _reposted = true;
+    } catch (e) {
       // Le prochain passage réessaie.
+      debugPrint('[Alertes] coups d’envoi : $e');
     }
+  }
+
+  static Future<void> _postKickOff(FlutterLocalNotificationsPlugin plugin, SportEvent e) {
+    final chan = e.channels.isEmpty ? '' : ' sur ${e.channels.first.name}';
+    final route = e.channels.isEmpty
+        ? Destinations.sport
+        : '${Destinations.sport}?watch=${Uri.encodeQueryComponent(e.id)}';
+    return plugin.zonedSchedule(
+      id: _kickOffId(e.id),
+      title: 'C’est parti : ${e.away.isEmpty ? e.home : '${e.home} – ${e.away}'}',
+      // Avec l'heure : un téléphone éteint pendant le match sonne en se
+      // rallumant, l'alerte doit dire de quand elle date.
+      body: '${e.clockText} · ${e.competition}$chan',
+      scheduledDate: tz.TZDateTime.from(e.start.toUtc(), tz.UTC),
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'vjod_kickoffs',
+          'Coups d’envoi',
+          channelDescription: 'Les matchs de tes équipes et ligues suivies qui commencent',
+          importance: Importance.high,
+          priority: Priority.high,
+          autoCancel: true,
+        ),
+        iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+      ),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      payload: route,
+    );
   }
 
   static Future<void> _checkRecordings(SeerrNotificationService notify, MaTvClient client) async {
@@ -190,6 +255,7 @@ class VjodAlerts {
   static const _contribScheduledKey = 'vjod_contrib_scheduled';
   static const _contribDoneKey = 'vjod_contrib_done_month';
   static bool _contribShownThisSession = false;
+  static bool _contribReposted = false;
   static const _contribId = 0x0c0de10;
 
   /// Pas pour les administrateurs (ceux qui paient le serveur).
@@ -215,7 +281,8 @@ class VjodAlerts {
         // pour le mois suivant à chaque ouverture après le 10.
         final next = nextContributionReminder(now);
         final stamp = next.toIso8601String();
-        if (prefs.getString(_contribScheduledKey) != stamp) {
+        // Reposé aussi une fois par ouverture : un redémarrage a pu l'effacer.
+        if (!_contribReposted || prefs.getString(_contribScheduledKey) != stamp) {
           await LocalNotificationBootstrap.instance.plugin.zonedSchedule(
             id: _contribId,
             title: contributionTitle,
@@ -246,6 +313,7 @@ class VjodAlerts {
             payload: Destinations.home,
           );
           await prefs.setString(_contribScheduledKey, stamp);
+          _contribReposted = true;
         }
       }
       // VJOD 5.55 : partout (téléphone, TV, web), la carte revient à chaque
