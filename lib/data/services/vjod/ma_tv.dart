@@ -621,27 +621,27 @@ class MaTvDevice {
 }
 
 /// Whether this Jellyfin profile may watch live TV (the server's "Allow Live
-/// TV access"). Remembered for the session; an unreachable server keeps the
+/// TV access"). Remembered per profile for the session; an unreachable server keeps the
 /// last answer rather than locking the family out.
 class MaTvAccess {
-  static bool? _allowed;
+  static final _allowed = <String, bool>{};
 
   static Future<bool> allowed() async {
-    final known = _allowed;
-    if (known != null) return known;
     final getIt = GetIt.instance;
     if (!getIt.isRegistered<MediaServerClient>()) return true;
+    final client = getIt<MediaServerClient>();
+    final profile = '${client.baseUrl}|${client.userId}';
+    final known = _allowed[profile];
+    if (known != null) return known;
     try {
-      final user = await getIt<MediaServerClient>().usersApi.getCurrentUser().timeout(const Duration(seconds: 6));
+      final user = await client.usersApi.getCurrentUser().timeout(const Duration(seconds: 6));
       final policy = user.policy;
-      _allowed = policy == null || policy.enableLiveTvAccess || policy.isAdministrator;
-    } catch (_) {
+      return _allowed[profile] = policy == null || policy.enableLiveTvAccess || policy.isAdministrator;
+    } catch (e) {
+      vjodLogError('Ma TV : droit du profil', e);
       return true;
     }
-    return _allowed!;
   }
-
-  static void reset() => _allowed = null;
 }
 
 /// Makes sure Ma TV's address is known, reading it from Jellyfin's "VJOD – TV"
