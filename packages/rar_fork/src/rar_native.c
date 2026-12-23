@@ -176,6 +176,24 @@ static int map_archive_error(struct archive* a, rar_error_callback error_cb) {
     return RAR_UNKNOWN_ERROR;
 }
 
+// Helper: Whether an entry name stays inside the destination directory. Same
+// rule as archive_extract, which opens the other comic archives.
+static int is_path_safe(const char* name) {
+    if (!name || name[0] == '\0' || name[0] == '/' || name[0] == '\\') return 0;
+    if (((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z')) &&
+        name[1] == ':') {
+        return 0;
+    }
+    for (const char* p = name; *p; p++) {
+        if (p[0] == '.' && p[1] == '.' &&
+            (p == name || p[-1] == '/' || p[-1] == '\\') &&
+            (p[2] == '/' || p[2] == '\\' || p[2] == '\0')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 // Extract RAR archive
 RAR_EXPORT int rar_extract(
     const char* rar_path,
@@ -246,8 +264,23 @@ RAR_EXPORT int rar_extract(
 
     // Extract each entry
     while ((r = archive_read_next_header(a, &entry)) == ARCHIVE_OK) {
-        // Build full output path
+        // No name in the current code page: the UTF-8 one is as good, since
+        // the reader only sorts the pages by it.
         const char* entry_path = archive_entry_pathname(entry);
+        if (!entry_path) entry_path = archive_entry_pathname_utf8(entry);
+
+        // Files only, inside the destination directory: the folders they need
+        // are created below. Some archives leave the type of a file out.
+        const int type = archive_entry_filetype(entry);
+        if ((type != AE_IFREG && type != 0) ||
+            archive_entry_hardlink(entry) != NULL ||
+            archive_entry_symlink(entry) != NULL ||
+            !is_path_safe(entry_path)) {
+            archive_read_data_skip(a);
+            continue;
+        }
+
+        // Build full output path
         size_t full_path_len = strlen(dest_path) + strlen(entry_path) + 2;
         char* full_path = malloc(full_path_len);
         if (!full_path) {
@@ -259,6 +292,9 @@ RAR_EXPORT int rar_extract(
 
         // Update entry pathname
         archive_entry_set_pathname(entry, full_path);
+
+        // Its own permissions could keep the app from reading the page.
+        archive_entry_set_mode(entry, AE_IFREG | 0600);
 
         // Create parent directory if needed
         char* parent = get_parent_directory(full_path);
