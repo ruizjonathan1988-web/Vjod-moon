@@ -48,9 +48,9 @@ class SyncPlayRuntimeCoordinator {
       case SyncPlayGroupUpdateMessage(:final update):
         _manager.handleGroupUpdate(update);
       case ServerRestartingMessage():
-        _manager.handleRealtimeSessionInterrupted('Server is restarting');
+        _manager.handleRealtimeSessionInterrupted('Le serveur redémarre : le groupe est arrêté.');
       case ServerShuttingDownMessage():
-        _manager.handleRealtimeSessionInterrupted('Server is shutting down');
+        _manager.handleRealtimeSessionInterrupted('Le serveur s’arrête : le groupe est arrêté.');
       default:
         break;
     }
