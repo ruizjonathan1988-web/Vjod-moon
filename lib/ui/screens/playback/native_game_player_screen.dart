@@ -37,6 +37,7 @@ import '../../../util/game_library.dart';
 import '../../../util/games/game_cleanup.dart';
 import '../../../util/games/game_download.dart';
 import '../../../util/games/game_keep.dart';
+import '../../../util/games/romm_service.dart';
 import '../../../util/touch_gamepad_layout.dart';
 import 'touch_gamepad.dart';
 import '../settings/emulator_core_settings_screen.dart';
@@ -324,6 +325,20 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
   }
 
+  /// La copie d'avant prend peut-être la place de la nouvelle sauvegarde, sur un
+  /// appareil presque plein. Celle qu'on remplace est toujours là.
+  Future<bool> _dropPreviousSave() async {
+    try {
+      final dropped = await (await _previousSaves()).deleteSave(
+        _previousSaveKey,
+      );
+      _hasPreviousSave = false;
+      return dropped;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Reprend la partie là où le joueur l'a laissée. Une sauvegarde muette ou
   /// refusée n'empêche pas de jouer, mais il le sait.
   Future<void> _resumeFromSave(GamesApi games) async {
@@ -344,7 +359,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     // Le joueur a pu partir pendant la lecture : le moteur s'arrête déjà.
     if (save == null || !mounted || _exiting) return;
     if (_savedInGame) {
-      _askWhichSave();
+      // Il a déjà choisi celle du jeu, et rien n'a été sauvegardé dans VJOD
+      // depuis : la question ne revient pas à chaque lancement.
+      final answered = await _pileMark?.hasRefused(save) ?? false;
+      if (!answered && mounted && !_exiting) _askWhichSave();
       return;
     }
     if (await _player.loadState(save)) {
@@ -363,6 +381,15 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   void _rememberPile() {
     final pile = _pileMark;
     if (pile != null) unawaited(pile.remember());
+  }
+
+  /// « Celle du jeu », choisie exprès. Retour garde aussi celle du jeu, mais
+  /// n'est pas une réponse : la question reviendra.
+  void _keepGamePile() {
+    final pile = _pileMark;
+    final save = _storedSave;
+    if (pile != null && save != null) unawaited(pile.refuse(save));
+    _closeOverlay();
   }
 
   /// Rien n'est repris tant que le joueur n'a pas choisi : le jeu est parti
@@ -2474,7 +2501,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     // La première est sans risque : celle de VJOD reste rangée.
     if (_choosingSave) {
       return [
-        _OverlayAction('Celle du jeu', _closeOverlay),
+        _OverlayAction('Celle du jeu', _keepGamePile),
         _OverlayAction(
           'Celle de VJOD',
           () => unawaited(_loadFrom(() async => _storedSave)),
@@ -2844,14 +2871,37 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     final games = _gamesApi;
     final bytes = await _player.saveState();
     if (bytes == null || bytes.isEmpty || games == null) return false;
+    // La pile qui va avec cet état, lue tout de suite : l'envoi peut traîner, et
+    // le joueur a le droit de fermer le menu et de sauvegarder dans le jeu.
+    final pile = _pileMark;
+    final seen = pile?.current();
     // Jamais à l'aveugle : une sauvegarde pas encore lue (source muette au
     // lancement, nouvelle partie) l'est d'abord. Si elle ne répond toujours
     // pas, l'erreur remonte et rien n'est remplacé.
-    if (!_storedSaveKnown) await _fetchStoredSave(games);
+    if (!_storedSaveKnown) {
+      try {
+        await _fetchStoredSave(games);
+      } catch (_) {
+        // RomM, lui, garde la partie sur l'appareil et met de côté celle qu'il
+        // n'a pas pu lire : refuser ferait perdre la partie pour rien.
+        if (games is! RommGamesApi) rethrow;
+      }
+    }
     await _keepStoredSave();
-    await games.putSave(_stateKey, bytes);
+    if (games is LocalDeviceGamesApi || games is RommGamesApi) {
+      await writeOrMakeRoom(
+        () => games.putSave(_stateKey, bytes),
+        _dropPreviousSave,
+      );
+    } else {
+      await games.putSave(_stateKey, bytes);
+    }
     _storedSave = bytes;
-    _rememberPile();
+    _storedSaveKnown = true;
+    _storedSaveUnread = false;
+    if (pile != null) {
+      unawaited(seen!.then((value) => pile.remember(seen: value)));
+    }
     return true;
   }
 
