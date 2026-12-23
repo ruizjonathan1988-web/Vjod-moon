@@ -275,9 +275,6 @@ class _HomeShellState extends State<_HomeShell>
     _lastObservedPath = appRouter.routerDelegate.currentConfiguration.uri.path;
     homeRefreshBus.addListener(_onHomeRefreshRequested);
     userDataSync.addListener(_onUserDataChanged);
-    if (homeRefreshBus.consumePending()) {
-      _viewModel.refresh(preserveExisting: true);
-    }
     _backgroundSub = _backgroundService.backgroundStream.listen((url) {
       if (mounted) _backdropUrlNotifier.value = url;
     });
@@ -316,9 +313,9 @@ class _HomeShellState extends State<_HomeShell>
         "Accueil dessiné (${_viewModel.rows.where((r) => r.items.isNotEmpty).length} rangées pleines)",
       ),
     );
-    if (!_viewModel.consumePrewarm()) {
-      _viewModel.load(preserveExisting: _viewModel.rows.isNotEmpty);
-    }
+    unawaited(
+      _viewModel.loadForScreen(asked: homeRefreshBus.consumePending()),
+    );
   }
 
   /// The rows on screen were built before the watched state changed, so patch
@@ -429,8 +426,8 @@ class _HomeShellState extends State<_HomeShell>
       couldReachServer: _lastCanReachServer,
     );
     _lastCanReachServer = canReach;
+    // The app itself asks Home to reload, either way the server goes.
     if (!reloads || !mounted) return;
-    _viewModel.refresh(preserveExisting: true);
     // The few tries made at sign-in all missed: without another one, nothing
     // of Seerr shows until the next launch.
     if (_pluginSyncService.answeredAt == null) {

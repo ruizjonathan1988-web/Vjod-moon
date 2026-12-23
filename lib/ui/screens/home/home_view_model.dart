@@ -782,6 +782,17 @@ class HomeViewModel extends ChangeNotifier {
         DateTime.now().difference(at) < const Duration(minutes: 1);
   }
 
+  /// Loads Home once as its screen opens. [asked] is what was asked for while
+  /// the screen wasn't there: a [prewarm] already did the rest.
+  Future<void> loadForScreen({({bool newSectionsOnly})? asked}) async {
+    final prewarmed = consumePrewarm();
+    if (prewarmed && asked == null) return;
+    await load(
+      preserveExisting: rows.isNotEmpty,
+      newSectionsOnly: prewarmed && (asked?.newSectionsOnly ?? false),
+    );
+  }
+
   /// [lazily] leaves for later the sections whose row Home holds without
   /// showing it, as a Home painted from the disk always does
   /// ([_leaveUnseenForLater]).
@@ -1006,6 +1017,7 @@ class HomeViewModel extends ChangeNotifier {
               (c) =>
                   !_awaitingPlugin.contains(c.stableId) &&
                   (waited.contains(c.stableId) ||
+                      _gaveNothing.containsKey(c.stableId) ||
                       !_rows.any((r) => _rowBelongsToConfig(r, c))),
             )
             .toList();

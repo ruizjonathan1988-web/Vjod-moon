@@ -235,6 +235,44 @@ void main() {
     expect(loaded.where((id) => id == idOf(0)), hasLength(2));
   });
 
+  group('à l\'ouverture de l\'écran', () {
+    Future<HomeViewModel> prewarmed({List<HomeRow>? cached}) async {
+      final vm = model(cached: cached)..prewarm();
+      while (vm.isLoading) {
+        await pumpEventQueue();
+      }
+      loaded.clear();
+      return vm;
+    }
+
+    test('chaque rangée n\'est demandée qu\'une fois, même si un rechargement attendait', () async {
+      final vm = model();
+      await vm.loadForScreen(asked: (newSectionsOnly: false));
+      expect(loaded, [for (var n = 0; n < 8; n++) idOf(n)]);
+
+      // Au retour par un onglet, dans le navigateur.
+      loaded.clear();
+      await vm.loadForScreen(asked: (newSectionsOnly: false));
+      expect(loaded, [for (var n = 0; n < 8; n++) idOf(n)]);
+    });
+
+    test('un Accueil préparé pendant l\'intro n\'est pas redemandé', () async {
+      final vm = await prewarmed();
+      await vm.loadForScreen();
+      expect(loaded, isEmpty);
+    });
+
+    test('Seerr connecté pendant l\'intro : seules les rangées qui n\'ont rien donné sont redemandées', () async {
+      silent = {idOf(2)};
+      final vm = await prewarmed(
+        cached: [for (var n = 0; n < sectionCount; n++) populated(idOf(n))],
+      );
+      silent = {};
+      await vm.loadForScreen(asked: (newSectionsOnly: true));
+      expect(loaded, [idOf(2)]);
+    });
+  });
+
   test('trente secondes après, seules les rangées revenues vides sont redemandées', () {
     fakeAsync((async) {
       // La cinquième n'a encore jamais rien montré.
