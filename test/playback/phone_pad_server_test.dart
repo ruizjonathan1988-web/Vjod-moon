@@ -128,6 +128,58 @@ void main() {
     }
   });
 
+  test('Wi-Fi coupé : ses boutons sont relâchés, puis sa place rendue', () async {
+    final quick = PhonePadServer(
+      busyPorts: () => busy,
+      onState: (port, state) => states.add((port, state)),
+      onMenu: menus.add,
+      onSeatsChanged: seats.add,
+      silence: const Duration(milliseconds: 150),
+      gone: const Duration(milliseconds: 900),
+      key: 'secret12',
+    );
+    addTearDown(quick.stop);
+    expect(
+      await quick.start(port: 0, address: InternetAddress.loopbackIPv4),
+      isTrue,
+    );
+    final socket = await WebSocket.connect(
+      'ws://127.0.0.1:${quick.port}/ws?k=secret12',
+    );
+    expect(await next(StreamIterator(socket)), {'p': 1});
+    socket.add('{"b":128}');
+    // Plus un mot, sans rien fermer : ce que voit la box d'un Wi-Fi coupé.
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    expect(states, [
+      (0, const PhonePadState(128)),
+      (0, const PhonePadState(0)),
+    ]);
+    expect(quick.ports, [0], reason: 'sa place l\'attend encore');
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    expect(quick.ports, isEmpty);
+    expect(seats.last, isEmpty);
+    await socket.close();
+  });
+
+  test('un téléphone qui revient retrouve sa place', () async {
+    final url = '${ws('secret12')}&id=alice';
+    final first = StreamIterator(await WebSocket.connect(url));
+    expect(await next(first), {'p': 1});
+    final (_, other) = await phone();
+    expect(await next(other), {'p': 2});
+
+    // La box n'a pas vu tomber l'ancienne liaison.
+    final again = await WebSocket.connect(url);
+    expect(await next(StreamIterator(again)), {'p': 1});
+    expect(await next(first), {'twice': 1});
+    await settle();
+    expect(server.ports, [0, 1]);
+    again.add('{"b":1}');
+    await settle();
+    expect(states.last, (0, const PhonePadState(1)));
+    await again.close();
+  });
+
   test('arrêt : les téléphones reçoivent « terminé »', () async {
     final (_, it) = await phone();
     expect(await next(it), {'p': 1});

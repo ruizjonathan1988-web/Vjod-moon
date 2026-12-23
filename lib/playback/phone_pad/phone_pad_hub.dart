@@ -90,6 +90,10 @@ String newPhonePadKey([Random? random]) {
 class PhonePadSeats {
   final Map<int, int> _portByClient = {};
 
+  /// La dernière place de ceux qui sont partis : ils la retrouvent en
+  /// revenant, si personne ne l'a prise.
+  final Map<int, int> _lastPort = {};
+
   /// Téléphones présents : identifiant → place (0 = joueur 1).
   Map<int, int> get seats => Map.unmodifiable(_portByClient);
 
@@ -101,7 +105,11 @@ class PhonePadSeats {
     final existing = _portByClient[client];
     if (existing != null) return existing;
     final taken = {...busyPorts, ..._portByClient.values};
-    for (var port = 0; port < phonePadMaxPorts; port++) {
+    final wanted = [
+      ?_lastPort[client],
+      for (var port = 0; port < phonePadMaxPorts; port++) port,
+    ];
+    for (final port in wanted) {
       if (!taken.contains(port)) {
         _portByClient[client] = port;
         return port;
@@ -111,11 +119,18 @@ class PhonePadSeats {
   }
 
   /// Le téléphone [client] part : renvoie la place libérée.
-  int? leave(int client) => _portByClient.remove(client);
+  int? leave(int client) {
+    final port = _portByClient.remove(client);
+    if (port != null) _lastPort[client] = port;
+    return port;
+  }
 
   int? portOf(int client) => _portByClient[client];
 
-  void clear() => _portByClient.clear();
+  void clear() {
+    _portByClient.clear();
+    _lastPort.clear();
+  }
 }
 
 /// Les adresses de la box pour composer le lien du QR code.

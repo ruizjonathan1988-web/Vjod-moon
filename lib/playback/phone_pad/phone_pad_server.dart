@@ -18,6 +18,8 @@ class PhonePadServer {
     required this.onMenu,
     this.onSeatsChanged,
     this.onVisit,
+    this.silence = const Duration(seconds: 3),
+    this.gone = const Duration(seconds: 20),
     String? key,
   }) : key = key ?? newPhonePadKey();
 
@@ -37,12 +39,21 @@ class PhonePadServer {
   /// la manette ne se branche pas ensuite).
   final void Function()? onVisit;
 
+  /// Un Wi-Fi qui coupe ne ferme pas la liaison : la box n'en sait rien. La
+  /// page envoie son état chaque seconde ; après [silence] sans nouvelles, on
+  /// relâche ses boutons, après [gone] on rend sa place.
+  final Duration silence;
+  final Duration gone;
+
   /// Code secret du QR code.
   final String key;
 
   final PhonePadSeats _seats = PhonePadSeats();
-  final Map<int, WebSocket> _sockets = {};
+  final Map<int, _Phone> _phones = {};
+  // Le numéro déjà donné à chaque téléphone : il revient à la même place.
+  final Map<String, int> _clientOf = {};
   HttpServer? _http;
+  Timer? _watch;
   int _nextClient = 1;
 
   bool get running => _http != null;
@@ -109,8 +120,9 @@ class PhonePadServer {
           await response.close();
           return;
         }
+        final id = request.uri.queryParameters['id'] ?? '';
         final socket = await WebSocketTransformer.upgrade(request);
-        _welcome(socket);
+        _welcome(socket, id.length > 64 ? '' : id);
         return;
       }
       if (path == '/' && keyOk) {
@@ -141,19 +153,32 @@ class PhonePadServer {
     }
   }
 
-  void _welcome(WebSocket socket) {
-    final client = _nextClient++;
+  void _welcome(WebSocket socket, String id) {
+    final client = _clientOf[id] ?? _nextClient++;
     final seat = _seats.join(client, busyPorts());
     socket.add(encodePhonePadWelcome(seat));
     if (seat == null) {
       unawaited(socket.close());
       return;
     }
-    _sockets[client] = socket;
-    onSeatsChanged?.call(ports);
+    if (id.isNotEmpty) _clientOf[id] = client;
+    final phone = _Phone(client, socket);
+    final before = _phones[client];
+    _phones[client] = phone;
+    if (before == null) {
+      onSeatsChanged?.call(ports);
+    } else {
+      // Il revient par une autre liaison avant que l'ancienne soit tombée.
+      onState(seat, const PhonePadState(0));
+      try {
+        before.socket.add(jsonEncode({'twice': 1}));
+        unawaited(before.socket.close());
+      } catch (_) {}
+    }
     socket.listen(
       (data) {
-        if (data is! String) return;
+        if (data is! String || !identical(_phones[client], phone)) return;
+        phone.heard();
         final message = decodePhonePadMessage(data);
         final port = _seats.portOf(client);
         if (message == null || port == null) return;
@@ -164,15 +189,36 @@ class PhonePadServer {
             onMenu(port);
         }
       },
-      onDone: () => _leave(client),
-      onError: (_) => _leave(client),
+      onDone: () => _leave(phone),
+      onError: (_) => _leave(phone),
       cancelOnError: true,
     );
+    _watch ??= Timer.periodic(silence ~/ 3, (_) => _checkSilence());
   }
 
-  void _leave(int client) {
-    _sockets.remove(client);
-    final port = _seats.leave(client);
+  void _checkSilence() {
+    for (final phone in List.of(_phones.values)) {
+      final quiet = phone.quiet.elapsed;
+      if (quiet >= gone) {
+        _leave(phone);
+        unawaited(phone.socket.close());
+      } else if (quiet >= silence && !phone.released) {
+        phone.released = true;
+        final port = _seats.portOf(phone.client);
+        if (port != null) onState(port, const PhonePadState(0));
+      }
+    }
+  }
+
+  void _leave(_Phone phone) {
+    // Une liaison déjà remplacée n'emporte pas la place de la nouvelle.
+    if (!identical(_phones[phone.client], phone)) return;
+    _phones.remove(phone.client);
+    if (_phones.isEmpty) {
+      _watch?.cancel();
+      _watch = null;
+    }
+    final port = _seats.leave(phone.client);
     if (port == null) return;
     // Le téléphone est parti : on relâche tout ce qu'il tenait.
     onState(port, const PhonePadState(0));
@@ -183,19 +229,41 @@ class PhonePadServer {
   Future<void> stop() async {
     final http = _http;
     _http = null;
-    final sockets = Map.of(_sockets);
-    _sockets.clear();
+    _watch?.cancel();
+    _watch = null;
+    final phones = List.of(_phones.values);
+    _phones.clear();
+    _clientOf.clear();
     final released = _seats.ports;
     _seats.clear();
-    for (final socket in sockets.values) {
+    for (final phone in phones) {
       try {
-        socket.add(jsonEncode({'bye': 1}));
-        await socket.close();
+        phone.socket.add(jsonEncode({'bye': 1}));
+        await phone.socket.close();
       } catch (_) {}
     }
     for (final port in released) {
       onState(port, const PhonePadState(0));
     }
     await http?.close(force: true);
+  }
+}
+
+/// Un téléphone branché.
+class _Phone {
+  _Phone(this.client, this.socket);
+
+  final int client;
+  final WebSocket socket;
+
+  /// Le temps depuis son dernier message.
+  final Stopwatch quiet = Stopwatch()..start();
+
+  /// Ses boutons ont été relâchés faute de nouvelles.
+  bool released = false;
+
+  void heard() {
+    quiet.reset();
+    released = false;
   }
 }
