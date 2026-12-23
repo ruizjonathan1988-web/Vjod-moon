@@ -10,6 +10,16 @@ import 'queue_service.dart';
 import 'stream_resolution_result.dart';
 import 'track_ordinal_mapper.dart';
 
+/// The error's type name for a failed bring-up, never its message, which can
+/// carry an address. Dio puts everything under one type, so the kind it gives
+/// ("connection error", "bad response") goes along: a server out of reach is
+/// not a title that is gone.
+String playbackErrorName(Object error) {
+  final name = error.runtimeType.toString();
+  final kind = RegExp(r'^DioException (\[[a-z ]+\])').firstMatch('$error');
+  return kind == null ? name : '$name ${kind.group(1)}';
+}
+
 class _ProgressGeneration {
   _ProgressGeneration({
     required this.item,
@@ -1292,6 +1302,10 @@ class PlaybackManager implements AudioOwnable {
       backend.playingStream.listen((playing) {
         // The intent is read from the backend at the same moment, so a
         // progress report can tell a viewer pause from a starved stream.
+        // Going again, after a seek back for instance. A `false` on the
+        // completed stream proves nothing: Media3 sends one right after the
+        // end when the file is a little shorter than announced.
+        if (playing) _endedWhileSuppressed = false;
         state.setPlayWhenReady(backend.playWhenReady);
         state.setPlaying(playing);
         _onProgressStreamsUpdated();
@@ -1388,11 +1402,7 @@ class PlaybackManager implements AudioOwnable {
   }
 
   void _onTrackCompleted(bool completed) {
-    if (!completed) {
-      // Playing again, after a seek back for instance.
-      _endedWhileSuppressed = false;
-      return;
-    }
+    if (!completed) return;
 
     // A live stream has no end, so the player reaching one means the source
     // starved. Every branch below is written for an item that finished and
@@ -2967,7 +2977,7 @@ class PlaybackManager implements AudioOwnable {
             itemId: itemId,
             backend: _traceBackendName(_backend),
             playMethod: resolution.playMethod.name,
-            error: startupError.runtimeType.toString(),
+            error: playbackErrorName(startupError),
           ),
         );
         Error.throwWithStackTrace(startupError, startupStackTrace);

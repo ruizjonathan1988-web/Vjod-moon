@@ -25,12 +25,12 @@ String? playbackFailureMessage(String? error) {
   return 'Lecture impossible. Réessaie dans un instant.';
 }
 
-/// Le réseau, et pas le film. `DioException` n'en est pas : elle couvre aussi un
-/// serveur qui a bien répondu, par un refus.
+/// Le réseau, et pas le film. `DioException` seule ne suffit pas : elle couvre
+/// aussi un serveur qui a bien répondu, par un refus. Sa sorte tranche.
 bool isNetworkFailure(String error) => _network.hasMatch(error);
 
 final _network = RegExp(
-  r'SocketException|TimeoutException|HandshakeException|timed out|connection (refused|reset|closed|failed)|network is unreachable',
+  r'DioException \[(connection error|(connection|send|receive) timeout)|SocketException|TimeoutException|HandshakeException|timed out|connection (refused|reset|closed|failed)|network is unreachable',
   caseSensitive: false,
 );
 

@@ -1,5 +1,7 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/playback/server_player_rules.dart';
+import 'package:playback_core/playback_core.dart';
 
 void main() {
   const five = Duration(minutes: 5);
@@ -42,6 +44,23 @@ void main() {
         reason: '$e',
       );
     }
+  });
+
+  test('serveur injoignable et refus du serveur ne se confondent pas', () {
+    String? said(DioExceptionType type) => playbackFailureMessage(
+      playbackErrorName(
+        DioException(requestOptions: RequestOptions(), type: type),
+      ),
+    );
+
+    for (final type in [
+      DioExceptionType.connectionError,
+      DioExceptionType.connectionTimeout,
+      DioExceptionType.receiveTimeout,
+    ]) {
+      expect(said(type), contains('ne répond pas'));
+    }
+    expect(said(DioExceptionType.badResponse), contains('Lecture impossible'));
   });
 
   test('rien n’est dit quand la personne a arrêté elle-même', () {

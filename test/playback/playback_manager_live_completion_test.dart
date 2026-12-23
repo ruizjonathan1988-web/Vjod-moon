@@ -2360,8 +2360,13 @@ void main() {
     await pumpEventQueue();
     expect(manager.endedWhileSuppressed, isTrue);
 
-    // A seek back starts the item again.
+    // Media3 takes its word back when the file is shorter than announced.
     backend._completed.add(false);
+    await pumpEventQueue();
+    expect(manager.endedWhileSuppressed, isTrue);
+
+    // A seek back starts the item again.
+    backend.emitPlaying();
     await pumpEventQueue();
     expect(manager.endedWhileSuppressed, isFalse);
 
