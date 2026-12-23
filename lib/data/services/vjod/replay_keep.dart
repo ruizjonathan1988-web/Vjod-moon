@@ -10,7 +10,9 @@ import 'package:http/http.dart' as http;
 
 import '../../../util/accent_folding.dart';
 import '../../repositories/seerr_repository.dart';
+import '../seerr/seerr_error.dart';
 import 'ma_tv_replay.dart';
+import '../../../util/vjod_log.dart';
 import 'tv_sources.dart';
 
 /// One result of the trackers.
@@ -108,7 +110,8 @@ class ReplayKeep {
     } on TimeoutException {
       return const TrackerSearch(error: 'Les trackers n’ont pas répondu à temps.');
     } catch (e) {
-      return TrackerSearch(error: 'Recherche impossible : $e');
+      vjodLogError('Garder : recherche', e);
+      return TrackerSearch(error: 'Recherche impossible : ${vjodErrorText(e)}.');
     }
   }
 
@@ -132,7 +135,8 @@ class ReplayKeep {
       }
       return j is Map && j['error'] != null ? '${j['error']}' : 'Ma TV a répondu ${res.statusCode}.';
     } catch (e) {
-      return 'Envoi impossible : $e';
+      vjodLogError('Garder : envoi', e);
+      return 'Envoi impossible : ${vjodErrorText(e)}.';
     }
   }
 
@@ -168,10 +172,16 @@ class ReplayKeep {
       return '« ${m.name} » saison ${m.season} demandée : elle arrivera dans ta bibliothèque.';
     } catch (e) {
       final s = '$e';
-      if (s.contains('409') || s.toLowerCase().contains('already')) {
+      if ((e is SeerrRequestException && e.kind == SeerrRequestErrorKind.duplicate) ||
+          s.contains('409') ||
+          s.toLowerCase().contains('already')) {
         return '« ${m.name} » saison ${m.season} est déjà demandée.';
       }
-      return 'Seerr a refusé la demande : $s';
+      vjodLogError('Garder : demande à Seerr', e);
+      if (e is SeerrRequestException) {
+        return 'Seerr a refusé la demande : ${e.serverMessage ?? 'sans explication'}.';
+      }
+      return 'Demande à Seerr impossible : ${vjodErrorText(e)}.';
     }
   }
 }

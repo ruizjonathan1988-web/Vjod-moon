@@ -1,8 +1,13 @@
 // VJOD's own bits of logging: where an error used to be dropped without a
 // word, it now lands in the diagnostic log (when logging is on), so a crash
 // on a device can be explained; and the IPTV secrets are kept out of it.
+import 'dart:async';
+import 'dart:io' show IOException;
+
+import 'package:dio/dio.dart' show DioException, DioExceptionType;
 import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
+import 'package:http/http.dart' show ClientException;
 
 import '../data/services/log_service.dart';
 
@@ -18,6 +23,22 @@ void vjodLogError(String where, Object error) {
     error: error,
   );
 }
+
+/// Pourquoi une demande au serveur a échoué, en mots simples pour l'écran.
+/// Le détail technique va dans le journal ([vjodLogError]).
+String vjodErrorText(Object error) => switch (error) {
+  DioException(:final type) => switch (type) {
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.sendTimeout ||
+    DioExceptionType.receiveTimeout => 'pas de réponse à temps',
+    DioExceptionType.badResponse => 'réponse inattendue du serveur',
+    _ => 'connexion impossible',
+  },
+  TimeoutException() => 'pas de réponse à temps',
+  ClientException() || IOException() => 'connexion impossible',
+  FormatException() => 'réponse illisible',
+  _ => 'erreur inattendue',
+};
 
 // The Ma TV key travels as `k=` (or `key=`), the provider's account as
 // `username=`/`password=` in its API and in the path of every stream
