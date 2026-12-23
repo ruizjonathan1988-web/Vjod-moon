@@ -36,13 +36,15 @@ class SeerrNotificationService {
     String? requestId,
     bool isRequest = false,
     String? key,
+    bool phone = true,
   }) {
     final target = route.trim();
     final asRequest = isRequest && requestId != null && requestId.isNotEmpty;
 
     // Mobile shows the OS notification alongside the in-app banner; other
     // platforms only get the banner.
-    if (PlatformDetection.isMobile) {
+    // [phone] false: the person cut this kind of alert on the phone.
+    if (PlatformDetection.isMobile && phone) {
       _showLocal(title, body, target, requestId: asRequest ? requestId : null, key: key);
     }
     _queueBanner(title, body, target);

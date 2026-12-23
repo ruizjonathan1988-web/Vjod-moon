@@ -120,24 +120,22 @@ void main() {
       'vjod_alerts_episodes_known:jon': ['vieux'],
     });
     final client = _Client([_episode('e7', 7, now.subtract(const Duration(minutes: 8)))]);
-    Future<List<String>> pass() async =>
-        [for (final a in await VjodAlerts.newEpisodesSinceLastTime(client, 'jon')) a.episodeId];
-    expect(await pass(), ['e7']);
-    expect(await pass(), isEmpty);
+    expect(await _pass(client, except: {'s'}), ['e7']);
+    expect(await _pass(client), ['e7'], reason: 'la première alerte n’a pas pu être montrée');
+    expect(await _pass(client), isEmpty);
   });
 
   test('premier passage, ou venu de la 5.95 : ce qui est déjà là ne sonne pas', () async {
     final now = DateTime.now().toUtc();
     final client = _Client([_episode('e1', 1, now.subtract(const Duration(hours: 2)))]);
     SharedPreferences.setMockInitialValues({});
-    expect(await VjodAlerts.newEpisodesSinceLastTime(client, 'jon'), isEmpty);
-    expect(await VjodAlerts.newEpisodesSinceLastTime(client, 'jon'), isEmpty);
+    expect(await _pass(client), isEmpty);
+    expect(await _pass(client), isEmpty);
     SharedPreferences.setMockInitialValues({
       'vjod_alerts_episodes_since:jon': now.subtract(const Duration(hours: 1)).toIso8601String(),
     });
     client.items.add(_episode('e2', 2, now.subtract(const Duration(minutes: 1))));
-    final fresh = await VjodAlerts.newEpisodesSinceLastTime(client, 'jon');
-    expect([for (final a in fresh) a.episodeId], ['e2']);
+    expect(await _pass(client), ['e2']);
   });
 
   test('le téléphone dit s’il peut vraiment sonner', () async {
@@ -172,6 +170,13 @@ void main() {
     importance = 0;
     expect(await VjodAlerts.phoneRings(), isFalse, reason: 'seuls les coups d’envoi sont coupés');
   });
+}
+
+/// Un passage : les épisodes annoncés, puis notés sauf les séries [except].
+Future<List<String>> _pass(_Client client, {Set<String> except = const {}}) async {
+  final found = (await VjodAlerts.newEpisodesSinceLastTime(client, 'jon'))!;
+  await found.remember(except: except);
+  return [for (final a in found.alerts) a.episodeId];
 }
 
 Map<String, dynamic> _episode(String id, int number, DateTime created) => {

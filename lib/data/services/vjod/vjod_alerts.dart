@@ -125,7 +125,8 @@ class VjodAlerts {
         final chan = e.channels.isEmpty ? '' : ' sur ${e.channels.first.name}';
         notify.show('C’est parti : ${e.away.isEmpty ? e.home : '${e.home} – ${e.away}'}', '${e.competition}$chan',
             e.channels.isEmpty ? Destinations.sport : '${Destinations.sport}?watch=${Uri.encodeQueryComponent(e.id)}',
-            key: 'kick:${e.id}');
+            key: 'kick:${e.id}',
+            phone: rang);
       }
     } catch (_) {
       // Le prochain passage réessaie.
@@ -436,14 +437,17 @@ class VjodAlerts {
     if (_episodesCheckedAt != null && now.difference(_episodesCheckedAt!) < const Duration(minutes: 15)) return;
     _episodesCheckedAt = now;
     final userId = getIt.isRegistered<UserRepository>() ? getIt<UserRepository>().currentUser?.id ?? '' : '';
-    final alerts = await newEpisodesSinceLastTime(getIt<MediaServerClient>(), userId);
-    final split = splitEpisodeAlerts(alerts);
+    final found = await newEpisodesSinceLastTime(getIt<MediaServerClient>(), userId);
+    if (found == null) return;
+    final split = splitEpisodeAlerts(found.alerts);
     for (final a in split.shown) {
-      notify.show(a.title, a.body, a.episodeId.isEmpty ? Destinations.item(a.seriesId) : Destinations.item(a.episodeId));
+      notify.show(a.title, a.body, a.episodeId.isEmpty ? Destinations.item(a.seriesId) : Destinations.item(a.episodeId),
+          key: 'ep:${a.seriesId}');
     }
     if (split.others case final others?) {
       notify.show(otherEpisodesTitle, others, Destinations.home, key: 'ep:autres');
     }
+    await found.remember();
     // VJOD 5.55 : la même vérification tourne VJOD fermé (Android).
     if (PlatformDetection.isAndroid && !PlatformDetection.isTV) {
       unawaited(const MethodChannel('vjod/matv').invokeMethod<void>('scheduleEpisodes').catchError((_) {}));
@@ -453,8 +457,13 @@ class VjodAlerts {
   /// Les nouveaux épisodes des séries suivies par [userId] depuis la dernière
   /// fois (premier passage : rien, on note juste ce qui est déjà là). Sert dans
   /// l'appli et dans la tâche de fond d'Android (VJOD fermé), avec la même
-  /// mémoire : une alerte ne sonne qu'une fois.
-  static Future<List<NewEpisodeAlert>> newEpisodesSinceLastTime(MediaServerClient client, String userId) async {
+  /// mémoire : une alerte ne sonne qu'une fois. Null si le serveur n'a pas
+  /// répondu.
+  ///
+  /// `remember` note ce passage : à appeler une fois les alertes montrées, avec
+  /// les séries dont l'alerte n'a pas pu l'être (elles reviendront).
+  static Future<({List<NewEpisodeAlert> alerts, Future<void> Function({Set<String> except}) remember})?>
+  newEpisodesSinceLastTime(MediaServerClient client, String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.reload();
@@ -475,17 +484,18 @@ class VjodAlerts {
       );
       final episodes = latest['Items'];
       if (episodes is! List || episodes.isEmpty) {
-        await prefs.setString(key, stamp);
-        return const [];
+        return (alerts: const <NewEpisodeAlert>[], remember: ({Set<String> except = const {}}) => prefs.setString(key, stamp));
       }
-      Future<void> remember() async {
-        await prefs.setStringList(knownKey, rememberEpisodes(saved ?? const [], episodes));
+      Future<void> remember({Set<String> except = const {}}) async {
+        await prefs.setStringList(
+          knownKey,
+          rememberEpisodes(saved ?? const [], episodes.where((e) => e is Map && !except.contains(e['SeriesId']))),
+        );
         await prefs.setString(key, stamp);
       }
 
       if (since == null) {
-        await remember();
-        return const [];
+        return (alerts: const <NewEpisodeAlert>[], remember: remember);
       }
       final favs = await api.getItems(
         includeItemTypes: const ['Series'],
@@ -506,13 +516,11 @@ class VjodAlerts {
             for (final e in episodes)
               if (e is Map && !(DateTime.tryParse('${e['DateCreated']}')?.isAfter(since) ?? false)) ...episodeKeys(e),
           };
-      final alerts = newEpisodeAlerts(episodes, followed, since, known: known);
-      await remember();
-      return alerts;
+      return (alerts: newEpisodeAlerts(episodes, followed, since, known: known), remember: remember);
     } catch (e) {
       // Le prochain passage réessaie.
       debugPrint('[Alertes] nouveaux épisodes : $e');
-      return const [];
+      return null;
     }
   }
 
