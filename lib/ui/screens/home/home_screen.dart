@@ -1890,14 +1890,18 @@ class _ContentRowsState extends State<_ContentRows>
     final infoTopPadding = safeTop + navbarHeight + infoTopBasePadding;
     final desktopScale = _desktopUiScaleFactor();
     final infoAreaHeight = InfoArea.fixedHeight(isMobile: PlatformDetection.useMobileUi, desktopScale: desktopScale);
-    final infoBottomPadding = includeMediaBar ? 20.0 : 8.0;
-    final infoOverlayPlaceholder = showInfoOverlay ? infoTopPadding + infoAreaHeight + infoBottomPadding : 0.0;
-
     final overlayBottom = _isHomeRowsStyleV2()
         ? (fullScreenRows ? (navbarHeight > 48.0 ? navbarHeight : 48.0) : navbarHeight)
         : showInfoOverlay
             ? infoTopPadding + infoAreaHeight
             : (fullScreenRows ? safeTop + 48.0 : 0.0);
+    // Read by [_keepsInfoRoom] below.
+    _overlayBottom = overlayBottom;
+
+    final infoBottomPadding = includeMediaBar ? 20.0 : 8.0;
+    final infoOverlayPlaceholder = showInfoOverlay && _keepsInfoRoom()
+        ? infoTopPadding + infoAreaHeight + infoBottomPadding
+        : 0.0;
 
     final rowExtents = _computeRowExtents(rows, posterSize, prefs);
     final rowTopOffsets = <double>[];
@@ -1926,7 +1930,6 @@ class _ContentRowsState extends State<_ContentRows>
     _rowTopOffsets = rowTopOffsets;
     _rowOffsetIds = [for (final row in rows) row.id];
     _rowExtents = rowExtents;
-    _overlayBottom = overlayBottom;
   }
 
   @override
@@ -2975,12 +2978,27 @@ class _ContentRowsState extends State<_ContentRows>
     return mode == UserPreferences.mediaBarModeAya;
   }
 
-  double _pinnedInfoCollapseOffset() {
-    return (_mediaBarHeight() - (_pinTransitionDistance / 2)).clamp(
-      0.0,
-      double.infinity,
-    );
-  }
+  double _pinnedInfoCollapseOffset() => homeInfoCollapseOffset(
+    barHeight: _mediaBarHeight(),
+    bandBottom: _overlayBottom,
+    keepsRoom: _keepsInfoRoom(),
+    transition: _pinTransitionDistance,
+  );
+
+  /// Whether the rows leave the pinned info band its own room, see
+  /// [homeKeepsInfoRoom].
+  bool _keepsInfoRoom() => homeKeepsInfoRoom(
+    underVjodBar:
+        _isMediaBarIncluded() &&
+        UserPreferences.normalizeMediaBarMode(
+              widget.prefs.get(UserPreferences.mediaBarMode),
+            ) ==
+            UserPreferences.mediaBarModeVjod,
+    remote: PlatformDetection.isTV,
+    barHeight: _isMediaBarIncluded() ? _mediaBarHeight() : 0,
+    bandBottom: _overlayBottom,
+    transition: _pinTransitionDistance,
+  );
 
   Future<void> _revealAndScrollToPinnedInfo({
     bool ignoreScrollCooldown = false,
@@ -3036,6 +3054,8 @@ class _ContentRowsState extends State<_ContentRows>
       if (mounted && !_mediaBarVisible) {
         setState(() => _mediaBarVisible = true);
       }
+      // Drawn over the bar, the info band would hide what takes the focus.
+      if (_infoRevealed && !_keepsInfoRoom()) _infoRevealed = false;
       if (_mediaBarFocusNode.context != null) {
         _mediaBarFocusNode.requestFocus();
       } else {
@@ -4226,6 +4246,19 @@ class _ContentRowsState extends State<_ContentRows>
         _snapToNearestRow();
       },
     );
+    // Before the preview below: one jump back to the top both ends it and
+    // hands the screen back to the banner.
+    final collapses =
+        _infoRevealed &&
+        _isMediaBarIncluded() &&
+        _showHomeRowInfoOverlay() &&
+        scrollingUp &&
+        offset < _pinnedInfoCollapseOffset();
+    if (collapses) {
+      _infoRevealed = false;
+      _scrollOffset = offset;
+    }
+
     if (_activePreviewKey != null) {
       final scrollDelta = (offset - _previewStartScrollOffset).abs();
       if (scrollDelta > _previewScrollThreshold) {
@@ -4233,17 +4266,7 @@ class _ContentRowsState extends State<_ContentRows>
         return;
       }
     }
-
-    if (_infoRevealed && _isMediaBarIncluded() && _showHomeRowInfoOverlay()) {
-      final collapseOffset = _pinnedInfoCollapseOffset();
-      if (scrollingUp && offset < collapseOffset) {
-        if (_infoRevealed) {
-          _infoRevealed = false;
-          _scrollOffset = offset;
-        }
-        return;
-      }
-    }
+    if (collapses) return;
 
     _scrollOffset = offset;
   }
@@ -4963,7 +4986,7 @@ class _ContentRowsState extends State<_ContentRows>
     final infoBottomPadding = includeMediaBar ? 20.0 : 8.0;
     // Reserve the info band height up-front so revealing/hiding the InfoArea
     // overlay (a Stack child) does not shift row positions in the ListView.
-    final infoOverlayPlaceholder = showInfoOverlay
+    final infoOverlayPlaceholder = showInfoOverlay && _keepsInfoRoom()
         ? infoTopPadding + infoAreaHeight + infoBottomPadding
         : 0.0;
 
@@ -5065,9 +5088,19 @@ class _ContentRowsState extends State<_ContentRows>
                   scrollCacheExtent: const ScrollCacheExtent.pixels(600.0),
                   itemBuilder: (context, index) {
                     if (includeMediaBar && index == 0) {
-                      return ValueListenableBuilder<bool>(
-                        valueListenable: _mediaBarVisibleNotifier,
-                        builder: (context, mediaBarVisible, _) {
+                      return ListenableBuilder(
+                        listenable: Listenable.merge([
+                          _mediaBarVisibleNotifier,
+                          _infoRevealedNotifier,
+                        ]),
+                        builder: (context, _) {
+                          // Without room of its own, the info band is drawn
+                          // over the foot of the bar, which makes way.
+                          final mediaBarVisible =
+                              _mediaBarVisible &&
+                              (!_infoRevealed ||
+                                  !showInfoOverlay ||
+                                  _keepsInfoRoom());
                           return AnimatedOpacity(
                             duration: _mediaBarFadeDuration,
                             curve: Curves.easeInOutCubic,
