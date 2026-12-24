@@ -189,6 +189,11 @@ class _SocketLink extends _RelayLink {
 
 /// Sans WebSocket : une requête d'envoi à la fois (les octets en attente
 /// partent ensemble) et une attente d'au plus une seconde pour recevoir.
+///
+/// Une réponse peut se perdre en route. Les paquets sont donc numérotés
+/// (« n ») : Ma TV rend de nouveau celui qu'on n'a pas dit avoir reçu, et ne
+/// transmet pas deux fois celui qu'on renvoie. Un Ma TV plus ancien ignore le
+/// numéro, et tout se passe comme avant.
 class _HttpLink extends _RelayLink {
   _HttpLink(this._server, this._code, this._role) {
     _client.connectionTimeout = const Duration(seconds: 8);
@@ -203,23 +208,48 @@ class _HttpLink extends _RelayLink {
   bool _sending = false;
   bool _closed = false;
 
-  Uri _uri(String what) =>
-      _server.endpoint('/tv/api/jeu2/$what', {'code': _code, 'role': _role});
+  /// Ce Ma TV connaît les numéros : un envoi raté se refait sans risque.
+  bool _numbered = false;
 
-  Future<bool> hello() async => _post('envoi', Uint8List(0));
+  /// Le numéro du dernier paquet envoyé, et du dernier bien reçu.
+  int _sent = 0;
+  int _received = 0;
 
-  Future<bool> _post(String what, Uint8List body) async {
+  Uri _uri(String what, [int? n]) => _server.endpoint('/tv/api/jeu2/$what', {
+    'code': _code,
+    'role': _role,
+    if (n != null) 'n': '$n',
+  });
+
+  Future<bool> hello() async => await _post('envoi', Uint8List(0), 0) == 200;
+
+  /// Le code de la réponse, ou null si elle n'est pas arrivée.
+  Future<int?> _post(String what, Uint8List body, [int? n]) async {
     try {
-      final req = await _client.postUrl(_uri(what));
+      final req = await _client.postUrl(_uri(what, n));
       req.headers.contentType = ContentType.binary;
       req.contentLength = body.length;
       req.add(body);
       final res = await req.close().timeout(const Duration(seconds: 20));
-      await res.drain<void>();
-      return res.statusCode == 200;
+      final text = await res.transform(utf8.decoder).join();
+      if (n == 0 && res.statusCode == 200) _numbered = text.contains('"n":');
+      return res.statusCode;
     } catch (_) {
-      return false;
+      return null;
     }
+  }
+
+  Future<bool> _deliver(Uint8List chunk) async {
+    final n = ++_sent;
+    for (var failures = 0; !_closed; ) {
+      final status = await _post('envoi', chunk, n);
+      if (status == 200) return true;
+      // La partie n'existe plus, ou la place est prise : inutile d'insister.
+      final refused = status != null && status > 400 && status < 500;
+      if (!_numbered || refused || ++failures >= 5) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    return false;
   }
 
   @override
@@ -233,7 +263,7 @@ class _HttpLink extends _RelayLink {
     _sending = true;
     while (!_closed && _outgoing.isNotEmpty) {
       final chunk = _outgoing.takeBytes();
-      if (!await _post('envoi', chunk)) {
+      if (!await _deliver(chunk)) {
         _finish();
         break;
       }
@@ -245,7 +275,7 @@ class _HttpLink extends _RelayLink {
     var failures = 0;
     while (!_closed) {
       try {
-        final req = await _client.getUrl(_uri('recoit'));
+        final req = await _client.getUrl(_uri('recoit', _received));
         final res = await req.close().timeout(const Duration(seconds: 20));
         final bytes = await res.fold<BytesBuilder>(
           BytesBuilder(copy: false),
@@ -256,6 +286,8 @@ class _HttpLink extends _RelayLink {
           return;
         }
         failures = 0;
+        _received =
+            int.tryParse(res.headers.value('X-Jeu2-N') ?? '') ?? _received;
         final events = (res.headers.value('X-Jeu2') ?? '')
             .split(',')
             .map((e) => e.trim())

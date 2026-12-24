@@ -588,7 +588,9 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
       children: [
         if (_hasError)
           _notice(
-            'Les jeux du serveur ne répondent pas.',
+            _romm
+                ? 'RomM ne répond pas.'
+                : 'Les jeux du serveur ne répondent pas.',
             _load,
             layoutScale,
             side,
@@ -704,9 +706,11 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             padding: EdgeInsets.symmetric(vertical: 28 * layoutScale),
             child: const Center(child: CircularProgressIndicator()),
           ),
-        if (_shelvesMissing)
+        if (_shelvesMissing && !(_romm && _hasError))
           _notice(
-            'Certaines consoles n\'ont pas répondu.',
+            RommStore.silent
+                ? 'RomM ne répond pas.'
+                : 'Certaines consoles n\'ont pas répondu.',
             _loadShelves,
             layoutScale,
             side,

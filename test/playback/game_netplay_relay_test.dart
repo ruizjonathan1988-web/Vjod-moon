@@ -112,6 +112,69 @@ class _FakeRelay {
   Future<void> stop() => server.close(force: true);
 }
 
+/// Un Ma TV d'aujourd'hui, sans WebSocket : les paquets sont numérotés. La
+/// première réponse de chaque paquet se perd en route.
+class _RelayAvecPertes extends _FakeRelay {
+  _RelayAvecPertes() : super(webSocket: false);
+
+  final Map<String, ({int n, List<int> octets, String ami})> _rendu = {};
+  final Map<String, int> _recu = {};
+  final Set<String> _perdus = {};
+  int pertes = 0;
+
+  /// Vrai la première fois : la connexion est coupée sans réponse.
+  Future<bool> _perd(HttpRequest req, String quoi) async {
+    if (!_perdus.add(quoi)) return false;
+    pertes++;
+    (await req.response.detachSocket(writeHeaders: false)).destroy();
+    return true;
+  }
+
+  @override
+  Future<void> _handle(HttpRequest req) async {
+    final q = req.uri.queryParameters;
+    final role = q['role'] ?? '';
+    final n = int.tryParse(q['n'] ?? '');
+    if (req.uri.path == '/tv/api/jeu2/envoi') {
+      if (!_present.contains(role)) _arrive(role);
+      final body = await req.fold<BytesBuilder>(BytesBuilder(), (b, c) => b..add(c));
+      if (n! > (_recu[role] ?? 0)) {
+        _recu[role] = n;
+        _give(role, body.takeBytes());
+        if (await _perd(req, 'envoi $role $n')) return;
+      }
+      req.response.write('{"ok":true,"n":1}');
+      await req.response.close();
+      return;
+    }
+    if (req.uri.path == '/tv/api/jeu2/recoit') {
+      if ((_rendu[role]?.n ?? 0) <= n!) {
+        for (var i = 0; i < 20; i++) {
+          if (_box[role]!.isNotEmpty || _events[role]!.isNotEmpty) break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        if (_box[role]!.isNotEmpty || _events[role]!.isNotEmpty) {
+          _rendu[role] = (
+            n: n + 1,
+            octets: _box[role]!.takeBytes(),
+            ami: _events[role]!.join(','),
+          );
+          _events[role]!.clear();
+        }
+      }
+      final paquet = _rendu[role];
+      final neuf = paquet != null && paquet.n > n;
+      if (neuf && await _perd(req, 'recoit $role ${paquet.n}')) return;
+      req.response.headers.set('X-Jeu2-N', '${neuf ? paquet.n : n}');
+      req.response.headers.set('X-Jeu2', neuf ? paquet.ami : '');
+      if (neuf) req.response.add(paquet.octets);
+      await req.response.close();
+      return;
+    }
+    return super._handle(req);
+  }
+}
+
 /// Les deux moteurs : celui de l'hôte écoute, celui de l'invité se connecte
 /// au pont ; ce qui part d'un côté doit arriver de l'autre.
 Future<void> _playBothWays(_FakeRelay relay) async {
@@ -238,6 +301,20 @@ void main() {
       }
     });
 
+    test('sans WebSocket, des réponses se perdent : la partie continue, rien '
+        'en moins ni en double', () async {
+      final relay = _RelayAvecPertes();
+      await relay.start();
+      try {
+        await _playBothWays(relay);
+        // HELLO et WELCOME, chacun à l'aller et au retour.
+        expect(relay.pertes, greaterThanOrEqualTo(4));
+      } finally {
+        await relay.stop();
+      }
+    });
+
+    // Le Ma TV de ce test ignore les numéros, comme les plus anciens.
     test('sans WebSocket : requêtes ordinaires', () async {
       final relay = _FakeRelay(webSocket: false);
       await relay.start();

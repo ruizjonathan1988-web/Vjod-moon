@@ -38,6 +38,10 @@ class RommException implements Exception {
 class RommStore {
   static const _key = 'vjod_romm';
   static const _tokenKey = 'vjod_romm_token';
+
+  /// Ma TV a déjà ouvert RomM à cet appareil : s'il se tait, c'est une panne,
+  /// pas « pas de RomM ici ».
+  static const _knownKey = 'vjod_romm_par_ma_tv';
   static const _vault = FlutterSecureStorage(
     mOptions: MacOsOptions(usesDataProtectionKeychain: false),
   );
@@ -81,7 +85,7 @@ class RommStore {
         _api = _apiFor(config.address, token);
         _viaMaTv = false;
       } else {
-        await _tryMaTv();
+        await _tryMaTv(prefs);
       }
       if (RommGamesApi.savesWaiting) unawaited(_api?.sendPendingSaves());
       return config;
@@ -110,38 +114,74 @@ class RommStore {
 
   /// Le résultat du dernier essai par Ma TV, pour ne pas le refaire à chaque
   /// écran (Ma TV sans jeton RomM répond 503).
-  static ({String url, bool ok, DateTime at})? _maTvProbe;
+  static ({String url, bool ok, bool expected, DateTime at})? _maTvProbe;
 
-  static Future<void> _tryMaTv() async {
-    final relay = maTvServiceRelay('romm');
+  /// RomM est branché par Ma TV, mais n'a pas répondu à l'appel.
+  static bool get silent {
+    final api = _api;
+    return _viaMaTv &&
+        api != null &&
+        _maTvProbe?.ok == false &&
+        GameLists.knownSystems(api, rommLibraryId) == null;
+  }
+
+  @visibleForTesting
+  static ({String url, String key})? Function(String service) relayOf =
+      maTvServiceRelay;
+
+  /// RomM muet reste branché : les écrans disent alors qu'il ne répond pas,
+  /// au lieu de faire comme s'il n'existait pas.
+  static Future<void> _tryMaTv(SharedPreferences prefs) async {
+    final relay = relayOf('romm');
     if (relay == null) {
       _api = null;
       _viaMaTv = false;
       return;
     }
     final api = _apiFor(relay.url, rommMaTvToken);
+    // Déjà vu ici : l'appli n'attend pas l'essai pour montrer ses jeux.
+    if (_api == null && prefs.getBool(_knownKey) == true) {
+      _api = api;
+      _viaMaTv = true;
+    }
     final known = _maTvProbe;
     // VJOD 5.62 : un échec ne reste qu'une minute (jeton collé dans Ma TV
     // entre-temps, réseau revenu) ; avant, il durait jusqu'à la fermeture.
-    var ok = known != null && rommProbeStillValid(known.ok, known.at, DateTime.now()) &&
-            known.url == relay.url
-        ? known.ok
-        : null;
-    if (ok == null) {
+    final kept = known != null &&
+        rommProbeStillValid(known.ok, known.at, DateTime.now()) &&
+        known.url == relay.url;
+    var ok = kept && known.ok;
+    var expected = kept && known.expected;
+    if (!kept) {
       try {
         // La même lecture sert ensuite aux rangées de l'écran Jeux.
         await GameLists.systems(
           api,
           rommLibraryId,
         ).timeout(const Duration(seconds: 12));
-        ok = true;
-      } catch (_) {
-        ok = false;
+        ok = expected = true;
+        if (prefs.getBool(_knownKey) != true) {
+          await prefs.setBool(_knownKey, true);
+        }
+      } catch (e) {
+        final status = e is RommException ? e.status : null;
+        // 503 : Ma TV n'a pas RomM ; 404 : elle est trop ancienne ; 502 :
+        // elle l'a, et il se tait.
+        final absent = status == 503 || status == 404;
+        if (absent) await prefs.remove(_knownKey);
+        expected = status == 502 ||
+            status == 504 ||
+            prefs.getBool(_knownKey) == true;
       }
-      _maTvProbe = (url: relay.url, ok: ok, at: DateTime.now());
+      _maTvProbe = (
+        url: relay.url,
+        ok: ok,
+        expected: expected,
+        at: DateTime.now(),
+      );
     }
-    _api = ok ? api : null;
-    _viaMaTv = ok;
+    _api = expected ? api : null;
+    _viaMaTv = expected;
   }
 
   /// Relire Ma TV (après un changement de réglage sur la seedbox).
@@ -181,6 +221,7 @@ class RommStore {
     await prefs.setString(_key, config.encode());
     await _vault.write(key: _tokenKey, value: token);
     _api = RommGamesApi(config.address, token, owner: _jellyfinUserId);
+    _viaMaTv = false;
   }
 
   /// Débranche RomM sur cet appareil. Le jeton reste visible dans le profil
@@ -241,9 +282,18 @@ class RommStore {
 /// où RomM ne répond pas) ; les réglages des émulateurs et des manettes
 /// restent sur l'appareil.
 class RommGamesApi extends GamesApi {
-  RommGamesApi(this.address, String token, {Dio? dio, this.owner})
-    : _token = token,
-      _dio = dio ?? _newDio();
+  RommGamesApi(
+    this.address,
+    String token, {
+    Dio? dio,
+    this.owner,
+    this.keepsCopies = !kIsWeb,
+  }) : _token = token,
+       _dio = dio ?? _newDio();
+
+  /// Les parties ont aussi une copie sur l'appareil. Pas dans un navigateur :
+  /// il n'y a pas de dossier, elles ne vont que dans RomM.
+  final bool keepsCopies;
 
   /// L'utilisateur Jellyfin qui joue : ses parties portent son nom (voir
   /// [rommOwnerTag]), pour qu'un compte RomM partagé entre amis ne mélange
@@ -588,9 +638,9 @@ class RommGamesApi extends GamesApi {
     String destPath,
   ) async {}
 
-  /// La copie des parties sur l'appareil. Null sur le web : pas de dossier,
-  /// les parties ne vont que dans RomM.
-  Future<LocalDeviceGamesApi?> _device() => deviceSaves();
+  /// La copie des parties sur l'appareil, null sans [keepsCopies].
+  Future<LocalDeviceGamesApi?> _device() async =>
+      keepsCopies ? await deviceSaves() : null;
 
   /// Là où l'appareil garde les parties RomM et les réglages de leurs moteurs,
   /// que RomM soit branché ou non.
@@ -610,14 +660,17 @@ class RommGamesApi extends GamesApi {
     final copy = kept == null || kept.isEmpty ? null : kept;
     final romId = rommRomIdFromSaveKey(gameId);
     if (romId == null) return copy;
+    var note = const RommSaveNote();
     try {
-      final note = await _readNote(device, local);
+      note = await _readNote(device, local);
       final state = rommStateFor(
         await _states(romId),
         gameId,
         owner: owner,
       );
-      if (copy != null && note.pending) {
+      var aside = note.aside;
+      List<int>? bytes;
+      if (copy != null && note.pending && !note.copyBehind) {
         if (state == null || !note.isOutrunBy(state)) {
           // RomM était coupé en quittant le jeu : la bonne partie est ici.
           unawaited(
@@ -629,18 +682,37 @@ class RommGamesApi extends GamesApi {
           );
           return copy;
         }
-        // Rejoué depuis sur un autre appareil : sa partie passe devant, la
-        // nôtre reste dans RomM, à côté.
-        await _upload(
-          romId,
-          rommStateFileName(gameId, owner: owner, other: true),
-          copy,
-        );
+        bytes = await _stateContent(state);
+        if (bytes == null) return copy;
+        // La même : elle était bien arrivée, seule la réponse s'est perdue.
+        if (!listEquals(bytes, copy)) {
+          // Rejoué depuis sur un autre appareil : sa partie passe devant, la
+          // nôtre reste dans RomM, à côté.
+          await _upload(
+            romId,
+            rommStateFileName(gameId, owner: owner, other: true),
+            copy,
+          );
+          aside = RommSaveNote.asideOurs;
+        }
       }
       if (state == null) return copy;
       // La copie est déjà cette version : rien à retélécharger.
-      if (copy != null && !note.pending && !note.isNews(state)) return copy;
-      final bytes = await _stateContent(state);
+      if (copy != null &&
+          !note.pending &&
+          !note.copyBehind &&
+          !note.isNews(state)) {
+        if (aside.isNotEmpty) {
+          await _writeNote(
+            device,
+            local,
+            RommSaveNote(key: gameId, owner: owner, seen: note.seen),
+          );
+        }
+        _tell(romId, aside);
+        return copy;
+      }
+      bytes ??= await _stateContent(state);
       if (bytes == null) return copy;
       try {
         await device?.putSave(local, bytes);
@@ -652,16 +724,45 @@ class RommGamesApi extends GamesApi {
       } catch (e) {
         debugPrint('[RomM] Copie sur l\'appareil impossible : $e');
       }
+      _tell(romId, aside);
       return bytes;
     } catch (e) {
       // RomM ne répond pas : la copie de l'appareil, si elle existe.
       debugPrint('[RomM] Lecture de la partie impossible : $e');
-      if (copy != null) return copy;
+      if (copy != null) {
+        // Pas encore envoyée, c'est bien la dernière d'ici : c'est déjà dit.
+        if (!note.pending) {
+          _resumeNotices.putIfAbsent(romId, () => rommOldCopyMessage);
+        }
+        return copy;
+      }
       // « Pas de partie » ferait jouer de zéro, puis remplacer la vraie en
       // quittant.
       throw _error(e);
     }
   }
+
+  /// Ce qu'il faut dire à la reprise d'un jeu, par numéro de jeu.
+  static final Map<int, String> _resumeNotices = {};
+
+  static void _tell(int romId, String aside) {
+    if (_resumeNotices[romId] == rommOldCopyMessage) {
+      _resumeNotices.remove(romId);
+    }
+    if (aside.isEmpty) return;
+    _resumeNotices[romId] = aside == RommSaveNote.asideOurs
+        ? rommAsideOursMessage
+        : rommAsideTheirsMessage;
+  }
+
+  /// La phrase à montrer en reprenant [gameId], une seule fois, ou null : une
+  /// autre partie que celle attendue s'ouvre.
+  static String? takeResumeNotice(String gameId) =>
+      _resumeNotices.remove(int.tryParse(gameId));
+
+  @visibleForTesting
+  static void setResumeNotice(int romId, String message) =>
+      _resumeNotices[romId] = message;
 
   /// Range la partie sur l'appareil, puis dans RomM. Quand RomM ne l'a pas
   /// eue, elle est enregistrée quand même : elle attend ici et partira toute
@@ -682,52 +783,75 @@ class RommGamesApi extends GamesApi {
     }
     final since = DateTime.now().toUtc().toIso8601String();
     var kept = false;
+    var before = const RommSaveNote();
     try {
-      final note = await _readNote(device, local);
+      before = await _readNote(device, local);
+      RommSaveNote waiting({required bool copyBehind}) => RommSaveNote(
+        key: gameId,
+        owner: owner,
+        seen: before.seen,
+        pendingSince: since,
+        copyBehind: copyBehind,
+        aside: before.aside,
+      );
       // La note d'abord : appli tuée juste après, la copie part quand même.
       await _writeNote(
         device,
         local,
-        RommSaveNote(
-          key: gameId,
-          owner: owner,
-          seen: note.seen,
-          pendingSince: since,
-        ),
+        waiting(copyBehind: before.copyBehind),
       );
       if (device != null) {
         await device.putSave(local, data);
+        if (before.copyBehind) {
+          await _writeNote(device, local, waiting(copyBehind: false));
+        }
         kept = true;
       }
     } catch (e) {
       debugPrint('[RomM] Copie sur l\'appareil impossible : $e');
+      try {
+        // La copie d'avant est toujours là : sa note aussi.
+        await _writeNote(device, local, before);
+      } catch (_) {}
     }
     try {
-      // L'envoi continue après ce délai : on ne retient pas la personne.
-      await _deliver(
+      final sending = _deliver(
         gameId,
         owner,
         data,
         since,
-      ).timeout(const Duration(seconds: 20));
+        replaces: kept ? '' : before.pendingSince,
+        kept: kept,
+      );
+      // L'envoi continue après ce délai : on ne retient pas la personne. Sans
+      // copie ici, il faut l'attendre : elle n'est encore nulle part.
+      await (kept ? sending.timeout(sendPatience) : sending);
     } catch (e) {
       debugPrint('[RomM] Partie pas encore envoyée : $e');
       if (!kept) throw _error(e);
       savesWaiting = true;
+      _keptMessage = rommRefusesForGood(_error(e).status)
+          ? rommSaveRefusedMessage
+          : rommSaveKeptMessage;
       lastSaveKeptHere = true;
       _keptHereTold = false;
     }
   }
 
+  /// Ce qu'on attend l'envoi avant de rendre la main, la copie faite ici.
+  @visibleForTesting
+  static Duration sendPatience = const Duration(seconds: 20);
+
   /// La dernière partie n'a pas pu partir dans RomM : elle attend ici.
   static bool lastSaveKeptHere = false;
   static bool _keptHereTold = false;
+  static String _keptMessage = rommSaveKeptMessage;
 
   /// La phrase à montrer au retour du jeu, une fois par partie, ou null.
   static String? takeKeptNotice() {
     if (!lastSaveKeptHere || _keptHereTold) return null;
     _keptHereTold = true;
-    return rommSaveKeptMessage;
+    return _keptMessage;
   }
 
   /// Une partie attend peut-être encore de partir (on ne sait pas au
@@ -755,16 +879,24 @@ class RommGamesApi extends GamesApi {
         final note = RommSaveNote.decode(
           utf8.decode(await file.readAsBytes(), allowMalformed: true),
         );
-        if (!note.pending) continue;
+        if (!note.pending || note.copyBehind) continue;
         final copy = await device.getSave(_deviceKey(note.key, note.owner));
         if (copy == null || copy.isEmpty) continue;
         try {
           await _deliver(note.key, note.owner, copy, note.pendingSince);
         } catch (e) {
-          // Une partie refusée (jeu retiré de RomM) ne retient pas les
-          // autres ; RomM muet, si.
-          if (_error(e).status == null) rethrow;
-          debugPrint('[RomM] Partie refusée : $e');
+          final status = _error(e).status;
+          if (rommRefusesForGood(status)) {
+            // Jeu retiré de RomM : les autres partent quand même.
+            debugPrint('[RomM] Partie refusée : $e');
+          } else if (status == 500) {
+            // RomM répond, mais bute sur celle-ci : elle réessaiera.
+            savesWaiting = true;
+            debugPrint('[RomM] Partie remise à plus tard : $e');
+          } else {
+            // Muet, ou clé refusée : inutile d'essayer les autres.
+            rethrow;
+          }
         }
       }
     } catch (e) {
@@ -780,18 +912,28 @@ class RommGamesApi extends GamesApi {
   /// pourrait arriver en dernier et rester.
   static final Map<String, Future<void>> _deliveries = {};
 
-  /// Envoie [data], la copie gardée depuis [since].
+  /// Une partie envoyée dont la réponse s'est perdue : si RomM l'a quand
+  /// même, c'est la nôtre, pas celle d'un autre appareil.
+  static final Map<String, List<int>> _unsure = {};
+
+  /// Envoie [data], la copie gardée depuis [since]. [kept] faux : elle n'est
+  /// que dans la mémoire de l'appli, et remplace la copie plus vieille qui
+  /// attendait depuis [replaces].
   Future<void> _deliver(
     String gameId,
     String owner,
     List<int> data,
-    String since,
-  ) {
+    String since, {
+    bool kept = true,
+    String replaces = '',
+  }) {
     final local = _deviceKey(gameId, owner);
     final before = _deliveries[local] ?? Future<void>.value();
     final delivery = before
         .then<void>((_) {}, onError: (Object _) {})
-        .then<void>((_) => _deliverNow(gameId, owner, data, since));
+        .then<void>(
+          (_) => _deliverNow(gameId, owner, data, since, kept, replaces),
+        );
     _deliveries[local] = delivery;
     return delivery.whenComplete(() {
       if (identical(_deliveries[local], delivery)) _deliveries.remove(local);
@@ -803,6 +945,8 @@ class RommGamesApi extends GamesApi {
     String owner,
     List<int> data,
     String since,
+    bool kept,
+    String replaces,
   ) async {
     final romId = rommRomIdFromSaveKey(gameId);
     if (romId == null) return;
@@ -814,26 +958,43 @@ class RommGamesApi extends GamesApi {
     );
     final other = rommStateFileName(gameId, owner: owner, other: true);
     final state = rommStateFor(await _states(romId), gameId, owner: owner);
+    // Une version jamais lue ici : d'un autre appareil, ou la nôtre dont la
+    // réponse s'est perdue (appli fermée pendant l'envoi).
+    final theirs = state != null && note.isNews(state)
+        ? await _stateContent(state)
+        : null;
     var seen = '';
-    if (state != null && note.isOutrunBy(state)) {
-      // Renvoi tardif : un autre appareil a joué depuis, sa partie reste.
-      await _upload(romId, other, data);
+    var aside = '';
+    if (state != null && theirs != null && listEquals(theirs, data)) {
+      seen = state.updatedAt;
     } else {
-      if (state != null && note.isNews(state)) {
-        // RomM était coupé au lancement : cette partie d'un autre appareil
-        // n'a jamais été lue ici. On la met de côté au lieu de l'écraser.
-        final theirs = await _stateContent(state);
-        if (theirs != null) await _upload(romId, other, theirs);
+      final foreign = theirs != null && !listEquals(theirs, _unsure[local]);
+      if (state != null && foreign && note.isOutrunBy(state)) {
+        // Renvoi tardif : un autre appareil a joué depuis, sa partie reste.
+        await _upload(romId, other, data);
+        aside = RommSaveNote.asideOurs;
+      } else {
+        if (foreign) {
+          // RomM était coupé au lancement : cette partie d'un autre appareil
+          // n'a jamais été lue ici. On la met de côté au lieu de l'écraser.
+          await _upload(romId, other, theirs);
+          aside = RommSaveNote.asideTheirs;
+        }
+        _unsure[local] = data;
+        seen = await _upload(
+          romId,
+          rommStateFileName(gameId, owner: owner),
+          data,
+        );
       }
-      seen = await _upload(
-        romId,
-        rommStateFileName(gameId, owner: owner),
-        data,
-      );
+    }
+    if (seen.isNotEmpty || aside == RommSaveNote.asideOurs) {
+      _unsure.remove(local);
     }
     lastSaveKeptHere = false;
     // Une sauvegarde faite pendant l'envoi attend toujours son tour.
     final now = await _readNote(device, local);
+    final done = now.pendingSince == since || now.pendingSince == replaces;
     await _writeNote(
       device,
       local,
@@ -841,7 +1002,9 @@ class RommGamesApi extends GamesApi {
         key: gameId,
         owner: owner,
         seen: seen,
-        pendingSince: now.pendingSince == since ? '' : now.pendingSince,
+        pendingSince: done ? '' : now.pendingSince,
+        copyBehind: done && !kept,
+        aside: aside.isEmpty ? now.aside : aside,
       ),
     );
   }
@@ -878,15 +1041,29 @@ class RommGamesApi extends GamesApi {
   Future<List<RommState>> _states(int romId) async {
     final body = await _getText('/states', {'rom_id': '$romId'});
     _needList(body);
+    try {
+      jsonDecode(body);
+    } on FormatException {
+      // Coupée en route : « aucune partie » ferait écraser la vraie.
+      throw RommException(_notRomm);
+    }
     return parseRommStates(body);
   }
+
+  /// Dans un navigateur, ce délai compte tout l'envoi, pas l'attente de la
+  /// réponse : une partie de 16 Mo sur une connexion lente ne passait pas.
+  static const Duration? _bigFile = kIsWeb ? Duration(minutes: 5) : null;
 
   /// Le contenu d'un état, ou null si RomM n'en a plus le fichier.
   Future<List<int>?> _stateContent(RommState state) async {
     try {
       final response = await _dio.getUri<List<int>>(
         _uri('/states/${state.id}/content'),
-        options: Options(headers: _auth, responseType: ResponseType.bytes),
+        options: Options(
+          headers: _auth,
+          responseType: ResponseType.bytes,
+          receiveTimeout: _bigFile,
+        ),
       );
       final bytes = response.data;
       return bytes == null || bytes.isEmpty ? null : bytes;
@@ -903,7 +1080,11 @@ class RommGamesApi extends GamesApi {
       data: FormData.fromMap({
         'stateFile': MultipartFile.fromBytes(data, filename: fileName),
       }),
-      options: Options(headers: _auth, responseType: ResponseType.plain),
+      options: Options(
+        headers: _auth,
+        responseType: ResponseType.plain,
+        receiveTimeout: _bigFile,
+      ),
     );
     return parseRommStateDate(response.data ?? '');
   }

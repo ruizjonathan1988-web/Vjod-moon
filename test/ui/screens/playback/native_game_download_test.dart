@@ -49,7 +49,10 @@ class _FauxJeux extends LocalDeviceGamesApi {
 
   final List<String> envois = [];
   final List<String> arretes = [];
-  final Completer<void> _fin = Completer<void>();
+
+  /// Créé au téléchargement, pas dans `setUp` : une erreur ne passe pas d'une
+  /// zone de test à l'autre, elle y compte comme jamais attrapée.
+  late Completer<void> _fin;
 
   @override
   Future<GameDetail?> getGame(String libraryId, String gameId) async =>
@@ -75,6 +78,7 @@ class _FauxJeux extends LocalDeviceGamesApi {
     void Function(int received, int total)? onProgress,
   }) {
     envois.add(destPath);
+    _fin = Completer<void>();
     return _fin.future;
   }
 

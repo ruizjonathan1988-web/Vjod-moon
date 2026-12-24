@@ -346,6 +346,8 @@ void main() {
   testWidgets('un jeu RomM montre le nom de sa console, pas son numéro', (
     tester,
   ) async {
+    // La rangée « Plus de jeux » lit les réglages, toujours là dans l'appli.
+    await _registerInstalledCores(const []);
     when(() => gamesApi.getGame('library', 'game')).thenAnswer(
       (_) async => const GameDetail(
         id: 'game',
@@ -407,6 +409,32 @@ void main() {
     expect(find.textContaining('Émulateur intégré'), findsWidgets);
     expect(find.textContaining('WebView'), findsNothing);
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('RomM a gardé une autre partie : c\'est dit en ouvrant la fiche', (
+    tester,
+  ) async {
+    await _registerInstalledCores(const []);
+    when(() => gamesApi.getGame('library', 'game')).thenAnswer(
+      (_) async => const GameDetail(
+        id: '42',
+        title: 'Zelda',
+        system: '19',
+        systemName: 'Super Nintendo',
+        fromRomm: true,
+        core: 'snes',
+        fileName: 'zelda.sfc',
+        sizeBytes: 1,
+        bios: [],
+      ),
+    );
+    RommGamesApi.setResumeNotice(42, rommAsideOursMessage);
+    await pumpDetailScreen(tester);
+    await tester.pump();
+    expect(find.text(rommAsideOursMessage), findsOneWidget);
+    expect(RommGamesApi.takeResumeNotice('42'), isNull);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('opening a game focuses the primary action once it loads', (

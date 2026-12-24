@@ -180,6 +180,40 @@ void main() {
       expect(restes(), isEmpty);
     });
 
+    group('jeu d\'arcade, au .zip jamais ouvert avant l\'émulateur', () {
+      // Un .zip vide mais entier : sa table seule.
+      final entier = [0x50, 0x4b, 0x05, 0x06, ...List.filled(18, 0)];
+      late File zip;
+
+      GameDownload demanderArcade() => GameDownload.start(
+        jeux,
+        libraryId: 'bib',
+        gameId: 'jeu',
+        file: zip,
+        expectedBytes: 5000,
+        keepsArchive: true,
+      );
+
+      setUp(() => zip = File(p.join(dossier.path, 'jeu.zip')));
+
+      test('coupé par une ancienne version : retéléchargé', () async {
+        zip.writeAsBytesSync([0x50, 0x4b, 0x03, 0x04, ...List.filled(400, 7)]);
+        jeux.contenu = entier;
+        final demande = demanderArcade();
+        await jeux.debut(0);
+        jeux.finir(0);
+        await demande.done;
+        expect(zip.readAsBytesSync(), entier);
+      });
+
+      test('entier, même plus petit qu\'annoncé : gardé', () async {
+        zip.writeAsBytesSync(entier);
+        await demanderArcade().done;
+        expect(jeux.envois, isEmpty);
+        expect(zip.readAsBytesSync(), entier);
+      });
+    });
+
     test('un jeu complet n\'est pas retéléchargé', () async {
       rom.writeAsBytesSync([5, 6, 7, 8]);
       await demander().done;
