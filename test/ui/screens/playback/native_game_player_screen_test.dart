@@ -1691,6 +1691,31 @@ void main() {
     }
   });
 
+  testWidgets('« Celle de VJOD » que l\'émulateur refuse n\'est pas remplacée sans '
+      'prévenir', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      player
+        ..loadStateResult = false
+        ..capturedState = Uint8List.fromList([1, 2, 3]);
+      await seedPile(tester, changed: true);
+      await openGame(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Celle de VJOD'));
+      await letDiskWork(tester);
+
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sauvegarder la partie'));
+      await letDiskWork(tester);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('sauvegarde faite dans le jeu depuis : VJOD demande, et ne remplace '
       'rien sans accord', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;

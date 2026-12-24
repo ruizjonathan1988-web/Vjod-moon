@@ -946,6 +946,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _textureId = null;
         // Le menu cacherait l'erreur, et ses boutons n'ont plus de jeu.
         _leaveOverlay();
+      } else if (_choosingSave) {
+        // Mort avant d'avoir pu poser la question.
+        _choosingSave = false;
+        _notTaken();
       }
     });
     if (hadTexture) {
@@ -2775,6 +2779,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           'Celle de VJOD',
           () {
             setState(() => _choosingSave = false);
+            // Jusqu'à ce qu'elle soit reprise : refusée, elle ne serait pas
+            // remplacée sans que le joueur le sache.
+            _unreadSave.notResumed();
             unawaited(
               _loadFrom(() async => _storedSave, stored: true, confirmed: true),
             );
