@@ -531,19 +531,7 @@ class _HomeSectionsScreenState extends State<HomeSectionsScreen>
     if (section.type == HomeSectionType.playlists) {
       return 5;
     }
-    if (_isSeerrSectionType(section.type) ||
-        section.type == HomeSectionType.seerrForYou ||
-        section.type == HomeSectionType.seerrMyRequests ||
-        section.type == HomeSectionType.seerrBecause ||
-        section.type == HomeSectionType.seerrSagas ||
-        section.type == HomeSectionType.seerrGems ||
-        section.type == HomeSectionType.seerrUpcoming ||
-        section.type == HomeSectionType.top10Movies ||
-        section.type == HomeSectionType.top10Series ||
-        section.type == HomeSectionType.frenchMovies ||
-        section.type == HomeSectionType.frenchSeries ||
-        section.type == HomeSectionType.frenchClassics ||
-        section.type.isVjodRow ||
+    if (section.type.drawsFromSeerr ||
         section.type == HomeSectionType.radarrCalendar ||
         section.type == HomeSectionType.sonarrCalendar) {
       return 6;
@@ -679,11 +667,11 @@ class _HomeSectionsScreenState extends State<HomeSectionsScreen>
         (section.type == HomeSectionType.sonarrCalendar &&
             !_prefs.get(UserPreferences.enableSonarrCalendar));
     final hiddenBySeerr =
+        (!showSeerrRows && section.type.drawsFromSeerr) ||
         (_isSeerrSectionType(section.type) &&
-            (!showSeerrRows ||
-                !GetIt.instance<SeerrPreferences>().isSeerrHomeRowEnabled(
-                  section.type,
-                ))) ||
+            !GetIt.instance<SeerrPreferences>().isSeerrHomeRowEnabled(
+              section.type,
+            )) ||
         // Like Seerr's own rows, a slider row switched off goes back to Seerr
         // Lists, where it's switched on again.
         (isSeerrSliderSection(section) &&

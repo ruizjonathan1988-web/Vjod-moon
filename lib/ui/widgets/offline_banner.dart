@@ -8,6 +8,7 @@ import '../../di/providers.dart';
 import '../../l10n/app_localizations.dart';
 import '../../util/platform_detection.dart';
 import '../navigation/app_router.dart';
+import '../navigation/deep_link_navigator.dart';
 import '../navigation/destinations.dart';
 import 'status_banner_pill.dart';
 
@@ -135,7 +136,9 @@ class _OfflineBannerState extends ConsumerState<OfflineBanner>
             BannerActionCapsule(
               label: l10n.offlineSwitchServer,
               tint: tint,
-              onTap: () => appRouter.go(Destinations.serverSelect),
+              onTap: () {
+                if (!heldByGame()) appRouter.go(Destinations.serverSelect);
+              },
             ),
             const SizedBox(width: 2),
           ],

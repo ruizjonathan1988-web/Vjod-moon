@@ -14,6 +14,7 @@ import 'package:flutter/widgets.dart'
 
 import '../../l10n/current_app_localizations.dart';
 import '../../ui/navigation/app_router.dart';
+import '../../ui/navigation/deep_link_navigator.dart';
 import '../../ui/navigation/destinations.dart';
 import '../../ui/navigation/home_refresh_bus.dart';
 import '../../ui/navigation/player_route.dart';
@@ -1093,6 +1094,7 @@ class SessionRepository {
         }
       case 'gohome':
         _wakeRemoteScreen();
+        if (heldByGame()) return;
         final generation = ++_remoteNavigationGeneration;
         _remoteSearch?.close();
         CustomTVTextField.closeTopKeyboard();
@@ -1149,6 +1151,10 @@ class SessionRepository {
     _remoteSearch?.close();
     _remoteSearch = search;
     _wakeRemoteScreen();
+    if (heldByGame()) {
+      search.close();
+      return;
+    }
     try {
       CustomTVTextField.closeTopKeyboard();
       _router.routerDelegate.navigatorKey.currentState?.popUntil(

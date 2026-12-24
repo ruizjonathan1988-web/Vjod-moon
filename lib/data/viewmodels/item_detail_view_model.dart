@@ -1903,6 +1903,8 @@ class ItemDetailViewModel extends ChangeNotifier {
       GetIt.instance<UserPreferences>().get(
         UserPreferences.seerrShowMissingCollectionItems,
       ) &&
+      // Seerr doesn't tell the age of what it adds.
+      !GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled) &&
       GetIt.instance<PluginSyncService>().seerrAvailable;
 
   /// Fills [missingCollectionItems] with the titles TMDB files under this box

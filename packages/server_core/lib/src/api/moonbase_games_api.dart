@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'games_api.dart';
 import '../models/games_models.dart';
 import '../models/server_type.dart';
+import '../network/upload_while_moving.dart';
 
 /// Talks to the Moonbase plugin retro-games (EmulatorJS) endpoints under /Moonfin/Games and
 /// /Moonfin/EmulatorJS. These endpoints are identical on Jellyfin and Emby (the Moonbase
@@ -261,12 +262,24 @@ class MoonbaseGamesApi implements GamesApi {
   }) async {
     final lib = Uri.encodeComponent(libraryId);
     final id = Uri.encodeComponent(gameId);
-    await _dio.download(
-      '/Moonfin/Games/$lib/Rom/$id',
-      destPath,
-      onReceiveProgress: onProgress,
-    );
+    final cancel = _romDownloads[destPath] = CancelToken();
+    try {
+      await _dio.download(
+        '/Moonfin/Games/$lib/Rom/$id',
+        destPath,
+        onReceiveProgress: onProgress,
+        cancelToken: cancel,
+      );
+    } finally {
+      _romDownloads.remove(destPath);
+    }
   }
+
+  /// ROM downloads in flight, by destination.
+  final Map<String, CancelToken> _romDownloads = {};
+
+  @override
+  void cancelRomDownload(String destPath) => _romDownloads[destPath]?.cancel();
 
   @override
   Future<void> downloadBios(
@@ -317,8 +330,15 @@ class MoonbaseGamesApi implements GamesApi {
     return '$_base/Moonfin/EmulatorJS/player.html?$query';
   }
 
+  /// The saves still on their way, by game.
+  final Map<String, Future<void>> _landing = {};
+
   @override
   Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async {
+    // A game reopened before its save has landed would resume the one before.
+    while (kind == 'state' && _landing.containsKey(gameId)) {
+      await _landing[gameId];
+    }
     try {
       final response = await _dio.get<List<int>>(
         '/Moonfin/Games/Saves/${Uri.encodeComponent(gameId)}',
@@ -332,19 +352,41 @@ class MoonbaseGamesApi implements GamesApi {
     }
   }
 
+  static const _inBrowser = bool.fromEnvironment('dart.library.js_interop');
+
   @override
   Future<void> putSave(
     String gameId,
     List<int> data, {
     String kind = 'state',
   }) async {
-    await _dio.put(
-      '/Moonfin/Games/Saves/${Uri.encodeComponent(gameId)}',
-      queryParameters: {'kind': kind},
-      data: Stream.fromIterable([data]),
-      options: Options(
-        contentType: 'application/octet-stream',
-        headers: {Headers.contentLengthHeader: data.length},
+    final sending = _send(gameId, data, kind);
+    if (kind != 'state') return sending;
+    final landed = _landing[gameId] = sending.then((_) {}, onError: (_) {});
+    try {
+      await sending;
+    } finally {
+      if (identical(_landing[gameId], landed)) _landing.remove(gameId);
+    }
+  }
+
+  Future<void> _send(String gameId, List<int> data, String kind) async {
+    await uploadWhileMoving(
+      data,
+      (upload) => _dio.put(
+        '/Moonfin/Games/Saves/${Uri.encodeComponent(gameId)}',
+        queryParameters: {'kind': kind},
+        data: upload.body,
+        cancelToken: upload.cancelToken,
+        onSendProgress: upload.onSendProgress,
+        options: Options(
+          contentType: 'application/octet-stream',
+          headers: {Headers.contentLengthHeader: data.length},
+          sendTimeout: upload.sendTimeout,
+          // A browser times the whole exchange with this one, not just the wait
+          // for the answer: a big save never made it over a slow line.
+          receiveTimeout: _inBrowser ? upload.sendTimeout : null,
+        ),
       ),
     );
   }

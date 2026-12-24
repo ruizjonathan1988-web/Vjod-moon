@@ -6,7 +6,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:server_core/server_core.dart';
 
@@ -14,6 +14,7 @@ import '../../playback/game_archive.dart';
 import '../game_library.dart';
 import '../game_storage.dart';
 import 'external_emulators.dart';
+import 'game_download.dart';
 import 'game_keep.dart';
 import 'recent_games.dart';
 
@@ -43,8 +44,17 @@ const String gameReadyIdFile = '.jeu';
   return (segments[1], segments[2]);
 }
 
+/// Une préparation en cours : elle s'arrête tant que le jeu n'est pas
+/// [arrived] ; ensuite il ne reste qu'à le décompresser, autant finir.
+class _Preparation {
+  late final Future<String> done;
+  GameDownload? download;
+  bool arrived = false;
+  bool cancelled = false;
+}
+
 abstract final class GameReady {
-  static final Map<String, Future<String>> _running = {};
+  static final Map<String, _Preparation> _running = {};
   static final Map<String, GameReadyProgress> _progress = {};
   static final Set<String> _readyGameIds = {};
 
@@ -69,7 +79,12 @@ abstract final class GameReady {
         }
       }
       final reused = await reusableGameExtraction(dir);
-      if (reused != null) _readyGameIds.add(gameId);
+      if (reused != null) {
+        _readyGameIds.add(gameId);
+      } else {
+        // Effacé depuis (ménage, réglages) : la pastille s'en va aussi.
+        _readyGameIds.remove(gameId);
+      }
       return reused;
     } on FileSystemException {
       return null;
@@ -77,20 +92,44 @@ abstract final class GameReady {
   }
 
   /// Le jeu prêt à ouvrir : tout de suite s'il est là, sinon téléchargé une
-  /// fois (une préparation déjà en cours est reprise).
+  /// fois (une préparation déjà en cours est reprise). Lance
+  /// [GameDownloadCancelled] après un [cancel].
   static Future<String> prepare(String libraryId, String gameId) {
+    // Quelqu'un l'attend pour jouer : ce n'est plus une avance qu'on arrête.
+    if (_ahead == (libraryId, gameId)) {
+      _ahead = null;
+      _aheadBy = null;
+    }
+    return _start(libraryId, gameId);
+  }
+
+  static Future<String> _start(String libraryId, String gameId) {
     final key = _key(libraryId, gameId);
     final running = _running[key];
-    if (running != null) return running;
-    final future = _prepare(libraryId, gameId).whenComplete(() {
+    if (running != null) return running.done;
+    final preparation = _Preparation();
+    _running[key] = preparation;
+    preparation.done = _prepare(libraryId, gameId, preparation).whenComplete(() {
+      if (!identical(_running[key], preparation)) return;
       _running.remove(key);
       progressOf(libraryId, gameId).value = null;
     });
-    _running[key] = future;
-    return future;
+    return preparation.done;
   }
 
-  static Future<String> _prepare(String libraryId, String gameId) async {
+  /// « Annuler » : arrête le téléchargement, pour que l'appui suivant sur
+  /// Jouer reparte à neuf au lieu d'attendre celui-ci.
+  static void cancel(String libraryId, String gameId) {
+    final key = _key(libraryId, gameId);
+    final running = _running[key];
+    if (running == null || running.arrived) return;
+    _running.remove(key);
+    running.cancelled = true;
+    running.download?.leave();
+    progressOf(libraryId, gameId).value = null;
+  }
+
+  static Future<String> _prepare(String libraryId, String gameId, _Preparation preparation) async {
     final dir = await GameStorage.romDir(libraryId, gameId);
     final ready = await readyPath(libraryId, gameId);
     if (ready != null) {
@@ -101,36 +140,42 @@ abstract final class GameReady {
     if (games == null) throw GameReadyException('Ce serveur ne gère pas les jeux.');
     final detail = await games.getGame(libraryId, gameId);
     if (detail == null) throw GameReadyException('Jeu introuvable.');
-    await GameStorage.writeMeta(dir, detail.title, detail.system);
+    await GameStorage.writeMeta(dir, detail.title, detail.systemLabel);
     final String name;
     try {
       name = sanitizeDownloadFileName(detail.fileName);
     } on FormatException {
       throw GameReadyException('Le nom du fichier de ce jeu n\'est pas valide.');
     }
+    // La place d'abord : les jeux joués il y a le plus longtemps partent.
+    await trimKeptGames(keep: dir, reserveBytes: detail.sizeBytes);
+    if (preparation.cancelled) throw const GameDownloadCancelled();
     final rom = File(p.join(dir.path, name));
-    final part = File('${rom.path}.part');
-    if (!await rom.exists() || await part.exists()) {
-      // La place d'abord : les jeux joués il y a le plus longtemps partent.
-      await trimKeptGames(keep: dir);
-      final progress = progressOf(libraryId, gameId);
-      progress.value = -1;
-      await part.writeAsString('');
-      await games.downloadRom(
-        libraryId,
-        gameId,
-        rom.path,
-        onProgress: (received, total) {
-          if (total > 0) progress.value = received / total;
-        },
-      );
-      await part.delete();
+    final progress = progressOf(libraryId, gameId);
+    progress.value = -1;
+    final download = preparation.download = GameDownload.start(
+      games,
+      libraryId: libraryId,
+      gameId: gameId,
+      file: rom,
+      expectedBytes: detail.sizeBytes,
+      onProgress: (received, total) {
+        if (total > 0 && !preparation.cancelled) progress.value = received / total;
+      },
+    );
+    try {
+      await download.done;
+    } on GameDownloadException catch (e) {
+      throw GameReadyException(e.message);
     }
+    preparation.arrived = true;
     String path = rom.path;
     if (await _isZip(rom)) {
       try {
         final extracted = await extractGameArchive(rom, dir, removeArchive: true);
-        if (extracted == null) throw GameReadyException('L\'archive de ce jeu est vide.');
+        if (extracted == null) {
+          throw GameReadyException('L\'archive de ce jeu est vide ou incomplète. Réessaie.');
+        }
         path = extracted;
       } on GameArchiveException catch (e) {
         throw GameReadyException(e.message);
@@ -162,56 +207,92 @@ abstract final class GameReady {
     }
   }
 
+  /// Le jeu préparé d'avance en ce moment (un seul à la fois, et seulement
+  /// tant que personne n'a demandé à le lancer) et l'écran qui l'a demandé.
+  static (String, String)? _ahead;
+  static State? _aheadBy;
+
   /// En Wi-Fi seulement, et seulement pour un jeu qui s'ouvrira dans un
-  /// émulateur installé : le prépare sans rien montrer.
-  static Future<void> prefetch(String libraryId, String gameId, String core) async {
+  /// émulateur installé : le prépare sans rien montrer. Prend la place d'une
+  /// autre avance ; s'arrête avec l'écran [by] (voir [stopPrefetch]).
+  static Future<void> prefetch(String libraryId, String gameId, String core, State by) async {
     if (!ExternalEmulators.supported) return;
     if (await ExternalEmulators.resolve(core) == null) return;
     if (await readyPath(libraryId, gameId) != null) return;
-    if (!await _onWifi()) return;
+    if (!await _onWifi() || !by.mounted) return;
+    if (_running.containsKey(_key(libraryId, gameId))) return;
+    final before = _aheadBy;
+    if (before != null) stopPrefetch(before);
+    _ahead = (libraryId, gameId);
+    _aheadBy = by;
     try {
-      await prepare(libraryId, gameId);
+      await _start(libraryId, gameId);
     } catch (e) {
       debugPrint('[Préchargement] $e');
+    } finally {
+      if (_ahead == (libraryId, gameId)) {
+        _ahead = null;
+        _aheadBy = null;
+      }
     }
   }
 
-  static bool _scanned = false;
+  /// L'écran [by] se ferme : le jeu qu'il préparait d'avance n'est plus
+  /// attendu, et le film qui démarre a besoin du réseau. Un jeu lancé
+  /// entre-temps continue.
+  static void stopPrefetch(State by) {
+    final ahead = _ahead;
+    if (ahead == null || !identical(_aheadBy, by)) return;
+    _ahead = null;
+    _aheadBy = null;
+    cancel(ahead.$1, ahead.$2);
+  }
 
-  /// Une fois par session : les jeux prêts sur l'appareil, pour la pastille
-  /// « Prêt » des jaquettes. Ne lit que deux petits fichiers par jeu gardé.
+  /// À chaque ouverture de Jeux : les jeux prêts sur l'appareil, pour la
+  /// pastille « Prêt » des jaquettes. Ne lit que deux petits fichiers par jeu
+  /// gardé, et oublie ceux que le ménage ou les réglages ont effacés.
   static Future<Set<String>> scanReady() async {
-    if (_scanned) return _readyGameIds;
-    _scanned = true;
+    final found = <String>{};
     try {
       final root = await GameStorage.romsRoot();
-      if (!await root.exists()) return _readyGameIds;
-      await for (final library in root.list()) {
-        if (library is! Directory) continue;
-        await for (final game in library.list()) {
-          if (game is! Directory) continue;
-          final id = File(p.join(game.path, gameReadyIdFile));
-          final marker = File(p.join(game.path, gameReadyMarker));
-          if (await id.exists() && await marker.exists()) {
-            _readyGameIds.add((await id.readAsString()).trim());
+      if (await root.exists()) {
+        await for (final library in root.list()) {
+          if (library is! Directory) continue;
+          await for (final game in library.list()) {
+            if (game is! Directory) continue;
+            final id = File(p.join(game.path, gameReadyIdFile));
+            final marker = File(p.join(game.path, gameReadyMarker));
+            if (await id.exists() && await marker.exists()) {
+              found.add((await id.readAsString()).trim());
+            }
           }
         }
       }
     } on FileSystemException {
       // Pas de pastille : le jeu se lance quand même.
     }
+    _readyGameIds
+      ..clear()
+      ..addAll(found);
     return _readyGameIds;
   }
 
   static bool _recentsDone = false;
 
   /// Une fois par session : les derniers jeux lancés qui s'ouvrent dans un
-  /// émulateur installé sont préparés en Wi-Fi, un à la fois.
-  static Future<void> prefetchRecents({int count = 3}) async {
+  /// émulateur installé sont préparés en Wi-Fi, un à la fois, tant que
+  /// l'écran [by] est là et qu'aucune fiche n'en prépare un autre.
+  static Future<void> prefetchRecents(State by, {int count = 3}) async {
     if (_recentsDone || !ExternalEmulators.supported) return;
     _recentsDone = true;
     if (!await _onWifi()) return;
     for (final recent in readRecentGames().take(count)) {
+      if (_running.isNotEmpty) return;
+      if (!by.mounted) {
+        // Parti avant la fin : la prochaine ouverture reprendra.
+        _recentsDone = false;
+        return;
+      }
       final ids = gameIdsFromRoute(recent.route);
       if (ids == null) continue;
       final (libraryId, gameId) = ids;
@@ -219,7 +300,8 @@ abstract final class GameReady {
       try {
         final detail = await gamesApiForLibrary(libraryId)?.getGame(libraryId, gameId);
         if (detail == null) continue;
-        await prefetch(libraryId, gameId, detail.core);
+        if (_running.isNotEmpty) return;
+        await prefetch(libraryId, gameId, detail.core, by);
       } catch (e) {
         debugPrint('[Préchargement] $e');
       }

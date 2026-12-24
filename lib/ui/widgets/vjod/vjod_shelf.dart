@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
 import '../offline_aware_image.dart';
+import 'vjod_card_lines.dart';
 import 'vjod_widgets.dart';
 
 /// Une rubrique posée sur ses étagères : les films s'accrochent sous une
@@ -31,6 +34,63 @@ enum VjodShelfKind {
       ? 0.0
       : (width - columns * cardWidth) / (columns - 1);
   return (columns: columns, gap: gap < 0 ? 0 : gap);
+}
+
+/// Des affiches rangées sur autant d'étagères qu'il en faut, dans une
+/// [VjodCardPage] : seules celles proches de l'écran sont construites.
+class VjodShelves extends VjodSliverPart {
+  final VjodShelfKind kind;
+  final double width;
+  final double cardWidth;
+  final double minGap;
+  final double scale;
+
+  /// La première étagère garde une lueur quand rien n'est choisi.
+  final bool lit;
+  final bool still;
+
+  /// La sélection de chaque affiche, dans l'ordre.
+  final List<FocusNode> nodes;
+  final Widget Function(int index) card;
+
+  const VjodShelves({
+    super.key,
+    required this.kind,
+    required this.width,
+    required this.cardWidth,
+    required this.minGap,
+    required this.scale,
+    required this.nodes,
+    required this.card,
+    this.lit = false,
+    this.still = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fit = vjodShelfFit(width, cardWidth, minGap);
+    return SliverList.builder(
+      itemCount: (nodes.length / fit.columns).ceil(),
+      itemBuilder: (context, line) {
+        final from = line * fit.columns;
+        final shelf = nodes.sublist(
+          from,
+          math.min(from + fit.columns, nodes.length),
+        );
+        return VjodShelfLine(
+          kind: kind,
+          count: shelf.length,
+          cardWidth: cardWidth,
+          gap: fit.gap,
+          scale: scale,
+          lit: lit && line == 0,
+          still: still,
+          nodes: shelf,
+          card: (i) => card(from + i),
+        );
+      },
+    );
+  }
 }
 
 /// Une rangée d'affiches sur son étagère. La lumière suit l'affiche choisie :

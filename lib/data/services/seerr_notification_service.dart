@@ -151,7 +151,7 @@ class SeerrNotificationService {
       context,
       title,
       body,
-      route.isEmpty ? null : () => appRouter.go(route),
+      route.isEmpty ? null : () => navigateWhenReady(route),
     );
   }
 

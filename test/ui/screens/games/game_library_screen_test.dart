@@ -3,10 +3,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:moonfin/data/services/games/local_games.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/user_preferences.dart';
+import 'package:moonfin/ui/navigation/route_lifecycle_observer.dart';
 import 'package:moonfin/ui/screens/games/game_library_screen.dart';
 import 'package:moonfin/ui/theme/app_theme.dart';
+import 'package:moonfin/ui/widgets/game/game_system_card.dart';
+import 'package:moonfin/ui/widgets/games/game_origin_filter_bar.dart';
+import 'package:moonfin/ui/widgets/games/vjod_game_shelves.dart';
+import 'package:moonfin/util/games/merged_game_library.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,6 +20,25 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _MockMediaServerClient extends Mock implements MediaServerClient {}
 
 class _MockGamesApi extends Mock implements GamesApi {}
+
+/// Les jeux de l'appareil, sans disque.
+class _DeviceGames extends LocalGamesStore {
+  List<LocalGame> _list = const [];
+
+  @override
+  List<LocalGame> get games => _list;
+
+  @override
+  bool get loaded => true;
+
+  @override
+  Future<void> load() async {}
+
+  void found(LocalGame game) {
+    _list = [..._list, game];
+    notifyListeners();
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -74,6 +99,225 @@ void main() {
     expect(find.text('12 items'), findsOneWidget);
     verify(() => gamesApi.getSystems('retro')).called(1);
     verify(() => gamesApi.getGames('retro', system: 'nes')).called(1);
+  });
+
+  Future<void> open(WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildTheme(ThemeRegistry.active),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        navigatorObservers: [routeLifecycleObserver],
+        home: const GameLibraryScreen(libraryId: 'retro'),
+      ),
+    );
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+  }
+
+  /// Une console du serveur, avec un jeu, et une de l'appareil : le filtre
+  /// Tous · Serveur · Appareil est là.
+  void bothOrigins() {
+    final device = _DeviceGames()
+      ..found(
+        LocalGame(
+          id: 'local:1',
+          path: '/jeux/snes/zelda.sfc',
+          title: 'Zelda',
+          fileName: 'zelda.sfc',
+          system: 'snes',
+          sizeBytes: 1,
+          modified: DateTime(2026),
+        ),
+      );
+    LocalGamesStore.instance = device;
+    addTearDown(() {
+      LocalGamesStore.instance = LocalGamesStore();
+    });
+    when(() => gamesApi.getSystems('retro')).thenAnswer(
+      (_) async => const [
+        GameSystem(id: 'nes', name: 'NES', core: 'fceumm', gameCount: 1),
+      ],
+    );
+    when(
+      () => gamesApi.getGames(any(), system: any(named: 'system')),
+    ).thenAnswer(
+      (_) async => const [
+        GameSummary(
+          id: 'mario',
+          title: 'Mario',
+          system: 'nes',
+          core: 'fceumm',
+          fileName: 'mario.nes',
+        ),
+      ],
+    );
+    when(
+      () => gamesApi.thumbUrl(
+        libraryId: any(named: 'libraryId'),
+        gameId: any(named: 'gameId'),
+        kind: any(named: 'kind'),
+      ),
+    ).thenReturn('');
+  }
+
+  testWidgets('« Appareil » : les rangées du serveur s\'en vont, « Tous » les '
+      'ramène', (tester) async {
+    bothOrigins();
+    await open(tester);
+    expect(find.byType(VjodGameShelfRow), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('game-origin-filter-device')));
+    await tester.pump();
+    expect(find.byType(VjodGameShelfRow), findsNothing);
+    expect(find.text('Mario'), findsNothing);
+    expect(find.byType(GameSystemCard), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('game-origin-filter-server')));
+    await tester.pump();
+    expect(find.byType(VjodGameShelfRow), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('game-origin-filter-all')));
+    await tester.pump();
+    expect(find.byType(VjodGameShelfRow), findsOneWidget);
+  });
+
+  testWidgets('filtre changé dans une console : l\'écran Jeux suit au retour', (
+    tester,
+  ) async {
+    bothOrigins();
+    await open(tester);
+    GameOriginFilter selected() => tester
+        .widget<GameOriginFilterBar>(find.byType(GameOriginFilterBar))
+        .selected;
+    expect(selected(), GameOriginFilter.all);
+
+    final navigator = Navigator.of(
+      tester.element(find.byType(GameLibraryScreen)),
+    );
+    navigator.push(
+      MaterialPageRoute<void>(builder: (_) => const SizedBox()),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    saveGameOriginFilter(GameOriginFilter.device);
+    navigator.pop();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(selected(), GameOriginFilter.device);
+
+    // Et « Tous » est de nouveau pris du premier coup.
+    await tester.tap(find.byKey(const ValueKey('game-origin-filter-all')));
+    await tester.pump();
+    expect(selected(), GameOriginFilter.all);
+    expect(readGameOriginFilter(), GameOriginFilter.all);
+  });
+
+  testWidgets('serveur en panne : le reste s\'affiche, avec de quoi réessayer', (
+    tester,
+  ) async {
+    await GetIt.instance<UserPreferences>().set(
+      UserPreferences.vjodRecentGames,
+      '[{"route":"/game/romm/1","title":"Zelda","system":"snes"}]',
+    );
+    var down = true;
+    when(() => gamesApi.getSystems('retro')).thenAnswer((_) async {
+      if (down) throw StateError('coupé');
+      return const [
+        GameSystem(id: 'nes', name: 'NES', core: 'fceumm', gameCount: 12),
+      ];
+    });
+    when(
+      () => gamesApi.getGames(any(), system: any(named: 'system')),
+    ).thenAnswer((_) async => const []);
+
+    await open(tester);
+    expect(find.text('Les jeux du serveur ne répondent pas.'), findsOneWidget);
+    expect(find.text('Zelda'), findsOneWidget);
+
+    down = false;
+    await tester.tap(find.text('Réessayer'));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(find.text('Les jeux du serveur ne répondent pas.'), findsNothing);
+    expect(find.text('12 items'), findsOneWidget);
+  });
+
+  testWidgets('trente consoles : seules les rangées proches se construisent', (
+    tester,
+  ) async {
+    when(() => gamesApi.getSystems('retro')).thenAnswer(
+      (_) async => [
+        for (var i = 0; i < 30; i++)
+          GameSystem(id: 's$i', name: 'Console $i', core: '', gameCount: 99 - i),
+      ],
+    );
+    when(
+      () => gamesApi.getGames(any(), system: any(named: 'system')),
+    ).thenAnswer((call) async {
+      final system = call.namedArguments[#system] as String;
+      return [
+        for (var i = 0; i < 12; i++)
+          GameSummary(
+            id: '$system-$i',
+            title: 'Jeu $i',
+            system: system,
+            core: '',
+            fileName: '$i.zip',
+          ),
+      ];
+    });
+    when(
+      () => gamesApi.thumbUrl(
+        libraryId: any(named: 'libraryId'),
+        gameId: any(named: 'gameId'),
+        kind: any(named: 'kind'),
+      ),
+    ).thenReturn('');
+
+    await open(tester);
+    final rows = tester.widgetList(
+      find.byType(VjodGameShelfRow, skipOffstage: false),
+    );
+    expect(rows, isNotEmpty);
+    expect(rows.length, lessThan(12));
+    verify(
+      () => gamesApi.getGames(any(), system: any(named: 'system')),
+    ).called(30);
+  });
+
+  testWidgets('un jeu trouvé sur l\'appareil arrive sans rouvrir l\'écran', (
+    tester,
+  ) async {
+    final device = _DeviceGames();
+    LocalGamesStore.instance = device;
+    addTearDown(() {
+      LocalGamesStore.instance = LocalGamesStore();
+    });
+    when(() => gamesApi.getSystems('retro')).thenAnswer((_) async => const []);
+
+    await open(tester);
+    expect(find.byType(GameSystemCard), findsNothing);
+
+    device.found(
+      LocalGame(
+        id: 'local:1',
+        path: '/jeux/snes/zelda.sfc',
+        title: 'Zelda',
+        fileName: 'zelda.sfc',
+        system: 'snes',
+        sizeBytes: 1,
+        modified: DateTime(2026),
+      ),
+    );
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(find.byType(GameSystemCard), findsOneWidget);
   });
 
   // Web opens a library with go, so nothing is left to pop and the bar drops

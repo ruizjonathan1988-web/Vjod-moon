@@ -60,6 +60,13 @@ void main() {
     expect(out.length, rows.length);
   });
 
+  test('une rangée absente pendant un rangement garde sa place', () {
+    // En tête, sinon derrière sa voisine d'avant, même absente elle aussi.
+    expect(withAbsentRows(['a', 'c', 'b'], ['s', 'a', 'b', 'c']), ['s', 'a', 'c', 'b']);
+    expect(withAbsentRows(['b', 'a'], ['a', 'x', 'y', 'b']), ['b', 'a', 'x', 'y']);
+    expect(withAbsentRows(['a', 'b'], const []), ['a', 'b']);
+  });
+
   test('au-delà de huit rangées, le reste attend derrière « Plus d’idées »', () {
     final many = [for (var i = 0; i < 12; i++) _row('r$i')];
     final out = arrangeHomeRows(many, now: tuesdayNoon);

@@ -39,6 +39,19 @@ static int netplay_mode;
 static uint32_t netplay_acc;
 // Le cumul pris à l'image 120, pour comparer deux appareils à image égale.
 static uint32_t netplay_acc_120;
+// Quand le nom du jeu contient « pile » : chaque appui sur START avance le
+// premier octet de la pile, et l'état la contient, comme pour la plupart des
+// cœurs.
+static int sram_mode;
+static int sram_held;
+// Comme Genesis Plus GX : la plus grande pile possible avant la première image,
+// la vraie taille ensuite.
+static int sram_grows;
+static int sram_ran;
+// Quand le nom du jeu contient « cadence » : à la dixième image, le jeu passe
+// de 60 à 15 images par seconde, comme un choix « 50/60 Hz » en plus marqué.
+static int timing_mode;
+static int timing_runs;
 static int32_t speed_fast;
 static int32_t pattern_mode;
 static enum retro_pixel_format pixel_fmt;
@@ -613,6 +626,14 @@ bool retro_load_game(const struct retro_game_info *game) {
   tid_load = stub_thread_id();
   shutdown_frame = 0;
   netplay_mode = game && game->path && strstr(game->path, "netplay") != NULL;
+  sram_mode = game && game->path && strstr(game->path, "pile") != NULL;
+  sram_held = 0;
+  sram_grows = game && game->path && strstr(game->path, "pilevariable") != NULL;
+  sram_ran = 0;
+  timing_mode = game && game->path && strstr(game->path, "cadence") != NULL;
+  timing_runs = 0;
+  // Le cœur reste chargé d'un jeu à l'autre : une cartouche neuve est vide.
+  if (sram_mode) memset(sram, 0, sizeof(sram));
   netplay_acc = 0;
   netplay_acc_120 = 0;
   did_shutdown = 0;
@@ -856,6 +877,18 @@ void retro_run(void) {
   if (!no_poll_mode) input_poll_cb();
   int16_t mask =
       input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK);
+  sram_ran = 1;
+  if (sram_mode) {
+    const int pressed = (mask & (1 << RETRO_DEVICE_ID_JOYPAD_START)) != 0;
+    if (pressed && !sram_held) sram[0]++;
+    sram_held = pressed;
+  }
+  if (timing_mode && ++timing_runs == 10) {
+    struct retro_system_av_info info;
+    retro_get_system_av_info(&info);
+    info.timing.fps = 15.0;
+    env_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info);
+  }
   if (analog_check_mode) probe_analog();
   if (analog_query_mode) probe_analog_query();
   if (repeat_geometry_mode) {
@@ -955,7 +988,7 @@ void retro_reset(void) { frame_counter = 0; }
 
 size_t retro_serialize_size(void) {
   tid_job = stub_thread_id();
-  return sizeof(frame_counter) * 6;
+  return sizeof(frame_counter) * 6 + (sram_mode ? sizeof(sram) : 0);
 }
 
 bool retro_serialize(void *data, size_t size) {
@@ -967,11 +1000,18 @@ bool retro_serialize(void *data, size_t size) {
   state[1] = speed_fast;
   state[2] = stash_recheck;
   state[3] = (int32_t)controller_devices[0];
+  if (sram_mode) {
+    if (size < sizeof(frame_counter) * 6 + sizeof(sram)) return false;
+    memcpy(state + 6, sram, sizeof(sram));
+  }
   return true;
 }
 
 bool retro_unserialize(const void *data, size_t size) {
   if (size < sizeof(frame_counter) * 3) return false;
+  // Comme un cœur qui lit par mots sur une box ARM 32 bits : un état mal placé
+  // en mémoire ne passe pas.
+  if ((uintptr_t)data % sizeof(int32_t) != 0) return false;
   const int32_t *state = data;
   frame_counter = state[0];
   speed_fast = state[1];
@@ -980,6 +1020,9 @@ bool retro_unserialize(const void *data, size_t size) {
     netplay_acc = (uint32_t)state[4];
     netplay_acc_120 = (uint32_t)state[5];
   }
+  if (sram_mode && size >= sizeof(frame_counter) * 6 + sizeof(sram)) {
+    memcpy(sram, state + 6, sizeof(sram));
+  }
   return true;
 }
 
@@ -987,7 +1030,8 @@ void *retro_get_memory_data(unsigned id) {
   return id == RETRO_MEMORY_SAVE_RAM ? sram : NULL;
 }
 size_t retro_get_memory_size(unsigned id) {
-  return id == RETRO_MEMORY_SAVE_RAM ? sizeof(sram) : 0;
+  if (id != RETRO_MEMORY_SAVE_RAM) return 0;
+  return sram_grows && sram_ran ? 8 : sizeof(sram);
 }
 
 // Unused libretro entry points.

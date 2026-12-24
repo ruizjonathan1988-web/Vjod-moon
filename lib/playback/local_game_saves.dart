@@ -4,6 +4,21 @@ import 'package:server_core/server_core.dart';
 
 import 'local_game_launch.dart';
 
+/// Lance [write] ; s'il échoue et que [makeRoom] a libéré de la place, une
+/// deuxième fois. Une copie de secours ne doit pas empêcher d'enregistrer la
+/// partie elle-même.
+Future<void> writeOrMakeRoom(
+  Future<void> Function() write,
+  Future<bool> Function() makeRoom,
+) async {
+  try {
+    await write();
+  } catch (_) {
+    if (!await makeRoom()) rethrow;
+    await write();
+  }
+}
+
 /// A [GamesApi] that keeps saves on this device and has no server behind it.
 ///
 /// The native player stores save states, emulator settings and controller
@@ -41,8 +56,26 @@ class LocalDeviceGamesApi extends GamesApi {
     // Written aside then renamed, so a crash mid-write leaves the previous
     // save intact rather than a truncated one.
     final tmp = File('${file.path}.tmp');
-    await tmp.writeAsBytes(data, flush: true);
-    await tmp.rename(file.path);
+    try {
+      await tmp.writeAsBytes(data, flush: true);
+      await tmp.rename(file.path);
+    } catch (_) {
+      // Appareil plein : ce morceau garderait la place qui reste.
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } on FileSystemException {
+        // L'erreur d'écriture est celle qui compte.
+      }
+      rethrow;
+    }
+  }
+
+  /// Oublie une sauvegarde de cet appareil. Vrai s'il y en avait une.
+  Future<bool> deleteSave(String gameId, {String kind = 'state'}) async {
+    final file = _file(gameId, kind);
+    if (!await file.exists()) return false;
+    await file.delete();
+    return true;
   }
 
   static Never _noServer() =>

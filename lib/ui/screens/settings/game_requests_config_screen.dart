@@ -86,8 +86,12 @@ class _GameRequestsConfigScreenState extends State<GameRequestsConfigScreen> {
     setState(() {
       _url.clear();
       _key.clear();
-      _ok = false;
-      _message = 'SeerrNG n’est plus lié sur cet appareil.';
+      // Sans réglage à la main, Ma TV reprend la main quand elle est là.
+      final byMaTv = _prefs.usesMaTv;
+      _ok = byMaTv;
+      _message = byMaTv
+          ? 'Réglage à la main effacé : VJOD passe maintenant par Ma TV.'
+          : 'SeerrNG n’est plus lié sur cet appareil.';
     });
   }
 

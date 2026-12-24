@@ -71,6 +71,17 @@ void main() {
       expect(seats.ports, [0]);
     });
 
+    test('celui qui revient retrouve sa place, si personne ne l\'a prise', () {
+      final seats = PhonePadSeats();
+      seats.join(1, {});
+      seats.join(2, {});
+      seats.leave(1);
+      seats.leave(2);
+      expect(seats.join(2, {}), 1);
+      expect(seats.join(3, {}), 0);
+      expect(seats.join(1, {}), 2);
+    });
+
     test('quatre places au maximum', () {
       final seats = PhonePadSeats();
       for (var i = 0; i < phonePadMaxPorts; i++) {
@@ -152,6 +163,7 @@ void main() {
 
   test('la page manette envoie le bon format et parle français', () {
     expect(phonePadPageHtml, contains('/ws?k='));
+    expect(phonePadPageHtml, contains('&id='));
     expect(phonePadPageHtml, contains('{b:mask,x:sx,y:sy}'));
     expect(phonePadPageHtml, contains('{"m":1}'));
     expect(phonePadPageHtml, contains('Joueur '));

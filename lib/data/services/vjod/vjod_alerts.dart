@@ -11,6 +11,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../../auth/repositories/user_repository.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../ui/navigation/app_router.dart';
+import '../../../ui/navigation/deep_link_navigator.dart';
 import '../../../ui/navigation/destinations.dart';
 import '../../../ui/widgets/floating_notification.dart';
 import '../../../ui/widgets/vjod/vjod_contribution_card.dart';
@@ -538,6 +539,9 @@ class VjodAlerts {
   /// « Regarder ici ».
   static void sentToTv(String sessionId, String itemId) => _watchShown.add('$sessionId:$itemId');
 
+  @visibleForTesting
+  static Future<void> watchHerePass() => _checkWatchHere();
+
   static Future<void> _checkWatchHere() async {
     if (!PlatformDetection.isMobile) return;
     final getIt = GetIt.instance;
@@ -556,9 +560,14 @@ class VjodAlerts {
         'Sur ${w.deviceName} : ${w.title}',
         'Regarder ici : la TV se met en pause et ça reprend sur ce téléphone',
         () {
+          if (heldByGame()) {
+            // « Refais ta demande » : le bandeau reviendra au prochain passage.
+            _watchShown.remove(w.key);
+            return;
+          }
           unawaited(client.sessionApi.sendPlayStateCommand(w.sessionId, 'Pause').catchError((_) {}));
           // Laisse au serveur le temps de noter la position de la pause.
-          Timer(const Duration(seconds: 2), () => appRouter.go(Destinations.item(w.itemId, autoPlay: true)));
+          Timer(const Duration(seconds: 2), () => navigateWhenReady(Destinations.item(w.itemId, autoPlay: true)));
         },
         icon: Icons.phone_android_rounded,
       );

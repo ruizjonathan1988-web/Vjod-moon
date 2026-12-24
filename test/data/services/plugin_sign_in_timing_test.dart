@@ -120,6 +120,16 @@ void main() {
         .timeout(const Duration(seconds: 2));
   });
 
+  test('tant que le serveur n\'a pas répondu, on sait qu\'on ne sait pas', () async {
+    expect(service.answeredAt, isNull);
+    await service.refreshAvailability(client);
+    expect(service.answeredAt, isNotNull);
+
+    // Un autre profil : tout est à redemander.
+    service.resetState();
+    expect(service.answeredAt, isNull);
+  });
+
   test('a live Seerr session skips signing in again', () async {
     expect(await service.refreshAvailability(client), isTrue);
     seerrSignedIn = true;

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/data/models/aggregated_item.dart';
 import 'package:moonfin/data/services/seerr/abandoned.dart';
@@ -379,6 +381,32 @@ void main() {
       );
       expect(calls, 2);
       expect(_ids(refreshed), [701]);
+    });
+
+    test('un chargement fini après un changement de profil ne sert pas au suivant', () async {
+      final parent = Completer<TasteHistory>();
+      Future<List<ForYouPick>> load(
+        Future<TasteHistory> Function() history,
+        int suggested,
+      ) => ForYouService.instance.load(
+        serverId: 's6',
+        loadHistory: history,
+        fetchRecommendations: (_) async =>
+            SeerrDiscoverPage(results: [_item(suggested)]),
+      );
+      TasteHistory watched(String tmdb, String name) => (
+        recent: [libraryItem('Movie', tmdb, name)],
+        favorites: const <AggregatedItem>[],
+        abandoned: const <AggregatedItem>[],
+      );
+
+      final leaving = load(() => parent.future, 700);
+      ForYouService.instance.reset();
+      parent.complete(watched('603', 'Matrix'));
+      expect(_ids(await leaving), [700]);
+
+      final next = await load(() async => watched('12', 'Le Monde de Nemo'), 800);
+      expect(_ids(next), [800]);
     });
 
     test('a seed TMDB fails on does not empty the row', () async {
