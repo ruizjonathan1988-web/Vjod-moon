@@ -215,6 +215,15 @@ class PlaybackManager implements AudioOwnable {
   String? _lastExplicitSubtitleLanguage;
   bool? _lastExplicitSubtitleEnabled;
   Duration _lastKnownPosition = Duration.zero;
+
+  /// The current item has played, or the viewer moved within it: position zero
+  /// is then where they are, not a player that has yet to start.
+  bool _positionIsReal = false;
+
+  /// The latest reopening came from a fault (dead or stuttering stream), not
+  /// from the viewer choosing another track or quality.
+  bool get reopenedAfterFault => _reopenedAfterFault;
+  bool _reopenedAfterFault = false;
   Duration _itemKnownDuration = Duration.zero;
   int? _maxBitrateOverrideMbps;
 
@@ -1281,7 +1290,10 @@ class PlaybackManager implements AudioOwnable {
     _streamSubs.addAll([
       backend.positionStream.listen((pos) {
         state.setPosition(pos);
-        if (pos > Duration.zero) _lastKnownPosition = pos;
+        if (pos > Duration.zero) {
+          _lastKnownPosition = pos;
+          _positionIsReal = true;
+        }
         // A backend can refuse a speed it was given - bitstreamed audio cannot
         // be time stretched - so track what it actually settled on rather than
         // leaving the UI showing a rate that is not happening.
@@ -2505,6 +2517,13 @@ class PlaybackManager implements AudioOwnable {
     // The shown position is seeded too: an auto-advance keeps the queue, so
     // nothing resets it, and the stop report takes the furthest of the two.
     _lastKnownPosition = startPosition;
+    // Reopening the same title does not take the viewer anywhere.
+    // Another title can be asked for while one is being reopened.
+    if (!_teardownForReResolve ||
+        !identical(queueService.currentItem, _lastPlaybackItem)) {
+      _positionIsReal = false;
+      _reopenedAfterFault = false;
+    }
     state.setPosition(startPosition);
     final sessionToken = ++_playbackSessionToken;
     final itemId = _traceItemId(item);
@@ -3457,6 +3476,7 @@ class PlaybackManager implements AudioOwnable {
   Future<void> seekTo(Duration position) async {
     if (await _maybeIntercept(TransportAction.seek, position: position)) return;
     _lastKnownPosition = position;
+    _positionIsReal = true;
     await _backend?.seekTo(position);
   }
 
@@ -3466,6 +3486,7 @@ class PlaybackManager implements AudioOwnable {
   /// anyone, gets the same notice a [seekTo] would have given.
   Future<void> notifyExternalSeek(Duration position) async {
     _lastKnownPosition = position;
+    _positionIsReal = true;
     await _maybeIntercept(TransportAction.seek, position: position);
   }
 
@@ -4143,6 +4164,7 @@ class PlaybackManager implements AudioOwnable {
       'playMethod='
       '${(_currentResolution ?? _lastPlaybackResolution)?.playMethod.name ?? 'none'}',
     );
+    _reopenedAfterFault = isErrorRecovery || reason != 'track-change';
     final backendPos = _backend?.position ?? Duration.zero;
     // A re-resolve opens a brand new stream. For live that stream starts at
     // zero, so carrying the old playhead forward asks it to resume past its
@@ -4473,6 +4495,7 @@ class PlaybackManager implements AudioOwnable {
     _itemKnownDuration = itemDuration;
     _currentResolution = null;
     _lastKnownPosition = startPosition;
+    _positionIsReal = false;
     state.setPosition(startPosition);
 
     if (queueUrls.isNotEmpty) {
@@ -4586,12 +4609,16 @@ class PlaybackManager implements AudioOwnable {
       final resolution = _currentResolution ?? _lastPlaybackResolution;
       final reportItem = item ?? _lastPlaybackItem;
       final backendPos = _backend?.position ?? Duration.zero;
-      final pos = Duration(
-        microseconds: [
-          backendPos.inMicroseconds,
-          state.position.inMicroseconds,
-          _lastKnownPosition.inMicroseconds,
-        ].reduce((a, b) => a > b ? a : b),
+      final pos = _leftAt(
+        reportItem,
+        Duration(
+          microseconds: [
+            backendPos.inMicroseconds,
+            state.position.inMicroseconds,
+            _lastKnownPosition.inMicroseconds,
+          ].reduce((a, b) => a > b ? a : b),
+        ),
+        played: _positionIsReal,
       );
       final progressGeneration = _progressGeneration;
       if (progressGeneration != null) {
@@ -4651,6 +4678,23 @@ class PlaybackManager implements AudioOwnable {
     }
   }
 
+  /// The position to report for [item] when it is left at [position]. A title
+  /// left before it moved was not watched from the start: it keeps the resume
+  /// point it had, which a zero would wipe on the server.
+  Duration _leftAt(dynamic item, Duration position, {bool played = false}) {
+    if (position > Duration.zero || played) return position;
+    try {
+      final data = item is Map ? item : item.rawData as Map?;
+      final ticks = (data?['UserData'] as Map?)?['PlaybackPositionTicks'];
+      if (ticks is num && ticks > 0) {
+        return Duration(microseconds: ticks.toInt() ~/ 10);
+      }
+    } catch (_) {
+      // An item of another shape has no resume point to keep.
+    }
+    return position;
+  }
+
   /// Closes a session overtaken before it was up. [position] is where it meant
   /// to start: reporting zero would tell the server the item was left at the
   /// very beginning, and wipe the resume point.
@@ -4665,7 +4709,7 @@ class PlaybackManager implements AudioOwnable {
             ?.onPlaybackStop(
               item,
               resolution,
-              position,
+              _leftAt(item, position),
               releaseLiveStream: _claimLiveStreamRelease(resolution),
             )
             .catchError((_) => null),

@@ -84,4 +84,57 @@ void main() {
     expect(cast.remoteStateNotifier.value, 'paused');
     await cast.dispose();
   });
+
+  testWidgets('film fini sur la télé : l’appareil s’en détache', (tester) async {
+    await send(tester);
+    tv.snapshot = const RemotePlaybackSnapshot();
+    // Entre deux épisodes, rien ne joue non plus.
+    await tester.pump(const Duration(seconds: 30));
+    expect(cast.activeKind, CastTargetKind.jellyfinSession);
+
+    await tester.pump(const Duration(seconds: 45));
+    expect(cast.activeKind, isNull);
+    expect(cast.castItemNotifier.value, isNull);
+    // Plus rien ne tourne : le test échouerait sur une minuterie restante.
+    await cast.dispose();
+  });
+
+  testWidgets('un épisode qui suit garde le lien', (tester) async {
+    await send(tester);
+    for (var i = 0; i < 4; i++) {
+      tv.snapshot = const RemotePlaybackSnapshot();
+      await tester.pump(const Duration(seconds: 40));
+      tv.snapshot = const RemotePlaybackSnapshot(state: 'playing');
+      await tester.pump(const Duration(seconds: 10));
+    }
+
+    expect(cast.activeKind, CastTargetKind.jellyfinSession);
+    await cast.dispose();
+  });
+
+  testWidgets('réseau coupé une minute, puis entre deux épisodes : le lien tient', (
+    tester,
+  ) async {
+    await send(tester);
+    tv.snapshot = null;
+    await tester.pump(const Duration(seconds: 70));
+    tv.snapshot = const RemotePlaybackSnapshot();
+    await tester.pump(const Duration(seconds: 20));
+
+    expect(cast.activeKind, CastTargetKind.jellyfinSession);
+    await cast.dispose();
+  });
+
+  testWidgets('télé éteinte : le lien tient quelques minutes, puis lâche', (
+    tester,
+  ) async {
+    await send(tester);
+    tv.snapshot = null;
+    await tester.pump(const Duration(minutes: 4));
+    expect(cast.activeKind, CastTargetKind.jellyfinSession);
+
+    await tester.pump(const Duration(minutes: 2));
+    expect(cast.activeKind, isNull);
+    await cast.dispose();
+  });
 }
