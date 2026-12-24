@@ -287,6 +287,26 @@ void main() {
       expect(service.stopPositions, [half]);
     });
 
+    test('a half watched one asked for while another reopens keeps its point', () async {
+      const half = Duration(minutes: 20);
+      await manager.playItems([_Item('e1')]);
+      backend.positions.add(const Duration(minutes: 5));
+      await _settle();
+      resolver.gate = Completer<void>();
+      final reopened = manager.changeBitrate(4);
+      await _settle();
+      final other = manager.playItems([_Item('film', resumeAt: half)]);
+      await _settle();
+      resolver.gate!.complete();
+      await Future.wait([reopened, other]);
+      service.stopPositions.clear();
+
+      await manager.stop(userInitiated: false);
+      await _settle();
+
+      expect(service.stopPositions, [half]);
+    });
+
     test('back at the very start on purpose does not bring it back', () async {
       const half = Duration(minutes: 20);
       await manager.playItems([

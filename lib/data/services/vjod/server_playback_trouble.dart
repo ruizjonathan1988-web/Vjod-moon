@@ -37,9 +37,10 @@ class ServerPlaybackTrouble {
   AggregatedItem? _awaitingPicture;
   Duration _lastPosition = Duration.zero;
 
-  /// Mis en pause avant l'image : l'attente ne veut plus rien dire. Rien
-  /// n'annonce cette pause (la position ne bouge pas encore), alors on regarde.
-  bool _pausedBeforePicture = false;
+  /// Le film en pause avant son image : personne ne l'attend, rien n'est ouvert
+  /// jusqu'à la reprise. Rien n'annonce une pause ni une reprise (la position ne
+  /// bouge pas encore), alors on regarde.
+  String? _heldId;
   Timer? _pauseWatch;
 
   /// Un pas plus grand est un saut (la reprise), pas l'image qui avance.
@@ -55,9 +56,6 @@ class ServerPlaybackTrouble {
 
   /// Le film dont l'image a déjà été vue.
   String? _seenId;
-
-  /// Rouvert pendant une pause : personne n'attend l'image.
-  bool _reopenedPaused = false;
 
   /// L'image est bloquée depuis un moment. Rouvrir un film passe aussi par un
   /// chargement, juste avant : celui-là ne compte pas.
@@ -86,7 +84,8 @@ class ServerPlaybackTrouble {
         _trouble.interrupted();
       } else {
         _trouble.close();
-        _reopenedPaused = _manager.isPausedOnPurpose;
+        // En direct, l'image ne s'attend pas : rien à suspendre.
+        if (_manager.isPausedOnPurpose && !_live.contains(item.type)) _heldId = item.id;
       }
     }
     _seenId = null;
@@ -103,8 +102,9 @@ class ServerPlaybackTrouble {
     if (item != null) {
       final step = p - last;
       if (step > Duration.zero && step <= _playingStep) {
-        if (_pausedBeforePicture) _open(item);
+        if (_heldId == item.id) _open(item);
         _stopAwaiting();
+        _heldId = null;
         _seenId = item.id;
         _trouble.picture();
       }
@@ -116,17 +116,24 @@ class ServerPlaybackTrouble {
 
   void _awaitPicture(AggregatedItem item) {
     _awaitingPicture = item;
-    _pausedBeforePicture = _reopenedPaused;
-    _reopenedPaused = false;
     _lastPosition = _manager.state.position;
+    _watchPause(item);
+  }
+
+  void _watchPause(AggregatedItem item) {
     _pauseWatch?.cancel();
-    _pauseWatch = Timer.periodic(const Duration(seconds: 2), (watch) {
-      if (!_manager.isPausedOnPurpose) return;
-      watch.cancel();
-      _pausedBeforePicture = true;
-      // Dix secondes d'écran noir puis pause : la personne en a eu assez, et
-      // la fermeture le signale. Plus tôt, il n'y a rien à dire.
-      _trouble.close();
+    _pauseWatch = Timer.periodic(const Duration(seconds: 2), (_) {
+      final paused = _manager.isPausedOnPurpose;
+      if (paused == (_heldId == item.id)) return;
+      if (paused) {
+        // Dix secondes d'écran noir puis pause : la personne en a eu assez, et
+        // la fermeture le signale. Plus tôt, il n'y a rien à dire.
+        _heldId = item.id;
+        _trouble.close();
+      } else {
+        _heldId = null;
+        _open(item);
+      }
     });
   }
 
@@ -134,13 +141,12 @@ class ServerPlaybackTrouble {
     _pauseWatch?.cancel();
     _pauseWatch = null;
     _awaitingPicture = null;
-    _pausedBeforePicture = false;
   }
 
   void onBringup(PlaybackBringupState s) {
     if (s.phase != PlaybackBringupPhase.ready) _stopAwaiting();
     if (s.phase == PlaybackBringupPhase.idle) {
-      _reopenedPaused = false;
+      _heldId = null;
       _closeSoon();
       return;
     }
@@ -155,8 +161,11 @@ class ServerPlaybackTrouble {
           PlaybackBringupPhase.seekingResume:
         _closing?.cancel();
         _reopened(item);
-        if (_reopenedPaused && _manager.isPausedOnPurpose) return;
-        _reopenedPaused = false;
+        if (_heldId == item.id && _manager.isPausedOnPurpose) {
+          _watchPause(item);
+          return;
+        }
+        _heldId = null;
         _open(item);
       case PlaybackBringupPhase.ready:
         _closing?.cancel();
@@ -168,6 +177,7 @@ class ServerPlaybackTrouble {
         _awaitPicture(item);
       case PlaybackBringupPhase.failed:
         _closing?.cancel();
+        _heldId = null;
         _trouble.failed();
         final message = failureText(s.error);
         if (message == null) return;

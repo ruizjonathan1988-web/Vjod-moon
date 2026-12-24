@@ -224,6 +224,57 @@ void main() {
       expect(messages, isEmpty);
     });
 
+    testWidgets('rouvert en pause puis repris, image jamais arrivée : signalé', (tester) async {
+      for (final readyFirst in [false, true]) {
+        start();
+        manager.state.setPlayWhenReady(false);
+        phase(PlaybackBringupPhase.resolving);
+        await wait(tester, 5);
+        if (readyFirst) phase(PlaybackBringupPhase.ready);
+        manager.state.setPlayWhenReady(true);
+        await wait(tester, 3);
+        if (!readyFirst) phase(PlaybackBringupPhase.ready);
+        await wait(tester, 40);
+        server.dispose();
+
+        expect(sent.map((r) => r.message).single, startsWith('Fermé avant l’image'));
+      }
+    });
+
+    testWidgets('réouverture ratée en pause : l’épisode suivant reste surveillé', (tester) async {
+      start();
+      manager.state.setPlayWhenReady(false);
+      phase(PlaybackBringupPhase.resolving);
+      phase(PlaybackBringupPhase.failed);
+      manager.state.setPlayWhenReady(true);
+      sent.clear();
+      manager.queueService.setQueue([item('Movie', 'Dune 2')]);
+      phase(PlaybackBringupPhase.resolving);
+      phase(PlaybackBringupPhase.ready);
+      await wait(tester, 40);
+      server.dispose();
+
+      expect(sent.map((r) => r.title), ['Dune 2']);
+    });
+
+    testWidgets('direct rouvert en pause : les coupures se signalent encore', (tester) async {
+      start();
+      manager.queueService.setQueue([item('TvChannel', 'Une')]);
+      phase(PlaybackBringupPhase.resolving);
+      phase(PlaybackBringupPhase.ready);
+      manager.state.setPlayWhenReady(false);
+      phase(PlaybackBringupPhase.resolving);
+      phase(PlaybackBringupPhase.ready);
+      manager.state.setPlayWhenReady(true);
+      manager.state.setBuffering(true);
+      await tester.pump();
+      await wait(tester, 40);
+      final kinds = sent.map((r) => r.kind).toList();
+      server.dispose();
+
+      expect(kinds, ['cut']);
+    });
+
     testWidgets('un flux qui lâche et se rouvre sans cesse est signalé', (tester) async {
       start(_FaultyManager());
       for (var i = 0; i < 3; i++) {

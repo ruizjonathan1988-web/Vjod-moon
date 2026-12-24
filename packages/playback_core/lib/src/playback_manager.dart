@@ -2494,7 +2494,9 @@ class PlaybackManager implements AudioOwnable {
     // nothing resets it, and the stop report takes the furthest of the two.
     _lastKnownPosition = startPosition;
     // Reopening the same title does not take the viewer anywhere.
-    if (!_teardownForReResolve) {
+    // Another title can be asked for while one is being reopened.
+    if (!_teardownForReResolve ||
+        !identical(queueService.currentItem, _lastPlaybackItem)) {
       _positionIsReal = false;
       _reopenedAfterFault = false;
     }
