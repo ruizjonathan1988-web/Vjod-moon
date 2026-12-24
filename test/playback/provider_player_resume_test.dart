@@ -97,6 +97,23 @@ void main() {
       await h.leave(tester);
     });
 
+    testWidgets('un envoi raté est refait', (tester) async {
+      await h.start(tester);
+      await h.open(tester, fakeFilmUrl, watch: fakeFilm);
+      engine().show(_two);
+      await tester.pump();
+      h.places.silent = true;
+      await h.play(tester, _m(20), _m(20, 20));
+      await tester.pump(const Duration(seconds: 31));
+      expect(h.places.saved, hasLength(1));
+      h.places.silent = false;
+      engine().setPlaying(false);
+      await tester.pump(const Duration(seconds: 30));
+      expect(h.places.saved, hasLength(2));
+      await h.leave(tester);
+      expect(h.places.saved, hasLength(2));
+    });
+
     testWidgets('en pause, la même place n\'est pas renvoyée toutes les trente secondes', (tester) async {
       await h.start(tester);
       await h.open(tester, fakeFilmUrl, watch: fakeFilm);
@@ -234,6 +251,49 @@ void main() {
       await h.leave(tester);
     });
 
+    testWidgets('réseau encore coupé : les réouvertures échouent, puis le message, sans changer de version', (tester) async {
+      h.catalog.copies = [fakeCopy('f1'), fakeCopy('f2')];
+      await h.start(tester);
+      await h.open(tester, fakeFilmUrl, watch: fakeFilm);
+      engine().show(_two);
+      await tester.pump();
+      await h.play(tester, _m(40), _m(40, 10));
+      for (var i = 0; i < 4; i++) {
+        engine().fail();
+        await tester.pump(const Duration(seconds: 9));
+        await h.settle(tester);
+      }
+      expect(engine().opened.map((o) => o.url).toSet(), {fakeFilmUrl});
+      expect(engine().opened, hasLength(4));
+      expect(find.textContaining('La lecture s\'est coupée'), findsOneWidget);
+      expect(h.screensaver.holders, isEmpty);
+      await h.leave(tester);
+    });
+
+    testWidgets('la minuterie de sommeil pendant une coupure : le film revient, en pause', (tester) async {
+      await h.start(tester);
+      await h.open(tester, fakeFilmUrl, watch: fakeFilm);
+      engine().show(_two);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await h.settle(tester);
+      await tester.tap(find.byIcon(Icons.bedtime_outlined));
+      await tester.pump(const Duration(minutes: 29, seconds: 58));
+      await h.play(tester, _m(40), _m(40, 10));
+      engine().fail();
+      await h.settle(tester);
+      engine().fail();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+      await h.settle(tester);
+      expect(engine().opened, hasLength(3));
+      engine().show(_two);
+      await tester.pump();
+      expect(FakeVodEngine.log.last, 'pause');
+      expect(h.screensaver.holders, isEmpty);
+      await h.leave(tester);
+    });
+
     testWidgets('en pause, le film rouvert reste en pause', (tester) async {
       await h.start(tester);
       await h.open(tester, fakeFilmUrl, watch: fakeFilm);
@@ -309,8 +369,8 @@ void main() {
       expect(h.screensaver.holders, hasLength(1));
       // Ce que le nouvel épisode raconte n'est plus enregistré pour l'ancien.
       final saved = h.places.saved.length;
-      first.at(Duration.zero);
-      await tester.pump();
+      first.at(_m(44, 50));
+      await tester.pump(const Duration(seconds: 31));
       expect(h.places.saved, hasLength(saved));
       await h.leave(tester);
     });
@@ -356,9 +416,15 @@ void main() {
       expect(engine().isPlaying, isTrue);
       await h.play(tester, _m(44, 50), _m(44, 59));
       expect(engine().isPlaying, isFalse);
+      // Une nouvelle en retard du moteur ne garde pas la télé allumée.
+      engine().setPlaying(true);
+      engine().setPlaying(false);
+      engine().at(_m(44, 59));
       engine().end();
-      await h.settle(tester);
+      await tester.pump(const Duration(seconds: 20));
       expect(find.text('accueil'), findsNothing);
+      expect(FakeVodEngine.made, hasLength(1));
+      expect(h.screensaver.holders, isEmpty);
       await h.leave(tester);
     });
 

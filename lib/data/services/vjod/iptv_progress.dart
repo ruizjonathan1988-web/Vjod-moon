@@ -244,7 +244,8 @@ class IptvProgressStore {
     }
   }
 
-  static Future<void> save(IptvWatch w, Duration position, Duration duration) =>
+  /// Vrai quand Ma TV l'a gardée (ou qu'il n'y a pas de Ma TV réglée).
+  static Future<bool> save(IptvWatch w, Duration position, Duration duration) =>
       _post({
         'kind': w.kind,
         'id': w.id,
@@ -265,9 +266,9 @@ class IptvProgressStore {
   static Future<void> remove(String kind, String id) =>
       _post({'kind': kind, 'id': id, 'remove': true});
 
-  static Future<void> _post(Map<String, Object?> body) async {
+  static Future<bool> _post(Map<String, Object?> body) async {
     final c = _ctx();
-    if (c == null) return;
+    if (c == null) return true;
     try {
       final r = await _http
           .post(
@@ -276,9 +277,14 @@ class IptvProgressStore {
             body: jsonEncode({...body, 'user': c.user}),
           )
           .timeout(_timeout);
-      if (r.statusCode == 200) revision.add(null);
+      if (r.statusCode == 200) {
+        revision.add(null);
+        return true;
+      }
+      vjodLogError('IPTV : envoi de la progression', 'réponse ${r.statusCode}');
     } catch (e) {
       vjodLogError('IPTV : envoi de la progression', e);
     }
+    return false;
   }
 }

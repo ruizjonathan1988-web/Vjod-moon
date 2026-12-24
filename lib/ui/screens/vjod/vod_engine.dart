@@ -89,6 +89,10 @@ abstract class VodEngine {
 
   Future<void> open(String url, Map<String, String> headers, {Duration start = Duration.zero});
   Future<void> seek(Duration position);
+
+  /// Vrai quand un saut à [position] demande de rouvrir (le relais de la
+  /// version web ne prépare qu'une partie du film).
+  bool reopensFor(Duration position);
   Future<void> playOrPause();
   Future<void> play();
   Future<void> pause();
@@ -215,6 +219,8 @@ class MpvVodEngine implements VodEngine {
   @override
   Future<void> seek(Duration position) => _player.seek(position);
   @override
+  bool reopensFor(Duration position) => false;
+  @override
   Future<void> playOrPause() => _player.playOrPause();
   @override
   Future<void> play() => _player.play();
@@ -323,6 +329,7 @@ class ExoVodEngine implements VodEngine {
   final _changed = StreamController<void>.broadcast();
   final _subs = <StreamSubscription<Object?>>[];
   Completer<void>? _viewReady = Completer<void>();
+  int _opening = 0;
 
   static List<VodTrack> _list(List<Map<String, dynamic>> infos) => [
     for (final t in infos)
@@ -373,6 +380,7 @@ class ExoVodEngine implements VodEngine {
   @override
   Future<void> open(String url, Map<String, String> headers, {Duration start = Duration.zero}) async {
     _owner.claim(this);
+    final opening = ++_opening;
     _backend.videoHeight = null;
     final ready = _viewReady;
     if (ready != null && !ready.isCompleted) {
@@ -381,7 +389,8 @@ class ExoVodEngine implements VodEngine {
     // Android a pu reprendre le lecteur pendant une mise en veille : il est
     // reconstruit s'il le faut (sans effet sinon).
     await _backend.appResumed();
-    if (!_owner.isOwner(this)) return;
+    // Repris par un autre écran, ou arrêté (veille), pendant l'attente.
+    if (!_owner.isOwner(this) || opening != _opening) return;
     await _backend.play({
       'url': url,
       'headers': headers,
@@ -394,6 +403,8 @@ class ExoVodEngine implements VodEngine {
   @override
   Future<void> seek(Duration position) => _backend.seekTo(position);
   @override
+  bool reopensFor(Duration position) => false;
+  @override
   Future<void> playOrPause() => _backend.isPlaying ? _backend.pause() : _backend.resume();
   @override
   Future<void> play() => _backend.resume();
@@ -401,6 +412,7 @@ class ExoVodEngine implements VodEngine {
   Future<void> pause() => _backend.pause();
   @override
   Future<void> stop() async {
+    ++_opening;
     if (_owner.isOwner(this)) await _backend.stop();
   }
   @override
@@ -552,6 +564,8 @@ class AetherVodEngine implements VodEngine {
 
   @override
   Future<void> seek(Duration position) => _backend.seekTo(position);
+  @override
+  bool reopensFor(Duration position) => false;
   @override
   Future<void> playOrPause() => _backend.isPlaying ? _backend.pause() : _backend.resume();
   @override
@@ -714,7 +728,8 @@ class WebVodEngine implements VodEngine {
   @override
   int? get videoHeight => null;
   @override
-  Stream<Duration> get position => _backend.positionStream.map((p) => p + _offset);
+  Stream<Duration> get position =>
+      _backend.positionStream.where((_) => !_switching).map((p) => p + _offset);
   @override
   Stream<Duration> get duration => _backend.durationStream.map((d) => _total > d + _offset ? _total : d + _offset);
   @override
@@ -745,14 +760,17 @@ class WebVodEngine implements VodEngine {
   // their address instead.
   @override
   Future<void> open(String url, Map<String, String> headers, {Duration start = Duration.zero}) async {
+    // Ce fichier passe déjà par le relais : inutile de réessayer sans.
+    final relayed = _relayUrl != null && url == _fileUrl;
     _fileUrl = url;
     _fileStart = start;
     _triedRelay = false;
     final safari = detectWebPlaybackCapabilities().isSafari;
-    if (webUsesRelayFirst(safari: safari, extension: extensionOfUrl(url))) {
+    if (relayed || webUsesRelayFirst(safari: safari, extension: extensionOfUrl(url))) {
       return _openRelay(start);
     }
     ++_openSeq;
+    _switching = false;
     unawaited(stopMaTvRelay(_relayUrl));
     _relayUrl = null;
     _offset = Duration.zero;
@@ -765,17 +783,17 @@ class WebVodEngine implements VodEngine {
   }
 
   @override
-  Future<void> seek(Duration position) async {
-    if (_relayUrl == null) return _backend.seekTo(position);
-    // Inside what Ma TV has prepared: a plain jump; elsewhere a new version
-    // from there (Ma TV prepares from the start point onwards).
+  Future<void> seek(Duration position) => _backend.seekTo(_relayUrl == null ? position : position - _offset);
+
+  // Inside what Ma TV has prepared: a plain jump; elsewhere a new version
+  // from there (Ma TV prepares from the start point onwards).
+  @override
+  bool reopensFor(Duration position) {
+    if (_relayUrl == null) return false;
     final local = position - _offset;
-    if (local >= Duration.zero && local <= _backend.duration + const Duration(seconds: 10)) {
-      return _backend.seekTo(local);
-    }
-    _fileStart = position;
-    await _openRelay(position);
+    return local < Duration.zero || local > _backend.duration + const Duration(seconds: 10);
   }
+
   @override
   Future<void> playOrPause() => _backend.isPlaying ? _backend.pause() : _backend.resume();
   @override
@@ -785,6 +803,7 @@ class WebVodEngine implements VodEngine {
   @override
   Future<void> stop() async {
     ++_openSeq;
+    _switching = false;
     final relay = _relayUrl;
     _relayUrl = null;
     unawaited(stopMaTvRelay(relay));

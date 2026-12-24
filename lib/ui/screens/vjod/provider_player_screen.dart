@@ -249,6 +249,12 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _trouble.seeked();
     if (_cu == null) {
       _reopenAt = target;
+      if (_picture) _pos = target;
+      if (_engine.reopensFor(target)) {
+        setState(() => _loading = true);
+        unawaited(_open());
+        return;
+      }
       unawaited(_engine.seek(target));
       return;
     }
@@ -335,6 +341,13 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   Timer? _cutTimer;
   bool _paused = false;
   bool _pauseOnPicture = false;
+
+  /// Une coupure est en train d'être rattrapée : un nouvel échec compte comme
+  /// la même coupure, pas comme une source à changer.
+  bool _recovering = false;
+
+  /// Où le replay du fournisseur s'est arrêté la dernière fois.
+  Duration? _stoppedAt;
 
   // L'enregistrement lu est encore en cours : son fichier grandit.
   bool _recGoing = false;
@@ -456,7 +469,11 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     final auto = await MaTvAdSkipSetting.get();
     final all = await _recordings();
     if (!mounted) return;
-    final rec = all?.items.where((r) => r.id == id).firstOrNull;
+    if (all == null) {
+      _adRetry = Timer(const Duration(minutes: 1), () => unawaited(_loadAds()));
+      return;
+    }
+    final rec = all.items.where((r) => r.id == id).firstOrNull;
     if (rec == null) return;
     _rec = rec;
     _recGoing = rec.recording;
@@ -580,6 +597,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   }
 
   void _checkNext() {
+    if (_paused) return;
     if (_nextEp == null || _nextDismissed || _nextVisible || _leaving) return;
     // « Arrêt à la fin de l'épisode » : rien ne s'enchaîne.
     if (_sleepStep == -1) return;
@@ -697,8 +715,11 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     if (_offer != null) return;
     // En pause, la même place renvoyée effacerait l'avance prise ailleurs.
     if ((_pos - _savedPos).abs() < const Duration(seconds: 5)) return;
-    _savedPos = _pos;
-    unawaited(IptvProgressStore.save(w, _pos, _engine.durationKnown ? _dur : Duration.zero));
+    final at = _pos;
+    unawaited(IptvProgressStore.save(w, at, _engine.durationKnown ? _dur : Duration.zero).then((ok) {
+      // Un envoi raté se refait au passage suivant.
+      if (ok) _savedPos = at;
+    }));
   }
 
   /// Demande à Ma TV où en est ce titre ; vrai [answered] quand elle l'a dit.
@@ -737,9 +758,15 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     return bestResume(local: local, remote: r.progress);
   }
 
+  bool _toldSilent = false;
+
   /// Ma TV a répondu une fois le film parti : sa place est proposée si elle
   /// est plus loin que celle d'ici.
   void _lateAnswer(({bool answered, IptvProgress? progress}) r) {
+    if (!r.answered && !_toldSilent) {
+      _toldSilent = true;
+      vjodLogError('Lecteur IPTV : place gardée', 'Ma TV ne répond pas, rien n\'est enregistré pour l\'instant');
+    }
     if (!r.answered || _answered || !mounted || _watchDone) return;
     _answered = true;
     final p = r.progress;
@@ -836,7 +863,9 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         if (mounted) setState(() => _dur = _cu == null ? d : _cuTotal);
       }),
       e.playing.listen((p) {
-        if (p) GetIt.instance<ScreensaverController>().holdPlayback(this);
+        // Arrêté par la minuterie : une nouvelle en retard du moteur ne doit
+        // pas garder la télé allumée toute la nuit.
+        if (p && !_paused) GetIt.instance<ScreensaverController>().holdPlayback(this);
         if (mounted) setState(() => _playing = p);
       }),
       e.completed.listen((done) {
@@ -857,6 +886,8 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       e.firstFrame.listen((_) {
         _picture = true;
         _catchingUp = false;
+        _recovering = false;
+        _cutTimer?.cancel();
         _trouble.picture();
         _noPicture?.cancel();
         if (mounted) {
@@ -889,6 +920,13 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       }),
       e.errors.listen((msg) {
         if (!mounted) return;
+        vjodLogError('Lecteur IPTV : erreur du moteur', '${_engine.name} : $msg');
+        // Déjà en attente de réouverture : un écho de la même coupure.
+        if (_cutTimer?.isActive ?? false) return;
+        if (!_picture && _recovering) {
+          _onCut();
+          return;
+        }
         if (_picture) {
           // Le flux a lâché en plein film : signalé si l'image ne repart pas.
           // En pause, mpv peut se plaindre sans que rien ne soit perdu.
@@ -912,7 +950,12 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   }
 
   Future<void> _open() async {
+    _cutTimer?.cancel();
+    // Appli derrière ou télé en veille : [_onBack] rouvrira.
+    if (_away.isAway || _watchDone) return;
     final seq = ++_openSeq;
+    // En pause avant la réouverture, en pause après.
+    _pauseOnPicture = _paused;
     _trouble.open(widget.url, title: widget.title, source: _cu == null ? 'film ou série IPTV' : 'replay');
     // Ma TV's file measure (film page badges) leaves the accounts to us.
     markProviderPlayStarted();
@@ -978,6 +1021,10 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       if (mounted && (_engine is MpvVodEngine || _engine is WebVodEngine)) setState(() => _loading = false);
     } catch (e) {
       if (!mounted || seq != _openSeq) return;
+      if (_recovering && e is! TimeoutException) {
+        _onCut();
+        return;
+      }
       if (_engine is ExoVodEngine) {
         // A timeout is the source's (Ma TV still looking); anything else, as before.
         final trouble = e is TimeoutException ? ExoTrouble.source : ExoTrouble.unknown;
@@ -997,6 +1044,8 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   void _failWith(String message) {
     setState(() => _error = message);
     _trouble.failed();
+    // La télé peut se mettre en veille ; repris quand la lecture repart.
+    GetIt.instance<ScreensaverController>().releasePlayback(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _error != null) _retryFocus.requestFocus();
     });
@@ -1162,6 +1211,11 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   /// seule (même langue d'abord, puis les langues du profil), sinon affiche
   /// [message].
   void _giveUp(String message) {
+    // Une coupure n'est pas une mauvaise version : la même, ou le message.
+    if (_recovering) {
+      _failCut();
+      return;
+    }
     if (_tryOtherVersion(message)) return;
     _failWith(message);
   }
@@ -1730,11 +1784,12 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     if (!mounted || _leaving) return;
     // Pas d'épisode suivant lancé tout seul après la minuterie.
     _nextTimer?.cancel();
-    _cutTimer?.cancel();
+    if (_sleepStep == -1) _nextDismissed = true;
     _paused = true;
     // Rien à l'image encore (démarrage, réouverture) : la pause vient avec.
     if (_picture) {
-      if (_playing) unawaited(_engine.pause());
+      // Même si le moteur se dit arrêté : il remplit peut-être sa réserve.
+      unawaited(_engine.pause());
     } else {
       _pauseOnPicture = true;
     }
@@ -1760,6 +1815,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       return;
     }
     _paused = _playing;
+    if (!_paused) GetIt.instance<ScreensaverController>().holdPlayback(this);
     unawaited(_engine.playOrPause());
   }
 
@@ -1770,8 +1826,10 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _autoVersions = 0;
     _triedCopies.clear();
     _cuts.clear();
-    _cutTimer?.cancel();
-    _paused = _pauseOnPicture = false;
+    _recovering = false;
+    _stoppedAt = null;
+    _paused = false;
+    GetIt.instance<ScreensaverController>().holdPlayback(this);
     setState(() {
       _error = null;
       _loading = true;
@@ -1795,12 +1853,12 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     final step = IptvExoPolicy.onCut(trouble, onExo: exo is ExoVodEngine, cuts: _cuts.length);
     vjodLogError('Lecteur IPTV : coupure', '${_engine.name}, ${trouble.name} → ${step.name}');
     if (step == IptvStep.giveUp) {
-      _failWith('La lecture s\'est coupée et ne repart pas. Vérifie ta connexion, puis appuie sur « Réessayer ».');
+      _failCut();
       return;
     }
+    _recovering = true;
     final wait = IptvExoPolicy.cutWait(_cuts.length);
     _cuts.add(now);
-    _pauseOnPicture = _paused;
     setState(() => _loading = true);
     _cutTimer = Timer(wait, () {
       if (!mounted) return;
@@ -1813,6 +1871,11 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     });
   }
 
+  void _failCut() {
+    _recovering = false;
+    _failWith('La lecture s\'est coupée et ne repart pas. Vérifie ta connexion, puis appuie sur « Réessayer ».');
+  }
+
   /// Le flux est arrivé au bout.
   void _onCompleted() {
     if (_leaving || _watchDone || _error != null || _away.isAway) return;
@@ -1821,7 +1884,11 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       return;
     }
     if (!_picture) return;
-    if (_engine.durationKnown && !stoppedAtTheEnd(_pos, _dur)) {
+    // Un replay plus court que le guide : rouvert, il s'arrête au même endroit.
+    final before = _stoppedAt;
+    _stoppedAt = _pos;
+    final sameStop = _cu != null && before != null && (_pos - before).abs() < const Duration(minutes: 1);
+    if (_engine.durationKnown && !sameStop && !stoppedAtTheEnd(_pos, _dur)) {
       _trouble.interrupted();
       _onCut();
       return;
@@ -1868,8 +1935,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       final all = await _recordings();
       final rec = all?.items.where((r) => r.id == id).firstOrNull;
       if (!mounted || _watchDone) return;
-      if (rec != null) _recGoing = rec.recording;
-      _pauseOnPicture = _paused;
+      if (all != null) _recGoing = rec?.recording ?? false;
       unawaited(_open());
     });
   }
@@ -1911,7 +1977,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     // Un film ne repart pas tout seul quand la télé se rallume longtemps
     // après, ni sur un téléphone où il s'était mis en pause en partant.
     final long = DateTime.now().difference(since) > const Duration(minutes: 10);
-    _pauseOnPicture = _paused = _paused || long || !PlatformDetection.isTV;
+    _paused = _paused || long || !PlatformDetection.isTV;
     setState(() {
       _loading = true;
       _nextVisible = false;

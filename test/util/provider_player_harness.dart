@@ -112,6 +112,8 @@ class FakeVodEngine implements VodEngine {
   @override
   Future<void> seek(Duration position) async => log.add('seek ${position.inSeconds}');
   @override
+  bool reopensFor(Duration position) => false;
+  @override
   Future<void> playOrPause() async {
     log.add(isPlaying ? 'pause' : 'play');
     setPlaying(!isPlaying);
@@ -211,6 +213,8 @@ class FakeCatalog extends Fake implements XtreamCatalog {
 
 XtreamEpisode fakeEpisode(int number) =>
     XtreamEpisode(id: '1-$number', season: 1, number: number, title: 'Épisode $number', extension: 'mkv');
+
+XtreamTitle fakeCopy(String id) => XtreamTitle.fromMaTv({'id': id, 'name': 'FR - Film', 'tag': 'FR', 'tmdb': '42'});
 
 const fakeFilm = IptvWatch(kind: 'movie', id: 'f1', name: 'Film', tmdb: '42');
 const fakeFilmUrl = 'https://exemple.test/film.mkv';
