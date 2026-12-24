@@ -24,12 +24,15 @@ void sayMaTvSilent(BuildContext context) => FloatingNotification.show(
 bool _opening = false;
 
 /// Ouvre la chaîne [index] de [ids] dans le lecteur, les autres pour zapper.
+/// [anyOf] : elles montrent toutes la même chose (un match), la première encore
+/// dans Ma TV convient.
 /// Tant que Ma TV n'a pas répondu, un nouvel appui ne compte pas : chacun
 /// ouvrirait son propre lecteur par-dessus le précédent.
 Future<void> openMaTvChannels(
   BuildContext context,
   List<String> ids, {
   int index = 0,
+  bool anyOf = false,
   MaTvClient? client,
 }) async {
   if (ids.isEmpty || _opening) return;
@@ -44,7 +47,8 @@ Future<void> openMaTvChannels(
     return;
   }
   final wanted = ids[index.clamp(0, ids.length - 1)];
-  final at = chans.indexWhere((c) => c.id == wanted);
+  var at = chans.indexWhere((c) => c.id == wanted);
+  if (at < 0 && anyOf && chans.isNotEmpty) at = 0;
   if (at < 0) {
     // Masquée ou retirée depuis : surtout pas une autre à sa place.
     FloatingNotification.show(

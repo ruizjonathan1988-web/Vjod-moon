@@ -917,6 +917,7 @@ class _ContentRowsState extends State<_ContentRows>
       context,
       [for (final x in (r['ids'] as List? ?? const [])) '$x'],
       index: (r['index'] as num?)?.toInt() ?? 0,
+      anyOf: r['same'] == true,
     );
   }
 

@@ -2083,7 +2083,8 @@ class HomeViewModel extends ChangeNotifier {
               liveChannelKey: e.channels.first.name,
               liveStatusKey: sportLiveLine(e, now),
               vjodWhyKey: '● ${sportLiveLine(e, now)} · ${e.channels.first.name}',
-              tvNowKey: {'ids': [for (final c in e.channels) c.id], 'index': 0},
+              // The same match on every one of them.
+              tvNowKey: {'ids': [for (final c in e.channels) c.id], 'index': 0, 'same': true},
             },
           ),
       ];
