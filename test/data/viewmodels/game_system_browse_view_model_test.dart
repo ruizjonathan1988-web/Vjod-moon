@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/data/services/games/local_games.dart';
 import 'package:moonfin/data/viewmodels/game_system_browse_view_model.dart';
 import 'package:moonfin/util/games/game_lists.dart';
+import 'package:moonfin/util/games/merged_game_library.dart';
 import 'package:server_core/server_core.dart';
 
 // Added on top of the view model's own debounce durations so a wait is
@@ -236,6 +237,56 @@ void main() {
     await vm.load();
     expect(vm.serverMissing, isFalse);
     expect(vm.visibleGames, hasLength(3));
+  });
+
+  // B-JEUX-01 : la console s'ouvrait vide, sans le bouton pour en sortir.
+  test('« Appareil » gardé d\'une autre console : une console sans jeu de '
+      'l\'appareil s\'ouvre pleine', () async {
+    GameLists.clear();
+    final local = LocalGame(
+      id: 'local:1',
+      path: '/jeux/atari2600/Pitfall.a26',
+      title: 'Pitfall',
+      fileName: 'Pitfall.a26',
+      system: 'atari2600',
+      sizeBytes: 1,
+      modified: DateTime(2026),
+    );
+    final serverOnly = GameSystemBrowseViewModel(
+      gamesApi: _FakeGamesApi(),
+      libraryId: 'retro',
+      systemId: 'atari2600',
+      localGames: () async => const [],
+      originFilter: GameOriginFilter.device,
+    );
+    addTearDown(serverOnly.dispose);
+    await serverOnly.load();
+    expect(serverOnly.hasBothOrigins, isFalse);
+    expect(serverOnly.visibleGames, hasLength(2));
+
+    // Avec les deux, le choix gardé vaut toujours.
+    final both = GameSystemBrowseViewModel(
+      gamesApi: _FakeGamesApi(),
+      libraryId: 'retro',
+      systemId: 'atari2600',
+      localGames: () async => [local],
+      originFilter: GameOriginFilter.device,
+    );
+    addTearDown(both.dispose);
+    await both.load();
+    expect(both.visibleGames.map((game) => game.title), ['Pitfall']);
+
+    // « Serveur », et il ne répond plus : les jeux de l'appareil restent.
+    final offline = GameSystemBrowseViewModel(
+      gamesApi: _FakeGamesApi()..down = true,
+      libraryId: 'retro',
+      systemId: 'atari2600',
+      localGames: () async => [local],
+      originFilter: GameOriginFilter.server,
+    );
+    addTearDown(offline.dispose);
+    await offline.load();
+    expect(offline.visibleGames.map((game) => game.title), ['Pitfall']);
   });
 
   test('unsupported servers expose a stable error state', () async {

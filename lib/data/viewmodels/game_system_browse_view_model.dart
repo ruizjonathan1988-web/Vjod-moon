@@ -308,7 +308,9 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
 
   void _rebuildVisibleGames() {
     final queryWords = gameBrowseQueryWords(appliedSearchQuery);
-    final filter = originFilter;
+    // Le choix est gardé d'une console à l'autre. Sans les deux provenances, son
+    // bouton n'est pas là pour en sortir : il ne cache rien.
+    final filter = hasBothOrigins ? originFilter : GameOriginFilter.all;
     visibleGames = games
         .where(
           (game) =>
