@@ -1401,6 +1401,22 @@ class PlaybackManager implements AudioOwnable {
     return Duration.zero;
   }
 
+  /// The player stopped well before the end, by its own count and by the
+  /// library's: a library that announces less than the file holds is believed.
+  bool get _playerRanDry {
+    final length = _backend?.duration ?? Duration.zero;
+    return [
+      _backend?.position ?? Duration.zero,
+      state.position,
+      _lastKnownPosition,
+    ].every(
+      (at) =>
+          length - at > const Duration(seconds: 30) &&
+          (_itemKnownDuration <= Duration.zero ||
+              _itemKnownDuration - at > const Duration(seconds: 5)),
+    );
+  }
+
   void _onTrackCompleted(bool completed) {
     if (!completed) return;
 
@@ -1428,7 +1444,15 @@ class PlaybackManager implements AudioOwnable {
       _logCompletion('suppressed');
       return;
     }
-    if (!autoAdvanceEnabled && !_isPreroll(queueService.currentItem)) {
+    // Nothing follows this item, but only its real end may close it: a stream
+    // that ran dry half way still gets its recovery below.
+    if (!autoAdvanceEnabled &&
+        !_isPreroll(queueService.currentItem)) {
+      if (_playerRanDry) {
+        _logCompletion('starved');
+        unawaited(_recoverStalledStream(trigger: 'starved', live: false));
+        return;
+      }
       _logCompletion('stop');
       _isAutoNexting = true;
       _mediaSourceId = null;
@@ -3399,6 +3423,19 @@ class PlaybackManager implements AudioOwnable {
     // any more.
     if (!ran && intent == _viewerIntentGeneration) {
       await _stopAndReportCurrent();
+    }
+  }
+
+  /// A stop asked for from somewhere else, such as a phone. Nobody is at this
+  /// screen to leave the player, so it is told the session is over. Not when
+  /// another title was started meanwhile: the player is showing that one.
+  Future<void> stopFromAfar() async {
+    final stopping = stop(userInitiated: false);
+    final intent = _viewerIntentGeneration;
+    try {
+      await stopping;
+    } finally {
+      if (intent == _viewerIntentGeneration) _notifySessionEnded();
     }
   }
 
