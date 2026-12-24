@@ -54,7 +54,7 @@ final _attendus = <String, RegExp>{
 /// « En route ») : écrits au rapport, sans faire échouer l'essai. À vider
 /// quand ces écrans seront refaits.
 final _connus = RegExp(
-  r'vjod_widgets\.dart:278|home_screen\.dart:6862|(accueil|en-route) : la télécommande bouge à peine',
+  r'vjod_widgets\.dart:278|home_screen\.dart:7059|(accueil|en-route) : la télécommande bouge à peine',
 );
 
 /// Une taille de fenêtre, en points : l'écran simulé en a deux par point.
