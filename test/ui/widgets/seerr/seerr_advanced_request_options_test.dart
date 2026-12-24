@@ -4,12 +4,16 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
 import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
+import 'package:moonfin/data/services/seerr/seerr_http_client.dart' show seerrPause;
 import 'package:moonfin/data/services/vjod/ma_tv_reports.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/widgets/seerr/seerr_advanced_request_options.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -50,13 +54,16 @@ class _FakeSeerr extends Fake implements SeerrRepository {
   final Map<int, Object> down = {};
   Completer<void>? gate;
 
+  /// Celui qui fait attendre ; null : tous.
+  int? slow;
+
   Future<List<SeerrServiceServer>> _list() async {
     if (listFailure case final e?) throw e;
     return list;
   }
 
   Future<SeerrServiceServerDetails> _details(int id) async {
-    await gate?.future;
+    if (slow == null || slow == id) await gate?.future;
     if (down[id] case final e?) throw e;
     return _detailsOf(list.firstWhere((s) => s.id == id));
   }
@@ -82,6 +89,9 @@ void main() {
     MaTvReports.instance.serverOf = () => null;
     MaTvReports.instance.debounce = Duration.zero;
     await GetIt.instance.reset();
+    final store = PreferenceStore();
+    await store.init();
+    GetIt.instance.registerSingleton<UserPreferences>(UserPreferences(store));
     seerr = _FakeSeerr();
     GetIt.instance.registerLazySingletonAsync<SeerrRepository>(() async => seerr);
   });
@@ -142,11 +152,20 @@ void main() {
     seerr.down[2] = _refus('connect ECONNREFUSED');
     final controller = await open(tester, is4k: true);
 
-    expect(controller.effectiveServerId, isNull);
+    expect(controller.effectiveServerId, 2);
     expect(controller.effectiveProfileId, isNull);
     expect(controller.effectiveRootFolderPath, isNull);
-    expect(find.text('sonarr2 (ne répond pas)'), findsOneWidget);
+    expect(find.text('sonarr2 (4K) (ne répond pas)'), findsOneWidget);
     expect(find.text('Profil sonarr'), findsNothing);
+
+    // Ouvrir la liste et valider ce qui est coché ne change pas de serveur.
+    await tester.tap(find.text('sonarr2 (4K) (ne répond pas)'));
+    await tester.pumpAndSettle();
+    expect(find.text('sonarr'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(controller.effectiveServerId, 2);
+    expect(controller.effectiveRootFolderPath, isNull);
 
     // Choisi exprès, l'autre reste possible.
     controller.onServerChanged(1);
@@ -179,6 +198,51 @@ void main() {
     expect(find.text('Réessayer'), findsNothing);
     expect(find.text('Profil sonarr'), findsOneWidget);
     expect(controller.effectiveServerId, 1);
+  });
+
+  testWidgets('un serveur lent ne retarde pas les autres', (tester) async {
+    seerr
+      ..gate = Completer<void>()
+      ..slow = 2;
+    final controller = SeerrAdvancedRequestController(isTv: true);
+    unawaited(controller.load());
+    await tester.pump();
+    await tester.pump();
+    expect(controller.loading, isTrue);
+    expect(controller.activeServer?.server.id, 1);
+    expect(controller.unreachable, isEmpty);
+    seerr.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(controller.loading, isFalse);
+  });
+
+  testWidgets('la raison dit ce qui se passe, sans adresse', (tester) async {
+    Future<String> reason(Object error) async {
+      seerr.down[2] = error;
+      final controller = SeerrAdvancedRequestController(isTv: true);
+      unawaited(controller.load());
+      await tester.pumpAndSettle();
+      return controller.unreachable.single.reason;
+    }
+
+    expect(await reason(_refus('connect ECONNREFUSED 192.168.1.20:8989')),
+        'erreur 500, connect ECONNREFUSED [adresse]');
+    expect(await reason(_refus('getaddrinfo ENOTFOUND sonarr2.maison')), 'erreur 500, getaddrinfo ENOTFOUND');
+    expect(await reason(_refus('http://jean:secret@hote/sonarr a échoué')), 'erreur 500, [adresse] a échoué');
+    expect(await reason(TypeError()), 'réponse illisible');
+
+    final now = DateTime.now();
+    for (var i = 0; i < 3; i++) {
+      seerrPause.timedOut(now);
+    }
+    addTearDown(seerrPause.answered);
+    expect(
+      await reason(DioException(
+        requestOptions: RequestOptions(path: '/service/sonarr'),
+        type: DioExceptionType.connectionError,
+      )),
+      'Seerr ne répond pas, réessaie dans deux minutes',
+    );
   });
 
   testWidgets('la liste illisible n’est pas « aucun serveur »', (tester) async {

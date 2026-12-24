@@ -1,10 +1,11 @@
-import 'package:dio/dio.dart' show DioException;
+import 'package:dio/dio.dart' show DioException, DioExceptionType;
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
+import '../../../data/services/seerr/seerr_http_client.dart' show seerrPause;
 import '../../../data/services/vjod/ma_tv_reports.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../util/vjod_log.dart';
@@ -22,18 +23,15 @@ class SeerrAdvancedRequestController extends ChangeNotifier {
   final bool isAnime;
   bool is4k;
 
-  /// The servers that answered.
-  List<SeerrServiceServerDetails>? servers;
-
-  /// The ones that didn't. One of them down never hides the others.
-  List<SeerrUnreachableServer> unreachable = const [];
+  /// Every server Seerr lists, whether it answered or not; null until read.
+  List<SeerrServiceServer>? known;
 
   /// Why the list itself couldn't be read; null when Seerr gave it.
   String? loadFailure;
   bool loading = false;
 
-  /// Every server Seerr lists, whether it answered or not.
-  List<SeerrServiceServer> _known = const [];
+  final Map<int, SeerrServiceServerDetails> _answered = {};
+  final Map<int, String> _failed = {};
   bool _disposed = false;
 
   int? selectedServerId;
@@ -52,52 +50,58 @@ class SeerrAdvancedRequestController extends ChangeNotifier {
 
   /// Reads the servers, or reads them again after a failure. What the last
   /// read found stays until the new one is done.
+  ///
+  /// Each server shows as soon as it answers: a slow one never holds back the
+  /// others.
   Future<void> load() async {
     if (loading) return;
     loading = true;
     notifyListeners();
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
-      final known = isTv
+      final list = isTv
           ? await repo.getSonarrServers()
           : await repo.getRadarrServers();
-      final answered = <SeerrServiceServerDetails>[];
-      final silent = <SeerrUnreachableServer>[];
-      // Same order as [known].
-      final results = await Future.wait(known.map((s) => _read(repo, s)));
-      for (final (details, failure) in results) {
-        if (details != null) answered.add(details);
-        if (failure != null) silent.add(failure);
-      }
-      _known = known;
-      servers = answered;
-      unreachable = silent;
+      known = list;
       loadFailure = null;
-      _applySavedPreferences();
+      _notify();
+      await Future.wait(list.map((s) => _read(repo, s)));
     } catch (e) {
       loadFailure = _failureText(e);
       _report('Liste des serveurs $_service illisible', e);
     } finally {
       loading = false;
-      if (!_disposed) notifyListeners();
+      _notify();
     }
   }
 
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  /// The servers that didn't answer. One of them down never hides the others.
+  List<SeerrUnreachableServer> get unreachable => [
+    for (final s in known ?? const <SeerrServiceServer>[])
+      if (_failed[s.id] case final reason?) (server: s, reason: reason),
+  ];
+
+  bool isUnreachable(int serverId) => _failed.containsKey(serverId);
+
   String get _service => isTv ? 'Sonarr' : 'Radarr';
 
-  Future<(SeerrServiceServerDetails?, SeerrUnreachableServer?)> _read(
-    SeerrRepository repo,
-    SeerrServiceServer server,
-  ) async {
+  Future<void> _read(SeerrRepository repo, SeerrServiceServer server) async {
     try {
-      final details = isTv
+      _answered[server.id] = isTv
           ? await repo.getSonarrServerDetails(server.id)
           : await repo.getRadarrServerDetails(server.id);
-      return (details, null);
+      _failed.remove(server.id);
+      _applySavedPreferences();
     } catch (e) {
+      _answered.remove(server.id);
+      _failed[server.id] = _failureText(e);
       _report('$_service « ${server.name} » ne répond pas', e);
-      return (null, (server: server, reason: _failureText(e)));
     }
+    _notify();
   }
 
   void _report(String what, Object error) {
@@ -113,17 +117,38 @@ class SeerrAdvancedRequestController extends ChangeNotifier {
 
   /// The reason Seerr gave, or what the connection did.
   static String _failureText(Object error) {
-    final response = error is DioException ? error.response : null;
-    if (response == null) return vjodErrorText(error);
+    if (error is TypeError) return 'réponse illisible';
+    if (error is! DioException) return vjodErrorText(error);
+    final response = error.response;
+    if (response == null) {
+      if (error.type == DioExceptionType.connectionError &&
+          seerrPause.paused(DateTime.now())) {
+        return 'Seerr ne répond pas, réessaie dans deux minutes';
+      }
+      return vjodErrorText(
+        error.error is FormatException ? error.error! : error,
+      );
+    }
     final data = response.data;
     // The plugin in front of Seerr says `error` where Seerr says `message`.
     final detail = data is Map
-        ? '${data['message'] ?? data['error'] ?? ''}'.trim()
+        ? _withoutAddresses('${data['message'] ?? data['error'] ?? ''}'.trim())
         : '';
     final status = 'erreur ${response.statusCode}';
     if (detail.isEmpty) return status;
     return '$status, ${detail.length > 160 ? '${detail.substring(0, 160)}…' : detail}';
   }
+
+  static final _address = RegExp(
+    r'\w+://\S+|[\w.:\[\]-]+:\d{2,5}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b',
+  );
+  static final _hostLookup = RegExp(r'\b(ENOTFOUND|EAI_AGAIN) \S+');
+
+  /// Seerr names the server's address in its errors: neither the screen nor
+  /// the reports need it.
+  static String _withoutAddresses(String text) => text
+      .replaceAllMapped(_hostLookup, (m) => m.group(1)!)
+      .replaceAll(_address, '[adresse]');
 
   @override
   void dispose() {
@@ -196,35 +221,34 @@ class SeerrAdvancedRequestController extends ChangeNotifier {
   }
 
   SeerrServiceServer? _findDefaultServer() {
+    final known = this.known ?? const <SeerrServiceServer>[];
+
     // 1. Try to find a server that matches both is4k and isDefault
-    final primaryMatch = _known
+    final primaryMatch = known
         .where((s) => s.is4k == is4k && s.isDefault)
         .firstOrNull;
     if (primaryMatch != null) return primaryMatch;
 
     // 2. Try to find any server that matches is4k
-    final secondaryMatch = _known.where((s) => s.is4k == is4k).firstOrNull;
+    final secondaryMatch = known.where((s) => s.is4k == is4k).firstOrNull;
     if (secondaryMatch != null) return secondaryMatch;
 
     // 3. Fall back to the first server in the list
-    return _known.firstOrNull;
+    return known.firstOrNull;
   }
 
   /// The server the request is meant for, whether it answered or not.
   SeerrServiceServer? get intendedServer =>
-      _known.where((s) => s.id == selectedServerId).firstOrNull ??
+      known?.where((s) => s.id == selectedServerId).firstOrNull ??
       _findDefaultServer();
 
-  /// [intendedServer] once read. Null when it didn't answer: another server's
+  /// [intendedServer] once read, null when it didn't answer: another server's
   /// profile and folder must not go out in its place, or a request for one
   /// track would land on the other's server.
-  SeerrServiceServerDetails? get activeServer {
-    final id = intendedServer?.id;
-    return servers?.where((s) => s.server.id == id).firstOrNull;
-  }
+  SeerrServiceServerDetails? get activeServer => _answered[intendedServer?.id];
 
   int? get effectiveServerId =>
-      selectedServerId ?? activeServer?.server.id;
+      selectedServerId ?? intendedServer?.id;
 
   int? get effectiveProfileId {
     if (selectedProfileId != null) return selectedProfileId;
@@ -334,8 +358,7 @@ class _SeerrAdvancedRequestOptionsState
           ),
           if (_expanded) ...[
             const SizedBox(height: 8),
-            if (controller.loading && controller.servers == null &&
-                controller.loadFailure == null)
+            if (controller.known == null && controller.loadFailure == null)
               const Padding(
                 padding: EdgeInsets.all(16),
                 child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
@@ -349,9 +372,8 @@ class _SeerrAdvancedRequestOptionsState
   }
 
   List<Widget> _buildLoaded(AppLocalizations l10n) {
-    final servers = controller.servers ?? const <SeerrServiceServerDetails>[];
+    final known = controller.known ?? const <SeerrServiceServer>[];
     final active = controller.activeServer;
-    final intended = controller.intendedServer;
     final failures = [
       if (controller.loadFailure case final reason?)
         'Impossible de lire les serveurs : $reason',
@@ -359,17 +381,16 @@ class _SeerrAdvancedRequestOptionsState
         '${u.server.name} ne répond pas : ${u.reason}',
     ];
     return [
-      if (servers.isNotEmpty) ...[
-        _buildPickerRow<SeerrServiceServerDetails>(
+      if (known.isNotEmpty) ...[
+        // The ones down stay in the list: opened on the server meant, it never
+        // slips to another one.
+        _buildPickerRow<SeerrServiceServer>(
           label: l10n.server,
-          items: servers,
-          idOf: (s) => s.server.id,
+          items: known,
+          idOf: (s) => s.id,
           labelOf: _serverLabel,
-          selectedId: controller.selectedServerId,
+          selectedId: controller.intendedServer?.id,
           onChanged: controller.onServerChanged,
-          missing: active == null && intended != null
-              ? '${intended.name} (ne répond pas)'
-              : null,
         ),
         if (active != null) ...[
           const SizedBox(height: 12),
@@ -413,8 +434,9 @@ class _SeerrAdvancedRequestOptionsState
     ),
   );
 
-  String _serverLabel(SeerrServiceServerDetails s) =>
-      '${s.server.name}${s.server.is4k ? " (4K)" : ""}';
+  String _serverLabel(SeerrServiceServer s) =>
+      '${s.name}${s.is4k ? " (4K)" : ""}'
+      '${controller.isUnreachable(s.id) ? ' (ne répond pas)' : ''}';
 
   Widget _buildPickerRow<T>({
     required String label,
@@ -423,16 +445,13 @@ class _SeerrAdvancedRequestOptionsState
     required String Function(T) labelOf,
     required int? selectedId,
     required ValueChanged<int?> onChanged,
-
-    /// Shown in place of a value when the one meant isn't among [items].
-    String? missing,
   }) {
     final resolvedId = selectedId ?? (items.isEmpty ? null : idOf(items.first));
     final selected = items.where((e) => idOf(e) == resolvedId).firstOrNull ??
         items.firstOrNull;
     return SeerrSelectorRow(
       label: label,
-      value: missing ?? (selected == null ? '' : labelOf(selected)),
+      value: selected == null ? '' : labelOf(selected),
       onTap: () async {
         final ids = [for (final e in items) idOf(e)];
         final current = ids.indexOf(resolvedId ?? -1);
