@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Directory, File;
 
+import 'package:crypto/crypto.dart' show sha1;
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -685,23 +686,47 @@ class RommGamesApi extends GamesApi {
     if (kind != 'state') return device?.getSave(gameId, kind: kind);
     final owner = _ownerOf();
     final local = _deviceKey(gameId, owner);
-    final kept = await device?.getSave(local);
-    final copy = kept == null || kept.isEmpty ? null : kept;
     final romId = rommRomIdFromSaveKey(gameId);
+    // D'un seul tenant : une sauvegarde passée entre les deux ferait prendre
+    // la vieille copie pour la neuve.
+    final (kept, read) = await _inTurn(
+      local,
+      () async => (
+        await device?.getSave(local),
+        romId == null ? null : await _noteOrNull(device, local),
+      ),
+    );
+    final copy = kept == null || kept.isEmpty ? null : kept;
     if (romId == null) return copy;
-    var note = const RommSaveNote();
+    final note = read ?? const RommSaveNote();
+    // Faux quand on a sauvegardé pendant la lecture (« Charger », puis
+    // « Reprendre » sans attendre) : la partie d'ici est la plus neuve.
+    Future<bool> untouched() async {
+      final now = await _noteOrNull(device, local);
+      return now?.seen == note.seen && now?.pendingSince == note.pendingSince;
+    }
+
     try {
-      note = await _readNote(device, local);
+      // Sans elle, on remplacerait peut-être une partie qui attend de partir.
+      if (read == null) {
+        throw RommException('Partie illisible sur l\'appareil.');
+      }
       final state = rommStateFor(
         await _states(romId),
         gameId,
         owner: owner,
       );
       var aside = note.aside;
-      List<int>? bytes;
+      List<int>? theirs;
       if (copy != null && note.pending && !note.copyBehind) {
-        if (state == null || !note.isOutrunBy(state)) {
-          // RomM était coupé en quittant le jeu : la bonne partie est ici.
+        if (state != null && note.isOutrunBy(state)) {
+          theirs = await _stateContent(state);
+          if (theirs == null) return copy;
+        }
+        final same = theirs != null && listEquals(theirs, copy);
+        if (theirs == null || !same && await _isUnanswered(note, theirs)) {
+          // RomM était coupé en quittant le jeu, ou n'a que la partie d'avant,
+          // arrivée d'ici en retard : la bonne est ici.
           unawaited(
             _deliver(gameId, owner, copy, note.pendingSince).catchError((
               Object e,
@@ -711,10 +736,8 @@ class RommGamesApi extends GamesApi {
           );
           return copy;
         }
-        bytes = await _stateContent(state);
-        if (bytes == null) return copy;
         // La même : elle était bien arrivée, seule la réponse s'est perdue.
-        if (!listEquals(bytes, copy)) {
+        if (!same && await untouched()) {
           // Rejoué depuis sur un autre appareil : sa partie passe devant, la
           // nôtre reste dans RomM, à côté.
           await _upload(
@@ -732,24 +755,27 @@ class RommGamesApi extends GamesApi {
           !note.copyBehind &&
           !note.isNews(state)) {
         if (aside.isNotEmpty) {
-          await _keepNote(
-            device,
-            local,
-            RommSaveNote(key: gameId, owner: owner, seen: note.seen),
-          );
+          await _inTurn(local, () async {
+            if (await untouched()) {
+              await _keepNote(device, local, note.copyWith(aside: ''));
+            }
+          });
         }
         _tell(romId, aside);
         return copy;
       }
-      bytes ??= await _stateContent(state);
+      final bytes = theirs ?? await _stateContent(state);
       if (bytes == null) return copy;
       try {
-        await device?.putSave(local, bytes);
-        await _writeNote(
-          device,
-          local,
-          RommSaveNote(key: gameId, owner: owner, seen: state.updatedAt),
-        );
+        await _inTurn(local, () async {
+          if (!await untouched()) return;
+          await device?.putSave(local, bytes);
+          await _writeNote(
+            device,
+            local,
+            RommSaveNote(key: gameId, owner: owner, seen: state.updatedAt),
+          );
+        });
       } catch (e) {
         debugPrint('[RomM] Copie sur l\'appareil impossible : $e');
       }
@@ -816,53 +842,27 @@ class RommGamesApi extends GamesApi {
     final since = DateTime.now().toUtc().toIso8601String();
     var kept = false;
     var before = const RommSaveNote();
-    try {
-      before = await _readNote(device, local);
-      RommSaveNote waiting({required bool copyBehind}) => RommSaveNote(
-        key: gameId,
-        owner: owner,
-        seen: before.seen,
-        pendingSince: since,
-        copyBehind: copyBehind,
-        aside: before.aside,
-      );
-      // La note d'abord : appli tuée juste après, la copie part quand même.
-      await _writeNote(
-        device,
-        local,
-        waiting(copyBehind: before.copyBehind),
-      );
-      if (device != null) {
+    await _inTurn(local, () async {
+      var noted = false;
+      try {
+        final read = await _readNote(device, local);
+        before = read.copyWith(key: gameId, owner: owner);
+        final waiting = before.copyWith(pendingSince: since);
+        // La note d'abord : appli tuée juste après, la copie part quand même.
+        await _writeNote(device, local, waiting);
+        noted = true;
+        if (device == null) return;
         await device.putSave(local, data);
         if (before.copyBehind) {
-          await _writeNote(device, local, waiting(copyBehind: false));
+          await _writeNote(device, local, waiting.copyWith(copyBehind: false));
         }
         kept = true;
+      } catch (e) {
+        debugPrint('[RomM] Copie sur l\'appareil impossible : $e');
+        // La copie d'avant est toujours là : sa note aussi.
+        if (noted) await _keepNote(device, local, before);
       }
-    } catch (e) {
-      debugPrint('[RomM] Copie sur l\'appareil impossible : $e');
-      try {
-        // La copie d'avant est toujours là : sa note aussi, avec ce qu'un envoi
-        // fini entre-temps y a écrit.
-        final now = await _readNote(device, local);
-        if (now.pendingSince == since) {
-          final sent = now.seen != before.seen;
-          await _keepNote(
-            device,
-            local,
-            RommSaveNote(
-              key: gameId,
-              owner: owner,
-              seen: now.seen,
-              pendingSince: sent ? '' : before.pendingSince,
-              // Parti sans copie ici : celle d'ici est plus vieille que lui.
-              copyBehind: before.copyBehind || (sent && !before.pending),
-              aside: now.aside,
-            ),
-          );
-        }
-      } catch (_) {}
-    }
+    });
     try {
       final sending = _deliver(
         gameId,
@@ -923,21 +923,23 @@ class RommGamesApi extends GamesApi {
       if (!await folder.exists()) return;
       for (final file in await folder.list().toList()) {
         if (file is! File || !file.path.endsWith('.bin')) continue;
-        var note = RommSaveNote.decode(
+        final found = RommSaveNote.decode(
           utf8.decode(await file.readAsBytes(), allowMalformed: true),
         );
-        final local = _deviceKey(note.key, note.owner);
-        final unwritten = _unwrittenNotes[local];
-        // Cette note-là a pu ne pas s'écrire : elle dit que la partie est partie.
-        if (unwritten != null) {
-          await _keepNote(device, local, unwritten);
-          note = unwritten;
-        }
-        if (!note.pending || note.copyBehind) continue;
-        final copy = await device.getSave(local);
+        if (found.key.isEmpty) continue;
+        final local = _deviceKey(found.key, found.owner);
+        final (copy, note) = await _inTurn(local, () async {
+          final note = await _readNote(device, local);
+          // Cette note-là a pu ne pas s'écrire : elle dit que la partie est partie.
+          if (_unwrittenNotes.containsKey(local)) {
+            await _keepNote(device, local, note);
+          }
+          final waits = note.pending && !note.copyBehind;
+          return (waits ? await device.getSave(local) : null, note);
+        });
         if (copy == null || copy.isEmpty) continue;
         try {
-          await _deliver(note.key, note.owner, copy, note.pendingSince);
+          await _deliver(found.key, found.owner, copy, note.pendingSince);
         } catch (e) {
           final status = _error(e).status;
           if (rommRefusesForGood(status)) {
@@ -966,13 +968,42 @@ class RommGamesApi extends GamesApi {
   /// pourrait arriver en dernier et rester.
   static final Map<String, Future<void>> _deliveries = {};
 
-  /// Une partie envoyée dont la réponse s'est perdue : si RomM l'a quand
-  /// même, c'est la nôtre, pas celle d'un autre appareil.
-  static final Map<String, List<int>> _unsure = {};
+  static final Map<String, Future<void>> _turns = {};
 
-  /// Envoie [data], la copie gardée depuis [since]. [kept] faux : elle n'est
-  /// que dans la mémoire de l'appli, et remplace la copie plus vieille qui
-  /// attendait depuis [replaces].
+  /// La copie d'une partie et sa note vont ensemble : [action], qui les lit ou
+  /// les écrit, attend celles d'avant pour cette même partie. Jamais le réseau
+  /// dedans, ni un autre tour : le jeu attendrait.
+  static Future<T> _inTurn<T>(
+    String local,
+    Future<T> Function() action,
+  ) async {
+    final before = _turns[local];
+    final done = Completer<void>();
+    final turn = _turns[local] = done.future;
+    try {
+      await before;
+      return await action();
+    } finally {
+      done.complete();
+      if (identical(_turns[local], turn)) _turns.remove(local);
+    }
+  }
+
+  /// Ce qui désigne une partie sans la garder. Une de Nintendo 64 pèse 16 Mo :
+  /// pas sur le fil de l'écran.
+  static Future<String> _fingerprint(List<int> data) async =>
+      data.length > 512 * 1024 ? compute(_sha1, data) : _sha1(data);
+
+  static String _sha1(List<int> data) => sha1.convert(data).toString();
+
+  static Future<bool> _isUnanswered(RommSaveNote note, List<int> data) async =>
+      note.unanswered.isNotEmpty &&
+      note.unanswered.contains(await _fingerprint(data));
+
+  /// Envoie [data], la copie gardée depuis [since], sauf si une plus neuve l'a
+  /// remplacée : son propre envoi suit. [kept] faux : elle n'est que dans la
+  /// mémoire de l'appli, et remplace la copie plus vieille qui attendait depuis
+  /// [replaces].
   Future<void> _deliver(
     String gameId,
     String owner,
@@ -1006,10 +1037,9 @@ class RommGamesApi extends GamesApi {
     if (romId == null) return;
     final device = await _device();
     final local = _deviceKey(gameId, owner);
-    final note = RommSaveNote(
-      seen: (await _readNote(device, local)).seen,
-      pendingSince: since,
-    );
+    final before = await _inTurn(local, () => _readNote(device, local));
+    if (kept && before.pendingSince != since) return;
+    final note = before.copyWith(pendingSince: since);
     final other = rommStateFileName(gameId, owner: owner, other: true);
     final state = rommStateFor(await _states(romId), gameId, owner: owner);
     // Une version jamais lue ici : d'un autre appareil, ou la nôtre dont la
@@ -1022,7 +1052,7 @@ class RommGamesApi extends GamesApi {
     if (state != null && theirs != null && listEquals(theirs, data)) {
       seen = state.updatedAt;
     } else {
-      final foreign = theirs != null && !listEquals(theirs, _unsure[local]);
+      final foreign = theirs != null && !await _isUnanswered(note, theirs);
       if (state != null && foreign && note.isOutrunBy(state)) {
         // Renvoi tardif : un autre appareil a joué depuis, sa partie reste.
         await _upload(romId, other, data);
@@ -1034,7 +1064,20 @@ class RommGamesApi extends GamesApi {
           await _upload(romId, other, theirs);
           aside = RommSaveNote.asideTheirs;
         }
-        _unsure[local] = data;
+        final fingerprint = await _fingerprint(data);
+        await _inTurn(local, () async {
+          final now = await _noteOrNull(device, local);
+          if (now == null || now.unanswered.contains(fingerprint)) return;
+          await _keepNote(
+            device,
+            local,
+            now.copyWith(
+              key: gameId,
+              owner: owner,
+              unanswered: [fingerprint, ...now.unanswered.take(4)],
+            ),
+          );
+        });
         seen = await _upload(
           romId,
           rommStateFileName(gameId, owner: owner),
@@ -1042,39 +1085,39 @@ class RommGamesApi extends GamesApi {
         );
       }
     }
-    if (seen.isNotEmpty || aside == RommSaveNote.asideOurs) {
-      _unsure.remove(local);
-    }
     lastSaveKeptHere = false;
     // RomM a la partie : à partir d'ici, plus rien ne doit faire croire le
     // contraire.
-    final RommSaveNote now;
-    try {
-      now = await _readNote(device, local);
-    } catch (e) {
-      // Au prochain renvoi, RomM montrera qu'il a déjà cette partie.
-      savesWaiting = true;
-      debugPrint('[RomM] Note illisible après l\'envoi : $e');
-      return;
-    }
-    // Une sauvegarde faite pendant l'envoi attend toujours son tour. Celle que
-    // [data] remplace a pu partir avant : plus rien n'attend.
-    final done =
-        !now.pending ||
-        now.pendingSince == since ||
-        now.pendingSince == replaces;
-    await _keepNote(
-      device,
-      local,
-      RommSaveNote(
-        key: gameId,
-        owner: owner,
-        seen: seen,
-        pendingSince: done ? '' : now.pendingSince,
-        copyBehind: done && !kept,
-        aside: aside.isEmpty ? now.aside : aside,
-      ),
-    );
+    await _inTurn(local, () async {
+      final now = await _noteOrNull(device, local);
+      if (now == null) {
+        // Au prochain renvoi, RomM montrera qu'il a déjà cette partie.
+        savesWaiting = true;
+        return;
+      }
+      // Une sauvegarde faite pendant l'envoi attend toujours son tour. Celle
+      // que [data] remplace a pu partir avant : plus rien n'attend.
+      final done =
+          !now.pending ||
+          now.pendingSince == since ||
+          now.pendingSince == replaces;
+      await _keepNote(
+        device,
+        local,
+        RommSaveNote(
+          key: gameId,
+          owner: owner,
+          seen: seen,
+          pendingSince: done ? '' : now.pendingSince,
+          copyBehind: done && !kept,
+          aside: aside.isEmpty ? now.aside : aside,
+          // RomM n'a pas donné sa date : on ne la reconnaîtra qu'à ça.
+          unanswered: seen.isEmpty && aside != RommSaveNote.asideOurs
+              ? now.unanswered
+              : const [],
+        ),
+      );
+    });
   }
 
   /// Le genre sous lequel l'appareil range ses [RommSaveNote].
@@ -1098,6 +1141,19 @@ class RommGamesApi extends GamesApi {
     return raw == null
         ? const RommSaveNote()
         : RommSaveNote.decode(utf8.decode(raw, allowMalformed: true));
+  }
+
+  /// Comme [_readNote], null si l'appareil ne sait plus la lire.
+  Future<RommSaveNote?> _noteOrNull(
+    LocalDeviceGamesApi? device,
+    String local,
+  ) async {
+    try {
+      return await _readNote(device, local);
+    } catch (e) {
+      debugPrint('[RomM] Note illisible : $e');
+      return null;
+    }
   }
 
   Future<void> _writeNote(

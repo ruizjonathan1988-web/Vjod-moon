@@ -49,8 +49,15 @@ class _FauxRomm implements HttpClientAdapter {
 
   /// L'envoi n'est rangé qu'une fois ceci terminé.
   Future<void>? barriere;
+
+  /// La prochaine liste, ou le prochain contenu, n'arrive qu'une fois ceci
+  /// terminé. Les suivants ne traînent pas.
+  Future<void>? listeEnRetard, contenuEnRetard;
   final Map<String, _Partie> parties = {};
   final List<String> appels = [];
+
+  /// Tout ce qui a été envoyé, dans l'ordre.
+  final List<(String, List<int>)> envois = [];
 
   void ranger(String nom, List<int> contenu, DateTime le) => parties[nom] = (
     id: parties[nom]?.id ?? parties.length + 1,
@@ -98,6 +105,7 @@ class _FauxRomm implements HttpClientAdapter {
       if (envoiLent > Duration.zero) await Future<void>.delayed(envoiLent);
       await barriere;
       ranger(nom, brut.sublist(debut, fin), DateTime.now().toUtc());
+      envois.add((nom, parties[nom]!.contenu));
       if (reponsePerdue) {
         throw DioException.connectionError(
           requestOptions: options,
@@ -112,23 +120,25 @@ class _FauxRomm implements HttpClientAdapter {
     final contenu = RegExp(r'/states/(\d+)/content$').firstMatch(chemin);
     if (contenu != null) {
       final id = int.parse(contenu.group(1)!);
-      return ResponseBody.fromBytes(
-        parties.values.firstWhere((p) => p.id == id).contenu,
-        200,
-      );
+      final octets = parties.values.firstWhere((p) => p.id == id).contenu;
+      final retard = contenuEnRetard;
+      contenuEnRetard = null;
+      await retard;
+      return ResponseBody.fromBytes(octets, 200);
     }
-    return ResponseBody.fromString(
-      jsonEncode([
-        for (final MapEntry(key: nom, value: partie) in parties.entries)
-          {
-            'id': partie.id,
-            'file_name': nom,
-            // Comme sa base : à la seconde.
-            'updated_at': '${partie.le.toIso8601String().substring(0, 19)}Z',
-          },
-      ]),
-      200,
-    );
+    final liste = jsonEncode([
+      for (final MapEntry(key: nom, value: partie) in parties.entries)
+        {
+          'id': partie.id,
+          'file_name': nom,
+          // Comme sa base : à la seconde.
+          'updated_at': '${partie.le.toIso8601String().substring(0, 19)}Z',
+        },
+    ]);
+    final retard = listeEnRetard;
+    listeEnRetard = null;
+    await retard;
+    return ResponseBody.fromString(liste, 200);
   }
 
   @override
@@ -500,6 +510,98 @@ void main() {
       expect(romm.parties[nom]!.contenu, [2]);
       expect(romm.parties.containsKey(autre), isFalse);
     });
+
+    test('RomM l\'a rangée après la partie suivante d\'ici : la suivante '
+        'reprend', () async {
+      romm.ranger(nom, [1], ilYA(const Duration(days: 2)));
+      expect(await ouvrir().getSave(cle), [1]);
+      romm.reponsePerdue = true;
+      await ouvrir().putSave(cle, [2]);
+      romm.reponsePerdue = false;
+      romm.coupe = true;
+      await ouvrir().putSave(cle, [3]);
+      romm.coupe = false;
+      romm.ranger(
+        nom,
+        [2],
+        DateTime.now().toUtc().add(const Duration(minutes: 1)),
+      );
+      expect(await ouvrir().getSave(cle), [3]);
+      await ouvrir().sendPendingSaves();
+      expect(romm.parties[nom]!.contenu, [3]);
+      expect(romm.parties.containsKey(autre), isFalse);
+      expect(RommGamesApi.takeResumeNotice('42'), isNull);
+    });
+  });
+
+  group('« Charger » traîne, on reprend et on sauvegarde', () {
+    test('la partie lue dans RomM ne remplace pas celle qu\'on vient de '
+        'sauvegarder', () async {
+      romm.ranger(nom, [1], ilYA(const Duration(days: 2)));
+      final api = ouvrir();
+      expect(await api.getSave(cle), [1]);
+      romm.ranger(nom, [2], ilYA(const Duration(hours: 1)));
+      romm.appels.clear();
+      final lecture = Completer<void>();
+      romm.contenuEnRetard = lecture.future;
+      final charge = api.getSave(cle);
+      await attendre(() => romm.appels.any((a) => a.endsWith('/content')));
+
+      final arrivee = Completer<void>();
+      romm.barriere = arrivee.future;
+      final sauvegarde = api.putSave(cle, [3]);
+      await attendre(() => romm.appels.any((a) => a.startsWith('POST')));
+      lecture.complete();
+      await charge;
+      arrivee.complete();
+      await sauvegarde;
+
+      expect(await ouvrir().getSave(cle), [3]);
+      expect(romm.parties[nom]!.contenu, [3]);
+      // Celle de l'autre appareil reste à côté.
+      expect(romm.parties[autre]!.contenu, [2]);
+    });
+
+    test('la vieille partie d\'ici ne repart pas derrière la neuve', () async {
+      romm.ranger(nom, [1], ilYA(const Duration(days: 2)));
+      final api = ouvrir();
+      expect(await api.getSave(cle), [1]);
+      romm.coupe = true;
+      await api.putSave(cle, [2]);
+      romm.coupe = false;
+      romm.appels.clear();
+      final reponse = Completer<void>();
+      romm.listeEnRetard = reponse.future;
+      final charge = api.getSave(cle);
+      await attendre(() => romm.appels.isNotEmpty);
+
+      await api.putSave(cle, [3]);
+      reponse.complete();
+      await charge;
+      // Passe après tout ce que « Charger » aurait encore envoyé.
+      await api.putSave(cle, [4]);
+      expect([for (final (_, partie) in romm.envois) partie], [
+        [3],
+        [4],
+      ]);
+      expect(romm.envois.map((e) => e.$1), everyElement(nom));
+    });
+
+    test('tout à la fois, trente fois : la dernière partie est partout',
+        () async {
+      final api = ouvrir();
+      for (var i = 1; i <= 30; i++) {
+        await Future.wait([
+          api.getSave(cle),
+          api.putSave(cle, [i]),
+          api.sendPendingSaves(),
+          api.getSave(cle),
+        ]);
+        expect(romm.parties[nom]!.contenu, [i]);
+        expect(await api.getSave(cle), [i]);
+      }
+      expect(romm.parties.keys, [nom]);
+    });
   });
 
   group('dans un navigateur, sans copie sur l\'appareil', () {
@@ -691,6 +793,19 @@ void main() {
     await api.putSave('reglages', [7], kind: 'settings');
     expect(await api.getSave('reglages', kind: 'settings'), [7]);
     expect(romm.appels, isEmpty);
+  });
+
+  test('la note garde les parties sans réponse, et une ancienne note se lit '
+      'toujours', () {
+    const note = RommSaveNote(key: cle, pendingSince: 'x', unanswered: ['a']);
+    expect(RommSaveNote.decode(note.encode()).unanswered, ['a']);
+    expect(note.copyWith(aside: RommSaveNote.asideOurs).unanswered, ['a']);
+    final ancienne = RommSaveNote.decode(
+      '{"cle":"$cle","qui":"","vu":"v","a_envoyer":"x"}',
+    );
+    expect(ancienne.pending, isTrue);
+    expect(ancienne.unanswered, isEmpty);
+    expect(RommSaveNote.decode('{"sans_reponse":3}').unanswered, isEmpty);
   });
 
   test('deux dates à moins d\'une seconde sont la même version', () {

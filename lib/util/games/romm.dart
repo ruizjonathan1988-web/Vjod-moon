@@ -687,6 +687,11 @@ class RommSaveNote {
   /// Valeurs de [aside] : la partie d'ici, ou celle d'un autre appareil.
   static const asideOurs = 'ici', asideTheirs = 'ailleurs';
 
+  /// Les empreintes des parties envoyées d'ici dont la réponse n'est jamais
+  /// venue (coupure, appli fermée) : si RomM en a une, c'est la nôtre, pas
+  /// celle d'un autre appareil.
+  final List<String> unanswered;
+
   const RommSaveNote({
     this.key = '',
     this.owner = '',
@@ -694,7 +699,25 @@ class RommSaveNote {
     this.pendingSince = '',
     this.copyBehind = false,
     this.aside = '',
+    this.unanswered = const [],
   });
+
+  RommSaveNote copyWith({
+    String? key,
+    String? owner,
+    String? pendingSince,
+    bool? copyBehind,
+    String? aside,
+    List<String>? unanswered,
+  }) => RommSaveNote(
+    key: key ?? this.key,
+    owner: owner ?? this.owner,
+    seen: seen,
+    pendingSince: pendingSince ?? this.pendingSince,
+    copyBehind: copyBehind ?? this.copyBehind,
+    aside: aside ?? this.aside,
+    unanswered: unanswered ?? this.unanswered,
+  );
 
   bool get pending => pendingSince.isNotEmpty;
 
@@ -718,12 +741,14 @@ class RommSaveNote {
     'a_envoyer': pendingSince,
     if (copyBehind) 'copie_vieille': true,
     if (aside.isNotEmpty) 'a_cote': aside,
+    if (unanswered.isNotEmpty) 'sans_reponse': unanswered,
   });
 
   factory RommSaveNote.decode(String raw) {
     try {
       final json = jsonDecode(raw);
       if (json is! Map) return const RommSaveNote();
+      final unanswered = json['sans_reponse'];
       return RommSaveNote(
         key: _str(json['cle']),
         owner: _str(json['qui']),
@@ -731,6 +756,9 @@ class RommSaveNote {
         pendingSince: _str(json['a_envoyer']),
         copyBehind: json['copie_vieille'] == true,
         aside: _str(json['a_cote']),
+        unanswered: [
+          if (unanswered is List) ...unanswered.whereType<String>(),
+        ],
       );
     } catch (_) {
       return const RommSaveNote();
