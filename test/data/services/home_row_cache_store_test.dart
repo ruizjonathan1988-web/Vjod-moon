@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/data/models/aggregated_item.dart';
 import 'package:moonfin/data/models/home_row.dart';
 import 'package:moonfin/data/services/home_row_cache_store.dart';
+import 'package:moonfin/data/services/kept_text.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
@@ -45,6 +46,27 @@ void main() {
 
   tearDown(() {
     if (support.existsSync()) support.deleteSync(recursive: true);
+  });
+
+  test('navigateur : déconnecté, un Accueil encore en route ne garde plus rien', () async {
+    KeptText.inBrowser = true;
+    addTearDown(() {
+      KeptText.inBrowser = false;
+      KeptText.signedIn();
+    });
+    await KeptText.signedOut();
+    await store.write('key', [_row('resume', HomeRowType.resume)]);
+    expect(await store.read('key'), isNull);
+
+    KeptText.signedIn();
+    await store.write('key', [_row('resume', HomeRowType.resume)]);
+    expect(await store.read('key'), hasLength(1));
+  });
+
+  test('appli : se déconnecter ne change rien à ce qui est gardé', () async {
+    await KeptText.signedOut();
+    await store.write('key', [_row('resume', HomeRowType.resume)]);
+    expect(await store.read('key'), hasLength(1));
   });
 
   test('does not persist the time-bound On Now row', () async {

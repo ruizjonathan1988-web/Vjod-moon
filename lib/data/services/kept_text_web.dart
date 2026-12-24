@@ -12,7 +12,16 @@ const _patience = Duration(seconds: 2);
 
 Future<web.IDBDatabase>? _opening;
 
+/// It let [_patience] run out once: Home doesn't wait for it again at every
+/// read of this launch.
+bool _silent = false;
+
+/// Set in the browser's other storage while a clearing is owed: one that
+/// failed is done before anything is read again, even on a later launch.
+const _owedKey = 'vjod_kept_to_clear';
+
 Future<web.IDBDatabase> _open() {
+  if (_silent) return Future.error(StateError('IndexedDB : sans réponse'));
   final opening = _opening ??= _openOnce();
   // A refusal isn't kept: the next call asks again.
   opening.then<void>((_) {}, onError: (Object _) => _opening = null);
@@ -21,25 +30,37 @@ Future<web.IDBDatabase> _open() {
 
 Future<web.IDBDatabase> _openOnce() {
   final done = Completer<web.IDBDatabase>();
+  var late = false;
   final request = web.window.indexedDB.open(_database, 1);
   request.onupgradeneeded = (web.Event _) {
     (request.result as web.IDBDatabase).createObjectStore(_store);
   }.toJS;
   request.onsuccess = (web.Event _) {
     final db = request.result as web.IDBDatabase;
-    void forget() => _opening = null;
-    db.onclose = ((web.Event _) => forget()).toJS;
+    // Too late for whoever asked: the next one opens its own.
+    if (late) {
+      _silent = false;
+      db.close();
+      return;
+    }
+    db.onclose = ((web.Event _) => _opening = null).toJS;
     // Another tab asks for the database: this one lets go of it.
     db.onversionchange = (web.Event _) {
-      forget();
+      _opening = null;
       db.close();
     }.toJS;
-    if (!done.isCompleted) done.complete(db);
+    done.complete(db);
   }.toJS;
   request.onerror = (web.Event _) {
     if (!done.isCompleted) done.completeError(_refusal(request.error));
   }.toJS;
-  return done.future.timeout(_patience);
+  return done.future.timeout(
+    _patience,
+    onTimeout: () {
+      late = _silent = true;
+      throw TimeoutException('IndexedDB : sans réponse', _patience);
+    },
+  );
 }
 
 StateError _refusal(web.DOMException? error) =>
@@ -53,13 +74,22 @@ Future<JSAny?> _run(
 ) async {
   final db = await _open();
   final done = Completer<JSAny?>();
-  final transaction = db.transaction(_store.toJS, mode);
+  final web.IDBTransaction transaction;
+  try {
+    transaction = db.transaction(_store.toJS, mode);
+  } catch (_) {
+    // The browser closed it on its own: the next call opens another.
+    _opening = null;
+    rethrow;
+  }
   final request = ask(transaction.objectStore(_store));
   transaction.oncomplete = (web.Event _) {
     if (!done.isCompleted) done.complete(request.result);
   }.toJS;
   void failed(web.Event _) {
-    if (!done.isCompleted) done.completeError(_refusal(transaction.error));
+    if (!done.isCompleted) {
+      done.completeError(_refusal(transaction.error ?? request.error));
+    }
   }
 
   transaction.onerror = failed.toJS;
@@ -67,16 +97,28 @@ Future<JSAny?> _run(
   return done.future.timeout(_patience);
 }
 
+Future<void> _clearIfOwed() async {
+  if (web.window.localStorage.getItem(_owedKey) != null) {
+    await clearKeptTextInBrowser();
+  }
+}
+
 Future<String?> readKeptText(String name) async {
+  await _clearIfOwed();
   final value = await _run('readonly', (store) => store.get(name.toJS));
   return value.isA<JSString>() ? (value as JSString).toDart : null;
 }
 
-Future<void> writeKeptText(String name, String text) =>
-    _run('readwrite', (store) => store.put(text.toJS, name.toJS));
+Future<void> writeKeptText(String name, String text) async {
+  await _clearIfOwed();
+  await _run('readwrite', (store) => store.put(text.toJS, name.toJS));
+}
 
 Future<void> deleteKeptText(String name) =>
     _run('readwrite', (store) => store.delete(name.toJS));
 
-Future<void> clearKeptTextInBrowser() =>
-    _run('readwrite', (store) => store.clear());
+Future<void> clearKeptTextInBrowser() async {
+  web.window.localStorage.setItem(_owedKey, '1');
+  await _run('readwrite', (store) => store.clear());
+  web.window.localStorage.removeItem(_owedKey);
+}

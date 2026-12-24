@@ -200,6 +200,16 @@ void main() {
     expect(loaded, [for (final n in [7, 1, 2, 3, 0, 4, 5, 6]) idOf(n)]);
   });
 
+  test('une rangée vide la dernière fois est redemandée à sa place', () async {
+    await prefs.set(UserPreferences.vjodHomeHidden, idOf(1));
+    final vm = model(cached: [
+      for (var n = 0; n < 8; n++)
+        if (n != 3) populated(idOf(n)),
+    ]);
+    await vm.load();
+    expect(loaded, [for (final n in [0, 2, 3, 4, 5, 6, 7]) idOf(n)]);
+  });
+
   test('première ouverture : gardée dès que l’écran est plein, jamais avant', () async {
     await prefs.set(UserPreferences.vjodHomeHidden, idOf(0));
     slow = {idOf(0): Completer<void>(), idOf(1): Completer<void>()};

@@ -1479,7 +1479,8 @@ class HomeViewModel extends ChangeNotifier {
   /// and the rest: behind « Plus d'idées », or hidden by the viewer. On a
   /// first opening nothing is held back, and the twenty rows nobody sees
   /// loaded alongside the eight that are waited for. A section with no row to
-  /// stand for it goes with the one it follows.
+  /// stand for it, or whose row waits unseen as it was empty last time, goes
+  /// with the one it follows.
   ({List<HomeSectionConfig> seen, List<HomeSectionConfig> rest}) _seenFirst(
     List<HomeSectionConfig> due,
   ) {
@@ -1489,7 +1490,11 @@ class HomeViewModel extends ChangeNotifier {
     for (final (at, cfg) in due.indexed) {
       // The banner claims rows it never builds.
       if (cfg.type != HomeSectionType.mediaBar &&
-          _rows.any((row) => _rowBelongsToConfig(row, cfg))) {
+          _rows.any(
+            (row) =>
+                _rowBelongsToConfig(row, cfg) &&
+                !_isEmptySectionPlaceholder(row),
+          )) {
         final place = onScreen.indexWhere(
           (row) => _rowBelongsToConfig(row, cfg),
         );

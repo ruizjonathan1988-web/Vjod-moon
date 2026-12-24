@@ -46,6 +46,7 @@ import '../../data/services/remote_search_session.dart';
 import '../../data/services/server_messages_service.dart';
 import '../../data/services/socket_handler.dart';
 import '../../data/services/user_data_sync.dart';
+import '../../data/services/vjod/ma_tv_reports.dart';
 import '../../di/modules/app_module.dart';
 import '../../di/modules/playback_module.dart';
 import '../../di/modules/server_module.dart';
@@ -321,6 +322,7 @@ class SessionRepository {
 
     setActiveServerClient(client);
     resetUserScopedSingletons();
+    KeptText.signedIn();
     setActiveStreamResolver(client);
     _cancelSocketIdleTimer();
     // A headless boot has no UI to serve, and car browse, playback, and
@@ -555,6 +557,16 @@ class SessionRepository {
     _remoteSearch?.close();
     final serverId = _activeServerId;
     final userId = _activeUserId;
+    // First, so that nothing failing below leaves it undone.
+    final forgotten = KeptText.signedOut().then<void>(
+      (_) {},
+      onError: (Object e, StackTrace stack) => MaTvReports.instance.crash(
+        e,
+        stack,
+        where: 'web',
+        during: 'mémoire de l’Accueil non effacée à la déconnexion',
+      ),
+    );
 
     _cancelSocketIdleTimer();
     _socketSuspended = false;
@@ -602,11 +614,7 @@ class SessionRepository {
       resetActiveStreamResolver();
       clearAutoDownloadForSignOut();
     }
-    try {
-      await KeptText.clearBrowser();
-    } catch (e) {
-      _logger.w('What the browser kept of Home was not dropped: $e');
-    }
+    await forgotten;
 
     await _authPrefs.setLastServerId('');
     await _authPrefs.setLastUserId('');
