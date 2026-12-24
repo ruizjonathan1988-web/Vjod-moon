@@ -15,6 +15,8 @@ apk=$(ls build/app/outputs/flutter-apk/*-debug.apk | head -1)
 aapt=$(ls "$ANDROID_HOME"/build-tools/*/aapt | tail -1)
 appli=$("$aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
 adb install -g "$apk" || exit 1
+# Les textes attendus sont en français.
+adb shell cmd locale set-app-locales "$appli" --locales fr-FR
 adb logcat -c
 adb shell monkey -p "$appli" -c android.intent.category.LAUNCHER \
   -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null
