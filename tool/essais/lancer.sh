@@ -21,13 +21,21 @@ adb logcat -c
 adb shell monkey -p "$appli" -c android.intent.category.LAUNCHER \
   -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null
 # L'appli rend son verdict au faux serveur, qui l'écrit dans rapport.txt.
+vues=0; fige=0; morte=0
 for _ in $(seq 300); do
   [ -f "$ESSAI_SORTIE/rapport.txt" ] && break
+  # Appli morte, ou plus une photo depuis quatre minutes : inutile d'attendre.
+  adb shell pidof "$appli" > /dev/null && morte=0 || morte=$((morte + 1))
+  n=$(find "$ESSAI_SORTIE" -name '*.png' | wc -l)
+  [ "$n" -gt "$vues" ] && { vues=$n; fige=0; echo "$(date +%T) $n photos"; } || fige=$((fige + 1))
+  [ "$morte" -ge 3 ] && { echo "L'appli s'est arrêtée toute seule."; break; }
+  [ "$fige" -ge 48 ] && { echo "L'essai n'avance plus."; adb exec-out screencap -p > "$ESSAI_SORTIE/arret.png"; break; }
   sleep 5
 done
 fin=1
 grep -q '^Aucun défaut' "$ESSAI_SORTIE/rapport.txt" 2>/dev/null && fin=0
 adb logcat -d -t 6000 > "$ESSAI_SORTIE/appareil.log" 2>&1
 kill $serveur
-cat "$ESSAI_SORTIE/rapport.txt" 2>/dev/null || grep -a "flutter\|AndroidRuntime" "$ESSAI_SORTIE/appareil.log" | tail -80
+tail -5 "$ESSAI_SORTIE/serveur.log"
+cat "$ESSAI_SORTIE/rapport.txt" 2>/dev/null || grep -a "flutter\|AndroidRuntime\|FATAL\|lowmemorykiller\|has died\|ANR in" "$ESSAI_SORTIE/appareil.log" | tail -80
 exit $fin
