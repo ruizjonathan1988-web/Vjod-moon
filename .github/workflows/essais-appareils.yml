@@ -46,11 +46,20 @@ jobs:
         with:
           flutter-version: '3.47.2'
 
-      - run: flutter pub get
+      # Si seul le déroulé de l'essai change, l'appli déjà construite resserve.
+      - id: appli
+        uses: actions/cache@v4
+        with:
+          path: build/app/outputs/flutter-apk
+          key: essai-${{ matrix.appareil }}-${{ hashFiles('lib/**', 'integration_test/**', 'assets/**', 'android/**', 'packages/**', 'pubspec.*') }}
+
+      - if: steps.appli.outputs.cache-hit != 'true'
+        run: flutter pub get
 
       # L'appli est construite avant de démarrer l'appareil, pour ne pas le
       # laisser attendre.
       - name: Construire l'appli d'essai
+        if: steps.appli.outputs.cache-hit != 'true'
         run: |
           if [ "${{ matrix.appareil }}" = tele ]; then
             options="--flavor androidTv --dart-define=MOONFIN_FORCE_TV=true"
