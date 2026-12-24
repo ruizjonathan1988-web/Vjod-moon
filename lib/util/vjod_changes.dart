@@ -15,6 +15,18 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.97', [
+    'Films et Séries ont leurs étagères : les films s’accrochent sous une rampe de lumière, les séries se posent sur une planche, et la lumière suit ton choix.',
+    'Films et Séries : trois filtres en vue, « Tout », « Sur le serveur » et « IPTV ». Les autres sont dans « Plus ».',
+    'Fiche d’un film ou d’une série : un gros bouton pour lancer, « Ma liste », et « Plus » où tout le reste est rangé par petits titres.',
+    'Fiche : « Sources & langues » réunit ce qui se lit tout de suite et ce qui se demande. Choisis une version, elle se lance ; garde OK appuyé pour ses options.',
+    'Explorer et Genres ont leurs propres dessins, avec le rayon du moment en grand.',
+    'Un titre que tu viens de demander ne reste plus « À demander » dans Films et Séries. Si la demande échoue, VJOD le dit et propose de réessayer.',
+    'Demandes : un titre demandé dit « Demandé » dès ton retour, et plus après une annulation. Quand Seerr refuse une action, VJOD le dit.',
+    'Recherche : chacun a ses propres dernières recherches, et le micro dit pourquoi il s’arrête.',
+    'Parcourir : « Trier et filtrer » agit aussi dans une collection d’Explorer, et une lettre rare est cherchée plus loin.',
+    'Un film envoyé du téléphone pendant un jeu ne ferme plus la partie : un message le dit.',
+  ]),
   VjodRelease('5.96', [
     'Joyeux Noël ! Jusqu’au 27 décembre, un accueil de fête s’ouvre une fois par jour : lance un film de Noël, sa bande-annonce, ou parcours ta liste de Noël. Retour pour le quitter.',
     'Jeux : tes parties ne se perdent plus. VJOD te prévient avant de remplacer une sauvegarde qu’il n’a pas pu reprendre, et garde celle d’avant. « Quitter sans sauvegarder » ne sauvegarde vraiment plus.',
