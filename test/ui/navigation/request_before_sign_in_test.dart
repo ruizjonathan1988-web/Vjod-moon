@@ -8,9 +8,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
+import 'package:moonfin/auth/models/user.dart';
 import 'package:moonfin/auth/repositories/session_repository.dart';
+import 'package:moonfin/auth/repositories/user_repository.dart';
 import 'package:moonfin/data/services/connectivity_service.dart';
 import 'package:moonfin/data/services/seerr_notification_service.dart';
+import 'package:moonfin/data/services/vjod/vjod_alerts.dart';
 import 'package:moonfin/di/providers.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/user_preferences.dart';
@@ -18,6 +21,7 @@ import 'package:moonfin/ui/navigation/app_router.dart';
 import 'package:moonfin/ui/navigation/deep_link_navigator.dart';
 import 'package:moonfin/ui/navigation/destinations.dart';
 import 'package:moonfin/ui/widgets/offline_banner.dart';
+import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Session extends Fake implements SessionRepository {
@@ -28,6 +32,47 @@ class _Session extends Fake implements SessionRepository {
 class _Online extends Fake implements ConnectivityService {
   @override
   bool get canReachServer => true;
+}
+
+/// Coco passe sur la télé du salon, avec le compte de ce téléphone.
+class _LivingRoom extends Fake implements SessionApi {
+  final asked = <String>[];
+
+  @override
+  Future<List<Map<String, dynamic>>> getSessions({
+    String? controllableByUserId,
+    int? activeWithinSeconds,
+  }) async => [
+    {
+      'Id': 'salon',
+      'UserId': 'jon',
+      'DeviceId': 'tele',
+      'DeviceName': 'Salon',
+      'NowPlayingItem': {'Id': 'coco', 'Type': 'Movie', 'Name': 'Coco'},
+    },
+  ];
+
+  @override
+  Future<void> sendPlayStateCommand(
+    String sessionId,
+    String command, {
+    int? seekPositionTicks,
+  }) async => asked.add('$sessionId $command');
+}
+
+class _Server extends Fake implements MediaServerClient {
+  _Server(this.sessionApi);
+
+  @override
+  final SessionApi sessionApi;
+
+  @override
+  DeviceInfo get deviceInfo => const DeviceInfo(
+    id: 'telephone',
+    name: 'Téléphone',
+    appName: 'VJOD',
+    appVersion: '0',
+  );
 }
 
 void main() {
@@ -245,6 +290,49 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('Coco est prêt'));
       await expectStillPlaying(tester, zelda);
+      await settle(tester);
+    });
+
+    testWidgets('« Regarder ici » touché : la partie reste ouverte et la télé '
+        'continue ; le jeu quitté, le bandeau revient', (tester) async {
+      final livingRoom = _LivingRoom();
+      final user = PrivateUser(
+        id: 'jon',
+        name: 'Jon',
+        serverId: 's',
+        accessToken: '',
+        lastUsed: DateTime(2026),
+      );
+      GetIt.instance
+        ..registerSingleton<MediaServerClient>(_Server(livingRoom))
+        ..registerSingleton<UserRepository>(
+          UserRepository()..setCurrentUser(user),
+        );
+      final banner = find.text('Sur Salon : Coco');
+      Future<void> tapBanner() async {
+        await VjodAlerts.watchHerePass();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(banner);
+      }
+
+      await open(tester);
+      await play(tester, zelda);
+      await tapBanner();
+      await expectStillPlaying(tester, zelda);
+      await tester.pump(const Duration(seconds: 3));
+      expect(onScreen(), Uri.parse(zelda).path);
+      expect(livingRoom.asked, isEmpty);
+
+      appRouter.go(Destinations.home);
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+      expect(banner, findsNothing);
+      await tapBanner();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(livingRoom.asked, ['salon Pause']);
+      expect(shown(), Destinations.item('coco', autoPlay: true));
       await settle(tester);
     });
 
