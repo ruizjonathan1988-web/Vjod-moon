@@ -39,17 +39,28 @@ Future<void> openMaTvChannels(
       .timeout(const Duration(seconds: 8), onTimeout: () => null)
       .whenComplete(() => _opening = false);
   if (!context.mounted) return;
-  if (chans == null || chans.isEmpty) {
+  if (chans == null) {
     sayMaTvSilent(context);
     return;
   }
   final wanted = ids[index.clamp(0, ids.length - 1)];
   final at = chans.indexWhere((c) => c.id == wanted);
+  if (at < 0) {
+    // Masquée ou retirée depuis : surtout pas une autre à sa place.
+    FloatingNotification.show(
+      context,
+      'Ma TV',
+      'Cette chaîne n’est plus dans Ma TV.',
+      null,
+      icon: Icons.tv_off_rounded,
+    );
+    return;
+  }
   await Navigator.of(context, rootNavigator: true).push(
     maTvRoute<void>(
       (_) => MaTvPlayerScreen(
         channels: chans,
-        startIndex: at < 0 ? 0 : at,
+        startIndex: at,
         categoryId: 'all',
         categoryLabel: '',
       ),

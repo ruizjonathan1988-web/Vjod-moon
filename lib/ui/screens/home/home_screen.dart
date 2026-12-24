@@ -121,6 +121,7 @@ import '../vjod_tv/ma_tv_open.dart';
 import '../vjod_tv/ma_tv_widgets.dart' show MaTvColors;
 import '../../../data/services/vjod/ma_tv_replay.dart' show ReplayOrder;
 import '../../../util/vjod_light.dart';
+import '../../../util/vjod_text.dart';
 import '../../../util/while_seen.dart';
 import 'home_arrange.dart';
 
@@ -238,9 +239,13 @@ class _HomeShellState extends State<_HomeShell>
 
   /// What is on television and the match under way change while Home stays
   /// open, or while the viewer is elsewhere.
-  void _refreshLiveRows() => unawaited(
-    _viewModel.refreshLiveRows(olderThan: const Duration(minutes: 2)),
-  );
+  void _refreshLiveRows() {
+    unawaited(
+      _viewModel.refreshLiveRows(olderThan: const Duration(minutes: 2)),
+    );
+    // Asks nothing unless the banner's last answer never came.
+    unawaited(_viewModel.mediaBarViewModel.load());
+  }
 
   @override
   void initState() {
@@ -248,6 +253,8 @@ class _HomeShellState extends State<_HomeShell>
     InlineBackInterceptor.push(_backToTabs);
     _viewModel = GetIt.instance<HomeViewModel>();
     _whileSeen.every(const Duration(minutes: 4), _refreshLiveRows);
+    _whileSeen.every(const Duration(minutes: 2), _askPluginAgain);
+    _viewModel.whenSeen = _whileSeen.run;
     // The IPTV provider's catalogue loads only once home and its artwork are
     // up, then refreshes daily.
     ProviderCatalogRefresher.start(homeReady: () => !_viewModel.isLoading);
@@ -361,6 +368,7 @@ class _HomeShellState extends State<_HomeShell>
 
   @override
   void dispose() {
+    if (_viewModel.whenSeen == _whileSeen.run) _viewModel.whenSeen = null;
     _whileSeen.dispose();
     InlineBackInterceptor.remove(_backToTabs);
     ProviderCatalogRefresher.webMaTvAddress.removeListener(_onWebMaTvAddress);
@@ -428,15 +436,25 @@ class _HomeShellState extends State<_HomeShell>
     _lastCanReachServer = canReach;
     // The app itself asks Home to reload, either way the server goes.
     if (!reloads || !mounted) return;
-    // The few tries made at sign-in all missed: without another one, nothing
-    // of Seerr shows until the next launch.
-    if (_pluginSyncService.answeredAt == null) {
-      unawaited(
-        _pluginSyncService.refreshAvailability(
-          GetIt.instance<MediaServerClient>(),
-        ),
-      );
+    _askPluginAgain();
+  }
+
+  /// The few tries made at sign-in may all have missed: without others,
+  /// nothing of Seerr shows until the next launch. Asks nothing once the
+  /// server has answered.
+  void _askPluginAgain() {
+    if (!(_connectivity?.canReachServer ?? true) ||
+        !GetIt.instance.isRegistered<MediaServerClient>()) {
+      return;
     }
+    unawaited(() async {
+      final seerrCameUp = await _pluginSyncService.askAgain(
+        GetIt.instance<MediaServerClient>(),
+      );
+      if (seerrCameUp && mounted) {
+        await _viewModel.refresh(newSectionsOnly: true);
+      }
+    }());
   }
 
   void _onPrefsChanged() {
@@ -4703,6 +4721,19 @@ class _ContentRowsState extends State<_ContentRows>
   }
 
   String _localizedRowTitle(HomeRow row, AppLocalizations l10n) {
+    final title = _plainRowTitle(row, l10n);
+    // On one line in this theme, so the words added don't move the row.
+    if (!_vjodTheme || !widget.viewModel.isOutdated(row)) return title;
+    return vjodText(
+      context,
+      fr: '$title · pas à jour',
+      en: '$title · not up to date',
+      ru: '$title · не обновлено',
+      zh: '$title · 未更新',
+    );
+  }
+
+  String _plainRowTitle(HomeRow row, AppLocalizations l10n) {
     if (_vjodTheme) {
       if (row.id == 'resume' || row.id == 'nextUp') return l10n.vjodContinue;
       if (_isTop10WithSwitch(row)) return l10n.vjodTop10Title;

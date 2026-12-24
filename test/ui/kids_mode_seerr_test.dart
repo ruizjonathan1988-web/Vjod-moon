@@ -114,4 +114,29 @@ void main() {
     await pumpEventQueue();
     expect(vm.items.single.itemId, 'enfant');
   });
+
+  test('une panne au même moment ne ramène pas la Une des adultes', () async {
+    var asked = 0;
+    final banner = _Banner();
+    when(() => banner.loadItems()).thenAnswer(
+      (_) async => asked++ == 0
+          ? const MediaBarReady([
+              MediaBarSlideItem(
+                itemId: 'adulte',
+                serverId: 'serveur',
+                title: 'adulte',
+              ),
+            ])
+          : const MediaBarError('coupure'),
+    );
+    final vm = MediaBarViewModel(banner, _Ratings(), prefs, _Client());
+    addTearDown(vm.dispose);
+    await vm.load();
+    expect(vm.items.single.itemId, 'adulte');
+
+    await prefs.set(UserPreferences.kidsModeEnabled, true);
+    await pumpEventQueue();
+    expect(asked, 2);
+    expect(vm.items, isEmpty);
+  });
 }

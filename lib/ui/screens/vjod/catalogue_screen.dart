@@ -25,6 +25,7 @@ import '../../../preference/user_preferences.dart';
 import '../../../util/device_performance.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/vjod_text.dart';
+import '../../../util/while_seen.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
@@ -60,6 +61,10 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   int _nextPage = 1;
   bool _loading = false;
   bool _failed = false;
+
+  /// « Voir plus » didn't answer: what is on screen stays, and it says so.
+  bool _moreFailed = false;
+  final _moreRetryFocus = FocusNode(debugLabel: 'catalogue_more_retry');
   bool _end = false;
   int _filter = 0;
 
@@ -111,28 +116,40 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     });
   }
 
+  /// What is on television changes while the page is open, and under the film
+  /// started from it.
+  final _whileSeen = WhileSeen();
+
   @override
   void initState() {
     super.initState();
     XtreamCatalog.loaded.addListener(_onIptvAnswers);
     unawaited(_load(_firstPages));
     unawaited(_loadTv());
+    _whileSeen.every(const Duration(minutes: 4), _refreshTv);
   }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _whileSeen.follow(context);
+  }
+
+  void _refreshTv() => unawaited(_loadTv(again: true));
 
   // VJOD 5.40 : un vrai tri film / série / sport, pas seulement le genre
   // du serveur (les matchs longs passaient pour des films).
   DirectKind get _kind => widget.isTv ? DirectKind.series : DirectKind.film;
 
-  Future<void> _loadTv() async {
-    if (_tvLoading || (_tvReplay != null && !_tvFailed)) return;
+  /// [again] reads anew what is already there, without a word on screen.
+  Future<void> _loadTv({bool again = false}) async {
+    if (_tvLoading || (!again && _tvReplay != null && !_tvFailed)) return;
     final client = MaTvClient();
-    if (!client.isConfigured) {
-      setState(() => _tvReplay = const []);
-      return;
-    }
     _tvLoading = true;
-    if (_tvFailed) setState(() => _tvFailed = false);
+    if (!again && _tvFailed) setState(() => _tvFailed = false);
     try {
+      // Right after a sign-in its address is still on its way.
+      if (!await ensureMaTvConfigured()) throw StateError('Ma TV sans adresse');
       final kids = GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled);
       final page = await MaTvReplay().page(kids: kids);
       final seen = <String>{};
@@ -227,8 +244,11 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   List<Widget> _tvCards(double s, double w) {
     final now = DateTime.now();
     final hm = DateFormat.Hm();
+    // Two hours later, back from a film, what was on is over.
+    final onNow = [for (final c in _tvNow) if (c.now!.isOnAt(now)) c];
+    final next = [for (final c in _tvNext) if (c.next!.start.isAfter(now)) c];
     return [
-      for (final (i, c) in _tvNow.indexed)
+      for (final (i, c) in onNow.indexed)
         VjodWideCard(
           width: w,
           scale: s,
@@ -241,9 +261,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           status: 'En ce moment sur ${c.name}',
           statusColor: const Color(0xFFFF5A5F),
           title: c.now!.title,
-          onTap: () => unawaited(_playChannel(_tvNow, i)),
+          onTap: () => unawaited(_playChannel(onNow, i)),
         ),
-      for (final (i, c) in _tvNext.indexed)
+      for (final (i, c) in next.indexed)
         VjodWideCard(
           width: w,
           scale: s,
@@ -254,7 +274,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           status: 'À ${hm.format(c.next!.start)} sur ${c.name}',
           statusColor: AppColorScheme.statusRequested,
           title: c.next!.title,
-          onTap: () => unawaited(_playChannel(_tvNext, i)),
+          onTap: () => unawaited(_playChannel(next, i)),
         ),
       for (final e in _tvReplay ?? const <ReplayItem>[])
         VjodWideCard(
@@ -273,6 +293,8 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
 
   @override
   void dispose() {
+    _whileSeen.dispose();
+    _moreRetryFocus.dispose();
     _tabScroll.dispose();
     XtreamCatalog.loaded.removeListener(_onIptvAnswers);
     _iptvRedraw?.cancel();
@@ -284,9 +306,29 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     unawaited(_load(_firstPages));
   }
 
+  /// The « Voir plus » or « Réessayer » pressed goes while it loads, and the
+  /// focus goes back to a card. On a failure it comes to « Réessayer »,
+  /// unless the viewer has moved on.
+  Future<void> _loadMore() async {
+    if (_loading) return;
+    final loading = _load(_morePages);
+    if (!PlatformDetection.isTV) return loading;
+    await WidgetsBinding.instance.endOfFrame;
+    final left = FocusManager.instance.primaryFocus;
+    await loading;
+    if (!mounted || !_moreFailed) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted && identical(FocusManager.instance.primaryFocus, left)) {
+      _moreRetryFocus.requestFocus();
+    }
+  }
+
   Future<void> _load(int pages) async {
     if (_loading || _end) return;
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _moreFailed = false;
+    });
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
@@ -316,6 +358,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         setState(() {
           _loading = false;
           _failed = _items.isEmpty;
+          _moreFailed = !_failed;
         });
       }
     }
@@ -554,6 +597,20 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             count: cards.length,
             card: (i) => cards[i],
           ));
+          if (_tvFailed) {
+            children.add(note(VjodRetry(
+              message: vjodText(
+                context,
+                fr: 'Ma TV n\'a pas tout donné : liste incomplète.',
+                en: 'Ma TV didn\'t send everything: this list is incomplete.',
+                ru: 'Ma TV передал не всё: список неполный.',
+                zh: 'Ma TV 未返回全部内容：列表不完整。',
+              ),
+              onRetry: () => unawaited(_loadTv()),
+              scale: s,
+              alignment: CrossAxisAlignment.start,
+            )));
+          }
         }
       } else if (_filter == _soonFilter) {
         final soon = _upcoming;
@@ -635,15 +692,23 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             alignment: Alignment.centerLeft,
             child: _loading
                 ? const CircularProgressIndicator()
+                : _moreFailed
+                ? VjodRetry(
+                    message: l10n.enRouteFailed,
+                    onRetry: () => unawaited(_loadMore()),
+                    scale: s,
+                    alignment: CrossAxisAlignment.start,
+                    focusNode: _moreRetryFocus,
+                  )
                 : VjodFocusable(
-                    onTap: () => unawaited(_load(_morePages)),
+                    onTap: () => unawaited(_loadMore()),
                     builder: (context, focused) => VjodButton(
                       label: vjodText(context, fr: 'Voir plus', en: 'See more', ru: 'Показать ещё', zh: '查看更多'),
                       icon: Icons.expand_more_rounded,
                       compact: true,
                       ringed: focused,
                       scale: s,
-                      onTap: () => unawaited(_load(_morePages)),
+                      onTap: () => unawaited(_loadMore()),
                     ),
                   ),
           ),

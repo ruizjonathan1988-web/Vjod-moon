@@ -58,11 +58,10 @@ class HomeRowCacheStore {
       if (decoded['key'] != cacheKey || decoded['format'] != _format) {
         return null;
       }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      bool tooOld(int at) => at > now || now - at > _maxAge.inMilliseconds;
       final savedAt = decoded['savedAt'];
-      if (savedAt is int) {
-        final age = DateTime.now().millisecondsSinceEpoch - savedAt;
-        if (age < 0 || age > _maxAge.inMilliseconds) return null;
-      }
+      if (savedAt is int && tooOld(savedAt)) return null;
       final rawRows = decoded['rows'];
       if (rawRows is! List) return null;
       final rows = <HomeRow>[];
@@ -71,6 +70,10 @@ class HomeRowCacheStore {
         final row = _rowFromJson(raw.cast<String, dynamic>());
         // Drop time-bound rows a build before this one may have written.
         if (row == null || !_keeps(row)) continue;
+        // Home is saved again at each launch: a row whose source stays silent
+        // ages by its own date.
+        final at = row.fetchedAt;
+        if (at != null && tooOld(at.millisecondsSinceEpoch)) continue;
         rows.add(
           row.id == _tvNowRowId
               ? row.copyWith(items: const [], isLoading: true, totalCount: 0)
@@ -134,6 +137,7 @@ class HomeRowCacheStore {
     'title': row.title,
     'rowType': row.rowType.name,
     'totalCount': row.totalCount,
+    'at': (row.fetchedAt ?? DateTime.now()).millisecondsSinceEpoch,
     'items': [
       if (row.id != _tvNowRowId)
         for (final i in row.items)
@@ -176,6 +180,7 @@ class HomeRowCacheStore {
       }
     }
 
+    final at = json['at'];
     return HomeRow(
       id: id,
       title: title,
@@ -183,6 +188,7 @@ class HomeRowCacheStore {
       rowType: rowType,
       totalCount: (json['totalCount'] as num?)?.toInt() ?? items.length,
       isLoading: false,
+      fetchedAt: at is int ? DateTime.fromMillisecondsSinceEpoch(at) : null,
     );
   }
 }

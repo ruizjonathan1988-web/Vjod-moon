@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 /// Cards of one width, set in lines the way a [Wrap] does, for a
@@ -53,7 +55,11 @@ class VjodCardLines extends StatelessWidget {
 
 /// A page that scrolls through [parts]: [VjodCardLines] are built as they come
 /// near, any other widget from the start.
-class VjodCardPage extends StatelessWidget {
+///
+/// One line at a time for the remote: an arrow held down on a slow box is
+/// repeated before the next line exists, and the focus would leave for the
+/// next button below, a hundred titles further.
+class VjodCardPage extends StatefulWidget {
   final ScrollController controller;
 
   /// Left and right of everything.
@@ -68,17 +74,44 @@ class VjodCardPage extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => CustomScrollView(
-    controller: controller,
-    slivers: [
-      for (final part in parts)
-        SliverPadding(
-          padding: EdgeInsets.symmetric(horizontal: margin),
-          sliver: part is VjodCardLines
-              ? part
-              : SliverToBoxAdapter(child: part),
-        ),
-      const SliverToBoxAdapter(child: SizedBox(height: 40)),
-    ],
+  State<VjodCardPage> createState() => _VjodCardPageState();
+}
+
+class _VjodCardPageState extends State<VjodCardPage> {
+  /// An arrow has moved the focus since the last frame.
+  bool _moved = false;
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent ||
+        (event.logicalKey != LogicalKeyboardKey.arrowDown &&
+            event.logicalKey != LogicalKeyboardKey.arrowUp)) {
+      return KeyEventResult.ignored;
+    }
+    if (_moved) return KeyEventResult.handled;
+    _moved = true;
+    SchedulerBinding.instance
+      ..addPostFrameCallback((_) => _moved = false)
+      ..scheduleFrame();
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onKeyEvent: _onKey,
+    child: CustomScrollView(
+      controller: widget.controller,
+      slivers: [
+        for (final part in widget.parts)
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: widget.margin),
+            sliver: part is VjodCardLines
+                ? part
+                : SliverToBoxAdapter(child: part),
+          ),
+        const SliverToBoxAdapter(child: SizedBox(height: 40)),
+      ],
+    ),
   );
 }

@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:moonfin_design/moonfin_design.dart' show ThemeRegistry;
 import 'package:path_provider/path_provider.dart';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
@@ -408,6 +409,8 @@ class HomeViewModel extends ChangeNotifier {
     unawaited(_cacheStore.write(_homeCacheKey(), _rows));
   }
 
+  bool get _kidsMode => _prefs.get(UserPreferences.kidsModeEnabled);
+
   static bool _isFavoriteSectionType(HomeSectionType type) {
     return switch (type) {
       HomeSectionType.favoriteMovies ||
@@ -684,34 +687,122 @@ class HomeViewModel extends ChangeNotifier {
     required bool hasVisibleRow,
   }) => hasVisibleRow && !_emptyIsMeaningful.contains(type);
 
-  /// One quiet second try, half a minute after a row came back empty, at most
-  /// every two minutes so the seedbox isn't hammered. It asks again for
-  /// [_gaveNothing] alone, not for the whole Home.
+  /// Quiet new tries for what gave nothing, while Home is on screen: half a
+  /// minute later, then further and further apart so the seedbox isn't
+  /// hammered. They ask again for [_gaveNothing] alone, not for the whole
+  /// Home.
+  static const _retryAfter = [
+    Duration(seconds: 30),
+    Duration(minutes: 2),
+    Duration(minutes: 10),
+  ];
   Timer? _emptyRetry;
   DateTime? _lastEmptyRetry;
+  int _retries = 0;
+
+  /// Does the work given once Home is on screen. Set by its screen.
+  void Function(VoidCallback work)? whenSeen;
 
   /// The sections whose source failed, or came back empty when that most
   /// likely means it didn't answer, since the last full [load].
   final Map<String, HomeSectionConfig> _gaveNothing = {};
+
+  /// The sections already asked again for an empty answer that nothing on
+  /// screen contradicts: once is enough, they may just have nothing to show.
+  final Set<String> _emptyAskedAgain = {};
+
+  /// Since when each section's source has been failing, without one answer.
+  final Map<String, DateTime> _failingSince = {};
+
+  /// Past this, the row says that it isn't up to date, and the household's
+  /// admin hears of it. Sooner, it most likely mends itself.
+  static const _failingTooLong = Duration(minutes: 10);
+
+  /// The rows still showing the titles of a source that fails for too long.
+  final Set<String> _outdatedRowIds = {};
+  bool isOutdated(HomeRow row) => _outdatedRowIds.contains(row.id);
+
+  /// Whether Ma TV didn't answer for what is on now.
+  bool _liveUnanswered = false;
 
   /// Whether one of the two sources of « Continuer » didn't answer last time.
   bool _continueIncomplete = false;
   bool _disposedVjod = false;
 
   void _retryEmptySectionsSoon() {
+    if (_emptyRetry != null || _disposedVjod) return;
+    // The last try is a while back: this is another failure.
     final last = _lastEmptyRetry;
-    if (_emptyRetry != null ||
-        (last != null && DateTime.now().difference(last) < const Duration(minutes: 2))) {
+    if (last == null || clock.now().difference(last) >= _retryAfter[1]) {
+      _retries = 0;
+    }
+    final wait = _retryAfter[math.min(_retries, _retryAfter.length - 1)];
+    _emptyRetry = Timer(wait, () {
+      _emptyRetry = null;
+      final seen = whenSeen;
+      if (seen == null) {
+        _retryNow();
+      } else {
+        seen(_retryNow);
+      }
+    });
+  }
+
+  void _retryNow() {
+    if (_disposedVjod) return;
+    _lastEmptyRetry = clock.now();
+    _retries++;
+    final due = _gaveNothing.values.toList();
+    _gaveNothing.clear();
+    _loadDue(due, 2);
+    if (_continueIncomplete) unawaited(_loadResumeAndNextUpInBackground());
+    if (_liveUnanswered) unawaited(refreshLiveRows());
+  }
+
+  void _noteAnswer(HomeSectionConfig cfg) {
+    _gaveNothing.remove(cfg.stableId);
+    _failingSince.remove(cfg.stableId);
+    if (_outdatedRowIds.isEmpty) return;
+    _outdatedRowIds.removeAll([
+      for (final row in _rowsForConfig(_rows, cfg)) row.id,
+    ]);
+    notifyListeners();
+  }
+
+  void _noteFailure(HomeSectionConfig cfg, Object error) {
+    _gaveNothing[cfg.stableId] = cfg;
+    _retryEmptySectionsSoon();
+    // With no server at all, the app says so itself.
+    if (GetIt.instance.isRegistered<ConnectivityService>() &&
+        !GetIt.instance<ConnectivityService>().canReachServer) {
+      _failingSince.remove(cfg.stableId);
       return;
     }
-    _emptyRetry = Timer(const Duration(seconds: 30), () {
-      _emptyRetry = null;
-      _lastEmptyRetry = DateTime.now();
-      final due = _gaveNothing.values.toList();
-      _gaveNothing.clear();
-      _loadDue(due, 2);
-      if (_continueIncomplete) unawaited(_loadResumeAndNextUpInBackground());
-    });
+    final since = _failingSince.putIfAbsent(cfg.stableId, clock.now);
+    if (clock.now().difference(since) < _failingTooLong) return;
+    final rows = _rowsForConfig(
+      _rows,
+      cfg,
+    ).where((r) => r.items.isNotEmpty).toList();
+    final name =
+        rows.firstOrNull?.title ??
+        cfg.pluginDisplayText ??
+        cfg.type.serializedName;
+    final reason = error.toString().replaceAll(
+      RegExp(r'https?://\S+'),
+      '(adresse)',
+    );
+    MaTvReports.instance.report(
+      MaTvReport(
+        kind: 'error',
+        where: 'accueil',
+        message: '« $name » : pas de réponse depuis plus de 10 min\n$reason',
+      ),
+      key: 'accueil|${cfg.stableId}',
+    );
+    final known = _outdatedRowIds.length;
+    _outdatedRowIds.addAll([for (final row in rows) row.id]);
+    if (_outdatedRowIds.length != known) notifyListeners();
   }
 
   /// Whether a freshly fetched row gives way to the one already on screen.
@@ -792,6 +883,12 @@ class HomeViewModel extends ChangeNotifier {
     if (_disposedVjod) return;
     _checkAndTriggerDailyExternalRowsRefresh();
     if (_isLoading) {
+      if (!preserveExisting && !newSectionsOnly && _rows.isNotEmpty) {
+        // Kids Mode was just turned on: the rows of the load under way don't
+        // stay on screen until it ends.
+        _rows = const [];
+        notifyListeners();
+      }
       _reloadRequestedWhileLoading = true;
       _pendingReloadPreserveExisting =
           _pendingReloadPreserveExisting && preserveExisting;
@@ -812,14 +909,18 @@ class HomeViewModel extends ChangeNotifier {
       _rowOffsets.clear();
       _multiServerRepo.clearOffsets();
       _rowsPagedThisLoad.clear();
+      _emptyRetry?.cancel();
+      _emptyRetry = null;
       _gaveNothing.clear();
+      _emptyAskedAgain.clear();
     }
     notifyListeners();
+    final kids = _kidsMode;
     try {
       var hydratedFromCache = false;
       if (_rows.isEmpty) {
         final cached = await _cacheStore.read(_homeCacheKey());
-        if (cached != null && _rows.isEmpty) {
+        if (cached != null && _rows.isEmpty && _kidsMode == kids) {
           // Nothing tells the age of what is on television: it never shows
           // under a filter, so no place waits for it there.
           _rows = activeParentalFilter.isActive
@@ -1054,15 +1155,18 @@ class HomeViewModel extends ChangeNotifier {
 
       Future<void> loadConfigItem(HomeSectionConfig cfg) async {
         if (_disposedVjod) return;
+        final kids = _kidsMode;
         List<HomeRow> sectionRows;
         var failed = false;
         try {
           sectionRows = await _loadConfig(cfg, forceRefresh: forceRefresh);
-          _gaveNothing.remove(cfg.stableId);
+          if (_disposedVjod || _kidsMode != kids) return;
+          _noteAnswer(cfg);
         } catch (e) {
+          if (_disposedVjod || _kidsMode != kids) return;
           failed = true;
-          _gaveNothing[cfg.stableId] = cfg;
           debugPrint('[Home] Failed to load section $cfg: $e');
+          _noteFailure(cfg, e);
           final hasVisibleRow = _rowsForConfig(
             _rows,
             cfg,
@@ -1080,17 +1184,20 @@ class HomeViewModel extends ChangeNotifier {
         // most likely a source that didn't answer: the row stays, and the
         // section is asked again shortly.
         if (!failed && sectionRows.every((r) => r.items.isEmpty)) {
-          if (!_emptyIsMeaningful.contains(cfg.type)) {
-            _gaveNothing[cfg.stableId] = cfg;
-          }
-          if (keepsRowsOnEmpty(
+          final keepsRow = keepsRowsOnEmpty(
             type: cfg.type,
             hasVisibleRow: _rowsForConfig(_rows, cfg)
                 .any((r) => !r.isLoading && r.items.isNotEmpty),
-          )) {
-            _retryEmptySectionsSoon();
-            return;
+          );
+          // The banner is drawn elsewhere: its section never has a row.
+          if (!_emptyIsMeaningful.contains(cfg.type) &&
+              cfg.type != HomeSectionType.mediaBar) {
+            _gaveNothing[cfg.stableId] = cfg;
+            if (keepsRow || _emptyAskedAgain.add(cfg.stableId)) {
+              _retryEmptySectionsSoon();
+            }
           }
+          if (keepsRow) return;
         }
         final currentConfigs = _prefs.activeHomeSectionConfigs;
         final isStillActive = currentConfigs.any((c) => c.stableId == cfg.stableId);
@@ -1098,7 +1205,12 @@ class HomeViewModel extends ChangeNotifier {
         // Cleanup runs even when the load failed, so the section's loading
         // placeholder is cleared instead of spinning forever.
         final loadedRows = sectionRows
-            .map((r) => r.copyWith(items: _filterEmptyElements(r.items)))
+            .map(
+              (r) => r.copyWith(
+                items: _filterEmptyElements(r.items),
+                fetchedAt: clock.now(),
+              ),
+            )
             .where(
               (r) => r.items.isNotEmpty || r.rowType == HomeRowType.liveTv,
             )
@@ -1208,7 +1320,8 @@ class HomeViewModel extends ChangeNotifier {
       );
       if (_disposedVjod) return;
 
-      _saveRowCache();
+      // Otherwise these rows are the other side's, and a load follows.
+      if (_kidsMode == kids) _saveRowCache();
       // The Replay row comes with « Continuer », whatever its form; without
       // it, it still finds its place.
       if (!showMergedResume && !_rows.any((r) => r.id == replayRowId)) {
@@ -1356,6 +1469,19 @@ class HomeViewModel extends ChangeNotifier {
         }
         reconciledRows.add(placeholder);
       }
+    }
+
+    // What is on now goes by « Continuer », but shows without it too: it
+    // stays after the row it follows.
+    String? above;
+    for (final row in currentRows) {
+      if (_liveRowIds.contains(row.id) &&
+          row.items.isNotEmpty &&
+          !reconciledRows.any((r) => r.id == row.id)) {
+        final at = reconciledRows.indexWhere((r) => r.id == above);
+        reconciledRows.insert(at + 1, row);
+      }
+      if (reconciledRows.any((r) => r.id == row.id)) above = row.id;
     }
 
     return reconciledRows;
@@ -1948,8 +2074,19 @@ class HomeViewModel extends ChangeNotifier {
     if (index >= 0 &&
         _rows[index].items.isNotEmpty &&
         rowInUse?.call() == id &&
-        !_prefs.get(UserPreferences.kidsModeEnabled) &&
+        !_kidsMode &&
+        !(id == tvNowRowId && activeParentalFilter.isActive) &&
         !sameCards(_rows[index], row)) {
+      final fresh = {
+        for (final item in row?.items ?? const <AggregatedItem>[])
+          item.id: item,
+      };
+      if (!_rows[index].items.any((item) => fresh.containsKey(item.id))) return;
+      _rows = List.of(_rows);
+      _rows[index] = _rows[index].copyWith(
+        items: [for (final item in _rows[index].items) fresh[item.id] ?? item],
+      );
+      notifyListeners();
       return;
     }
     if (row == null) {
@@ -2017,6 +2154,7 @@ class HomeViewModel extends ChangeNotifier {
     // comes first, the remote's focus waits with it.
     bool placeWaits() =>
         _rows.any((r) => r.id == tvNowRowId && r.items.isEmpty);
+    final kids = _kidsMode;
     final giveUp = placeWaits()
         ? Timer(const Duration(seconds: 4), () {
             if (placeWaits()) _placeLiveRow(tvNowRowId, null);
@@ -2028,6 +2166,13 @@ class HomeViewModel extends ChangeNotifier {
       ask(_loadRecordingsRow),
     ]);
     giveUp?.cancel();
+    if (_disposedVjod || _kidsMode != kids) return;
+    // Seen or not, an answer that is missing is asked for again soon.
+    _liveUnanswered = _liveAskedAt != null && !(answers[0].$2 && answers[1].$2);
+    if (_liveUnanswered) {
+      _liveAskedAt = null;
+      _retryEmptySectionsSoon();
+    }
     for (final (i, id) in const [sportLiveRowId, tvNowRowId, recordingsRowId].indexed) {
       final (row, answered) = answers[i];
       if (answered) {
@@ -2216,7 +2361,9 @@ class HomeViewModel extends ChangeNotifier {
   Future<void> refreshReplay() async {
     // VJOD 5.52: the row lives in its own tab; no retry, no noise.
     if (!replayRowOnHome) return;
+    final kids = _kidsMode;
     final row = await _loadReplayRow();
+    if (_kidsMode != kids) return;
     final index = _rows.indexWhere((r) => r.id == replayRowId);
     if (row == null && index < 0 && !_replayRetried) {
       // Just after launch Ma TV's address may still be on its way from
@@ -2251,7 +2398,9 @@ class HomeViewModel extends ChangeNotifier {
   /// Back from a film: the IPTV row follows, added after the library's own
   /// Continue row when it wasn't there, removed when nothing is left.
   Future<void> _refreshIptvResume() async {
+    final kids = _kidsMode;
     final row = await _loadIptvResumeRow();
+    if (_kidsMode != kids) return;
     final index = _rows.indexWhere((r) => r.id == iptvResumeRowId);
     if (row == null) {
       if (index >= 0) {
