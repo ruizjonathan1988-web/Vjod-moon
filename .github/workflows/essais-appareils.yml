@@ -48,7 +48,7 @@ jobs:
 
       # Si seul le déroulé de l'essai change, l'appli déjà construite resserve.
       - id: appli
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: build/app/outputs/flutter-apk
           key: essai-${{ matrix.appareil }}-${{ hashFiles('lib/**', 'integration_test/**', 'assets/**', 'android/**', 'packages/**', 'pubspec.*') }}
@@ -69,6 +69,13 @@ jobs:
           bash tool/retry_net.sh construction.txt flutter build apk --debug --target-platform android-x64 \
             --target integration_test/essais/essais_app.dart --dart-define=VJOD_SERVEUR=http://localhost:8200 $options \
             || { tail -60 construction.txt; exit 1; }
+
+      # Gardée tout de suite : un essai raté ne doit pas la perdre.
+      - if: steps.appli.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/app/outputs/flutter-apk
+          key: ${{ steps.appli.outputs.cache-primary-key }}
 
       - name: Essais
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
