@@ -19,6 +19,7 @@ import '../../../data/services/vjod/xtream_catalog.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/clock_format.dart';
+import '../../../util/vjod_text.dart';
 import '../../layout/screen_form.dart';
 import '../../navigation/destinations.dart';
 import '../../navigation/playback_launcher.dart';
@@ -435,6 +436,22 @@ class _TonightScreenState extends State<TonightScreen> {
     }
     final pick = _current;
     if (_failed || pick == null) {
+      // Another answer brings nothing more from a server that says nothing.
+      final silent = _failed || (_view?.serverSilent ?? false);
+      final change = _ActionButton(
+        label: l10n.tonightChangeAnswers,
+        icon: Icons.tune_rounded,
+        primary: !silent,
+        autofocus: !silent,
+        onTap: () => setState(() => _phase = _Phase.questions),
+      );
+      final retry = _ActionButton(
+        label: l10n.tonightRetry,
+        icon: Icons.refresh_rounded,
+        primary: silent,
+        autofocus: silent,
+        onTap: () => _go(),
+      );
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -442,7 +459,15 @@ class _TonightScreenState extends State<TonightScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                l10n.tonightNothing,
+                silent
+                    ? vjodText(
+                        context,
+                        fr: 'Ton serveur ne répond pas. Réessaie dans un instant.',
+                        en: 'Your server isn\'t answering. Try again in a moment.',
+                        ru: 'Сервер не отвечает. Попробуй ещё раз чуть позже.',
+                        zh: '你的服务器没有响应，请稍后再试。',
+                      )
+                    : l10n.tonightNothing,
                 textAlign: TextAlign.center,
                 style: TextStyle(color: onBg, fontSize: 17),
               ),
@@ -451,20 +476,7 @@ class _TonightScreenState extends State<TonightScreen> {
                 spacing: 12,
                 runSpacing: 12,
                 alignment: WrapAlignment.center,
-                children: [
-                  _ActionButton(
-                    label: l10n.tonightChangeAnswers,
-                    icon: Icons.tune_rounded,
-                    primary: true,
-                    autofocus: true,
-                    onTap: () => setState(() => _phase = _Phase.questions),
-                  ),
-                  _ActionButton(
-                    label: l10n.tonightRetry,
-                    icon: Icons.refresh_rounded,
-                    onTap: () => _go(),
-                  ),
-                ],
+                children: silent ? [retry, change] : [change, retry],
               ),
             ],
           ),

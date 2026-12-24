@@ -2978,9 +2978,11 @@ class RowDataSource {
   /// What the library offers for Tonight: movies and series nobody
   /// finished, a draw at random and the best rated, the next episode of
   /// every series in progress with its series, and the favourites, for an
-  /// evening of comfort.
+  /// evening of comfort. [answered] is false when the server didn't answer a
+  /// single one of these.
   Future<
     ({
+      bool answered,
       List<AggregatedItem> movies,
       List<AggregatedItem> series,
       List<({AggregatedItem episode, AggregatedItem series})> nextUp,
@@ -2989,6 +2991,7 @@ class RowDataSource {
   >
   loadTonightLibrary(String serverId) async {
     const fields = '$_fields,ProviderIds,ChildCount';
+    var answered = false;
 
     Future<List<AggregatedItem>> draw(
       List<String> types, {
@@ -2999,10 +3002,10 @@ class RowDataSource {
       required int limit,
     }) async {
       try {
-        return await _searchVisibleLibraryItems(
-          serverId,
-          types,
-          (parentId) => _getItemsWithFallback(
+        return await _searchVisibleLibraryItems(serverId, types, (
+          parentId,
+        ) async {
+          final response = await _getItemsWithFallback(
             parentId: parentId,
             includeItemTypes: types,
             filters: filters,
@@ -3012,8 +3015,10 @@ class RowDataSource {
             recursive: true,
             limit: limit,
             fields: fields,
-          ),
-        );
+          );
+          answered = true;
+          return response;
+        });
       } catch (e) {
         debugPrint('[RowDataSource] Tonight draw of $types failed: $e');
         return const [];
@@ -3024,6 +3029,7 @@ class RowDataSource {
     nextUp() async {
       try {
         final row = await loadNextUp(serverId);
+        answered = true;
         final episodes = row.items
             .where((e) => e.type == 'Episode' && e.seriesId != null)
             .take(25)
@@ -3081,6 +3087,7 @@ class RowDataSource {
       movies.putIfAbsent(item.id, () => item);
     }
     return (
+      answered: answered,
       movies: movies.values.toList(),
       series: results[2] as List<AggregatedItem>,
       nextUp:

@@ -49,12 +49,16 @@ class TonightView {
   /// without a time limit, or when nothing on the server fits.
   final List<TonightPlan> plans;
 
+  /// The server didn't answer: an empty [result] says nothing of the answers.
+  final bool serverSilent;
+
   const TonightView({
     required this.result,
     required this.answers,
     this.precision,
     this.stalled,
     this.plans = const [],
+    this.serverSilent = false,
   });
 }
 
@@ -462,6 +466,7 @@ class TonightService {
       return _discoverCandidates(seerr, answers, forceRefresh);
     }
 
+    var serverSilent = false;
     Future<Object?> libraryPool() async {
       try {
         return await _libraryCandidates(
@@ -472,6 +477,7 @@ class TonightService {
         );
       } catch (e) {
         debugPrint('[Tonight] Library failed: $e');
+        serverSilent = true;
         return const <TonightCandidate>[];
       }
     }
@@ -637,6 +643,7 @@ class TonightService {
       answers: answers,
       precision: precision,
       plans: plans,
+      serverSilent: serverSilent,
       stalled: kidsMode ? null : await _stalledRequest(source, serverId),
     );
   }
@@ -785,6 +792,7 @@ class TonightService {
   ) async {
     final profile = _profile;
     final lib = await source.loadTonightLibrary(serverId);
+    if (!lib.answered) throw StateError('no answer from the server');
     final items = <TonightCandidate>[
       for (final next in lib.nextUp)
         _fromLibrary(next.series, images, episode: next.episode),

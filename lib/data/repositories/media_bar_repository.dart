@@ -125,6 +125,8 @@ class MediaBarRepository {
       allParentIds.addAll(collectionIds);
     }
 
+    // Whether every library that was asked answered.
+    var allAnswered = viewsError == null;
     try {
       final allItems = <Map<String, dynamic>>[];
 
@@ -150,6 +152,7 @@ class MediaBarRepository {
             allItems.addAll(batch);
           } catch (_) {
             // Keep fetching remaining libraries if one fails
+            allAnswered = false;
           }
         }
       }
@@ -193,6 +196,11 @@ class MediaBarRepository {
       }
 
       if (selected.isEmpty) {
+        // Nothing failed: what was drawn isn't for the age allowed here, and
+        // Home starts with its rows.
+        if (allAnswered && allItems.any(activeParentalFilter.isBlockedRaw)) {
+          return const MediaBarDisabled();
+        }
         return const MediaBarError('No items with backdrop images found');
       }
 
