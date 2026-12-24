@@ -105,12 +105,21 @@ class _RommSettingsScreenState extends State<RommSettingsScreen> {
   }
 
   Future<void> _disconnect() async {
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
     await RommStore.disconnect();
+    // Sans la clé d'ici, Ma TV reprend la main quand elle a RomM.
+    await RommStore.load();
     if (!mounted) return;
     setState(() {
-      _connected = false;
-      _message =
-          'RomM est débranché. Tu peux aussi supprimer le jeton « VJOD » dans ton profil RomM.';
+      _busy = false;
+      _connected = RommStore.configured;
+      _viaMaTv = RommStore.viaMaTv;
+      _message = _viaMaTv
+          ? 'La clé de cet appareil est effacée : VJOD passe maintenant par Ma TV.'
+          : 'RomM est débranché. Tu peux aussi supprimer le jeton « VJOD » dans ton profil RomM.';
       _messageIsError = false;
     });
   }

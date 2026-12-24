@@ -347,6 +347,17 @@ String deviceGamesCountSummary(List<LocalGame> games) {
   return '$total : ${parts.join(', ')}';
 }
 
+/// Les fichiers vus mais laissés de côté faute de savoir les lire, ou null.
+/// [archives] : combien sont des .7z ou des .rar.
+String? deviceGamesUnsupportedLabel(int files, int archives) {
+  if (files <= 0) return null;
+  final ignored = files == 1 ? '1 fichier ignoré' : '$files fichiers ignorés';
+  final said = '$ignored : ce format n\'est pas pris en charge.';
+  if (archives <= 0) return said;
+  return '$said Pour un .7z ou un .rar, décompresse-le puis relance la '
+      'recherche.';
+}
+
 String _twoDigits(int n) => n.toString().padLeft(2, '0');
 
 /// « Dernière recherche : à l'instant », « il y a 5 min », « aujourd'hui à

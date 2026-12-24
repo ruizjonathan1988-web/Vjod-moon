@@ -27,6 +27,7 @@ import '../../../util/game_artwork_cache.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/merged_game_library.dart';
 import '../../../util/games/romm.dart';
+import '../../../util/games/romm_service.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/grid_focus_node_mixin.dart';
 import '../../../util/platform_detection.dart';
@@ -45,6 +46,7 @@ import '../../widgets/games/game_origin_badge.dart';
 import '../../widgets/games/game_origin_filter_bar.dart';
 import '../../widgets/games/local_game_cover.dart';
 import '../../widgets/media_card.dart';
+import '../../widgets/vjod/vjod_widgets.dart';
 
 import '../../widgets/local_search_field.dart';
 
@@ -109,6 +111,7 @@ class _GameSystemScreenState extends State<GameSystemScreen>
         debugLabel: 'game_alpha_${letter.isEmpty ? 'all' : letter}',
       ),
   };
+  final FocusNode _retryFocus = FocusNode(debugLabel: 'game_server_retry');
   final ScrollController _gridScrollController = ScrollController();
   late final GameSystemBrowseViewModel _browse;
   RetroArtworkActivityGate? _retroArtworkActivityGate;
@@ -397,6 +400,7 @@ class _GameSystemScreenState extends State<GameSystemScreen>
     _searchFocus.removeListener(_onSearchFocusChanged);
     _searchController.dispose();
     _searchFocus.dispose();
+    _retryFocus.dispose();
     for (final node in _alphaLetterFocusNodes.values) {
       node.dispose();
     }
@@ -462,6 +466,9 @@ class _GameSystemScreenState extends State<GameSystemScreen>
       });
     }
     _scheduleBackdropSettle();
+    // La ligne « Réessayer » s'en va : la télécommande ne reste pas dans le
+    // vide.
+    if (!_browse.serverMissing && _retryFocus.hasFocus) _restoreAlphaFocus();
     setState(() {});
   }
 
@@ -648,7 +655,11 @@ class _GameSystemScreenState extends State<GameSystemScreen>
             children: [
               Text(l10n.failedToLoadLibrary, textAlign: TextAlign.center),
               const SizedBox(height: 12),
-              FilledButton(onPressed: _browse.load, child: Text(l10n.retry)),
+              FilledButton(
+                autofocus: true,
+                onPressed: () => unawaited(_loadGamesAndArtwork()),
+                child: Text(l10n.retry),
+              ),
             ],
           ),
         ),
@@ -663,6 +674,8 @@ class _GameSystemScreenState extends State<GameSystemScreen>
           horizontalPadding: horizontalPadding,
           showDetails: showDetails,
         ),
+        if (_browse.serverMissing)
+          _buildServerMissing(desktopScale, horizontalPadding),
         Expanded(
           child: _browse.visibleGames.isEmpty
               ? Center(child: Text(AppLocalizations.of(context).noItemsFound))
@@ -679,6 +692,50 @@ class _GameSystemScreenState extends State<GameSystemScreen>
                 ),
         ),
       ],
+    );
+  }
+
+  /// Seuls les jeux de l'appareil sont là : le dit, avec de quoi réessayer.
+  Widget _buildServerMissing(double scale, double side) {
+    void retry() => unawaited(_loadGamesAndArtwork());
+    return Padding(
+      padding: EdgeInsets.fromLTRB(side, 8 * scale, side, 4 * scale),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Wrap(
+          spacing: 14 * scale,
+          runSpacing: 8 * scale,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              isRommLibrary(widget.libraryId)
+                  ? RommStore.failure
+                  : 'Les jeux du serveur ne répondent pas.',
+              style: TextStyle(
+                color: AppColorScheme.onSurface.withValues(alpha: 0.7),
+                fontSize: 16 * scale,
+              ),
+            ),
+            VjodFocusable(
+              focusNode: _retryFocus,
+              onTap: retry,
+              onKeyEvent: (_, event) =>
+                  event.isActionable &&
+                      event.logicalKey.isUpKey &&
+                      _restoreAlphaFocus()
+                  ? KeyEventResult.handled
+                  : KeyEventResult.ignored,
+              builder: (context, focused) => VjodButton(
+                label: _browse.retrying ? 'Nouvel essai…' : 'Réessayer',
+                compact: true,
+                ringed: focused,
+                scale: scale,
+                onTap: retry,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1340,6 +1397,16 @@ class _GameSystemScreenState extends State<GameSystemScreen>
                       if (event is KeyDownEvent) {
                         _guardAgainstTvBackReplay();
                       }
+                      return KeyEventResult.handled;
+                    }
+                    // « Réessayer » est à gauche : sans ça, on ne l'atteint
+                    // pas depuis les colonnes de droite.
+                    if (_browse.serverMissing &&
+                        index < columnCount &&
+                        event.isActionable &&
+                        event.logicalKey.isUpKey &&
+                        _retryFocus.context != null) {
+                      _retryFocus.requestFocus();
                       return KeyEventResult.handled;
                     }
                     // Right-edge traversal is stopped by [stopRightTraversal]

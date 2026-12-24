@@ -51,6 +51,12 @@ class SeerrPageCache {
   static bool cacheable(String method, String path) =>
       method.toUpperCase() == 'GET' && _cacheable.hasMatch(path.split('?').first);
 
+  /// Whether a [method] call on [path] may make what is kept wrong. Having
+  /// Seerr look at its downloads again, which « En route » asks for on every
+  /// visit of an administrator, writes to no list.
+  static bool outdates(String method, String path) =>
+      method.toUpperCase() != 'GET' && !path.contains('/settings/jobs/');
+
   /// How an answer kept since [at] is used [now].
   static SeerrCacheUse useFor(DateTime at, DateTime now) {
     final age = now.difference(at);
@@ -171,7 +177,7 @@ class SeerrCacheReadInterceptor extends Interceptor {
   Future<void> onRequest(RequestOptions options, RequestInterceptorHandler handler) async {
     if (!SeerrPageCache.cacheable(options.method, options.path)) {
       // A request, a watchlist change, a cancel: what is kept may be wrong.
-      if (options.method.toUpperCase() != 'GET') SeerrPageCache.clear();
+      if (SeerrPageCache.outdates(options.method, options.path)) SeerrPageCache.clear();
       return handler.next(options);
     }
     if (options.extra[SeerrPageCache.refreshFlag] == true) return handler.next(options);

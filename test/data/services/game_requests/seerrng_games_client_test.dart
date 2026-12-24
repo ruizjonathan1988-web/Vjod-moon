@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -19,6 +20,9 @@ class _FakeSeerrng implements HttpClientAdapter {
   final bodies = <Object?>[];
   final Map<String, (int, Object?)> answers = {};
 
+  /// Ce qui retient une réponse, par appel.
+  final Map<String, Future<void>> waits = {};
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -28,6 +32,7 @@ class _FakeSeerrng implements HttpClientAdapter {
     calls.add(options);
     bodies.add(options.data);
     final key = '${options.method} ${options.uri.path}';
+    await waits[key];
     final (status, body) = answers[key] ?? (404, {'message': 'Not found'});
     return ResponseBody.fromString(
       jsonEncode(body),
@@ -339,6 +344,15 @@ void main() {
       );
     });
 
+    test('une autre appli à cette adresse n\'est pas prise pour SeerrNG', () async {
+      final (client, fake) = _client();
+      fake.answers['GET $_api/request/software/catalog/systems'] = (
+        200,
+        '<!DOCTYPE html>',
+      );
+      await expectLater(client.systems(), throwsA(isA<GameRequestsException>()));
+    });
+
     test('pas réglé : aucune requête, erreur propre', () async {
       final fake = _FakeSeerrng();
       final client = SeerrngGamesClient(
@@ -519,6 +533,124 @@ void main() {
             .slug,
         'ps4',
       );
+    });
+
+    // La recherche partait sans les consoles, ne trouvait rien et ne
+    // repartait jamais.
+    testWidgets('un jeu tapé avant que les consoles soient lues est cherché', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final (client, fake) = _client();
+      final gate = Completer<void>();
+      fake.waits['GET $_api/request/software/catalog/systems'] = gate.future;
+      fake.answers['GET $_api/request/software/catalog/systems'] = (
+        200,
+        _systemsAnswer(),
+      );
+      fake.answers['GET $_api/request/software/status'] = (
+        200,
+        {'results': []},
+      );
+      fake.answers['GET $_api/request/software/catalog/popular'] = (
+        200,
+        {'results': []},
+      );
+      fake.answers['GET $_api/request/software/catalog/search'] = (
+        200,
+        {
+          'results': [
+            {'igdbId': 7346, 'title': 'Tetris'},
+          ],
+        },
+      );
+      await tester.pumpWidget(app(client));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'tetris');
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump();
+      expect(find.text('Aucun jeu trouvé.'), findsNothing);
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(MediaCard), findsOneWidget);
+    });
+
+    testWidgets('arrêter un jeu en route se confirme, et l\'état se remet à jour '
+        'après une coupure', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final (client, fake) = _client();
+      Map<String, Object?> entry(String status) =>
+          _statusEntry(9, 1103, 'Super Metroid', status, cancel: true);
+      const status = 'GET $_api/request/software/status';
+      fake.answers[status] = (
+        200,
+        {
+          'results': [entry('downloading')],
+        },
+      );
+      fake.answers['POST $_api/request/software/status/9/cancel'] = (200, {});
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fr'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: GameRequestDetailScreen(
+            game: const CatalogGame(igdbId: 1103, title: 'Super Metroid'),
+            system: _snes,
+            client: client,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Arrêter le téléchargement'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Garder'));
+      await tester.pumpAndSettle();
+      expect(fake.calls.where((c) => c.method == 'POST'), isEmpty);
+
+      // VJOD caché : plus rien n'est demandé jusqu'au retour.
+      for (final state in const [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      final before = fake.calls.length;
+      await tester.pump(const Duration(seconds: 40));
+      expect(fake.calls, hasLength(before));
+      for (final state in const [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+
+      fake.answers[status] = (502, {});
+      await tester.pump(const Duration(seconds: 16));
+      await tester.pumpAndSettle();
+      fake.answers[status] = (
+        200,
+        {
+          'results': [entry('importing')],
+        },
+      );
+      await tester.pump(const Duration(seconds: 16));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Rangement'), findsOneWidget);
+
+      await tester.tap(find.text('Arrêter le téléchargement'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Arrêter'));
+      await tester.pumpAndSettle();
+      expect(fake.calls.where((c) => c.method == 'POST'), hasLength(1));
+      expect(find.text('Demander'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('pas encore réglé : invite à relier SeerrNG', (tester) async {

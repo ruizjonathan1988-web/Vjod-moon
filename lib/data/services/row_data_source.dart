@@ -31,6 +31,7 @@ import '../viewmodels/live_tv_guide_view_model.dart';
 import 'custom_external_lists_service.dart';
 import 'plugin_sync_service.dart';
 import 'home_highlights.dart';
+import 'user_data_sync.dart';
 import 'seerr/abandoned.dart';
 import 'seerr/for_you_service.dart' show TasteHistory;
 import '../../util/genre_fr.dart';
@@ -112,7 +113,20 @@ class RowDataSource {
   static void clearRecommendationCache() {
     _recommendationCache.clear();
     _scoredRecommendationsCache.clear();
+    _tasteHistory = null;
   }
+
+  /// The last history read, for one viewer and the ratings they may see. At
+  /// launch the banner, « Ce soir ? » and For You all ask for it within
+  /// seconds, five heavy requests each time.
+  static ({
+    String viewer,
+    ParentalFilter filter,
+    int revision,
+    DateTime at,
+    Future<TasteHistory> history,
+  })?
+  _tasteHistory;
 
   static void _cacheRecommendations(String key, List<Map<String, dynamic>> items) {
     _recommendationCache.remove(key);
@@ -2552,29 +2566,26 @@ class RowDataSource {
   ) async {
     if (wanted.isEmpty) return const {};
     final found = <String>{};
-    await Future.wait([
-      for (final want in wanted)
-        () async {
-          try {
-            final type = want.mediaType == 'tv' ? 'Series' : 'Movie';
-            final res = await _client.itemsApi.getItems(
-              anyProviderIdEquals: 'tmdb.${want.tmdbId}',
-              includeItemTypes: [type],
-              recursive: true,
-              limit: 5,
-              fields: 'ProviderIds',
-              enableTotalRecordCount: false,
-            );
-            final hit = _parseItems(res, serverId).any(
-              (item) =>
-                  item.type == type && item.tmdbId == '${want.tmdbId}',
-            );
-            if (hit) found.add('${want.mediaType}:${want.tmdbId}');
-          } catch (e) {
-            debugPrint('[RowDataSource] Library lookup failed: $e');
-          }
-        }(),
-    ]);
+    // One request per title: four at a time, not up to thirty at once.
+    await mapBounded<({String mediaType, int tmdbId}), void>(wanted, 4, (want) async {
+      try {
+        final type = want.mediaType == 'tv' ? 'Series' : 'Movie';
+        final res = await _client.itemsApi.getItems(
+          anyProviderIdEquals: 'tmdb.${want.tmdbId}',
+          includeItemTypes: [type],
+          recursive: true,
+          limit: 5,
+          fields: 'ProviderIds',
+          enableTotalRecordCount: false,
+        );
+        final hit = _parseItems(res, serverId).any(
+          (item) => item.type == type && item.tmdbId == '${want.tmdbId}',
+        );
+        if (hit) found.add('${want.mediaType}:${want.tmdbId}');
+      } catch (e) {
+        debugPrint('[RowDataSource] Library lookup failed: $e');
+      }
+    });
     return found;
   }
 
@@ -2751,7 +2762,50 @@ class RowDataSource {
   /// series.
   ///
   /// Also returns what the viewer abandoned, as [Abandoned] judges it.
-  Future<TasteHistory> loadTasteHistory(String serverId) async {
+  ///
+  /// The answer serves everyone who asks within five minutes, unless a title
+  /// was watched or favourited since.
+  Future<TasteHistory> loadTasteHistory(String serverId) {
+    final viewer = '$serverId|${_client.userId}';
+    final filter = activeParentalFilter;
+    final revision = userDataSync.revision;
+    final kept = _tasteHistory;
+    if (kept != null &&
+        kept.viewer == viewer &&
+        kept.filter == filter &&
+        kept.revision == revision &&
+        DateTime.now().difference(kept.at) < const Duration(minutes: 5)) {
+      return kept.history;
+    }
+    var missing = false;
+    final history = _readTasteHistory(serverId, () => missing = true);
+    _tasteHistory = (
+      viewer: viewer,
+      filter: filter,
+      revision: revision,
+      at: DateTime.now(),
+      history: history,
+    );
+    // Short of a list, it serves those already waiting, not the next ones.
+    void settle({required bool whole}) {
+      if (!whole && identical(_tasteHistory?.history, history)) {
+        _tasteHistory = null;
+      }
+    }
+
+    unawaited(
+      history.then(
+        (_) => settle(whole: !missing),
+        onError: (_) => settle(whole: false),
+      ),
+    );
+    return history;
+  }
+
+  Future<TasteHistory> _readTasteHistory(
+    String serverId,
+    void Function() onMissing,
+  ) async {
     const seedFields = '$_fields,ProviderIds';
     const recentTypes = ['Movie', 'Episode'];
     const favoriteTypes = ['Movie', 'Series'];
@@ -2774,6 +2828,7 @@ class RowDataSource {
         merge: _byLastPlayed,
       );
     } catch (e) {
+      onMissing();
       debugPrint('[RowDataSource] For You history failed: $e');
     }
 
@@ -2812,6 +2867,7 @@ class RowDataSource {
           series[s.id] = s;
         }
       } catch (e) {
+        onMissing();
         debugPrint('[RowDataSource] For You series lookup failed: $e');
       }
     }
@@ -2838,10 +2894,16 @@ class RowDataSource {
         ),
       );
     } catch (e) {
+      onMissing();
       debugPrint('[RowDataSource] For You favourites failed: $e');
     }
 
-    final abandoned = await _loadAbandoned(serverId, seedFields, lastEpisode);
+    final abandoned = await _loadAbandoned(
+      serverId,
+      seedFields,
+      lastEpisode,
+      onMissing,
+    );
     final dropped = {for (final item in abandoned) item.id};
     return (
       recent: [
@@ -2859,6 +2921,7 @@ class RowDataSource {
     String serverId,
     String fields,
     Map<String, DateTime> lastEpisode,
+    void Function() onMissing,
   ) async {
     Future<List<AggregatedItem>> started(
       List<String> types, {
@@ -2882,6 +2945,7 @@ class RowDataSource {
           merge: _byLastPlayed,
         );
       } catch (e) {
+        onMissing();
         debugPrint('[RowDataSource] Abandoned $types failed: $e');
         return const [];
       }
@@ -2914,9 +2978,11 @@ class RowDataSource {
   /// What the library offers for Tonight: movies and series nobody
   /// finished, a draw at random and the best rated, the next episode of
   /// every series in progress with its series, and the favourites, for an
-  /// evening of comfort.
+  /// evening of comfort. [answered] is false when the server didn't answer a
+  /// single one of these.
   Future<
     ({
+      bool answered,
       List<AggregatedItem> movies,
       List<AggregatedItem> series,
       List<({AggregatedItem episode, AggregatedItem series})> nextUp,
@@ -2925,6 +2991,7 @@ class RowDataSource {
   >
   loadTonightLibrary(String serverId) async {
     const fields = '$_fields,ProviderIds,ChildCount';
+    var answered = false;
 
     Future<List<AggregatedItem>> draw(
       List<String> types, {
@@ -2935,10 +3002,10 @@ class RowDataSource {
       required int limit,
     }) async {
       try {
-        return await _searchVisibleLibraryItems(
-          serverId,
-          types,
-          (parentId) => _getItemsWithFallback(
+        return await _searchVisibleLibraryItems(serverId, types, (
+          parentId,
+        ) async {
+          final response = await _getItemsWithFallback(
             parentId: parentId,
             includeItemTypes: types,
             filters: filters,
@@ -2948,8 +3015,10 @@ class RowDataSource {
             recursive: true,
             limit: limit,
             fields: fields,
-          ),
-        );
+          );
+          answered = true;
+          return response;
+        });
       } catch (e) {
         debugPrint('[RowDataSource] Tonight draw of $types failed: $e');
         return const [];
@@ -2960,6 +3029,7 @@ class RowDataSource {
     nextUp() async {
       try {
         final row = await loadNextUp(serverId);
+        answered = true;
         final episodes = row.items
             .where((e) => e.type == 'Episode' && e.seriesId != null)
             .take(25)
@@ -3017,6 +3087,7 @@ class RowDataSource {
       movies.putIfAbsent(item.id, () => item);
     }
     return (
+      answered: answered,
       movies: movies.values.toList(),
       series: results[2] as List<AggregatedItem>,
       nextUp:

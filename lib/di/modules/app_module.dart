@@ -25,7 +25,10 @@ import '../../data/services/game_requests/seerrng_games_client.dart';
 import '../../data/services/sport/sportarr_client.dart';
 import '../../data/services/trakt/trakt_account.dart';
 import '../../data/services/trakt/trakt_client.dart';
+import '../../data/services/seerr/for_you_service.dart';
+import '../../data/services/seerr/saga_service.dart';
 import '../../data/services/seerr/seerr_age_gate.dart';
+import '../../data/services/tonight/tonight_service.dart';
 import '../../data/services/wikidata/film_awards_client.dart';
 import '../../data/repositories/tmdb_repository.dart';
 import '../../data/repositories/user_views_repository.dart';
@@ -97,6 +100,11 @@ void resetUserScopedSingletons() {
   unregister<AnimeMarkerRepository>();
   unregister<RowDataSource>();
   RowDataSource.clearRecommendationCache();
+  // What the last account watched must not pick the next one's rows: these
+  // keep their answers per server, and every profile shares the server.
+  ForYouService.instance.reset();
+  SagaService.instance.reset();
+  TonightService.instance.reset();
   unregister<ItemMutationRepository>();
   unregister<SearchRepository>();
   unregister<UserViewsRepository>();
@@ -387,6 +395,9 @@ void _registerUserScopedSingletons() {
       _getIt<UserPreferences>(),
       _getIt<MediaServerClient>(),
     ),
+    // Both models listen to objects that outlive them: let go of here, or
+    // every profile change leaves one more Home at work in the background.
+    dispose: (viewModel) => viewModel.dispose(),
   );
   _getIt.registerLazySingleton(
     () => HomeViewModel(
@@ -396,6 +407,7 @@ void _registerUserScopedSingletons() {
       mediaBarViewModel: _getIt<MediaBarViewModel>(),
       multiServerRepo: _getIt<MultiServerRepository>(),
     ),
+    dispose: (viewModel) => viewModel.dispose(),
   );
   _getIt.registerLazySingleton(
     () => ThemeMusicService(

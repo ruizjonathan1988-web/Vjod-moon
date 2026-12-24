@@ -128,3 +128,42 @@ HomeRowShift homeRowShiftFor({
   final opacity = (1.0 - (progress * 1.4)).clamp(0.0, 1.0);
   return HomeRowShift(shift: shift, opacity: opacity);
 }
+
+/// Where the row in use stands once Home's rows went from [before] to
+/// [after], [inUse] being its place until now.
+///
+/// It follows its row, whatever lands or leaves above it. Except when the
+/// viewer just [opened] « Plus d'idées »: that row moves to the very end, and
+/// what it brings takes its place. That is what was asked for, so the place
+/// is kept rather than the row.
+int? homeRowInUse({
+  required List<String> before,
+  required List<String> after,
+  required int? inUse,
+  bool opened = false,
+}) {
+  if (inUse == null || inUse < 0 || inUse >= before.length) return null;
+  if (opened) return inUse < after.length ? inUse : null;
+  final index = after.indexOf(before[inUse]);
+  return index < 0 ? null : index;
+}
+
+/// Where the list scrolls to when rows landing or leaving above the one in
+/// use moved it by [moved] points, so it stays put on screen.
+///
+/// Null leaves the view alone: nothing moved, or the list is still at its
+/// very top, where rows are meant to land, and the row (its bottom at
+/// [rowBottom]) is still on screen. A mouse has no focus to lose, so without
+/// a [remote] the top always stays the top.
+double? homeOffsetKeepingRow({
+  required double offset,
+  required double moved,
+  required double rowBottom,
+  required double viewportHeight,
+  required bool remote,
+}) {
+  if (moved.abs() <= 1.0) return null;
+  if (offset <= 1.0 && (!remote || rowBottom <= viewportHeight)) return null;
+  final target = offset + moved;
+  return target < 0.0 ? 0.0 : target;
+}

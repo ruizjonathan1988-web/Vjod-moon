@@ -212,6 +212,7 @@ void main() {
     WidgetTester tester, {
     Size size = _telephone,
     TonightPick? first,
+    Future<TonightView> Function(TonightAnswers answers)? search,
   }) async {
     PlatformDetection.setInterfaceLayout(
       size == _tele ? InterfaceLayout.desktop : InterfaceLayout.phone,
@@ -225,7 +226,9 @@ void main() {
         locale: const Locale('fr'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: TonightScreen(search: (a) async => _view(a, first: first)),
+        home: TonightScreen(
+          search: search ?? (a) async => _view(a, first: first),
+        ),
       ),
     );
     await tester.pump();
@@ -259,6 +262,40 @@ void main() {
     await go(tester);
     expect(saved().exactMinutes, 160);
     expect(find.textContaining('2 h 40'), findsWidgets);
+  });
+
+  testWidgets('rien trouvé : la faute au serveur seulement quand il se tait', (
+    tester,
+  ) async {
+    const silent = 'Ton serveur ne répond pas. Réessaie dans un instant.';
+    TonightView nothing(TonightAnswers a, {required bool serverSilent}) =>
+        TonightView(
+          answers: a,
+          result: TonightResult.empty,
+          serverSilent: serverSilent,
+        );
+    var asked = 0;
+    await open(
+      tester,
+      search: (a) async => switch (asked++) {
+        0 => nothing(a, serverSilent: true),
+        1 => throw StateError('coupure'),
+        _ => nothing(a, serverSilent: false),
+      },
+    );
+    await go(tester);
+    expect(find.text(silent), findsOneWidget);
+    expect(find.textContaining('Rien ne colle'), findsNothing);
+
+    await press(tester, 'Réessayer');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(asked, 2);
+    expect(find.text(silent), findsOneWidget);
+
+    await press(tester, 'Réessayer');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(silent), findsNothing);
+    expect(find.textContaining('Rien ne colle'), findsOneWidget);
   });
 
   testWidgets('l\'heure de coucher remplace la durée', (tester) async {
