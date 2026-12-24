@@ -2831,7 +2831,45 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
   }
 
+  /// Change quand la personne passe à autre chose : elle reprend la partie, ou
+  /// lance une autre action du menu. La fin d'une attente plus ancienne n'a
+  /// alors plus rien à faire au jeu.
+  int _menuTurn = 0;
+
+  /// Le tour de la dernière sauvegarde demandée au chargement, et celui de la
+  /// dernière relance demandée : une demande répétée ne se plaint pas.
+  int _loadTurn = 0;
+  int _restartTurn = 0;
+
+  /// L'attente commencée au tour [turn] finit sur le menu où elle est partie.
+  /// Sinon la personne joue déjà, ou répond à une question, ou lit une autre
+  /// page.
+  bool _stillInMenu(int turn) =>
+      mounted &&
+      !_exiting &&
+      !_savingForExit &&
+      turn == _menuTurn &&
+      _overlayOpen &&
+      !_confirmingExit &&
+      !_settingsOpen &&
+      !_controllerMappingOpen;
+
+  /// Referme le menu après l'attente commencée au tour [turn], s'il est resté
+  /// tel quel. Rend faux si la personne est ailleurs.
+  bool _closeOverlayAfter(int turn) {
+    if (!_stillInMenu(turn)) return false;
+    _closeOverlay();
+    return true;
+  }
+
+  /// Ce qui n'a pas été fait parce que la personne est passée à autre chose.
+  void _sayLeftAside(String message) {
+    if (_exiting || _savingForExit || _error != null) return;
+    _showTransientMessage(message, duration: const Duration(seconds: 6));
+  }
+
   void _leaveOverlay() {
+    _menuTurn++;
     _overlayOpen = false;
     _settingsOpen = false;
     _controllerMappingOpen = false;
@@ -3074,8 +3112,28 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
   }
 
+  /// L'envoi en route, et le tour du menu où il est parti.
+  Future<bool>? _sending;
+  int _sendingTurn = 0;
+
+  /// La partie en route est celle qu'on a sous les yeux : le jeu n'a pas bougé
+  /// depuis.
+  bool get _sendingThisState => _sending != null && _sendingTurn == _menuTurn;
+
   /// True only when the state actually reached the server.
-  Future<bool> _persistState() async {
+  Future<bool> _persistState() {
+    late final Future<bool> sending;
+    sending = _sendState(_sending).whenComplete(() {
+      if (identical(_sending, sending)) _sending = null;
+    });
+    _sending = sending;
+    _sendingTurn = _menuTurn;
+    return sending;
+  }
+
+  /// [before] : l'envoi d'avant. De front, sa partie plus vieille pourrait
+  /// arriver en dernier et rester.
+  Future<bool> _sendState(Future<bool>? before) async {
     // Dernier filet : rien d'ici ne remplace la sauvegarde d'un invité.
     if (_leavesSaveAlone) return false;
     final games = _gamesApi;
@@ -3085,6 +3143,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     // le joueur a le droit de fermer le menu et de sauvegarder dans le jeu.
     final pile = _pileMark;
     final seen = pile?.current();
+    try {
+      await before;
+    } catch (_) {
+      // Celui-là a déjà dit son échec.
+    }
     // Jamais à l'aveugle : une sauvegarde pas encore lue (source muette au
     // lancement, nouvelle partie) l'est d'abord. Si elle ne répond toujours
     // pas, l'erreur remonte et rien n'est remplacé.
@@ -3121,23 +3184,40 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       : 'Impossible de sauvegarder la partie.';
 
   Future<void> _saveState() async {
+    if (_sendingThisState) {
+      _showTransientMessage('Ta partie est déjà en train de se sauvegarder.');
+      return;
+    }
+    final turn = ++_menuTurn;
     var saved = false;
     try {
       saved = await _persistState();
     } catch (_) {
       // Le joueur le sait juste après, comme pour un état vide.
     }
+    // « Sauvegarder et quitter » attend ce même envoi : il en dit la fin.
+    if (_savingForExit && !_exiting) return;
+    if (_exiting) {
+      // L'écran s'en va : la fiche le dira.
+      if (!saved && mounted) {
+        GameExitNotice.keep(widget.gameId, _saveFailedMessage);
+      }
+      return;
+    }
+    // Gardée ici faute de RomM : dit maintenant, le joueur éteint parfois sans
+    // repasser par la fiche.
+    final kept = saved && mounted && _gamesApi is RommGamesApi
+        ? RommGamesApi.takeKeptNotice()
+        : null;
+    final closed = _closeOverlayAfter(turn);
     if (!saved) {
       _showTransientMessage(_saveFailedMessage);
-    } else if (_gamesApi is RommGamesApi) {
-      // Gardée ici faute de RomM : dit maintenant, le joueur éteint parfois
-      // sans repasser par la fiche.
-      final kept = RommGamesApi.takeKeptNotice();
-      if (kept != null) {
-        _showTransientMessage(kept, duration: const Duration(seconds: 8));
-      }
+    } else if (kept != null) {
+      _showTransientMessage(kept, duration: const Duration(seconds: 8));
+    } else if (!closed && _error == null) {
+      // Le menu qui se referme le disait.
+      _showTransientMessage('Partie sauvegardée.');
     }
-    if (mounted) _closeOverlay();
   }
 
   /// Leaves only once the state is stored. Exiting on a failed save is the
@@ -3148,7 +3228,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     setState(() => _savingForExit = true);
     var saved = false;
     try {
-      saved = await _persistState();
+      // « Sauvegarder », puis « Quitter » : cette partie-là est déjà en route.
+      final sending = _sendingThisState ? _sending : null;
+      saved = await (sending ?? _persistState());
     } catch (_) {
       saved = false;
     }
@@ -3165,6 +3247,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   Future<void> _loadState() => _loadFrom(() async {
     final games = _gamesApi;
     if (games == null) return null;
+    try {
+      // Une partie encore en route est celle qu'on veut reprendre.
+      await _sending;
+    } catch (_) {
+      // Son échec est déjà dit : celle d'avant est toujours rangée.
+    }
     return _fetchStoredSave(games);
   });
 
@@ -3175,10 +3263,19 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   );
 
   Future<void> _loadFrom(Future<List<int>?> Function() read) async {
+    final turn = _loadTurn = ++_menuTurn;
     try {
       final save = await read();
       if (save == null || save.isEmpty) {
         _showTransientMessage('Aucune sauvegarde pour ce jeu.');
+      } else if (!_stillInMenu(turn)) {
+        // Elle remplacerait ce qu'on vient de jouer.
+        if (turn == _loadTurn) {
+          _sayLeftAside(
+            'Ta sauvegarde est arrivée trop tard : elle n\'a pas été chargée, '
+            'ta partie reste comme elle est.',
+          );
+        }
       } else if (!await _player.loadState(Uint8List.fromList(save))) {
         _showTransientMessage(
           'Cette sauvegarde ne marche pas avec cet émulateur.',
@@ -3189,11 +3286,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     } catch (_) {
       _showTransientMessage('Impossible de charger la sauvegarde.');
     } finally {
-      if (mounted) _closeOverlay();
+      _closeOverlayAfter(turn);
     }
   }
 
   Future<void> _restart() async {
+    final turn = _restartTurn = ++_menuTurn;
     try {
       // _applyOption persists in the background. Re-send and flush the
       // visible values here so an immediate restart cannot race that
@@ -3202,6 +3300,14 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         await _player.setOption(option.id, option.current);
       }
       await _persistOptionsBriefly();
+      if (!_stillInMenu(turn)) {
+        if (turn == _restartTurn) {
+          _sayLeftAside(
+            'Le jeu n\'a pas recommencé : ta partie reste comme elle est.',
+          );
+        }
+        return;
+      }
       await _player.restart();
       _ownGameAfterRestart();
     } on PlatformException catch (e) {
@@ -3213,7 +3319,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     } catch (_) {
       _showTransientMessage('Impossible de recommencer.');
     } finally {
-      if (mounted) _closeOverlay();
+      _closeOverlayAfter(turn);
     }
   }
 
@@ -3232,6 +3338,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
   // Restart immediately because many cores only read these during initialization.
   Future<void> _resetEmulatorSettings() async {
+    final turn = _restartTurn = ++_menuTurn;
     try {
       final options = await _player.getOptions();
       if (options.isEmpty) return;
@@ -3253,12 +3360,21 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             .toList(growable: false);
       });
       await _persistOptionsBriefly();
+      if (!_stillInMenu(turn)) {
+        if (turn == _restartTurn) {
+          _sayLeftAside(
+            'Réglages réinitialisés, sans relancer ta partie : « Recommencer » '
+            'les applique tous.',
+          );
+        }
+        return;
+      }
       await _player.restart();
       _ownGameAfterRestart();
     } catch (_) {
       _showTransientMessage('Impossible de réinitialiser les réglages de l\'émulateur.');
     } finally {
-      if (mounted) _closeOverlay();
+      _closeOverlayAfter(turn);
     }
   }
 
@@ -3275,6 +3391,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   Future<void> _openSettings() async {
+    final turn = _menuTurn;
     // Invoked as an unawaited VoidCallback from the overlay, and unlike its
     // sibling action methods, getOptions() does not swallow its own errors --
     // a throwing core would otherwise surface as an unhandled async error
@@ -3286,7 +3403,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       if (mounted) _showTransientMessage('Impossible de charger les réglages de l\'émulateur.');
       return;
     }
-    if (!mounted) return;
+    if (!_stillInMenu(turn)) return;
     setState(() {
       _options = List.of(options);
       _settingsOpen = true;

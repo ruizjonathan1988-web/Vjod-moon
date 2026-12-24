@@ -168,6 +168,7 @@ class _FakeGamesApi extends GamesApi {
 
   @override
   Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async {
+    if (kind == 'state') await pendingGet?.future;
     if (statesUnreachable && kind == 'state') {
       throw const SocketException('injoignable');
     }
@@ -187,6 +188,9 @@ class _FakeGamesApi extends GamesApi {
 
   /// Serveur lent : la sauvegarde reste en route.
   Completer<void>? pendingPut;
+
+  /// Serveur lent : la sauvegarde demandée n'arrive pas encore.
+  Completer<void>? pendingGet;
 }
 
 /// RomM coupé : il ne rend pas la partie, mais sait garder la nouvelle sur
@@ -1562,6 +1566,172 @@ void main() {
       await letDiskWork(tester, done: () => gamesApi.saves[key]!.first == 1);
       await letDiskWork(tester);
       expect(await tester.runAsync(pile.changed), isTrue);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  /// Une ligne du menu, plus bas dans la liste s'il le faut.
+  Future<void> tapRow(WidgetTester tester, String label) async {
+    final row = find.text(label);
+    await tester.scrollUntilVisible(
+      row,
+      100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pump();
+  }
+
+  testWidgets('« Sauvegarder » deux fois puis « Quitter » : un seul envoi, et sa '
+      'fin laisse la question à l\'écran', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester, startFresh: true);
+      await letDiskWork(tester);
+
+      final sending = gamesApi.pendingPut = Completer<void>();
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await tapRow(tester, 'Sauvegarder la partie');
+      await letDiskWork(tester);
+      await tapRow(tester, 'Sauvegarder la partie');
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining('déjà en train'), findsWidgets);
+      expect(player.saveStateCount, 1);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      await tapRow(tester, 'Quitter');
+      expect(find.text('Continuer à jouer'), findsOneWidget);
+      final resumed = player.resumeCount;
+      sending.complete();
+      await letDiskWork(tester, done: () => gamesApi.saves[key] != null);
+      await letDiskWork(tester);
+      expect(gamesApi.saves[key], [1, 2, 3]);
+      expect(find.text('Continuer à jouer'), findsOneWidget);
+      expect(player.resumeCount, resumed);
+      expect(find.text('Partie sauvegardée.'), findsWidgets);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('« Sauvegarder » puis « Sauvegarder et quitter » : la partie en '
+      'route suffit', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester, startFresh: true);
+      await letDiskWork(tester);
+
+      final sending = gamesApi.pendingPut = Completer<void>();
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await tapRow(tester, 'Sauvegarder la partie');
+      await letDiskWork(tester);
+      await tapRow(tester, 'Quitter');
+      await tapRow(tester, 'Sauvegarder et quitter');
+      await tester.pump();
+      expect(find.text('Sauvegarde…'), findsOneWidget);
+
+      sending.complete();
+      await letDiskWork(
+        tester,
+        done: () => find.text('home').evaluate().isNotEmpty,
+      );
+      expect(player.saveStateCount, 1);
+      expect(gamesApi.saves[gameStateKey('game1', 'snes')], [1, 2, 3]);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('partie reprise avant que la sauvegarde arrive : elle ne remplace '
+      'pas ce qu\'on joue, et ça se dit', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      await openGame(tester, startFresh: true);
+      await letDiskWork(tester);
+
+      final coming = gamesApi.pendingGet = Completer<void>();
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await tapRow(tester, 'Charger la sauvegarde');
+      // Retour : le jeu reprend.
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Reprendre'), findsNothing);
+      final resumed = player.resumeCount;
+
+      coming.complete();
+      await letDiskWork(tester);
+      expect(player.loadedStates, isEmpty);
+      expect(player.resumeCount, resumed);
+      expect(find.textContaining('arrivée trop tard'), findsWidgets);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('« Recommencer » et « Réinitialiser » qui traînent : rien ne '
+      'repart une fois qu\'on est ailleurs', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      player.options = const [
+        GameCoreOption(
+          id: 'option',
+          label: 'Option',
+          current: 'a',
+          choices: ['a', 'b'],
+        ),
+      ];
+      await openGame(tester, startFresh: true);
+      await letDiskWork(tester);
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await tapRow(tester, 'Réglages de l\'émulateur');
+      await tester.pumpAndSettle();
+      expect(find.text('Option:  a'), findsOneWidget);
+      player.emitButton(8, true);
+      await tester.pumpAndSettle();
+
+      // Le serveur ne répond pas : l'attente dure quatre secondes.
+      gamesApi.settingsStall = true;
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await tapRow(tester, 'Recommencer');
+      await tapRow(tester, 'Quitter');
+      var resumed = player.resumeCount;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(player.restartCount, 0);
+      expect(player.resumeCount, resumed);
+      expect(find.text('Continuer à jouer'), findsOneWidget);
+      expect(find.textContaining('n\'a pas recommencé'), findsWidgets);
+
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pumpAndSettle();
+      await tapRow(tester, 'Continuer à jouer');
+      await tester.pumpAndSettle();
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await tapRow(tester, 'Réinitialiser les réglages de l\'émulateur');
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Reprendre'), findsNothing);
+      resumed = player.resumeCount;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(player.restartCount, 0);
+      expect(player.resumeCount, resumed);
+      expect(find.textContaining('Réglages réinitialisés'), findsWidgets);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
