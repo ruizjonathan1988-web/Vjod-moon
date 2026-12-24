@@ -81,6 +81,40 @@ void main() {
       await h.leave(tester);
     });
 
+    testWidgets('image bloquée partout, puis pause : le message de la pause reste', (tester) async {
+      await h.open(tester, five);
+      h.engine.picture();
+      await tester.pump();
+      h.engine.buffer(true);
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(seconds: 10));
+      }
+      expect(find.textContaining('Image bloquée sur toutes les sources'), findsWidgets);
+      await key(tester, LogicalKeyboardKey.mediaPlayPause);
+      expect(find.textContaining('Pause ·'), findsWidgets);
+      h.engine.buffer(false);
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.textContaining('Pause ·'), findsWidgets);
+      await h.leave(tester);
+    });
+
+    testWidgets('en pause, reculer plus loin que le tampon n\'annonce pas de perte', (tester) async {
+      h.kept = DateTime.now().subtract(const Duration(minutes: 3));
+      await h.open(tester, five);
+      h.engine.picture();
+      await tester.pump();
+      await key(tester, LogicalKeyboardKey.mediaPlayPause);
+      for (var i = 0; i < 12; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.mediaRewind);
+      }
+      await tester.pump(const Duration(seconds: 1));
+      await h.settle(tester);
+      expect(last(), '/tv/shift/c1.ts');
+      expect(find.textContaining('Différé'), findsWidgets);
+      expect(find.textContaining('pas été gardée'), findsNothing);
+      await h.leave(tester);
+    });
+
     testWidgets('un message reste affiché quand le moteur redit que tout va bien', (tester) async {
       await h.open(tester, five);
       h.engine.picture();
@@ -369,8 +403,28 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await key(tester, LogicalKeyboardKey.mediaRewind);
       h.engine.position = const Duration(minutes: 9, seconds: 31);
+      await tester.pump(const Duration(seconds: 4));
+      h.engine.position = const Duration(minutes: 9, seconds: 35);
       await tester.pump(const Duration(seconds: 10));
       expect(h.engine.opened, hasLength(1));
+      await h.leave(tester);
+    });
+
+    testWidgets('reculer pendant une vraie coupure : le replay est quand même rouvert', (tester) async {
+      final p = MaTvPlayerHarness.program('Hier', startedAgo: const Duration(hours: 20), length: _hour);
+      await h.open(tester, five, replay: p);
+      h.engine.picture();
+      h.engine.position = const Duration(minutes: 10);
+      await tester.pump();
+      h.engine.fail();
+      await tester.pump(const Duration(milliseconds: 500));
+      h.engine.position = const Duration(minutes: 10, seconds: 1);
+      await tester.pump(const Duration(seconds: 2));
+      await key(tester, LogicalKeyboardKey.mediaRewind);
+      h.engine.position = const Duration(minutes: 9, seconds: 31);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 10));
+      expect(h.engine.opened, hasLength(2));
       await h.leave(tester);
     });
 

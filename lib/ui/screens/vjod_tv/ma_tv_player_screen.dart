@@ -560,8 +560,11 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       _frozenOn.clear();
       if (_frozenSaid) {
         _frozenSaid = false;
-        setState(() => _status = null);
-        _showBanner(time: const Duration(seconds: 2));
+        // En pause, le message de la pause reste.
+        if (_pausedAt == null) {
+          setState(() => _status = null);
+          _showBanner(time: const Duration(seconds: 2));
+        }
       }
     }
     if (!b || _replaying != null || _delay > Duration.zero) return;
@@ -1302,8 +1305,6 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         _showBanner(time: const Duration(seconds: 2));
         return;
       }
-      // Un recul n'est pas une image qui s'arrête.
-      if (_picture) _replayWait?.cancel();
       final pos = _engine.position + Duration(seconds: seconds);
       _trouble.seeked();
       if (pos < Duration.zero && start != null && from != null && from.isAfter(start)) {
@@ -1311,7 +1312,17 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         final to = from.add(pos);
         _openReplayAt(to.isBefore(start) ? start : to);
       } else {
-        unawaited(_engine.seek(pos < Duration.zero ? Duration.zero : pos));
+        final to = pos < Duration.zero ? Duration.zero : pos;
+        if (_picture && (_replayWait?.isActive ?? false)) {
+          // Un recul n'est pas une image qui s'arrête : on recompte une fois
+          // l'image posée au nouvel endroit.
+          final seq = _tuneSeq;
+          _replayWait?.cancel();
+          _replayWait = Timer(const Duration(seconds: 3), () {
+            if (mounted && seq == _tuneSeq) _watchReserve(_engine.position);
+          });
+        }
+        unawaited(_engine.seek(to));
       }
       setState(() => _status = seconds < 0 ? '−30 s' : '+30 s');
       _showBanner(time: const Duration(seconds: 2));
@@ -1356,11 +1367,13 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       if (resume) _resumeHere();
       return;
     }
+    // Reculer plus loin que le tampon n'est pas une perte.
+    final lost = resume && seekBase(_delay, _pausedAt, now) - delay > const Duration(minutes: 1);
     setState(() {
       _delay = delay;
       _pausedAt = null;
       final label = '${_t('Différé', 'Delayed', 'Задержка', '延时')} ${fmtDelay(delay)}';
-      _status = resume && wanted - delay > const Duration(minutes: 1)
+      _status = lost
           ? '${_t('Une partie n’a pas été gardée', 'Part of it was not kept', 'Часть не сохранилась', '部分内容未保留')} · $label'
           : label;
     });
@@ -1551,15 +1564,21 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         _replayCuts.remove(now);
         setState(() => _status = null);
         // Ou bien elle finit sa réserve : si elle s'arrête, c'était une coupure.
-        final seen = _engine.position, seq = _tuneSeq;
-        _replayWait = Timer(const Duration(seconds: 8), () {
-          if (!mounted || seq != _tuneSeq || !_picture || _pausedAt != null || _engine.position > seen) return;
-          _picture = false;
-          _replayCut(seen);
-        });
+        _watchReserve(_engine.position);
         return;
       }
       _reopenHere();
+    });
+  }
+
+  /// L'image doit dépasser [seen] dans les huit secondes.
+  void _watchReserve(Duration seen) {
+    _replayWait?.cancel();
+    final seq = _tuneSeq;
+    _replayWait = Timer(const Duration(seconds: 8), () {
+      if (!mounted || seq != _tuneSeq || !_picture || _pausedAt != null || _engine.position > seen) return;
+      _picture = false;
+      _replayCut(seen);
     });
   }
 
