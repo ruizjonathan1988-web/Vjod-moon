@@ -47,7 +47,11 @@ class VjodShelfLine extends StatefulWidget {
 
   /// Petit appareil : la lumière se place sans glisser.
   final bool still;
-  final Widget Function(int index, ValueChanged<bool> onFocus) card;
+
+  /// La sélection de chaque affiche, dans l'ordre : la lumière la suit même
+  /// quand une affiche change de rangée sans perdre la sélection.
+  final List<FocusNode> nodes;
+  final Widget Function(int index) card;
 
   const VjodShelfLine({
     super.key,
@@ -56,6 +60,7 @@ class VjodShelfLine extends StatefulWidget {
     required this.cardWidth,
     required this.gap,
     required this.scale,
+    required this.nodes,
     required this.card,
     this.lit = false,
     this.still = false,
@@ -69,12 +74,47 @@ class _VjodShelfLineState extends State<VjodShelfLine> {
   int? _focused;
   int _last = 0;
 
-  void _focus(int i, bool on) {
-    if (on) {
-      setState(() => _focused = _last = i);
-    } else if (_focused == i) {
-      setState(() => _focused = null);
+  @override
+  void initState() {
+    super.initState();
+    _listen(widget.nodes);
+    _read();
+  }
+
+  @override
+  void didUpdateWidget(VjodShelfLine old) {
+    super.didUpdateWidget(old);
+    _unlisten(old.nodes);
+    _listen(widget.nodes);
+    _read();
+  }
+
+  @override
+  void dispose() {
+    _unlisten(widget.nodes);
+    super.dispose();
+  }
+
+  void _listen(List<FocusNode> nodes) {
+    for (final n in nodes) {
+      n.addListener(_changed);
     }
+  }
+
+  void _unlisten(List<FocusNode> nodes) {
+    for (final n in nodes) {
+      n.removeListener(_changed);
+    }
+  }
+
+  void _read() {
+    final i = widget.nodes.indexWhere((n) => n.hasFocus);
+    _focused = i < 0 ? null : i;
+    if (i >= 0) _last = i;
+  }
+
+  void _changed() {
+    if (mounted) setState(_read);
   }
 
   @override
@@ -93,7 +133,7 @@ class _VjodShelfLineState extends State<VjodShelfLine> {
             padding: EdgeInsets.only(left: i == 0 ? 0 : widget.gap),
             child: SizedBox(
               width: w,
-              child: widget.card(i, (on) => _focus(i, on)),
+              child: widget.card(i),
             ),
           ),
       ],
@@ -259,7 +299,6 @@ class VjodShelfPoster extends StatelessWidget {
   final bool autofocus;
   final FocusNode? focusNode;
   final VoidCallback onTap;
-  final ValueChanged<bool>? onFocus;
 
   const VjodShelfPoster({
     super.key,
@@ -276,7 +315,6 @@ class VjodShelfPoster extends StatelessWidget {
     this.action,
     this.autofocus = false,
     this.focusNode,
-    this.onFocus,
   });
 
   @override
@@ -310,7 +348,6 @@ class VjodShelfPoster extends StatelessWidget {
         autofocus: autofocus,
         focusNode: focusNode,
         onTap: onTap,
-        onFocusChange: onFocus,
         builder: (context, focused) {
           final named = focused || alwaysNamed;
           return Column(

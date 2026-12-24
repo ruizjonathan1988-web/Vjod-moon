@@ -132,7 +132,15 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     setState(() {});
     if (held == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !held.hasFocus && held.context != null) held.requestFocus();
+      final at = held.context;
+      if (!mounted || at == null || !at.mounted) return;
+      if (!held.hasFocus) held.requestFocus();
+      for (final policy in const [
+        ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      ]) {
+        unawaited(Scrollable.ensureVisible(at, alignmentPolicy: policy));
+      }
     });
   }
 
@@ -156,6 +164,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       return;
     }
     _tvLoading = true;
+    _tvFailed = false;
     try {
       final kids = GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled);
       final page = await MaTvReplay().page(kids: kids);
@@ -166,6 +175,8 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             if (directReplayKind(e) == _kind && seen.add(e.id)) e,
       ];
       final cats = await client.categories();
+      // Ma TV rend « rien » quand elle ne répond pas.
+      if (page == null && cats == null) throw StateError('Ma TV injoignable');
       final themes = directThemes(cats ?? const [], hasFavorites: false, hasRecent: false);
       final chans = themes.isEmpty ? null : await client.channels(themes.first.id);
       final now = DateTime.now();
@@ -195,6 +206,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   Future<void> _loadUpcoming() async {
     if (_upcomingLoading || _upcoming != null) return;
     _upcomingLoading = true;
+    _upcomingFailed = false;
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
@@ -582,10 +594,17 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
               scale: s,
               lit: first && from == 0,
               still: _light,
-              card: (i, onFocus) {
+              nodes: [
+                for (final (item, _) in list.skip(from).take(fit.columns))
+                  _posterNode(item.id),
+              ],
+              card: (i) {
                 final (item, a) = list[from + i];
                 final (label, color) = _labelOf(l10n, onServer, a);
+                final node = _posterNode(item.id);
                 return VjodShelfPoster(
+                  // L'affiche emporte sa sélection quand elle change de rangée.
+                  key: GlobalObjectKey(node),
                   kind: kind,
                   imageUrl: item.posterPath == null ? null : '$_tmdbPoster${item.posterPath}',
                   title: item.title ?? item.name ?? '',
@@ -598,10 +617,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
                   action: simple ? _SimpleActionLabel(action: simpleActionFor(a), scale: s) : null,
                   width: cardW,
                   scale: s,
-                  focusNode: _posterNode(item.id),
+                  focusNode: node,
                   autofocus: first && from + i == 0 && PlatformDetection.isTV,
                   onTap: () => _tap(item, a),
-                  onFocus: onFocus,
                 );
               },
             ),

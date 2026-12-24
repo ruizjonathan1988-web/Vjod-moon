@@ -37,6 +37,12 @@ void main() {
     bool named = false,
   }) async {
     final tapped = <int>[];
+    final nodes = [for (var i = 0; i < 12; i++) FocusNode()];
+    addTearDown(() {
+      for (final n in nodes) {
+        n.dispose();
+      }
+    });
     await tester.pumpWidget(
       MaterialApp(
         home: MediaQuery(
@@ -52,7 +58,8 @@ void main() {
                     gap: 20,
                     scale: 0.8,
                     lit: line == 0,
-                    card: (i, onFocus) => VjodShelfPoster(
+                    nodes: nodes.sublist(line * 4, line == 2 ? 10 : line * 4 + 4),
+                    card: (i) => VjodShelfPoster(
                       kind: kind,
                       imageUrl: null,
                       title: 'Un titre plutôt long numéro ${line * 4 + i}',
@@ -63,7 +70,7 @@ void main() {
                       scale: 0.8,
                       autofocus: line == 0 && i == 0,
                       onTap: () => tapped.add(line * 4 + i),
-                      onFocus: onFocus,
+                      focusNode: nodes[line * 4 + i],
                     ),
                   ),
               ],
@@ -100,6 +107,68 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('une affiche qui change de rangée garde la sélection, l’anneau et la lumière', (tester) async {
+    final nodes = {for (final n in 'abcd'.split('')) n: FocusNode()};
+    addTearDown(() {
+      for (final n in nodes.values) {
+        n.dispose();
+      }
+    });
+    final tapped = <String>[];
+    Future<void> show(List<String> rows) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListView(
+              children: [
+                for (final row in rows)
+                  VjodShelfLine(
+                    key: ValueKey(row[0]),
+                    kind: VjodShelfKind.films,
+                    count: row.length,
+                    cardWidth: 90,
+                    gap: 20,
+                    scale: 0.8,
+                    nodes: [for (final n in row.split('')) nodes[n]!],
+                    card: (i) => VjodShelfPoster(
+                      key: GlobalObjectKey(nodes[row[i]]!),
+                      kind: VjodShelfKind.films,
+                      imageUrl: null,
+                      title: row[i],
+                      detail: 'note ${row[i]}',
+                      width: 90,
+                      scale: 0.8,
+                      focusNode: nodes[row[i]],
+                      onTap: () => tapped.add(row[i]),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    double light(int row) => tester
+        .widget<AnimatedOpacity>(find.descendant(of: find.byType(VjodShelfLine).at(row), matching: find.byType(AnimatedOpacity)))
+        .opacity;
+
+    await show(['a', 'bcd']);
+    nodes['c']!.requestFocus();
+    await tester.pumpAndSettle();
+    // Dans sa rangée, puis d'une rangée à l'autre.
+    for (final (rows, at) in const [(['a', 'cbd'], 1), (['ac', 'bd'], 0)]) {
+      await show(rows);
+      expect(nodes['c']!.hasFocus, isTrue);
+      expect(find.text('note c'), findsOneWidget);
+      expect(find.textContaining('note '), findsOneWidget, reason: 'un seul choisi');
+      expect([light(0) > 0, light(1) > 0], [at == 0, at == 1]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    }
+    expect(tapped, ['c', 'c']);
+  });
 
   testWidgets('sans sélection, seul ce qui n’est pas prêt porte un mot', (tester) async {
     await pump(tester, VjodShelfKind.films);
