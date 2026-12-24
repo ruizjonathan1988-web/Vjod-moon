@@ -1054,7 +1054,8 @@ class _MaTvReplayPageScreenState extends State<MaTvReplayPageScreen> {
     });
     if (p == null || p.channels.isEmpty) return;
     final live = await replayLiveChannels(p.channels);
-    if (!mounted) return;
+    // Ma TV silent: the live row and the logos already there stay.
+    if (live == null || !mounted) return;
     setState(() {
       _logos = replayLogos(live);
       _liveChans = replayLiveRow(live);

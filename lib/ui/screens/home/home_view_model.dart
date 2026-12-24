@@ -2366,7 +2366,7 @@ class HomeViewModel extends ChangeNotifier {
       return null;
     }
     ReplayTrace.note('reçu : ${home.channels.length} chaînes (${chans.length} avec du replay), ${home.mine.length} émissions suivies');
-    final logos = replayLogos(await replayLiveChannels(chans));
+    final logos = replayLogos(await replayLiveChannels(chans) ?? const {});
     final pins = await ReplayOrder.pins();
     final names = <String>{for (final e in home.mine) e.show}.take(3).join(', ');
     String fresh(int n) => '$n nouveau${n > 1 ? 'x' : ''}';

@@ -699,8 +699,9 @@ Set<String> _maTvIds(String chan) {
 
 /// Ma TV's live channels for each replay channel, the likeliest first, by
 /// replay id. Only these are asked for: the whole lineup (12 000 channels, 5
-/// to 10 MB) froze a box each time the Replay page opened.
-Future<Map<String, List<MaTvChannel>>> replayLiveChannels(
+/// to 10 MB) froze a box each time the Replay page opened. Null when Ma TV
+/// does not answer, which is not « none of them is live ».
+Future<Map<String, List<MaTvChannel>>?> replayLiveChannels(
   List<ReplayChannel> channels, {
   @visibleForTesting MaTvClient? clientForTest,
 }) async {
@@ -710,7 +711,8 @@ Future<Map<String, List<MaTvChannel>>> replayLiveChannels(
       .channelsByIds({...ids.keys, for (final guesses in ids.values) ...guesses}.toList())
       .timeout(const Duration(seconds: 6), onTimeout: () => null)
       .catchError((_) => null);
-  final byId = {for (final c in found ?? const <MaTvChannel>[]) c.id: c};
+  if (found == null) return null;
+  final byId = {for (final c in found) c.id: c};
   final live = {
     for (final MapEntry(key: chan, value: guesses) in ids.entries)
       chan: [for (final id in guesses) ?byId[id]],

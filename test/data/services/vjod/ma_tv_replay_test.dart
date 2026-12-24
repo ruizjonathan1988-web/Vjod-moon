@@ -267,10 +267,10 @@ void main() {
         }),
       );
 
-      final live = await replayLiveChannels(
+      final live = (await replayLiveChannels(
         [_c('france-2'), _c('slash'), _c('culturebox'), _c('arte'), _c('tf1'), _c('fr-tf1-4k')],
         clientForTest: maTv,
-      );
+      ))!;
 
       expect(asked.single.path, '/iptv/tv/api/chans');
       expect(asked.single.queryParameters, isNot(contains('cat')));
@@ -286,14 +286,19 @@ void main() {
       expect(replayLiveRow(live).map((c) => c.name), ['TF1', 'France 2', 'Arte', 'Culturebox']);
     });
 
-    test('Ma TV muette : la page garde les noms, sans erreur', () async {
-      final maTv = MaTvClient(
+    test('Ma TV muette n’est pas « aucune chaîne en direct »', () async {
+      MaTvClient maTv(http.Response answer) => MaTvClient(
         server: _server,
-        httpClient: MockClient((_) async => http.Response('', 503)),
+        httpClient: MockClient((_) async => answer),
       );
-      final live = await replayLiveChannels([_c('france-2')], clientForTest: maTv);
-      expect(replayLogos(live), isEmpty);
-      expect(replayLiveRow(live), isEmpty);
+      expect(
+        await replayLiveChannels([_c('france-2')], clientForTest: maTv(http.Response('', 503))),
+        isNull,
+      );
+      expect(
+        await replayLiveChannels([_c('france-2')], clientForTest: maTv(http.Response('{"chans": []}', 200))),
+        isEmpty,
+      );
     });
   });
 }
