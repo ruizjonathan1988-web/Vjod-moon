@@ -11,7 +11,7 @@ faux serveur : titres, affiches et compte inventés, aucun secret.
 - **Rouge** si un écran déborde ou plante, ou si la télécommande perd la
   sélection.
 - **Ajouter un écran** : une ligne dans `_ecrans` de
-  `integration_test/essais/essais_test.dart`.
+  `integration_test/essais/essais_app.dart`.
 
 Ne dit rien de la fluidité : une machine de GitHub n'a pas la puissance d'une
 box. Les images de TMDB manquent aussi, puisque les titres n'existent pas.

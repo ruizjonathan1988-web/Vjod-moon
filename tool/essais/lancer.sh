@@ -11,11 +11,21 @@ adb shell settings put system accelerometer_rotation 0
 # La construction laisse ses serveurs Java en mémoire : sans eux, la machine
 # de GitHub a la place de faire tourner l'appareil.
 pkill -f 'GradleDaemon|KotlinCompileDaemon' || true
-timeout 2100 flutter drive -d emulator-5554 --driver=test_driver/essais.dart \
-  --use-application-binary="$(ls build/app/outputs/flutter-apk/*-debug.apk | head -1)" \
-  > "$ESSAI_SORTIE/essai.log" 2>&1
-fin=$?
-adb logcat -d -t 3000 > "$ESSAI_SORTIE/appareil.log" 2>&1
+apk=$(ls build/app/outputs/flutter-apk/*-debug.apk | head -1)
+aapt=$(ls "$ANDROID_HOME"/build-tools/*/aapt | tail -1)
+appli=$("$aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+adb install -g "$apk" || exit 1
+adb logcat -c
+adb shell monkey -p "$appli" -c android.intent.category.LAUNCHER \
+  -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null
+# L'appli rend son verdict au faux serveur, qui l'écrit dans rapport.txt.
+for _ in $(seq 300); do
+  [ -f "$ESSAI_SORTIE/rapport.txt" ] && break
+  sleep 5
+done
+fin=1
+grep -q '^Aucun défaut' "$ESSAI_SORTIE/rapport.txt" 2>/dev/null && fin=0
+adb logcat -d -t 6000 > "$ESSAI_SORTIE/appareil.log" 2>&1
 kill $serveur
-cat "$ESSAI_SORTIE/rapport.txt" 2>/dev/null || tail -80 "$ESSAI_SORTIE/essai.log"
+cat "$ESSAI_SORTIE/rapport.txt" 2>/dev/null || grep -a "flutter\|AndroidRuntime" "$ESSAI_SORTIE/appareil.log" | tail -80
 exit $fin
