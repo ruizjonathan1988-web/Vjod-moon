@@ -268,42 +268,95 @@ void main() {
       await searchWithPeoplePending(tester);
       expect(find.text('One à demander'), findsOneWidget);
 
-      // Les personnes arrivées, la rangée descend sous le bas de l'écran.
       await peopleAnswer(tester);
+      // La rangée des personnes a poussé la leur sous le bas de l'écran.
+      await tester.drag(find.text('Movie One'), const Offset(0, -600));
+      await tester.pumpAndSettle();
+
+      expect(find.text('One à demander'), findsOneWidget);
       expect(seerr.asked, 1);
     });
+
+    Future<void> nothingElseFound(WidgetTester tester) async {
+      itemsApi.empty = true;
+      seerr.answer = Completer();
+      await searchWithPeoplePending(tester, settle: false);
+      itemsApi.people!.complete({'Items': <Object>[]});
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    const silent =
+        'Nothing found, but Seerr isn\'t answering. Try again in a moment.';
 
     testWidgets('en retard ou en panne, ne passent pas pour « Aucun résultat »', (
       tester,
     ) async {
-      itemsApi.empty = true;
-      seerr.answer = Completer();
-      await searchWithPeoplePending(tester, settle: false);
-      await tester.pump(const Duration(seconds: 1));
-      itemsApi.people!.complete({'Items': <Object>[]});
-      await tester.pump(const Duration(milliseconds: 500));
+      await GetIt.instance<UserPreferences>().set(
+        UserPreferences.seerrEnabled,
+        true,
+      );
+      await nothingElseFound(tester);
       expect(find.textContaining('No results for'), findsNothing);
+      expect(find.text(silent), findsNothing);
 
       seerr.answer!.completeError(StateError('coupure'));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(
-        find.text(
-          'Nothing found, but Seerr isn\'t answering. Try again in a moment.',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text(silent), findsOneWidget);
+      expect(find.textContaining('No results for'), findsNothing);
     });
 
-    testWidgets('le serveur en panne, une ligne dit qu’il manque', (
+    testWidgets('très en retard : c’est dit au bout de dix secondes, et ils paraissent quand même', (
+      tester,
+    ) async {
+      await GetIt.instance<UserPreferences>().set(
+        UserPreferences.seerrEnabled,
+        true,
+      );
+      await nothingElseFound(tester);
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pump();
+      expect(find.text(silent), findsOneWidget);
+
+      seerr.answer!.complete(
+        const SeerrDiscoverPage(
+          results: [
+            SeerrDiscoverItem(
+              id: 603,
+              mediaType: 'movie',
+              title: 'One à demander',
+            ),
+          ],
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text(silent), findsNothing);
+      expect(find.text('One à demander'), findsOneWidget);
+    });
+
+    testWidgets('Seerr éteint dans les réglages : pas un mot sur lui', (
+      tester,
+    ) async {
+      await nothingElseFound(tester);
+      seerr.answer!.completeError(StateError('coupure'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining('Seerr'), findsNothing);
+      expect(find.textContaining('No results for'), findsOneWidget);
+    });
+
+    testWidgets('le serveur en panne, une ligne dit qu’il peut en manquer', (
       tester,
     ) async {
       itemsApi.down = true;
       await searchWithPeoplePending(tester);
       expect(find.text('One à demander'), findsOneWidget);
       expect(
-        find.text('Your server isn\'t answering: its titles are missing.'),
+        find.text(
+          'Your server isn\'t answering: some titles may be missing.',
+        ),
         findsOneWidget,
       );
+      await peopleAnswer(tester);
     });
 
     testWidgets('ne paraissent pas en mode enfant', (tester) async {

@@ -51,8 +51,16 @@ class GameSearchResult {
 
 enum SearchState { idle, loading, ready, error }
 
-/// Whom a search asks for films and series.
-enum SearchSource { server, seerr, maTv }
+/// Whom a search asks for films and series. The server is asked for people
+/// apart: [people].
+enum SearchSource { server, people, seerr, iptv }
+
+/// Who is still to answer a search, and who didn't. Each search has its own:
+/// an older one can still be answered while the next one starts.
+class _Answers {
+  final pending = <SearchSource>{};
+  final failed = <SearchSource>{};
+}
 
 class SearchViewModel extends ChangeNotifier {
   final SearchRepository _searchRepository;
@@ -60,7 +68,7 @@ class SearchViewModel extends ChangeNotifier {
   final String? _scopedParentId;
   // Only set when search should cover every signed-in server.
   final MultiServerRepository? _multiServerRepository;
-  SeerrRepository? _seerrRepository;
+  final SeerrRepository? _seerrRepository;
 
   SearchViewModel(
     this._searchRepository,
@@ -75,12 +83,12 @@ class SearchViewModel extends ChangeNotifier {
                ? scopedParentId
                : null;
 
-  /// Connects Seerr, or null when this profile has none; throws when it
-  /// doesn't answer. Asked again at each search until it does.
+  /// Connects Seerr, or null when there is none to ask; throws when it doesn't
+  /// answer. Asked at each search: it can come up while search is open.
   Future<SeerrRepository?> Function()? connectSeerr;
 
   Future<SeerrRepository?> _seerr() async =>
-      _seerrRepository ??= await connectSeerr?.call();
+      _seerrRepository ?? await connectSeerr?.call();
 
   /// Connects Seerr as soon as search opens.
   void warmUpSeerr() {
@@ -144,16 +152,15 @@ class SearchViewModel extends ChangeNotifier {
   Object? _error;
   Object? get error => _error;
 
-  final _pending = <SearchSource>{};
-  final _failed = <SearchSource>{};
+  _Answers _answers = _Answers();
   Timer? _patienceTimer;
 
   /// A source is still to answer this search: nothing found so far doesn't
   /// mean there is nothing.
-  bool get waiting => _pending.isNotEmpty;
+  bool get waiting => _answers.pending.isNotEmpty;
 
   /// The sources that didn't answer this search.
-  Set<SearchSource> get failedSources => Set.unmodifiable(_failed);
+  Set<SearchSource> get failedSources => Set.unmodifiable(_answers.failed);
 
   bool get _nothingFound =>
       _results.isEmpty &&
@@ -162,18 +169,8 @@ class SearchViewModel extends ChangeNotifier {
       _providerResults.isEmpty;
 
   void _forgetAnswers() {
-    _pending.clear();
-    _failed.clear();
+    _answers = _Answers();
     _patienceTimer?.cancel();
-  }
-
-  void _noteAnswer(SearchSource source, int run, {required bool answered}) {
-    if (run != _searchRun) return;
-    if (answered) {
-      _failed.remove(source);
-    } else {
-      _failed.add(source);
-    }
   }
 
   Timer? _debounceTimer;
@@ -290,7 +287,10 @@ class SearchViewModel extends ChangeNotifier {
   void _remember(String query) {
     _shownFor = query;
     // Nothing found because a source was silent is nothing to remember.
-    if (_nothingFound && (_pending.isNotEmpty || _failed.isNotEmpty)) return;
+    if (_nothingFound &&
+        (_answers.pending.isNotEmpty || _answers.failed.isNotEmpty)) {
+      return;
+    }
     _recent.remove(query);
     _recent[query] = _Snapshot(_results, _seerrResults, _gameResults, _providerResults);
     while (_recent.length > _recentMax) {
@@ -335,7 +335,7 @@ class SearchViewModel extends ChangeNotifier {
   Future<void> _executeSearch(String query) async {
     if (query != _query) return;
     final run = ++_searchRun;
-    _forgetAnswers();
+    final answers = _Answers();
     // The same words can be searched twice in a row, so the words alone don't
     // tell an older search from this one.
     bool overtaken() => run != _searchRun || query != _query;
@@ -345,11 +345,11 @@ class SearchViewModel extends ChangeNotifier {
         final activeGroups = _scopedParentId != null
           ? _bookSearchGroups()
           : _searchGroups();
-      final seerrFuture = _fetchSeerrResults(query, run);
+      final seerrFuture = _fetchSeerrResults(query, answers.failed);
       final gamesFuture = _scopedParentId != null
           ? Future.value(const <GameSearchResult>[])
           : _fetchGameResults(query);
-      final providerFuture = _fetchProviderResults(query, run);
+      final providerFuture = _fetchProviderResults(query, answers.failed);
       final channelsFuture = _scopedParentId != null
           ? Future.value(const <AggregatedItem>[])
           : _channelMatches(query);
@@ -369,14 +369,16 @@ class SearchViewModel extends ChangeNotifier {
               ),
               Future.value(const <AggregatedItem>[]),
             )
-          : await _buildGroupedGlobalResults(query, activeGroups).catchError((
-              Object e,
-            ) {
+          : await _buildGroupedGlobalResults(
+              query,
+              activeGroups,
+              answers.failed,
+            ).catchError((Object e) {
               // The server's search failed (often one letter on a big
               // library, which times out). The IPTV, request and game
               // results still show; the error only when nothing else does.
               serverError = e;
-              _noteAnswer(SearchSource.server, run, answered: false);
+              answers.failed.add(SearchSource.server);
               return (
                 [for (final g in activeGroups) g.copyWith(items: const <AggregatedItem>[])],
                 Future.value(const <AggregatedItem>[]),
@@ -416,14 +418,15 @@ class SearchViewModel extends ChangeNotifier {
 
       if (overtaken()) return;
 
-      if (seerrLate == null) _pending.add(SearchSource.seerr);
-      if (provider == null) _pending.add(SearchSource.maTv);
+      _answers = answers;
+      if (seerrLate == null) answers.pending.add(SearchSource.seerr);
+      if (provider == null) answers.pending.add(SearchSource.iptv);
 
       final serverFailed = serverError;
       if (serverFailed != null &&
           !hasOtherResults &&
           (people ?? const []).isEmpty &&
-          _pending.isEmpty) {
+          answers.pending.isEmpty) {
         throw serverFailed;
       }
 
@@ -437,10 +440,10 @@ class SearchViewModel extends ChangeNotifier {
       var lateSeerr = seerr;
       // The server's failure is the answer once nobody else has one.
       void settle(SearchSource source) {
-        _pending.remove(source);
-        if (_pending.isEmpty) _patienceTimer?.cancel();
+        answers.pending.remove(source);
+        if (answers.pending.isEmpty) _patienceTimer?.cancel();
         final failure = serverError;
-        if (failure != null && _pending.isEmpty && _nothingFound) {
+        if (failure != null && answers.pending.isEmpty && _nothingFound) {
           _error = failure;
           _state = SearchState.error;
         } else {
@@ -448,11 +451,12 @@ class SearchViewModel extends ChangeNotifier {
         }
       }
 
-      if (_pending.isNotEmpty) {
+      _patienceTimer?.cancel();
+      if (answers.pending.isNotEmpty) {
         _patienceTimer = Timer(_patience, () {
           if (overtaken()) return;
-          _failed.addAll(_pending);
-          _pending.toList().forEach(settle);
+          answers.failed.addAll(answers.pending);
+          answers.pending.toList().forEach(settle);
           notifyListeners();
         });
       }
@@ -502,7 +506,7 @@ class SearchViewModel extends ChangeNotifier {
               lateProvider = found;
               _setCatalogResults(groups, lateProvider, lateSeerr);
             }
-            settle(SearchSource.maTv);
+            settle(SearchSource.iptv);
             _remember(query);
             notifyListeners();
           }),
@@ -521,7 +525,7 @@ class SearchViewModel extends ChangeNotifier {
       }
     } catch (e) {
       if (overtaken()) return;
-      _noteAnswer(SearchSource.server, run, answered: false);
+      _answers = answers..failed.add(SearchSource.server);
       _error = e;
       _state = SearchState.error;
     }
@@ -555,6 +559,7 @@ class SearchViewModel extends ChangeNotifier {
   _buildGroupedGlobalResults(
     String query,
     List<SearchResultGroup> activeGroups,
+    Set<SearchSource> failed,
   ) async {
     // Looked up once before the searches start, so each of them reuses it
     // instead of looking the servers up again.
@@ -567,7 +572,10 @@ class SearchViewModel extends ChangeNotifier {
           .searchPeople(query, limit: _resultLimit)
           .timeout(_peopleTimeout),
       label: 'people search',
-    ).then(_interleave).catchError((_) => <AggregatedItem>[]);
+    ).then(_interleave).catchError((_) {
+      failed.add(SearchSource.people);
+      return <AggregatedItem>[];
+    });
     // VJOD 4.47: only the kinds the groups show, so the server searches less
     // (no songs, photos or tracks it would then throw away).
     final wanted = <String>{
@@ -685,7 +693,7 @@ class SearchViewModel extends ChangeNotifier {
 
   Future<List<SeerrDiscoverItem>> _fetchSeerrResults(
     String query,
-    int run,
+    Set<SearchSource> failed,
   ) async {
     if (_scopedParentId != null) return const [];
     if (query.trim().toLowerCase().startsWith('studio:')) return const [];
@@ -695,18 +703,19 @@ class SearchViewModel extends ChangeNotifier {
       await repo.ensureInitialized();
       if (!repo.isAvailable) throw StateError('Seerr unavailable');
       final page = await repo.search(query, limit: _resultLimit);
-      _noteAnswer(SearchSource.seerr, run, answered: true);
+      // Later than it was waited for, it did answer.
+      failed.remove(SearchSource.seerr);
       return page.results.where((item) => !item.isBlacklisted).toList();
     } catch (e) {
       debugPrint('[Search] Seerr: $e');
-      _noteAnswer(SearchSource.seerr, run, answered: false);
+      failed.add(SearchSource.seerr);
       return const [];
     }
   }
 
   Future<List<XtreamTitle>> _fetchProviderResults(
     String query,
-    int run,
+    Set<SearchSource> failed,
   ) async {
     if (query.trim().toLowerCase().startsWith('studio:')) return const [];
     final catalog = _providerCatalog();
@@ -716,12 +725,12 @@ class SearchViewModel extends ChangeNotifier {
         query,
         preferredTags: currentProviderLanguages(),
       );
-      _noteAnswer(SearchSource.maTv, run, answered: true);
+      failed.remove(SearchSource.iptv);
       return found;
     } catch (e) {
       // Not the error itself: it can carry the provider's address.
-      debugPrint('[Search] Ma TV: ${e.runtimeType}');
-      _noteAnswer(SearchSource.maTv, run, answered: false);
+      debugPrint('[Search] IPTV: ${e.runtimeType}');
+      failed.add(SearchSource.iptv);
       return const [];
     }
   }
