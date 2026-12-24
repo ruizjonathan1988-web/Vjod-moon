@@ -37,7 +37,16 @@ class VjodPlaybackService : Service() {
         @Volatile
         var onCommand: ((String) -> Unit)? = null
 
+        /// The service while it runs: an update from the background goes
+        /// straight to it (Android may refuse to « start » it again there).
+        @Volatile
+        private var running: VjodPlaybackService? = null
+
         fun start(context: Context, title: String, text: String, playing: Boolean) {
+            running?.let {
+                it.update(title, text, playing)
+                return
+            }
             val intent = Intent(context, VjodPlaybackService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_TITLE, title)
@@ -51,6 +60,7 @@ class VjodPlaybackService : Service() {
         }
 
         fun stop(context: Context) {
+            running = null
             // stopService works from the background too (startService may not).
             context.stopService(Intent(context, VjodPlaybackService::class.java))
         }
@@ -67,11 +77,12 @@ class VjodPlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                title = intent.getStringExtra(EXTRA_TITLE) ?: title
-                text = intent.getStringExtra(EXTRA_TEXT) ?: ""
-                playing = intent.getBooleanExtra(EXTRA_PLAYING, true)
-                show()
-                hold()
+                update(
+                    intent.getStringExtra(EXTRA_TITLE) ?: title,
+                    intent.getStringExtra(EXTRA_TEXT) ?: "",
+                    intent.getBooleanExtra(EXTRA_PLAYING, true),
+                )
+                running = this
             }
             ACTION_COMMAND -> {
                 val cmd = intent.getStringExtra(EXTRA_COMMAND) ?: return START_NOT_STICKY
@@ -82,6 +93,16 @@ class VjodPlaybackService : Service() {
             else -> finish()
         }
         return START_NOT_STICKY
+    }
+
+    /// Paused, the processor and the Wi-Fi may sleep; playing again takes them
+    /// back.
+    private fun update(title: String, text: String, playing: Boolean) {
+        this.title = title
+        this.text = text
+        this.playing = playing
+        show()
+        if (playing) hold() else release()
     }
 
     @Suppress("DEPRECATION")
@@ -168,6 +189,17 @@ class VjodPlaybackService : Service() {
 
     @Suppress("DEPRECATION")
     private fun finish() {
+        running = null
+        release()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            stopForeground(true)
+        }
+        stopSelf()
+    }
+
+    private fun release() {
         try {
             wake?.let { if (it.isHeld) it.release() }
         } catch (_: Exception) {
@@ -178,20 +210,11 @@ class VjodPlaybackService : Service() {
         }
         wake = null
         wifi = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            stopForeground(true)
-        }
-        stopSelf()
     }
 
     override fun onDestroy() {
-        try {
-            wake?.let { if (it.isHeld) it.release() }
-            wifi?.let { if (it.isHeld) it.release() }
-        } catch (_: Exception) {
-        }
+        running = null
+        release()
         super.onDestroy()
     }
 }

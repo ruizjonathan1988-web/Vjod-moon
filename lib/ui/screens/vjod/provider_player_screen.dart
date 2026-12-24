@@ -77,8 +77,13 @@ final Map<String, KeptPlace> _kept = {};
 @visibleForTesting
 void resetProviderPlayerMemory() {
   _kept.clear();
+  _seriesVersion.clear();
   _sleepCarry = null;
 }
+
+/// La qualité et le fichier choisis dans le lecteur pour une série (par copie),
+/// gardés pour les épisodes suivants.
+final _seriesVersion = <String, ({String quality, int? source})>{};
 
 /// Ouvre [url] à [position] la prochaine fois (le relais Ma TV d'un film du
 /// serveur bloqué reprend à la même minute). Ignoré sous une minute, comme
@@ -299,6 +304,8 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   final Set<String> _triedCopies = {};
   int _autoVersions = 0;
   String? _versionNote;
+  int _versionSeq = 0;
+  bool _versionBusy = false;
   double _subScale = 1.0;
   bool _subRaised = false;
   double _subDelay = 0;
@@ -349,6 +356,11 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   /// Où le replay du fournisseur s'est arrêté la dernière fois.
   Duration? _stoppedAt;
 
+  /// Où en est la barre affichée : inutile de la redessiner plus de deux fois
+  /// par seconde.
+  Duration _shownPos = Duration.zero;
+  Timer? _restTimer;
+
   // L'enregistrement lu est encore en cours : son fichier grandit.
   bool _recGoing = false;
   bool _catchingUp = false;
@@ -387,6 +399,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   Timer? _sleepTimer;
   Timer? _nextTimer;
   final _nextFocus = FocusNode(debugLabel: 'provider_player_next');
+  final _nextCard = FocusNode(debugLabel: 'provider_player_next_card', canRequestFocus: false, skipTraversal: true);
 
   // « Passer le générique »: how far it jumps for this series, and the last
   // jump, so a correction just after it is learned.
@@ -417,9 +430,9 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         } else if (cmd == 'pause') {
           // VJOD 5.55 : écouteurs débranchés, ou son pas autorisé en fond
           // (là, [_away] s'en charge).
-          if (_playing && !_away.isAway) _playPause();
+          if (!_away.isAway) _setPlaying(false);
         } else if (cmd == 'stop') {
-          Navigator.of(context).maybePop();
+          _closePlayer();
         }
       },
     ));
@@ -457,6 +470,11 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       _saveTimer = Timer.periodic(const Duration(seconds: 30), (_) => _savePlace());
     }
     if (widget.watch?.isSeries ?? false) {
+      final version = _seriesVersion[widget.watch!.id];
+      if (version != null) {
+        _quality = version.quality.isEmpty ? null : version.quality;
+        _sourceNow = version.source;
+      }
       unawaited(_findNext());
       unawaited(IptvIntroSkip.lengthFor(widget.watch!.id).then((d) => _introLen = d));
     }
@@ -566,15 +584,24 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     );
   }
 
-  /// Looks up, in the background, the episode that follows this one.
+  int _nextSeq = 0;
+
+  /// Looks up, in the background, the episode that follows this one, in the
+  /// copy that plays (language, quality, file).
   Future<void> _findNext() async {
     final w = widget.watch;
     final catalog = _catalog;
     if (w == null || catalog == null) return;
+    final copy = _playingCopyId;
+    final quality = _quality ?? '', source = _sourceNow;
+    final seq = ++_nextSeq;
     try {
-      final info = await catalog.seriesInfo(w.id).timeout(const Duration(seconds: 30));
-      final next = episodeAfter(info, season: w.season, number: w.episode, id: w.ep);
-      if (mounted) _nextEp = next;
+      final info = await catalog
+          .seriesInfo(copy, quality: quality, source: source)
+          .timeout(const Duration(seconds: 30));
+      // Le numéro de l'épisode ne vaut que dans la copie d'origine.
+      final next = episodeAfter(info, season: w.season, number: w.episode, id: copy == w.id ? w.ep : '');
+      if (mounted && seq == _nextSeq) _nextEp = next;
     } catch (e) {
       vjodLogError('IPTV : épisode suivant', e);
     }
@@ -616,12 +643,14 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     });
     _nextTimer?.cancel();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _nextVisible) _nextFocus.requestFocus();
+      if (mounted && _nextVisible && _inFront) _nextFocus.requestFocus();
     });
     if (!s.auto) return;
     _nextTimer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) {
         t.cancel();
+      } else if (!_playing || !_inFront) {
+        // En pause, ou un menu ouvert : le décompte attend.
       } else if (_nextCount <= 1) {
         t.cancel();
         _goNext();
@@ -647,6 +676,15 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     if (w == null || ep == null || catalog == null || _leaving) return;
     _leaving = true;
     _nextTimer?.cancel();
+    // Un menu resté ouvert : c'est cet écran-ci que l'épisode remplace.
+    _closeMenus();
+    final copy = _playingCopyId;
+    if (copy != w.id) {
+      // Ce qui a été réglé pour la série suit dans l'autre copie.
+      final subs = _seriesSubLang[w.id];
+      if (subs != null) _seriesSubLang[copy] = subs;
+      if (_introLen != IptvIntroSkip.defaultLength) unawaited(IptvIntroSkip.remember(copy, _introLen));
+    }
     // La minuterie continue dans l'écran de l'épisode suivant.
     if (_sleepStep > 0) _sleepCarry = (step: _sleepStep, end: _sleepEnd);
     // Le lecteur est commun : cet écran a fini de l'écouter et de l'arrêter
@@ -659,7 +697,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         title: '${w.name} · S${ep.season} É${ep.number}',
         watch: IptvWatch(
           kind: 'series',
-          id: w.id,
+          id: copy,
           name: w.name,
           tmdb: w.tmdb,
           poster: w.poster,
@@ -857,23 +895,29 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         _checkAds();
         _checkSeen();
         if (mounted) _checkNext();
-        if (_controls && mounted) setState(() {});
+        if (_controls && mounted && (_pos - _shownPos).abs() >= const Duration(milliseconds: 500)) {
+          _shownPos = _pos;
+          setState(() {});
+        }
       }),
       e.duration.listen((d) {
-        if (mounted) setState(() => _dur = _cu == null ? d : _cuTotal);
+        final total = _cu == null ? d : _cuTotal;
+        if (mounted && total != _dur) setState(() => _dur = total);
       }),
       e.playing.listen((p) {
         // Arrêté par la minuterie : une nouvelle en retard du moteur ne doit
         // pas garder la télé allumée toute la nuit.
         if (p && !_paused) GetIt.instance<ScreensaverController>().holdPlayback(this);
-        if (mounted) setState(() => _playing = p);
+        if (mounted && p != _playing) setState(() => _playing = p);
+        _tellPlaying();
       }),
       e.completed.listen((done) {
         if (done && mounted) _onCompleted();
       }),
       e.buffering.listen((b) {
         if (!mounted) return;
-        setState(() => _buffering = b);
+        if (b != _buffering) setState(() => _buffering = b);
+        _tellPlaying();
         _trouble.buffering(b);
         // Buffering with no end means a stuck source: arm the step-down.
         if (b) {
@@ -897,12 +941,16 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
             _versionNote = null;
           });
         }
+        // Un autre moteur ou une autre source garde la vitesse, le cadrage et
+        // le décalage des sous-titres. ExoPlayer est commun à tous les
+        // écrans : il a peut-être encore ceux du film d'avant.
+        unawaited(e.setSpeed(_speed));
+        unawaited(e.setSubtitleDelay(_subDelay));
         if (_pauseOnPicture) {
           _pauseOnPicture = false;
           unawaited(e.pause());
         }
-        // Un autre moteur ou une autre source garde la vitesse et le cadrage.
-        if (_speed != 1) unawaited(e.setSpeed(_speed));
+        _tellPlaying();
         if (_zoom != VodZoom.fit) unawaited(e.setZoom(_zoom));
         final subLang = _seriesSubLang[widget.watch?.id];
         if (_canFetchSubs && subLang != null && _webSub == null && _webSubLoading == null) {
@@ -944,7 +992,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
           return;
         }
         // The web engine's messages are already a full French sentence.
-        _giveUp(_engine is WebVodEngine ? msg : 'Lecture impossible : $msg');
+        _giveUp(_engine is WebVodEngine ? msg : _badSourceMessage);
       }),
     ]);
   }
@@ -1030,7 +1078,8 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         final trouble = e is TimeoutException ? ExoTrouble.source : ExoTrouble.unknown;
         if (_apply(IptvExoPolicy.onExoError(trouble, retried: _exoRetried))) return;
       }
-      _giveUp(e is TimeoutException ? _noSourceMessage : 'Lecture impossible : $e');
+      vjodLogError('Lecteur IPTV : ouverture', e);
+      _giveUp(e is TimeoutException ? _noSourceMessage : _badSourceMessage);
     }
   }
 
@@ -1044,6 +1093,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   void _failWith(String message) {
     setState(() => _error = message);
     _trouble.failed();
+    _tellPlaying();
     // La télé peut se mettre en veille ; repris quand la lecture repart.
     GetIt.instance<ScreensaverController>().releasePlayback(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1059,6 +1109,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     );
   }
 
+  static const _badSourceMessage = 'Cette source ne s\'ouvre pas. Réessaie, ou choisis une autre version.';
   static const _noSourceMessage = 'Aucune source n\'a répondu à temps. Réessaie dans un moment.';
 
   /// Does what [IptvExoPolicy] decided for ExoPlayer: open it once more (Ma TV
@@ -1090,6 +1141,9 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     // Still stuck buffering (a frame may have shown then frozen): act. The
     // « no first frame » case is _noPicture's; this one is the endless buffer.
     if (!mounted || _error != null || !_buffering) return;
+    // Pas encore d'image : Ma TV cherche peut-être toujours une source, et
+    // [_noPicture] s'en occupe. ExoPlayer, lui, dit combien il a en réserve.
+    if (!_picture && _engine is! ExoVodEngine) return;
     final exo = _engine;
     final step = exo is ExoVodEngine
         ? IptvExoPolicy.onExoStall(picture: _picture, bufferedAhead: exo.bufferedAhead, retried: _exoRetried)
@@ -1173,6 +1227,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     final w = widget.watch;
     final catalog = _catalog;
     if (w == null || catalog == null) return false;
+    final seq = ++_versionSeq;
     String url;
     if (w.isSeries) {
       try {
@@ -1180,15 +1235,18 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
             .seriesInfo(copy.id, quality: quality, source: source)
             .timeout(const Duration(seconds: 30));
         final ep = sameEpisode(info, season: w.season, number: w.episode);
-        if (ep == null) return false;
+        if (ep == null) return seq != _versionSeq;
         url = catalog.episodeUrl(ep);
-      } catch (_) {
-        return false;
+      } catch (e) {
+        vjodLogError('Lecteur IPTV : changement de version', e);
+        // Une autre version a été demandée depuis : c'est elle qui compte.
+        return seq != _versionSeq;
       }
     } else {
       url = catalog.movieUrl(copy, quality: quality, source: source);
     }
     if (!mounted) return false;
+    if (seq != _versionSeq || _leaving || _watchDone) return true;
     _holdPlace();
     _triedCopies.add(_playingCopyId);
     _copyId = copy.id;
@@ -1203,6 +1261,11 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       _picked = false;
       _versionNote = note;
     });
+    if (w.isSeries) {
+      _seriesVersion[copy.id] = (quality: quality, source: source);
+      _nextEp = null;
+      unawaited(_findNext());
+    }
     unawaited(_open());
     return true;
   }
@@ -1238,10 +1301,18 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       ..add(next.id);
     final language = next.tag.isEmpty ? '' : ' (${languageName(next.tag)})';
     vjodLogError('Lecteur IPTV : autre version', '$current → ${next.id}');
+    final note = 'Cette version ne répond pas : essai d\'une autre version$language…';
+    // Chercher l'épisode peut prendre du temps : l'essai raté est clos, et
+    // l'écran le dit tout de suite.
+    _noPicture?.cancel();
+    setState(() {
+      _loading = true;
+      _versionNote = note;
+    });
     unawaited(_playVersion(
       next,
       quality: defaultQuality(next.qualities, MaTvDevice.maxHeight),
-      note: 'Cette version ne répond pas : essai d\'une autre version$language…',
+      note: note,
     ).then((ok) {
       if (!ok && mounted) _giveUp(message);
     }));
@@ -1253,12 +1324,27 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   Future<void> _versionMenu() async {
     final catalog = _catalog;
     final copies = _versionCopies;
-    if (catalog == null || copies.isEmpty) return;
-    final lists = await Future.wait([
-      for (final c in copies)
-        catalog.sourcesOf(c).timeout(const Duration(seconds: 8), onTimeout: () => const <MaTvVodSource>[]),
-    ]);
-    if (!mounted) return;
+    if (catalog == null || copies.isEmpty || _versionBusy) return;
+    _versionBusy = true;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final search = messenger?.showSnackBar(
+      const SnackBar(content: Text('Recherche des versions…'), duration: Duration(seconds: 9)),
+    );
+    final List<List<MaTvVodSource>> lists;
+    try {
+      lists = await Future.wait([
+        for (final c in copies)
+          catalog.sourcesOf(c).timeout(const Duration(seconds: 8)).catchError((Object e) {
+            vjodLogError('Lecteur IPTV : fichiers d\'une version', e);
+            return const <MaTvVodSource>[];
+          }),
+      ]);
+    } finally {
+      _versionBusy = false;
+      search?.close();
+    }
+    // Parti, ou un autre menu ouvert entre-temps.
+    if (!mounted || !_inFront || _leaving) return;
     final versions = iptvVersions(
       copies,
       {for (final (i, c) in copies.indexed) c.id: lists[i]},
@@ -1377,6 +1463,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _finishWatch();
     _away.detach();
     _hideTimer?.cancel();
+    _restTimer?.cancel();
     _reportFocus.dispose();
     _retryFocus.dispose();
     _voteTimer?.cancel();
@@ -1387,6 +1474,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     SecondScreen.instance.detach(this);
     RemotePlayYield.detach(this);
     _nextFocus.dispose();
+    _nextCard.dispose();
     GetIt.instance<ScreensaverController>().releasePlayback(this);
     unawaited(_engine.dispose());
     _focus.dispose();
@@ -1396,14 +1484,25 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     super.dispose();
   }
 
+  /// Cet écran est devant : ni menu ni fenêtre par-dessus.
+  bool get _inFront => !_sheetOpen && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  void _hideControls() {
+    if (!mounted) return;
+    // Un menu est ouvert : lui reprendre la télécommande le rendrait inutilisable.
+    if (!_inFront) {
+      _hideTimer = Timer(const Duration(seconds: 6), _hideControls);
+      return;
+    }
+    setState(() => _controls = false);
+    (_nextVisible ? _nextFocus : _focus).requestFocus();
+  }
+
   void _showControls() {
     final wasHidden = !_controls;
     setState(() => _controls = true);
     _hideTimer?.cancel();
-    _hideTimer = Timer(const Duration(seconds: 6), () {
-      if (mounted && !_sheetOpen) setState(() => _controls = false);
-      if (mounted) _focus.requestFocus();
-    });
+    _hideTimer = Timer(const Duration(seconds: 6), _hideControls);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Only on showing them: a button or the bar already chosen keeps the focus.
       if (mounted && _controls && wasHidden && !_playFocus.hasFocus) _playFocus.requestFocus();
@@ -1521,35 +1620,38 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     return Positioned(
       right: 24,
       bottom: 120,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
-        decoration: BoxDecoration(color: const Color(0xE60B0B0D), borderRadius: BorderRadius.circular(14)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('Épisode suivant : S${ep.season} É${ep.number}',
-                style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
-            if (ep.title.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(ep.title, style: const TextStyle(color: Colors.white70, fontSize: 14)),
-              ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FilledButton.icon(
-                  focusNode: _nextFocus,
-                  onPressed: _goNext,
-                  icon: const Icon(Icons.skip_next_rounded),
-                  label: Text(_nextAuto ? 'Lire ($_nextCount s)' : 'Lire'),
+      child: Focus(
+        focusNode: _nextCard,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+          decoration: BoxDecoration(color: const Color(0xE60B0B0D), borderRadius: BorderRadius.circular(14)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Épisode suivant : S${ep.season} É${ep.number}',
+                  style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
+              if (ep.title.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(ep.title, style: const TextStyle(color: Colors.white70, fontSize: 14)),
                 ),
-                const SizedBox(width: 10),
-                FilledButton.tonal(onPressed: _dismissNext, child: const Text('Annuler')),
-              ],
-            ),
-          ],
+              const SizedBox(height: 12),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FilledButton.icon(
+                    focusNode: _nextFocus,
+                    onPressed: _goNext,
+                    icon: const Icon(Icons.skip_next_rounded),
+                    label: Text(_nextAuto ? 'Lire ($_nextCount s)' : 'Lire'),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.tonal(onPressed: _dismissNext, child: const Text('Annuler')),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1604,8 +1706,20 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     }
     if (key == LogicalKeyboardKey.mediaPlayPause || key == LogicalKeyboardKey.mediaPlay ||
         key == LogicalKeyboardKey.mediaPause) {
-      _playPause();
+      if (key == LogicalKeyboardKey.mediaPlayPause) {
+        _playPause();
+      } else {
+        _setPlaying(key == LogicalKeyboardKey.mediaPlay);
+      }
       _showControls();
+      return KeyEventResult.handled;
+    }
+    // La carte « Épisode suivant » : les flèches y passent d'un bouton à
+    // l'autre, OK appuie dessus.
+    if (_nextVisible && !_controls &&
+        (key.isLeftKey || key.isRightKey || key.isUpKey || key.isDownKey || key.isSelectKey)) {
+      if (_nextCard.hasFocus) return KeyEventResult.ignored;
+      _nextFocus.requestFocus();
       return KeyEventResult.handled;
     }
     if (_adPillVisible && !_controls && key.isUpKey) {
@@ -1663,7 +1777,10 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       ),
     );
     _sheetOpen = false;
-    if (mounted) _showControls();
+    if (mounted) {
+      _showControls();
+      if (_nextVisible) _nextFocus.requestFocus();
+    }
     return r;
   }
 
@@ -1799,6 +1916,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       _sleepEnd = null;
     });
     _showControls();
+    _tellPlaying();
     // La télé peut se mettre en veille.
     GetIt.instance<ScreensaverController>().releasePlayback(this);
   }
@@ -1812,11 +1930,49 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     if (!_picture) {
       // L'image n'est pas encore là : elle arrivera en pause, ou pas.
       _paused = _pauseOnPicture = !_pauseOnPicture;
+      _tellPlaying();
       return;
     }
     _paused = _playing;
     if (!_paused) GetIt.instance<ScreensaverController>().holdPlayback(this);
     unawaited(_engine.playOrPause());
+    _tellPlaying();
+  }
+
+  /// Touches « Lecture » et « Pause » séparées, écouteurs débranchés, film
+  /// parti sur la Chromecast : l'état demandé, jamais l'inverse.
+  void _setPlaying(bool on) {
+    if (_error != null) {
+      if (on) _retry();
+      return;
+    }
+    if (!_picture) {
+      _paused = _pauseOnPicture = !on;
+      _tellPlaying();
+      return;
+    }
+    if (on && _playing) return;
+    _paused = !on;
+    if (on) GetIt.instance<ScreensaverController>().holdPlayback(this);
+    unawaited(on ? _engine.play() : _engine.pause());
+    _tellPlaying();
+  }
+
+  /// Dit au téléphone si le film joue : en pause depuis quelques secondes, le
+  /// processeur et le Wi-Fi peuvent dormir. Une attente du réseau n'est pas
+  /// une pause.
+  void _tellPlaying() {
+    final on = _error == null && !_paused && (_playing || _buffering || _loading || !_picture);
+    if (on) {
+      _restTimer?.cancel();
+      _restTimer = null;
+      unawaited(VjodBackgroundPlayback.update(this, playing: true));
+      return;
+    }
+    _restTimer ??= Timer(const Duration(seconds: 3), () {
+      _restTimer = null;
+      unawaited(VjodBackgroundPlayback.update(this, playing: false));
+    });
   }
 
   /// « Réessayer » : on repart de là où l'image s'était arrêtée.
@@ -1940,14 +2096,19 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     });
   }
 
+  void _closeMenus() {
+    final mine = ModalRoute.of(context);
+    if (mine != null && !mine.isCurrent) Navigator.of(context).popUntil((r) => r == mine || r.isFirst);
+  }
+
   /// Ferme le lecteur, même avec un menu ouvert par-dessus.
   void _closePlayer() {
     if (!mounted || _leaving) return;
     _leaving = true;
     GetIt.instance<ScreensaverController>().releasePlayback(this);
+    _closeMenus();
     final nav = Navigator.of(context);
     final mine = ModalRoute.of(context);
-    if (mine != null && !mine.isCurrent) nav.popUntil((r) => r == mine || r.isFirst);
     unawaited(nav.maybePop().then((_) {
       // Rien derrière (ouvert directement) : l'écran reste, et répond encore.
       if (mounted && (mine?.isCurrent ?? false)) _leaving = false;
@@ -2243,11 +2404,12 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   /// Sends the film to a Chromecast; the phone pauses once it plays there.
   Future<void> _cast() => showIptvCastSheet(
     context,
-    playUrl: widget.url,
+    // La version qui joue, pas celle du départ.
+    playUrl: _urlOverride ?? widget.url,
     title: widget.title,
     position: _pos,
     onStarted: () {
-      if (_playing) _playPause();
+      if (mounted) _setPlaying(false);
     },
   );
 
@@ -2672,8 +2834,13 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
                   value: _dur.inMilliseconds == 0 ? 0 : (at.inMilliseconds / _dur.inMilliseconds).clamp(0.0, 1.0),
                   onChanged: _dur == Duration.zero
                       ? null
-                      : (v) => _cu == null ? unawaited(_engine.seek(_dur * v)) : setState(() => _scrubTo = _dur * v),
-                  onChangeEnd: _cu == null || _dur == Duration.zero ? null : (v) => _commitScrub(),
+                      : (v) {
+                          // Un seul saut, quand le doigt se lève.
+                          _scrubTimer?.cancel();
+                          setState(() => _scrubTo = _dur * v);
+                          _showControls();
+                        },
+                  onChangeEnd: _dur == Duration.zero ? null : (v) => _commitScrub(),
                 ),
               ),
             ),

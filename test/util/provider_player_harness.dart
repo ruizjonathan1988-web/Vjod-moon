@@ -199,22 +199,37 @@ class FakeCatalog extends Fake implements XtreamCatalog {
   Map<int, List<XtreamEpisode>> seasons = {};
   List<XtreamTitle> copies = [];
 
+  /// Le temps de réponse par copie, et les épisodes propres à une copie.
+  Map<String, Duration> delays = {};
+  Map<String, Map<int, List<XtreamEpisode>>> seasonsOf = {};
+  int sourcesAsked = 0;
+
+  @override
+  Future<List<MaTvVodSource>> sourcesOf(XtreamTitle copy, {bool measure = false}) async {
+    sourcesAsked++;
+    await Future<void>.delayed(const Duration(seconds: 2));
+    return const [];
+  }
+
   @override
   List<XtreamTitle> copiesNow(XtreamKind kind, String tmdbId) => copies;
   @override
   Future<XtreamSeriesInfo> seriesInfo(String id, {String quality = '', int? source}) async {
     seriesAsked.add('$id|$quality|${source ?? ''}');
-    return XtreamSeriesInfo(plot: '', cover: '', seasons: seasons);
+    final delay = delays[id];
+    if (delay != null) await Future<void>.delayed(delay);
+    return XtreamSeriesInfo(plot: '', cover: '', seasons: seasonsOf[id] ?? seasons);
   }
 
   @override
   String episodeUrl(XtreamEpisode episode) => 'https://exemple.test/ep/${episode.id}.mkv';
 }
 
-XtreamEpisode fakeEpisode(int number) =>
-    XtreamEpisode(id: '1-$number', season: 1, number: number, title: 'Épisode $number', extension: 'mkv');
+XtreamEpisode fakeEpisode(int number, {String account = '1'}) =>
+    XtreamEpisode(id: '$account-$number', season: 1, number: number, title: 'Épisode $number', extension: 'mkv');
 
-XtreamTitle fakeCopy(String id) => XtreamTitle.fromMaTv({'id': id, 'name': 'FR - Film', 'tag': 'FR', 'tmdb': '42'});
+XtreamTitle fakeCopy(String id, {String kind = 'movie', String tag = 'FR'}) =>
+    XtreamTitle.fromMaTv({'kind': kind, 'id': id, 'name': 'Titre $id', 'tag': tag, 'tmdb': '42'});
 
 const fakeFilm = IptvWatch(kind: 'movie', id: 'f1', name: 'Film', tmdb: '42');
 const fakeFilmUrl = 'https://exemple.test/film.mkv';

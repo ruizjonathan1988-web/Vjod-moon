@@ -270,6 +270,8 @@ class MpvVodEngine implements VodEngine {
   Widget view({required double scale, required bool raised}) => Video(
     controller: _video,
     controls: NoVideoControls,
+    // Sur Android, l'écran décide lui-même (« Lecture en arrière-plan »).
+    pauseUponEnteringBackgroundMode: !PlatformDetection.isAndroid,
     fit: _zoom.boxFit,
     fill: Colors.black,
     subtitleViewConfiguration: SubtitleViewConfiguration(
