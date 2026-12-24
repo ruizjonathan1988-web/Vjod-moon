@@ -946,28 +946,31 @@ class PluginSyncService extends ChangeNotifier {
     );
   }
 
+  /// Null unless the settings couldn't go: then what the server answered, or 0
+  /// when it said nothing.
+  ///
   /// [force] skips the identity check, since an explicit push means overwrite
   /// whatever the server holds. The snapshot only proves what this device sent
   /// last, not what another device has written since.
-  Future<void> pushSettingsForProfile(
+  Future<int?> pushSettingsForProfile(
     MediaServerClient client, {
     required String profile,
     bool force = false,
   }) async {
-    if (!_prefs.get(UserPreferences.pluginSyncEnabled)) return;
+    if (!_prefs.get(UserPreferences.pluginSyncEnabled)) return null;
     if (!_pluginAvailable || (_profileUnread && !force)) {
       _noteUnsentSoon();
-      return;
+      return 0;
     }
 
-    if (!supportedProfiles.contains(profile)) return;
+    if (!supportedProfiles.contains(profile)) return null;
 
     final tracked = profile == syncProfile && _tracks(client);
     try {
       if (tracked && _sendFailed && !force) {
         _noteUnsent();
         final resolved = await _fetchResolvedProfile(client, profile);
-        if (resolved == null || !_tracks(client)) return;
+        if (resolved == null || !_tracks(client)) return 0;
         // Sends what was changed here once the rest is in.
         await _applyServerSettings(
           client,
@@ -975,12 +978,12 @@ class PluginSyncService extends ChangeNotifier {
           resolved,
           keepChanges: true,
         );
-        return;
+        return null;
       }
 
       final payloadProfile = _buildProfileFromLocal();
       final headers = _authHeaders(client);
-      if (headers == null) return;
+      if (headers == null) return 0;
 
       // Pushing a payload the server already has makes the plugin broadcast a
       // settingsUpdated event straight back at this device, and the resulting
@@ -988,7 +991,7 @@ class PluginSyncService extends ChangeNotifier {
       final snapshotKey = _snapshotKey(client, profile);
       final payloadJson = jsonEncode(payloadProfile);
       if (!force && _lastSyncedProfileJson[snapshotKey] == payloadJson) {
-        return;
+        return null;
       }
 
       // The app can close before the answer.
@@ -1012,12 +1015,25 @@ class PluginSyncService extends ChangeNotifier {
         // What changed while it was on its way still has to go.
         _noteUnsent();
       }
-    } catch (_) {
+      return null;
+    } catch (error) {
       // Kept on the device, for the next change or the next launch.
       if (tracked && _tracks(client)) {
         _noteUnsent();
         _sendFailed = _unsent().isNotEmpty;
       }
+      final status = error is DioException ? error.response?.statusCode : null;
+      if (status == null) return 0;
+      // A full disk, or an account that may not write: the settings work here
+      // and never reach the other devices, which nobody can tell from the app.
+      MaTvReports.instance.report(
+        MaTvReport(
+          kind: 'error',
+          where: 'réglages',
+          message: 'Réglages refusés par le serveur ($status)',
+        ),
+      );
+      return status;
     }
   }
 

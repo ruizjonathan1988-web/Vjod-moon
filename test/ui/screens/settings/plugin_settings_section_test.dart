@@ -7,9 +7,12 @@ import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/screens/settings/plugin_settings_screen.dart';
+import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _MockSyncService extends Mock implements PluginSyncService {}
+
+class _MockClient extends Mock implements MediaServerClient {}
 
 void main() {
   late _MockSyncService sync;
@@ -78,6 +81,38 @@ void main() {
     await tester.pumpAndSettle();
 
     verify(() => sync.setSyncProfile('global')).called(1);
+  });
+
+  testWidgets('settings the server didn\'t take aren\'t called synced', (
+    tester,
+  ) async {
+    final client = _MockClient();
+    registerFallbackValue(client);
+    GetIt.instance.registerSingleton<MediaServerClient>(client);
+    when(() => sync.refreshAvailability(any())).thenAnswer((_) async => true);
+    await pump(tester);
+
+    for (final (answer, said) in [
+      (500, 'the server refused (500)'),
+      (0, 'the server isn\'t answering'),
+      (null, 'Synced local settings'),
+    ]) {
+      when(
+        () => sync.pushSettingsForProfile(
+          any(),
+          profile: any(named: 'profile'),
+          force: any(named: 'force'),
+        ),
+      ).thenAnswer((_) async => answer);
+      final send = find.text('This device to server');
+      await tester.ensureVisible(send);
+      await tester.pumpAndSettle();
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(find.textContaining(said), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    }
   });
 
   testWidgets('the profiles stay hidden while sync is off', (tester) async {

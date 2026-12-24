@@ -344,6 +344,41 @@ void main() {
     expect(sent['cardFocusExpansion'], isFalse);
   });
 
+  test('des réglages refusés partent dans les signalements, une fois', () async {
+    plugin.status = null;
+    await service.askAgain(client);
+    await pumpEventQueue();
+    plugin.sendStatus = 507;
+    for (final expanded in [true, false, true]) {
+      await prefs.set(UserPreferences.fullScreenRows, expanded);
+      await settle();
+    }
+    expect(plugin.sentProfiles, isEmpty);
+    expect(
+      (await MaTvReports.instance.pending()).single.message,
+      contains('refusés par le serveur (507)'),
+    );
+    expect(
+      await service.pushSettingsForProfile(
+        client,
+        profile: service.syncProfile,
+        force: true,
+      ),
+      507,
+    );
+
+    plugin.sendStatus = null;
+    expect(
+      await service.pushSettingsForProfile(
+        client,
+        profile: service.syncProfile,
+        force: true,
+      ),
+      isNull,
+    );
+    expect(plugin.sentProfiles, isNotEmpty);
+  });
+
   test('un profil illisible part dans les signalements, une fois', () async {
     plugin
       ..status = null
