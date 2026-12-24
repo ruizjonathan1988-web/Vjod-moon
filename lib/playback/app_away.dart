@@ -1,0 +1,45 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+
+import '../data/services/vjod/background_playback.dart';
+import '../util/platform_detection.dart';
+
+/// Appli réduite, bouton Accueil ou télé en veille (Android) : quand le son
+/// n'a pas le droit de continuer, Android reprend le lecteur vidéo. L'écran du
+/// lecteur s'arrête alors lui-même ([onAway]) et rouvre au même endroit au
+/// retour ([onBack]), sinon il reste noir.
+///
+/// La petite fenêtre (image dans l'image) n'est pas concernée : l'appli y
+/// reste « inactive », pas « en pause ».
+class AppAway with WidgetsBindingObserver {
+  AppAway({required this.onAway, required this.onBack});
+
+  final VoidCallback onAway;
+  final VoidCallback onBack;
+
+  bool _away = false;
+  bool get isAway => _away;
+
+  void attach() => WidgetsBinding.instance.addObserver(this);
+  void detach() => WidgetsBinding.instance.removeObserver(this);
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Sur ordinateur et dans un navigateur, une fenêtre cachée joue encore.
+    if (kIsWeb || !PlatformDetection.isAndroid) return;
+    switch (state) {
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+        if (_away || VjodBackgroundPlayback.keepsPlaying) return;
+        _away = true;
+        onAway();
+      case AppLifecycleState.resumed:
+        if (!_away) return;
+        _away = false;
+        onBack();
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.detached:
+        break;
+    }
+  }
+}

@@ -24,6 +24,7 @@ import '../../../playback/html_video_backend.dart';
 import '../../../playback/iptv_exo_policy.dart';
 import '../../../playback/iptv_mpv_cache.dart';
 import '../../../playback/media3_player_backend.dart';
+import '../../../playback/shared_player_owner.dart';
 import '../../../playback/subtitle_style.dart';
 import '../../../playback/web_playback_capabilities.dart';
 import '../../../preference/user_preferences.dart';
@@ -67,6 +68,13 @@ abstract class VodEngine {
   Stream<String> get errors;
   Stream<void> get firstFrame;
 
+  /// Le fichier est lu jusqu'au bout (ou le flux s'est arrêté là).
+  Stream<bool> get completed;
+
+  /// Faux quand [duration] n'est que la partie déjà préparée (le relais de la
+  /// version web) : la vraie fin est inconnue.
+  bool get durationKnown;
+
   /// The track lists or the selection changed.
   Stream<void> get tracksChanged;
   List<VodTrack> get audio;
@@ -82,6 +90,11 @@ abstract class VodEngine {
   Future<void> open(String url, Map<String, String> headers, {Duration start = Duration.zero});
   Future<void> seek(Duration position);
   Future<void> playOrPause();
+  Future<void> play();
+  Future<void> pause();
+
+  /// Arrête la lecture en cours ; [open] peut la relancer.
+  Future<void> stop();
 
   /// The sound level, 0 to 100 (the volume slider on a computer).
   Future<void> setVolume(double volume);
@@ -150,6 +163,10 @@ class MpvVodEngine implements VodEngine {
   @override
   Stream<void> get firstFrame => _first.stream;
   @override
+  Stream<bool> get completed => _player.stream.completed;
+  @override
+  bool get durationKnown => true;
+  @override
   Stream<void> get tracksChanged => _changed.stream;
 
   @override
@@ -190,14 +207,21 @@ class MpvVodEngine implements VodEngine {
       vjodLogError('Lecteur IPTV : réglages mpv', e);
     }
     _seen = false;
-    await _player.open(Media(url, httpHeaders: headers));
-    if (start > Duration.zero) await _player.seek(start);
+    // La place est donnée à l'ouverture : un saut demandé juste après [open]
+    // arrive avant que mpv ait le fichier, et se perd.
+    await _player.open(Media(url, httpHeaders: headers, start: start > Duration.zero ? start : null));
   }
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
   @override
   Future<void> playOrPause() => _player.playOrPause();
+  @override
+  Future<void> play() => _player.play();
+  @override
+  Future<void> pause() => _player.pause();
+  @override
+  Future<void> stop() => _player.stop();
   @override
   Future<void> setVolume(double volume) => _player.setVolume(volume.clamp(0, 100).toDouble());
   @override
@@ -267,8 +291,8 @@ class MpvVodEngine implements VodEngine {
 // ---------------------------------------------------------------- ExoPlayer
 class ExoVodEngine implements VodEngine {
   ExoVodEngine() : _backend = GetIt.instance<Media3PlayerBackend>() {
-    _subs.add(_backend.firstFrameStream.listen((_) => _first.add(null)));
-    _subs.add(_backend.errorStream.listen((e) {
+    _subs.add(_backend.firstFrameStream.where(_mine).listen((_) => _first.add(null)));
+    _subs.add(_backend.errorStream.where(_mine).listen((e) {
       // Media3 annonce un échec deux fois : « playerError » (avec le genre
       // de problème) puis « error ». Le second ne doit pas compter pour une
       // deuxième erreur (il ferait passer sur mpv après la nouvelle tentative).
@@ -280,7 +304,7 @@ class ExoVodEngine implements VodEngine {
       lastTrouble = IptvExoPolicy.classify(e);
       _errors.add((e['message'] ?? e['error'] ?? e['code'] ?? 'erreur ExoPlayer').toString());
     }));
-    _subs.add(_backend.tracksChangedStream.listen((_) => _changed.add(null)));
+    _subs.add(_backend.tracksChangedStream.where(_mine).listen((_) => _changed.add(null)));
   }
 
   /// Ce que dit la dernière erreur (voir [IptvExoPolicy.classify]).
@@ -309,22 +333,32 @@ class ExoVodEngine implements VodEngine {
   static String? _selected(List<Map<String, dynamic>> infos) =>
       infos.where((t) => t['selected'] == true).map((t) => '${t['position']}').firstOrNull;
 
+  static SharedPlayerOwner get _owner => SharedPlayerOwner.exo;
+
+  /// Le lecteur est commun à tous les écrans : ce qu'il raconte n'est écouté
+  /// que tant que c'est cet écran-ci qui l'a.
+  bool _mine(Object? _) => _owner.isOwner(this);
+
   @override
   String get name => 'ExoPlayer';
   @override
   int? get videoHeight => knownHeight(_backend.videoHeight);
   @override
-  Stream<Duration> get position => _backend.positionStream;
+  Stream<Duration> get position => _backend.positionStream.where(_mine);
   @override
-  Stream<Duration> get duration => _backend.durationStream;
+  Stream<Duration> get duration => _backend.durationStream.where(_mine);
   @override
-  Stream<bool> get playing => _backend.playingStream;
+  Stream<bool> get playing => _backend.playingStream.where(_mine);
   @override
-  Stream<bool> get buffering => _backend.bufferingStream;
+  Stream<bool> get buffering => _backend.bufferingStream.where(_mine);
   @override
   Stream<String> get errors => _errors.stream;
   @override
   Stream<void> get firstFrame => _first.stream;
+  @override
+  Stream<bool> get completed => _backend.completedStream.where(_mine);
+  @override
+  bool get durationKnown => true;
   @override
   Stream<void> get tracksChanged => _changed.stream;
   @override
@@ -338,11 +372,16 @@ class ExoVodEngine implements VodEngine {
 
   @override
   Future<void> open(String url, Map<String, String> headers, {Duration start = Duration.zero}) async {
+    _owner.claim(this);
     _backend.videoHeight = null;
     final ready = _viewReady;
     if (ready != null && !ready.isCompleted) {
       await ready.future.timeout(const Duration(seconds: 3), onTimeout: () {});
     }
+    // Android a pu reprendre le lecteur pendant une mise en veille : il est
+    // reconstruit s'il le faut (sans effet sinon).
+    await _backend.appResumed();
+    if (!_owner.isOwner(this)) return;
     await _backend.play({
       'url': url,
       'headers': headers,
@@ -356,6 +395,14 @@ class ExoVodEngine implements VodEngine {
   Future<void> seek(Duration position) => _backend.seekTo(position);
   @override
   Future<void> playOrPause() => _backend.isPlaying ? _backend.pause() : _backend.resume();
+  @override
+  Future<void> play() => _backend.resume();
+  @override
+  Future<void> pause() => _backend.pause();
+  @override
+  Future<void> stop() async {
+    if (_owner.isOwner(this)) await _backend.stop();
+  }
   @override
   Future<void> setVolume(double volume) => _backend.setVolume(volume.clamp(0, 100).toDouble());
   @override
@@ -419,6 +466,8 @@ class ExoVodEngine implements VodEngine {
     await _first.close();
     await _errors.close();
     await _changed.close();
+    // Un autre écran l'a déjà repris : l'arrêter couperait sa lecture.
+    if (!_owner.release(this)) return;
     try {
       await _backend.stop();
     } catch (_) {}
@@ -431,17 +480,17 @@ class ExoVodEngine implements VodEngine {
 /// Step 1: play, pause and seek; the track menus come later.
 class AetherVodEngine implements VodEngine {
   AetherVodEngine() : _backend = GetIt.instance<AetherBackend>() {
-    _subs.add(_backend.errorStream.listen((e) {
+    _subs.add(_backend.errorStream.where(_mine).listen((e) {
       _errors.add((e['message'] ?? e['error'] ?? e['code'] ?? 'erreur du lecteur').toString());
     }));
     // The first time it plays stands for the first picture.
-    _subs.add(_backend.playingStream.listen((on) {
+    _subs.add(_backend.playingStream.where(_mine).listen((on) {
       if (on && !_seen) {
         _seen = true;
         _first.add(null);
       }
     }));
-    _subs.add(_backend.tracksChangedStream.listen((_) => _changed.add(null)));
+    _subs.add(_backend.tracksChangedStream.where(_mine).listen((_) => _changed.add(null)));
   }
 
   final AetherBackend _backend;
@@ -451,22 +500,32 @@ class AetherVodEngine implements VodEngine {
   final _subs = <StreamSubscription<Object?>>[];
   bool _seen = false;
 
+  static SharedPlayerOwner get _owner => SharedPlayerOwner.apple;
+
+  /// Le lecteur est commun à tous les écrans : ce qu'il raconte n'est écouté
+  /// que tant que c'est cet écran-ci qui l'a.
+  bool _mine(Object? _) => _owner.isOwner(this);
+
   @override
   String get name => 'Apple';
   @override
   int? get videoHeight => null;
   @override
-  Stream<Duration> get position => _backend.positionStream;
+  Stream<Duration> get position => _backend.positionStream.where(_mine);
   @override
-  Stream<Duration> get duration => _backend.durationStream;
+  Stream<Duration> get duration => _backend.durationStream.where(_mine);
   @override
-  Stream<bool> get playing => _backend.playingStream;
+  Stream<bool> get playing => _backend.playingStream.where(_mine);
   @override
-  Stream<bool> get buffering => _backend.bufferingStream;
+  Stream<bool> get buffering => _backend.bufferingStream.where(_mine);
   @override
   Stream<String> get errors => _errors.stream;
   @override
   Stream<void> get firstFrame => _first.stream;
+  @override
+  Stream<bool> get completed => _backend.completedStream.where(_mine);
+  @override
+  bool get durationKnown => true;
   @override
   Stream<void> get tracksChanged => _changed.stream;
   @override
@@ -480,6 +539,7 @@ class AetherVodEngine implements VodEngine {
 
   @override
   Future<void> open(String url, Map<String, String> headers, {Duration start = Duration.zero}) async {
+    _owner.claim(this);
     _seen = false;
     await _backend.play({
       'url': url,
@@ -494,6 +554,14 @@ class AetherVodEngine implements VodEngine {
   Future<void> seek(Duration position) => _backend.seekTo(position);
   @override
   Future<void> playOrPause() => _backend.isPlaying ? _backend.pause() : _backend.resume();
+  @override
+  Future<void> play() => _backend.resume();
+  @override
+  Future<void> pause() => _backend.pause();
+  @override
+  Future<void> stop() async {
+    if (_owner.isOwner(this)) await _backend.stop();
+  }
   @override
   Future<void> setVolume(double volume) => _backend.setVolume(volume.clamp(0, 100).toDouble());
   @override
@@ -523,6 +591,8 @@ class AetherVodEngine implements VodEngine {
     await _first.close();
     await _errors.close();
     await _changed.close();
+    // Un autre écran l'a déjà repris : l'arrêter couperait sa lecture.
+    if (!_owner.release(this)) return;
     try {
       await _backend.stop();
     } catch (_) {}
@@ -556,12 +626,18 @@ class WebVodEngine implements VodEngine {
   // decoded (HEVC in most browsers).
   int _soundOnly = 0;
 
+  /// L'image jouait et le navigateur a lâché : annoncé une fois par ouverture.
+  bool _lost = false;
+
   // Ma TV's relay: the file asked for, the HLS version playing (null when the
   // file itself plays) and where that version starts in the film.
   String _fileUrl = '';
   Duration _fileStart = Duration.zero;
   String? _relayUrl;
   Duration _offset = Duration.zero;
+
+  /// La durée du film donnée par Ma TV avec la version préparée.
+  Duration _total = Duration.zero;
   bool _triedRelay = false;
   bool _switching = false;
   int _openSeq = 0;
@@ -570,7 +646,12 @@ class WebVodEngine implements VodEngine {
     if (_failed || _switching || _errors.isClosed) return;
     final code = _backend.mediaErrorCode;
     if (code != null) {
-      _fail(code == 2 ? webUnreachableMessage : webPlaybackFailedMessage);
+      final message = code == 2 ? webUnreachableMessage : webPlaybackFailedMessage;
+      if (_seen && !_lost) {
+        _lost = true;
+        _errors.add(message);
+      }
+      _fail(message);
       return;
     }
     if (_seen || _backend.position <= Duration.zero) return;
@@ -616,7 +697,9 @@ class WebVodEngine implements VodEngine {
     }
     _relayUrl = source.url;
     _offset = source.offset;
+    _total = source.total;
     _seen = false;
+    _lost = false;
     _failed = false;
     _soundOnly = 0;
     final local = at - _offset;
@@ -633,7 +716,11 @@ class WebVodEngine implements VodEngine {
   @override
   Stream<Duration> get position => _backend.positionStream.map((p) => p + _offset);
   @override
-  Stream<Duration> get duration => _backend.durationStream.map((d) => d + _offset);
+  Stream<Duration> get duration => _backend.durationStream.map((d) => _total > d + _offset ? _total : d + _offset);
+  @override
+  bool get durationKnown => _relayUrl == null || _total > Duration.zero;
+  @override
+  Stream<bool> get completed => _backend.completedStream;
   @override
   Stream<bool> get playing => _backend.playingStream;
   @override
@@ -666,8 +753,12 @@ class WebVodEngine implements VodEngine {
       return _openRelay(start);
     }
     ++_openSeq;
+    unawaited(stopMaTvRelay(_relayUrl));
+    _relayUrl = null;
     _offset = Duration.zero;
+    _total = Duration.zero;
     _seen = false;
+    _lost = false;
     _failed = false;
     _soundOnly = 0;
     await _backend.play({'url': url, 'autoPlay': true}, startPosition: start);
@@ -687,6 +778,18 @@ class WebVodEngine implements VodEngine {
   }
   @override
   Future<void> playOrPause() => _backend.isPlaying ? _backend.pause() : _backend.resume();
+  @override
+  Future<void> play() => _backend.resume();
+  @override
+  Future<void> pause() => _backend.pause();
+  @override
+  Future<void> stop() async {
+    ++_openSeq;
+    final relay = _relayUrl;
+    _relayUrl = null;
+    unawaited(stopMaTvRelay(relay));
+    await _backend.stop();
+  }
   @override
   Future<void> setVolume(double volume) => _backend.setVolume(volume.clamp(0, 100).toDouble());
   @override

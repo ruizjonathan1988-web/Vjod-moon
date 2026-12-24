@@ -25,6 +25,7 @@ import '../../../playback/html_video_backend.dart';
 import '../../../playback/iptv_exo_policy.dart';
 import '../../../playback/iptv_mpv_cache.dart';
 import '../../../playback/media3_player_backend.dart';
+import '../../../playback/shared_player_owner.dart';
 import '../../../preference/seerr_preferences.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
@@ -295,6 +296,8 @@ class ExoTvEngine implements TvEngine {
     t?.cancel();
   }
 
+  static SharedPlayerOwner get _owner => SharedPlayerOwner.exo;
+
   @override
   String get name => 'ExoPlayer';
   @override
@@ -310,11 +313,13 @@ class ExoTvEngine implements TvEngine {
 
   @override
   Future<void> open(String url, {bool live = true}) async {
+    _owner.claim(this);
     // The surface has to exist before the source is set.
     final ready = _viewReady;
     if (ready != null && !ready.isCompleted) {
       await ready.future.timeout(const Duration(seconds: 3), onTimeout: () {});
     }
+    if (!_owner.isOwner(this)) return;
     _dropCushion();
     _cushionDue = live;
     await _backend.play({
@@ -384,6 +389,8 @@ class ExoTvEngine implements TvEngine {
     await _errors.close();
     // The backend is Moonfin's own, shared with Jellyfin playback: stopped,
     // never disposed.
+    // Un autre écran l'a déjà repris : l'arrêter couperait sa lecture.
+    if (!_owner.release(this)) return;
     try {
       await _backend.stop();
     } catch (_) {}
@@ -415,6 +422,8 @@ class AppleTvEngine implements TvEngine {
   /// Whether this platform plays live TV through it.
   static bool get wanted => PlatformDetection.isMacOS || PlatformDetection.isIOS;
 
+  static SharedPlayerOwner get _owner => SharedPlayerOwner.apple;
+
   @override
   String get name => 'Apple';
   @override
@@ -430,6 +439,7 @@ class AppleTvEngine implements TvEngine {
 
   @override
   Future<void> open(String url, {bool live = true}) async {
+    _owner.claim(this);
     _seen = false;
     await _backend.play({
       'url': url,
@@ -468,6 +478,8 @@ class AppleTvEngine implements TvEngine {
     await _first.close();
     await _errors.close();
     // Moonfin's own player, shared with the films: stopped, never disposed.
+    // Un autre écran l'a déjà repris : l'arrêter couperait sa lecture.
+    if (!_owner.release(this)) return;
     try {
       await _backend.stop();
     } catch (_) {}

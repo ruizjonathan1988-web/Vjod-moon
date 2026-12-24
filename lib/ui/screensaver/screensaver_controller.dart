@@ -34,7 +34,12 @@ class ScreensaverController {
   bool _enabledCache = false;
   ScreensaverTimeout _timeoutCache = ScreensaverTimeout.m5;
   bool _activityPaused = false;
-  bool _playbackActive = false;
+  bool _playbackFlag = false;
+
+  /// Les lecteurs ouverts qui se sont annoncés eux-mêmes : un épisode qui
+  /// remplace le précédent s'ouvre avant que l'ancien écran se ferme.
+  final Set<Object> _players = {};
+  bool get _playbackActive => _playbackFlag || _players.isNotEmpty;
   bool _streamPlaying = false;
   bool _trailerActive = false;
   bool _nativePlayerPresented = false;
@@ -53,8 +58,28 @@ class ScreensaverController {
   }
 
   void setPlaybackActive(bool value) {
-    if (_playbackActive == value) return;
-    _playbackActive = value;
+    if (_playbackFlag == value) return;
+    final before = _playbackActive;
+    _playbackFlag = value;
+    _playbackChanged(before);
+  }
+
+  /// [player] joue ; tant qu'il en reste un, l'écran de veille attend.
+  void holdPlayback(Object player) {
+    final before = _playbackActive;
+    _players.add(player);
+    _playbackChanged(before);
+  }
+
+  /// [player] est fini ou fermé.
+  void releasePlayback(Object player) {
+    final before = _playbackActive;
+    _players.remove(player);
+    _playbackChanged(before);
+  }
+
+  void _playbackChanged(bool before) {
+    if (before == _playbackActive) return;
     _refreshWakeLock();
     _onStateChanged();
   }
