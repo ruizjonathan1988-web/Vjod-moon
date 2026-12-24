@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:js_interop';
 
+import 'package:flutter/foundation.dart';
 import 'package:web/web.dart' as web;
 
 const _database = 'vjod_kept';
@@ -118,7 +119,12 @@ Future<void> deleteKeptText(String name) =>
     _run('readwrite', (store) => store.delete(name.toJS));
 
 Future<void> clearKeptTextInBrowser() async {
-  web.window.localStorage.setItem(_owedKey, '1');
+  try {
+    web.window.localStorage.setItem(_owedKey, '1');
+  } catch (e) {
+    // Full or refused: only a second try is lost, not this one.
+    debugPrint('[Home] Clearing not noted: $e');
+  }
   await _run('readwrite', (store) => store.clear());
   web.window.localStorage.removeItem(_owedKey);
 }
