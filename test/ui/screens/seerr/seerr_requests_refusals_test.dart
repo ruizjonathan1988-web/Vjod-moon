@@ -1,5 +1,7 @@
 // Demandes et Problèmes : un refus est dit, un commentaire refusé reste dans
 // son champ, et la liste relue garde sa longueur.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -9,6 +11,7 @@ import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/data/services/seerr/seerr_error.dart';
 import 'package:moonfin/data/viewmodels/seerr_requests_view_model.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/preference/seerr_preferences.dart';
 import 'package:moonfin/ui/screens/seerr/seerr_requests_screen.dart';
 import 'package:server_core/server_core.dart';
 
@@ -23,6 +26,12 @@ class _Seerr extends Fake implements SeerrRepository {
 
   /// Les demandes refusées il y a longtemps, que « Toutes » cache.
   Set<int> oldDeclined = {};
+
+  /// Les demandes du titre, telles que sa fiche les donne.
+  List<SeerrRequest> ofTitle = [];
+
+  /// Retient la réponse aux demandes, tant qu'il est là.
+  Completer<void>? hold;
 
   Future<T> _answer<T>(T value) => refuses
       ? Future.error(
@@ -63,8 +72,8 @@ class _Seerr extends Fake implements SeerrRepository {
       case #getRequests:
         final from = named[#offset] as int? ?? 0;
         final to = from + (named[#limit] as int? ?? 50);
-        return Future.value(
-          SeerrRequestListResponse(
+        return (hold?.future ?? Future<void>.value()).then(
+          (_) => SeerrRequestListResponse(
             results: [
               for (var i = from; i < to && i < total; i++) _request(i + 1),
             ],
@@ -74,6 +83,14 @@ class _Seerr extends Fake implements SeerrRepository {
         return _answer<void>(null);
       case #getRequest:
         return Future.value(_request(1));
+      case #getMovieDetails:
+        return Future.value(
+          SeerrMovieDetails(
+            id: 1,
+            title: 'Film 1',
+            mediaInfo: SeerrMediaInfo(status: 2, requests: ofTitle),
+          ),
+        );
       case #getIssues:
         return Future.value(const SeerrIssueListResponse(results: [_issue]));
       case #getIssue:
@@ -173,6 +190,19 @@ void main() {
     expect(vm.state.hasMore, isTrue);
   });
 
+  testWidgets('vingt vieux refus en tête : les autres demandes s’affichent', (
+    tester,
+  ) async {
+    await GetIt.instance<SeerrPreferences>().setRequestsFilter('all');
+    seerr
+      ..total = 22
+      ..oldDeclined = {for (var i = 1; i <= 20; i++) i};
+    await open(tester);
+    expect(find.text('Film 21'), findsWidgets);
+    expect(find.text('Film 22'), findsWidgets);
+    await close(tester);
+  });
+
   test('de vieux refus cachés ne bloquent pas la suite de la liste', () async {
     seerr
       ..total = 75
@@ -202,8 +232,41 @@ void main() {
     expect(await vm.declineRequest(1), isNotNull);
     expect(service.shownStatus(null, 'movie', 1), SeerrMediaStatus.pending);
 
-    seerr.refuses = false;
+    // Une autre demande du titre, absente de la liste : il reste demandé.
+    seerr
+      ..refuses = false
+      ..ofTitle = [
+        const SeerrRequest(
+          id: 9,
+          status: SeerrRequest.statusApproved,
+          type: 'movie',
+        ),
+      ];
     expect(await vm.declineRequest(1), isNull);
+    await pumpEventQueue();
+    expect(service.shownStatus(null, 'movie', 1), SeerrMediaStatus.pending);
+
+    seerr.ofTitle = [];
+    expect(await vm.declineRequest(1), isNull);
+    await pumpEventQueue();
     expect(service.shownStatus(null, 'movie', 1), isNull);
+  });
+
+  test('changer de filtre pendant la lecture : pas de mélange', () async {
+    seerr.total = 75;
+    final vm = SeerrRequestsViewModel(seerr);
+    addTearDown(vm.dispose);
+    await vm.load();
+    final late = seerr.hold = Completer<void>();
+    final more = vm.loadMore();
+    await pumpEventQueue();
+    seerr.hold = null;
+    await vm.setFilter(SeerrRequestFilter.approved);
+    late.complete();
+    await more;
+    expect(vm.state.requests, hasLength(20));
+    expect(vm.state.isLoadingMore, isFalse);
+    await vm.loadMore();
+    expect(vm.state.requests, hasLength(40));
   });
 }

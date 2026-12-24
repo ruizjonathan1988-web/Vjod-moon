@@ -35,9 +35,10 @@ class RecentSearchesStore {
     final shared = _store.getStringList(_sharedKey);
     if (shared == null || (_kidsMode?.call() ?? false)) return own ?? const [];
     unawaited(_store.remove(_sharedKey));
-    if (own != null) return own;
-    unawaited(_store.setStringList(key, shared));
-    return shared;
+    // Its own come first: a search made in kids mode may already be there.
+    final merged = [...?own, ...shared];
+    unawaited(_store.setStringList(key, merged));
+    return merged;
   }
 
   List<String> get recent {

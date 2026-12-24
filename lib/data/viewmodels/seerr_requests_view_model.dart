@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../../preference/seerr_preferences.dart';
+import '../../util/vjod_log.dart';
 import '../repositories/seerr_repository.dart';
 import '../services/seerr/for_you_service.dart';
 import '../services/seerr/seerr_api_models.dart';
@@ -102,10 +103,14 @@ class SeerrRequestsViewModel extends ChangeNotifier {
   /// refresh reads as far and the viewer finds their place again.
   int _reached = 0;
 
+  /// Counts the loads, so an answer for an earlier filter is dropped.
+  int _loads = 0;
+
   SeerrRequestsViewModel(this._repo, [this._prefs]);
 
   @override
   void dispose() {
+    _loads++;
     _downloadPollTimer?.cancel();
     super.dispose();
   }
@@ -174,7 +179,9 @@ class SeerrRequestsViewModel extends ChangeNotifier {
   }
 
   Future<void> load({bool isRefresh = false}) async {
+    final ticket = ++_loads;
     _state = _state.copyWith(
+      isLoadingMore: false,
       isLoading: !isRefresh,
       isRefreshing: isRefresh,
       requests: isRefresh ? _state.requests : const [],
@@ -196,6 +203,7 @@ class SeerrRequestsViewModel extends ChangeNotifier {
         limit: isRefresh ? math.max(_pageSize, _reached) : _pageSize,
         offset: 0,
       );
+      if (ticket != _loads) return;
       _reached = response.results.length;
 
       _state = SeerrRequestsState(
@@ -213,6 +221,7 @@ class SeerrRequestsViewModel extends ChangeNotifier {
       _hydrateSummaries(_state.requests);
       await _loadCounts(user);
     } catch (e) {
+      if (ticket != _loads) return;
       _state = _state.copyWith(
         isLoading: false,
         isRefreshing: false,
@@ -231,6 +240,7 @@ class SeerrRequestsViewModel extends ChangeNotifier {
       return;
     }
 
+    final ticket = _loads;
     _state = _state.copyWith(isLoadingMore: true);
     notifyListeners();
 
@@ -249,6 +259,7 @@ class SeerrRequestsViewModel extends ChangeNotifier {
           limit: _pageSize,
           offset: _reached,
         );
+        if (ticket != _loads) return;
         _reached += response.results.length;
         added.addAll(
           _visibleRequests(
@@ -266,8 +277,14 @@ class SeerrRequestsViewModel extends ChangeNotifier {
         hasMore: hasMore,
       );
       _hydrateSummaries(added);
-    } catch (_) {
-      _state = _state.copyWith(isLoadingMore: false, hasMore: false);
+    } catch (e) {
+      if (ticket != _loads) return;
+      _state = _state.copyWith(
+        isLoadingMore: false,
+        hasMore: false,
+        // With nothing shown yet, « aucune demande » would be wrong.
+        error: _state.requests.isEmpty ? e : null,
+      );
     }
     notifyListeners();
     _syncDownloadPolling();
@@ -366,16 +383,22 @@ class SeerrRequestsViewModel extends ChangeNotifier {
             .firstOrNull;
         final tmdbId = declined?.media?.tmdbId;
         if (declined == null || tmdbId == null) return;
-        final stillAsked = _state.requests.any(
-          (r) =>
-              r.id != requestId &&
-              r.type == declined.type &&
-              r.media?.tmdbId == tmdbId &&
-              r.isUnderWay,
-        );
-        if (stillAsked) return;
-        ForYouService.instance.forgetRequested(declined.type, tmdbId);
+        unawaited(_forgetIfNoneLeft(declined.type, tmdbId));
       });
+
+  /// Asks Seerr, since the list shows only one filter and what was read of it.
+  /// Without an answer the title keeps saying « Demandé ».
+  Future<void> _forgetIfNoneLeft(String mediaType, int tmdbId) async {
+    try {
+      final info = mediaType == 'tv'
+          ? (await _repo.getTvDetails(tmdbId)).mediaInfo
+          : (await _repo.getMovieDetails(tmdbId)).mediaInfo;
+      if (info?.requests?.any((r) => r.isUnderWay) ?? false) return;
+      ForYouService.instance.forgetRequested(mediaType, tmdbId);
+    } catch (e) {
+      vjodLogError('Demandes restantes après un refus', e);
+    }
+  }
 
   Future<Object?> retryRequest(int requestId) =>
       _runAction(requestId, () => _repo.retryRequest(requestId));

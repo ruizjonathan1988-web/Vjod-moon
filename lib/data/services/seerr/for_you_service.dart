@@ -49,6 +49,9 @@ class ForYouService {
   /// The titles requested this session, as [forYouKey] keys.
   Set<String> get requestedKeys => Set.unmodifiable(_requested);
 
+  /// The titles no longer requested, as [forYouKey] keys.
+  Set<String> get unrequestedKeys => Set.unmodifiable(_unrequested);
+
   /// Remembers a request so the title stays out of For You and shows as
   /// requested on the cards already drawn.
   void markRequested(String mediaType, int tmdbId) {
@@ -63,6 +66,14 @@ class ForYouService {
     final key = forYouKey(mediaType, tmdbId);
     final marked = _requested.remove(key);
     if (_unrequested.add(key) || marked) requestedChanges.value++;
+  }
+
+  /// Seerr still counts a request on the title, read since: what it says shows
+  /// again.
+  void noteStillRequested(String mediaType, int tmdbId) {
+    if (_unrequested.remove(forYouKey(mediaType, tmdbId))) {
+      requestedChanges.value++;
+    }
   }
 
   /// [status] as a card should show it: a title asked for since the list was

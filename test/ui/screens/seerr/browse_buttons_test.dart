@@ -162,6 +162,33 @@ void main() {
     expect(find.text(l10n.retry), findsNothing);
   });
 
+  testWidgets('la suite en panne sur une longue liste : défiler ne la '
+      'redemande pas', (tester) async {
+    seerr.answer = (page) => page == 1
+        ? SeerrDiscoverPage(
+            page: 1,
+            totalPages: 3,
+            results: [
+              for (var i = 0; i < 80; i++)
+                SeerrDiscoverItem(id: i + 1, title: 'Film $i'),
+            ],
+          )
+        : throw StateError('coupure');
+    final l10n = await open(tester, const SeerrBrowseScreen(mediaType: 'movie'));
+    final grid = find.byType(CustomScrollView);
+    for (var i = 0; i < 6; i++) {
+      await tester.drag(grid, const Offset(0, -900));
+      await wait(tester, 3);
+    }
+    expect(find.text(l10n.retry), findsOneWidget);
+    expect(seerr.asked, hasLength(2));
+    await tester.drag(grid, const Offset(0, 200));
+    await wait(tester, 3);
+    await tester.drag(grid, const Offset(0, -200));
+    await wait(tester, 3);
+    expect(seerr.asked, hasLength(2));
+  });
+
   testWidgets('presque rien ne convient : la lecture s’arrête et propose la '
       'suite', (tester) async {
     // Un seul film demandé, au début d'un très long catalogue.

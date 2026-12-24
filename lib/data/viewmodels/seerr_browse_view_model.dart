@@ -611,6 +611,7 @@ class SeerrBrowseViewModel extends ChangeNotifier {
           final tmdbId = media.tmdbId;
           if (tmdbId != null) {
             _requestsByTmdbId.putIfAbsent(tmdbId, () => []).add(req);
+            ForYouService.instance.noteStillRequested(req.type, tmdbId);
           }
         }
 

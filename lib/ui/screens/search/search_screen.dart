@@ -967,7 +967,9 @@ class _SearchScreenState extends State<SearchScreen>
       return l10n.voiceSearchServiceBusy;
     }
     // The recognizer's own codes mean nothing to the viewer.
-    if (code.startsWith('error_')) return l10n.voiceSearchUnavailable;
+    if (code.startsWith('error_') || code == 'speech_listen_failed') {
+      return l10n.voiceSearchUnavailable;
+    }
     final message = _voiceController.lastErrorMessage?.trim();
     if (message != null && message.isNotEmpty) {
       return message;

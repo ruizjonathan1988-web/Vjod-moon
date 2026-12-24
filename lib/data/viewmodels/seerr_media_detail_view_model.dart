@@ -607,6 +607,10 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
           }
         }
       }
+      final requests = _state.mediaInfo?.requests ?? const <SeerrRequest>[];
+      if (requests.any((r) => r.isUnderWay)) {
+        ForYouService.instance.noteStillRequested(resolvedMediaType, tmdbId);
+      }
     } catch (e) {
       _state = SeerrMediaDetailState(error: e);
     }

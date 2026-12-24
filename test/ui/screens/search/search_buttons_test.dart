@@ -48,6 +48,8 @@ class _Items extends Fake implements ItemsApi {
 }
 
 class _Speech extends SpeechToTextPlatform {
+  bool broken = false;
+
   @override
   Future<bool> hasPermission() async => true;
 
@@ -72,6 +74,7 @@ class _Speech extends SpeechToTextPlatform {
     sampleRate = 0,
     SpeechListenOptions? options,
   }) async {
+    if (broken) throw StateError('panne interne');
     onStatus?.call('listening');
     return true;
   }
@@ -196,7 +199,7 @@ void main() {
     });
 
     /// Ouvre la recherche au micro, qui est permis.
-    Future<void> listen(WidgetTester tester) async {
+    Future<void> listen(WidgetTester tester, {bool starts = true}) async {
       SpeechToTextPlatform.instance = speech;
       const permissions = MethodChannel(
         'flutter.baseflow.com/permissions/methods',
@@ -205,7 +208,7 @@ void main() {
       messenger.setMockMethodCallHandler(permissions, (_) async => 1);
       addTearDown(() => messenger.setMockMethodCallHandler(permissions, null));
       await open(tester, const SearchScreen(startVoice: true), tv: true);
-      expect(find.byIcon(Icons.mic), findsOneWidget);
+      if (starts) expect(find.byIcon(Icons.mic), findsOneWidget);
     }
 
     Future<void> fail(
@@ -270,6 +273,16 @@ void main() {
         await finish(tester);
       });
     }
+
+    testWidgets('le micro ne démarre pas : une phrase, pas l’erreur brute', (
+      tester,
+    ) async {
+      speech.broken = true;
+      addTearDown(() => speech.broken = false);
+      await listen(tester, starts: false);
+      expect(find.text(words(tester).voiceSearchUnavailable), findsOneWidget);
+      await finish(tester);
+    });
 
     testWidgets('quelques mots entendus, puis plus rien : pas de message, et '
         'le micro reprend la télécommande', (tester) async {

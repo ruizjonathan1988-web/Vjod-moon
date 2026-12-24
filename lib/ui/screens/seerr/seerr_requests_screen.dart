@@ -226,7 +226,20 @@ class _SeerrRequestsScreenState extends State<SeerrRequestsScreen>
   }
 
   void _onChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) => _fillRequests());
+  }
+
+  /// Old declined requests are hidden, which can leave a list too short to
+  /// scroll, or empty, with more to read.
+  void _fillRequests() {
+    final vm = _requestsVm;
+    if (!mounted || vm == null || !vm.state.hasMore) return;
+    final short = _requestsScroll.hasClients
+        ? _requestsScroll.position.maxScrollExtent <= 0
+        : vm.state.requests.isEmpty;
+    if (short) vm.loadMore();
   }
 
   void _onRequestsScroll() {
@@ -441,7 +454,7 @@ class _SeerrRequestsScreenState extends State<SeerrRequestsScreen>
     SeerrRequestsState s,
     AppLocalizations l10n,
   ) {
-    if (s.isLoading) {
+    if (s.isLoading || (s.requests.isEmpty && s.hasMore && s.error == null)) {
       return _buildSkeletonList();
     }
 

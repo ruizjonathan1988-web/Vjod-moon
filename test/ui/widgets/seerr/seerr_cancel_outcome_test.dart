@@ -177,6 +177,19 @@ void main() {
     );
   });
 
+  test('redemandé ailleurs : la fiche relue le dit, les listes aussi', () async {
+    final service = ForYouService.instance..reset();
+    addTearDown(service.reset);
+    service.forgetRequested('movie', 42);
+    final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
+    addTearDown(vm.dispose);
+    await vm.load('42', 'movie');
+    expect(
+      service.shownStatus(SeerrMediaStatus.pending, 'movie', 42),
+      SeerrMediaStatus.pending,
+    );
+  });
+
   test('demande refusée depuis la fiche : plus « Demandé »', () async {
     final service = ForYouService.instance..reset();
     addTearDown(service.reset);

@@ -52,6 +52,17 @@ void main() {
     expect(searches.recent, ['x']);
   });
 
+  test('mode enfant sur le même compte : rien ne se perd au retour', () async {
+    final searches = await open({
+      'recent_searches_v1': ['x'],
+    });
+    user = 'parent';
+    kids = true;
+    await searches.add('dessin');
+    kids = false;
+    expect(searches.recent, ['dessin', 'x']);
+  });
+
   test('personne de connecté : la liste de l’appareil sert comme avant', () async {
     final searches = await open({
       'recent_searches_v1': ['dune'],

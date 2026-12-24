@@ -108,7 +108,8 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
 
   void _onScroll() {
     final vm = _vm;
-    if (vm == null) return;
+    // After a failure, « Réessayer » reads on.
+    if (vm == null || vm.state.moreError != null) return;
     final pos = _scrollController.position;
     if (pos.pixels >= pos.maxScrollExtent - 600) {
       vm.loadMore();
@@ -355,7 +356,8 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
                         ? null
                         : () {
                             setState(() => _focusedItem = item);
-                            if (index >= s.items.length - 8) {
+                            if (index >= s.items.length - 8 &&
+                                s.moreError == null) {
                               _vm?.loadMore();
                             }
                           },
