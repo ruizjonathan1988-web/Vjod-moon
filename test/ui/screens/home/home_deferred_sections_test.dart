@@ -357,6 +357,36 @@ void main() {
       expect(vm.isOutdated(row()), isFalse);
       async.elapse(const Duration(hours: 1));
       expect(loaded, hasLength(4));
+
+      // Une autre rate une fois avant la veille, et une fois au réveil :
+      // personne ne sait depuis quand elle est en panne. Même essai que le
+      // reste, les signalements ne passent pas d'une fausse horloge à l'autre.
+      expect(reports(), hasLength(1));
+      HomeRow other() => vm.rows.firstWhere((r) => r.id == idOf(5));
+      final owed = <void Function()>[];
+      vm.whenSeen = owed.add;
+      broken.add(idOf(5));
+      unawaited(vm.refresh());
+      async.flushMicrotasks();
+      vm.appHidden();
+      async.elapse(const Duration(hours: 3));
+      vm.appShown();
+      unawaited(vm.refresh());
+      async.flushMicrotasks();
+      expect(vm.isOutdated(other()), isTrue, reason: 'elle date d\'avant');
+      expect(reports(), hasLength(1));
+
+      // Pareil quand un film couvre l'Accueil.
+      async.elapse(const Duration(hours: 3));
+      owed.last();
+      async.flushMicrotasks();
+      expect(reports(), hasLength(1));
+
+      // Toujours en panne, l'Accueil resté à l'écran.
+      vm.whenSeen = null;
+      async.elapse(const Duration(minutes: 13));
+      expect(reports(), hasLength(2));
+      expect(reports().last.message, contains('plus de 10 min'));
     });
   });
 
@@ -531,6 +561,22 @@ void main() {
       await pumpEventQueue();
       expect(itemOf(vm, 'playlists'), 'neuf');
       expect(loaded, isNot(contains(idOf(0))));
+    });
+
+    test('déplacer une rangée ne fait pas oublier la place d\'une absente', () async {
+      // Aucun match en ce moment : « Sport en direct », mise en tête, manque.
+      await prefs.set(
+        UserPreferences.vjodHomeRaised,
+        ['vjod_sport_live', for (var n = 0; n < 10; n++) idOf(n)].join('|'),
+      );
+      final vm = model(cached: lastTime());
+      await vm.load();
+
+      await vm.moveHomeRow(idOf(2), -1);
+      expect(
+        prefs.get(UserPreferences.vjodHomeRaised).split('|').take(4),
+        ['vjod_sport_live', idOf(0), idOf(2), idOf(1)],
+      );
     });
 
     test('sans rien en mémoire, elles se chargent toutes', () async {

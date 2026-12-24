@@ -401,6 +401,7 @@ class _HomeShellState extends State<_HomeShell>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _viewModel.appShown();
       if (HomeViewModel.resumeNeedsFullRefresh(
         lastFullLoad: _viewModel.lastFullLoadAt,
         now: DateTime.now(),
@@ -415,6 +416,7 @@ class _HomeShellState extends State<_HomeShell>
         (state == AppLifecycleState.inactive &&
             !PlatformDetection.isDesktop &&
             !PlatformDetection.isWeb)) {
+      if (state != AppLifecycleState.inactive) _viewModel.appHidden();
       _themeMusicService.fadeOutAndStop();
     }
   }
@@ -1770,13 +1772,17 @@ class _ContentRowsState extends State<_ContentRows>
 
   void _onViewModelChanged() {
     final held = _activeFocusedRowIndex;
-    final heldId = held != null && held >= 0 && held < _rowOffsetIds.length
-        ? _rowOffsetIds[held]
-        : null;
-    final heldTop = heldId == null ? 0.0 : _rowTopOffsets[held!];
+    final before = _rowOffsetIds;
+    final topsBefore = _rowTopOffsets;
     _invalidateStaticRowHeightCache();
     _updateOffsets();
-    if (heldId != null) _followRow(heldId, heldTop);
+    final index = homeRowInUse(
+      before: before,
+      after: _rowOffsetIds,
+      inUse: held,
+      opened: _openingIdeas,
+    );
+    if (index != null) _followRow(index, topsBefore[held!]);
     _clearSelectionOnceEmpty();
     if (mounted) setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1797,12 +1803,10 @@ class _ContentRowsState extends State<_ContentRows>
 
   /// Rows land one after another, and one landing or leaving above the row in
   /// use slid it away with the remote's focus still on it. Its index and the
-  /// view follow, so nothing moves under the viewer. [topBefore] is where the
-  /// row stood in the list until now.
-  void _followRow(String rowId, double topBefore) {
+  /// view follow, so nothing moves under the viewer. The row is at [index]
+  /// now; [topBefore] is where it stood in the list until then.
+  void _followRow(int index, double topBefore) {
     if (!mounted) return;
-    final index = _rowOffsetIds.indexOf(rowId);
-    if (index < 0) return;
     // Its fade, its spacing and the next step all go by this index.
     _activeFocusedRowIndex = index;
     if (PlatformDetection.useMobileUi || !_isHomeRouteActive()) return;
@@ -5511,6 +5515,25 @@ class _ContentRowsState extends State<_ContentRows>
     );
   }
 
+  /// « Plus d'idées » vient d'être ouvert, voir [homeRowInUse].
+  bool _openingIdeas = false;
+
+  /// Déplie l'Accueil sans bouger la page : la première rangée dépliée prend
+  /// la place du bouton, et la télécommande avec.
+  void _openAllIdeas(int rowIndex) {
+    final remote = _rowStateOf(rowIndex)?.hasFocusedItem ?? false;
+    _openingIdeas = true;
+    widget.viewModel.showAllIdeas();
+    _openingIdeas = false;
+    if (!remote) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        _focusAdjacentRowItem(widget.viewModel.homeRows, rowIndex - 1, 1),
+      );
+    });
+  }
+
   /// La dernière rangée : « Plus d'idées » (déplie le reste de l'Accueil) et
   /// « Ranger l'Accueil » (masquer ou monter une rangée).
   Widget _buildMoreRow(
@@ -5526,7 +5549,7 @@ class _ContentRowsState extends State<_ContentRows>
     final rowHeight = tileHeight + 22 * scale;
     void open(AggregatedItem item) {
       if (item.id == homeMoreIdeas) {
-        widget.viewModel.showAllIdeas();
+        _openAllIdeas(rowIndex);
       } else {
         unawaited(_openArrangeSheet());
       }
@@ -6437,7 +6460,7 @@ class _ContentRowsState extends State<_ContentRows>
           } else if (item.rawData[HomeViewModel.surpriseFlag] == true) {
             _playSurprise(context, item);
           } else if (item.rawData[HomeViewModel.top10SwitchFlag] == true) {
-            widget.viewModel.toggleTop10();
+            unawaited(_showTop10(series: !widget.viewModel.top10ShowsSeries));
           } else if (item.rawData[HomeViewModel.iptvResumeKey] is Map) {
             _openIptvResume(context, item);
           } else if (item.rawData[HomeViewModel.replayKey] is Map) {
@@ -6935,6 +6958,31 @@ class _ContentRowsState extends State<_ContentRows>
     return left > 0 ? left : null;
   }
 
+  Future<void> _showTop10({required bool series}) async {
+    if (await widget.viewModel.showTop10(series: series) || !mounted) return;
+    FloatingNotification.show(
+      context,
+      'Top 10',
+      series
+          ? vjodText(
+              context,
+              fr: 'Pas de Top 10 des séries pour le moment. Réessaie plus tard.',
+              en: 'No Top 10 series right now. Try again later.',
+              ru: 'Топ-10 сериалов сейчас недоступен. Попробуй позже.',
+              zh: '暂时没有剧集十佳榜单，请稍后再试。',
+            )
+          : vjodText(
+              context,
+              fr: 'Pas de Top 10 des films pour le moment. Réessaie plus tard.',
+              en: 'No Top 10 films right now. Try again later.',
+              ru: 'Топ-10 фильмов сейчас недоступен. Попробуй позже.',
+              zh: '暂时没有电影十佳榜单，请稍后再试。',
+            ),
+      null,
+      icon: Icons.cloud_off_rounded,
+    );
+  }
+
   /// What the mock-up puts in a row's head: the Top 10's Films and Series.
   Widget? _vjodRowTrailing(int rowIndex) {
     final rows = widget.viewModel.homeRows;
@@ -6981,9 +7029,7 @@ class _ContentRowsState extends State<_ContentRows>
         options: [l10n.vjodTabMovies, l10n.vjodTabSeries],
         selected: series ? 1 : 0,
         focusNodes: _top10SwitchFocus,
-        onSelect: (i) {
-          if ((i == 1) != series) unawaited(widget.viewModel.toggleTop10());
-        },
+        onSelect: (i) => unawaited(_showTop10(series: i == 1)),
       ),
     );
   }

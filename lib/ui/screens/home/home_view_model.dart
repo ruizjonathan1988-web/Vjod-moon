@@ -220,8 +220,9 @@ class HomeViewModel extends ChangeNotifier {
   ];
 
   /// Déplace la rangée [id] d'un cran ([by] = -1 monte, +1 descend) dans
-  /// l'ordre de l'Accueil. L'ordre entier est retenu : il prime ensuite sur
-  /// l'ordre selon l'heure.
+  /// l'ordre de l'Accueil. L'ordre entier est retenu, avec la place des
+  /// rangées absentes en ce moment : il prime ensuite sur l'ordre selon
+  /// l'heure.
   Future<void> moveHomeRow(String id, int by) async {
     final ids = [for (final r in homeRowsForArranging) r.id];
     final from = ids.indexOf(id);
@@ -230,7 +231,10 @@ class HomeViewModel extends ChangeNotifier {
     ids
       ..removeAt(from)
       ..insert(to, id);
-    await _prefs.set(UserPreferences.vjodHomeRaised, ids.join('|'));
+    await _prefs.set(
+      UserPreferences.vjodHomeRaised,
+      withAbsentRows(ids, _homeOrder).join('|'),
+    );
     notifyListeners();
   }
 
@@ -718,6 +722,21 @@ class HomeViewModel extends ChangeNotifier {
   /// admin hears of it. Sooner, it most likely mends itself.
   static const _failingTooLong = Duration(minutes: 10);
 
+  /// Nothing is asked while the app sleeps, or while a film covers Home: a
+  /// miss before and another after are no proof of a long failure, so the
+  /// reports count from there.
+  bool _asleep = false;
+  DateTime? _awakeSince;
+  DateTime? _retryOwedSince;
+
+  void appHidden() => _asleep = true;
+
+  void appShown() {
+    if (!_asleep) return;
+    _asleep = false;
+    _awakeSince = clock.now();
+  }
+
   /// The rows still showing the titles of a source that fails for too long.
   final Set<String> _outdatedRowIds = {};
   bool isOutdated(HomeRow row) => _outdatedRowIds.contains(row.id);
@@ -743,6 +762,7 @@ class HomeViewModel extends ChangeNotifier {
       if (seen == null) {
         _retryNow();
       } else {
+        _retryOwedSince ??= clock.now();
         seen(_retryNow);
       }
     });
@@ -750,6 +770,7 @@ class HomeViewModel extends ChangeNotifier {
 
   void _retryNow() {
     if (_disposedVjod) return;
+    _noteBackOnHome();
     _lastEmptyRetry = clock.now();
     _retries++;
     final due = _gaveNothing.values.toList();
@@ -757,6 +778,14 @@ class HomeViewModel extends ChangeNotifier {
     _loadDue(due, 2);
     if (_continueIncomplete) unawaited(_loadResumeAndNextUpInBackground());
     if (_liveUnanswered) unawaited(refreshLiveRows());
+  }
+
+  void _noteBackOnHome() {
+    final owed = _retryOwedSince;
+    if (owed == null) return;
+    _retryOwedSince = null;
+    final now = clock.now();
+    if (now.difference(owed) > _retryAfter.first) _awakeSince = now;
   }
 
   void _noteAnswer(HomeSectionConfig cfg) {
@@ -796,6 +825,12 @@ class HomeViewModel extends ChangeNotifier {
     _retryEmptySectionsSoon();
     if (!_silentTooLong(cfg.stableId)) return;
     final rows = _rowsForConfig(_rows, cfg).toList();
+    _markOutdated(rows);
+    final awake = _awakeSince;
+    if (_asleep ||
+        (awake != null && clock.now().difference(awake) < _failingTooLong)) {
+      return;
+    }
     // One word for all the rows of Seerr: it answers, it has no way in.
     final notConnected = error is _SeerrNotConnected;
     final name =
@@ -820,7 +855,6 @@ class HomeViewModel extends ChangeNotifier {
           ? 'accueil|seerr-connexion'
           : 'accueil|${cfg.stableId}',
     );
-    _markOutdated(rows);
   }
 
   /// Whether a freshly fetched row gives way to the one already on screen.
@@ -929,6 +963,7 @@ class HomeViewModel extends ChangeNotifier {
       _rowsPagedThisLoad.clear();
       _emptyRetry?.cancel();
       _emptyRetry = null;
+      _noteBackOnHome();
       _gaveNothing.clear();
       _emptyAskedAgain.clear();
     }
@@ -4483,13 +4518,25 @@ class HomeViewModel extends ChangeNotifier {
       ThemeRegistry.active.id == ThemeRegistry.vjodId ||
       ThemeRegistry.active.id == ThemeRegistry.ecrinId;
 
-  /// Shows the Top 10 of the other kind in the films' row.
-  Future<void> toggleTop10() async {
-    _top10ShowsSeries = !_top10ShowsSeries;
-    final l10n = currentAppLocalizations();
-    final rows = await _loadTop10Row(l10n, 'movie');
-    if (rows.isNotEmpty) _replaceRowById(rows.single);
+  /// Shows the Top 10 series, or films, in the films' row. The choice shows
+  /// at once: the first time, its titles take a few seconds. False when none
+  /// came, and the row is back to what it was showing.
+  Future<bool> showTop10({required bool series}) async {
+    if (series == _top10ShowsSeries) return true;
+    _top10ShowsSeries = series;
+    notifyListeners();
+    final rows = await _loadTop10Row(currentAppLocalizations(), 'movie');
+    if (rows.isNotEmpty) {
+      _replaceRowById(rows.single);
+      return true;
+    }
+    // Pressed again since: that press answers for itself.
+    if (series != _top10ShowsSeries) return true;
+    _top10ShowsSeries = !series;
+    notifyListeners();
+    return false;
   }
+
   static const top10SeriesRowId = 'top10_series';
   static const surpriseRowId = 'surprise';
 
@@ -4512,9 +4559,30 @@ class HomeViewModel extends ChangeNotifier {
     String section, {
     bool forceRefresh = false,
   }) async {
+    final series = _top10ShowsSeries;
+    final rows = await _loadTop10Of(
+      l10n,
+      section,
+      series: series,
+      forceRefresh: forceRefresh,
+    );
+    // Switched while these were on their way: the row would contradict the
+    // button lit above it.
+    if (_top10Switches && section == 'movie' && series != _top10ShowsSeries) {
+      return _loadTop10Row(l10n, section);
+    }
+    return rows;
+  }
+
+  Future<List<HomeRow>> _loadTop10Of(
+    AppLocalizations l10n,
+    String section, {
+    required bool series,
+    required bool forceRefresh,
+  }) async {
     // The films' row takes the series' place when they share it.
     final switches = _top10Switches && section == 'movie';
-    final mediaType = switches && _top10ShowsSeries ? 'tv' : section;
+    final mediaType = switches && series ? 'tv' : section;
     final isTv = mediaType == 'tv';
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();

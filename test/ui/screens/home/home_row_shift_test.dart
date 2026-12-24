@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/data/models/home_row.dart';
+import 'package:moonfin/ui/screens/home/home_arrange.dart';
 import 'package:moonfin/ui/screens/home/home_row_shift.dart';
 
 void main() {
@@ -110,6 +112,46 @@ void main() {
       ),
       greaterThan(0),
     );
+  });
+
+  group('la rangée où est la télécommande', () {
+    List<String> home({required bool all}) => [
+      for (final row in arrangeHomeRows(
+        [
+          for (var i = 0; i < 12; i++)
+            HomeRow(id: 'r$i', title: 'r$i', rowType: HomeRowType.pluginDynamic),
+        ],
+        now: DateTime(2026, 12, 15, 12),
+        showAll: all,
+      ))
+        row.id,
+    ];
+
+    test('« Plus d\'idées » ouvert : la neuvième rangée, là où était le bouton', () {
+      final before = home(all: false);
+      final after = home(all: true);
+      expect(before[homeIdeasShown], homeMoreRowId);
+
+      final index = homeRowInUse(
+        before: before,
+        after: after,
+        inUse: homeIdeasShown,
+        opened: true,
+      );
+      expect(index, homeIdeasShown);
+      expect(after[index!], 'r8');
+    });
+
+    test('elle est suivie quand une autre arrive ou part au-dessus', () {
+      int? after(List<String> rows, {int? inUse = 1}) =>
+          homeRowInUse(before: ['a', 'b', 'c'], after: rows, inUse: inUse);
+
+      expect(after(['a', 'neuve', 'b', 'c']), 2);
+      expect(after(['b', 'c']), 0);
+      expect(after(['a', 'c']), isNull);
+      expect(after(['a', 'b', 'c'], inUse: null), isNull);
+      expect(after(['a', 'b', 'c'], inUse: 3), isNull);
+    });
   });
 
   group('une rangée arrive ou part au-dessus de celle qui a le focus', () {

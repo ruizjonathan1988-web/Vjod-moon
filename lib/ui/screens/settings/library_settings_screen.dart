@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin_design/moonfin_design.dart';
@@ -119,7 +120,7 @@ class _LibraryVisibilityScreenState extends State<LibraryVisibilityScreen> {
         await _viewsRepo.updateUserConfiguration(updated);
         _saved = updated;
         homeRefreshBus.requestNowOrAfterNavigation();
-      } catch (_) {
+      } catch (e) {
         // The change that follows carries this one too.
         if (opId != _lastQueuedOpId) return;
         // The page may be closed by now: said over whatever is on screen.
@@ -130,13 +131,7 @@ class _LibraryVisibilityScreenState extends State<LibraryVisibilityScreen> {
           FloatingNotification.show(
             messenger,
             AppLocalizations.of(messenger).libraryVisibility,
-            vjodText(
-              messenger,
-              fr: 'Réglage pas enregistré : le serveur ne répond pas. Réessaie.',
-              en: 'Setting not saved: the server isn\'t answering. Try again.',
-              ru: 'Настройка не сохранена: сервер не отвечает. Попробуй ещё раз.',
-              zh: '设置未保存：服务器没有响应。请重试。',
-            ),
+            _notSaved(messenger, e),
             null,
             icon: Icons.cloud_off_rounded,
           );
@@ -145,6 +140,35 @@ class _LibraryVisibilityScreenState extends State<LibraryVisibilityScreen> {
       }
     });
     return _saveQueue;
+  }
+
+  /// A server that says no isn't one that keeps silent: trying again would
+  /// change nothing.
+  static String _notSaved(BuildContext context, Object error) {
+    final status = error is DioException ? error.response?.statusCode : null;
+    return switch (status) {
+      null => vjodText(
+        context,
+        fr: 'Réglage pas enregistré : le serveur ne répond pas. Réessaie.',
+        en: 'Setting not saved: the server isn\'t answering. Try again.',
+        ru: 'Настройка не сохранена: сервер не отвечает. Попробуй ещё раз.',
+        zh: '设置未保存：服务器没有响应。请重试。',
+      ),
+      401 || 403 => vjodText(
+        context,
+        fr: 'Réglage pas enregistré : ton compte n\'a pas le droit de le changer.',
+        en: 'Setting not saved: your account isn\'t allowed to change it.',
+        ru: 'Настройка не сохранена: твоему аккаунту нельзя её менять.',
+        zh: '设置未保存：你的账户无权更改。',
+      ),
+      _ => vjodText(
+        context,
+        fr: 'Réglage pas enregistré : le serveur a répondu une erreur ($status).',
+        en: 'Setting not saved: the server answered with an error ($status).',
+        ru: 'Настройка не сохранена: сервер ответил ошибкой ($status).',
+        zh: '设置未保存：服务器返回错误（$status）。',
+      ),
+    };
   }
 
   @override
