@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import 'ma_tv.dart';
@@ -175,10 +176,18 @@ class IptvProgressStore {
 
   static const _timeout = Duration(seconds: 8);
 
+  @visibleForTesting
+  static ({Uri Function(String, [Map<String, String>]) endpoint, String user})? contextForTest;
+  @visibleForTesting
+  static http.Client? clientForTest;
+  static final http.Client _shared = http.Client();
+  static http.Client get _http => clientForTest ?? _shared;
+
   /// Changes whenever a place is saved, so rows and pages can refresh.
   static final revision = StreamController<void>.broadcast();
 
   static ({Uri Function(String, [Map<String, String>]) endpoint, String user})? _ctx() {
+    if (contextForTest case final c?) return c;
     final client = MaTvClient();
     final server = client.server;
     final user = client.user;
@@ -188,11 +197,18 @@ class IptvProgressStore {
 
   /// The place of [id]; failing that, of the same work ([tmdb]) watched
   /// under another number (another language, another provider).
-  static Future<IptvProgress?> get(String kind, String id, {String tmdb = ''}) async {
+  static Future<IptvProgress?> get(String kind, String id, {String tmdb = ''}) async =>
+      (await read(kind, id, tmdb: tmdb)).progress;
+
+  /// La même chose, en disant si Ma TV a répondu : « rien de gardé » et « pas
+  /// de réponse » ne se traitent pas pareil (le second ne doit rien écraser).
+  static Future<({bool answered, IptvProgress? progress})> read(String kind, String id, {String tmdb = ''}) async {
+    const silent = (answered: false, progress: null);
     final c = _ctx();
-    if (c == null || id.isEmpty) return null;
+    // Pas de Ma TV réglée : il n'y a rien à savoir.
+    if (c == null || id.isEmpty) return (answered: true, progress: null);
     try {
-      final r = await http
+      final r = await _http
           .get(c.endpoint('/tv/api/vod/progress', {
             'u': c.user,
             'kind': kind,
@@ -200,11 +216,11 @@ class IptvProgressStore {
             if (tmdb.isNotEmpty) 'tmdb': tmdb,
           }))
           .timeout(_timeout);
-      if (r.statusCode != 200) return null;
+      if (r.statusCode != 200) return silent;
       final j = jsonDecode(utf8.decode(r.bodyBytes));
-      return j is Map ? IptvProgress.fromJson(j['progress']) : null;
+      return j is Map ? (answered: true, progress: IptvProgress.fromJson(j['progress'])) : silent;
     } catch (_) {
-      return null;
+      return silent;
     }
   }
 
@@ -228,7 +244,8 @@ class IptvProgressStore {
     }
   }
 
-  static Future<void> save(IptvWatch w, Duration position, Duration duration) =>
+  /// Vrai quand Ma TV l'a gardée (ou qu'il n'y a pas de Ma TV réglée).
+  static Future<bool> save(IptvWatch w, Duration position, Duration duration) =>
       _post({
         'kind': w.kind,
         'id': w.id,
@@ -249,20 +266,25 @@ class IptvProgressStore {
   static Future<void> remove(String kind, String id) =>
       _post({'kind': kind, 'id': id, 'remove': true});
 
-  static Future<void> _post(Map<String, Object?> body) async {
+  static Future<bool> _post(Map<String, Object?> body) async {
     final c = _ctx();
-    if (c == null) return;
+    if (c == null) return true;
     try {
-      final r = await http
+      final r = await _http
           .post(
             c.endpoint('/tv/api/vod/progress'),
             headers: const {'Content-Type': 'application/json'},
             body: jsonEncode({...body, 'user': c.user}),
           )
           .timeout(_timeout);
-      if (r.statusCode == 200) revision.add(null);
+      if (r.statusCode == 200) {
+        revision.add(null);
+        return true;
+      }
+      vjodLogError('IPTV : envoi de la progression', 'réponse ${r.statusCode}');
     } catch (e) {
       vjodLogError('IPTV : envoi de la progression', e);
     }
+    return false;
   }
 }

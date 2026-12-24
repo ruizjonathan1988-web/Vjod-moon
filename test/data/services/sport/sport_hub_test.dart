@@ -193,4 +193,15 @@ void main() {
     expect(sportSearchNote(query: 'ufc', error: null, found: true), isNull);
     expect(sportSearchNote(query: null, error: null, found: false), startsWith('Tape le nom'));
   });
+
+  test('la grille de Sport garde les lignes d’avant', () {
+    expect(sportCardLines(const [], 1000, 15), isEmpty);
+    expect(sportCardLines(List.filled(7, 300), 1152, 15), [3, 3, 1]);
+    // Juste la place : la carte reste sur la ligne.
+    expect(sportCardLines(List.filled(4, 300), 930, 15), [3, 1]);
+    // La petite carte « Tous les matchs du jour » complète la ligne.
+    expect(sportCardLines([300, 300, 300, 180], 1152, 15), [4]);
+    // Trop étroit : une carte par ligne quand même.
+    expect(sportCardLines(List.filled(2, 300), 200, 15), [1, 1]);
+  });
 }

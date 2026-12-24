@@ -17,6 +17,7 @@ import '../../../data/services/vjod/ma_tv_reports.dart';
 import '../../../data/services/vjod/tv_sources.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/vjod_build.dart';
+import '../../../util/vjod_log.dart';
 import '../../../util/vjod_text.dart';
 import '../support_dialog.dart';
 
@@ -59,7 +60,7 @@ String reportProblemText({
   DateTime? now,
 }) {
   final lines = <String>[intro, '', ''];
-  if (what.isNotEmpty) lines.add('— $what');
+  if (what.isNotEmpty) lines.add('— ${redactIptvSecrets(what)}');
   final at = last == null ? null : DateTime.fromMillisecondsSinceEpoch(last.at * 1000);
   final n = now ?? DateTime.now();
   if (last != null && at != null && n.difference(at) < const Duration(hours: 24)) {

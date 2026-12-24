@@ -16,7 +16,7 @@ void main() {
     home: Scaffold(
       body: MaTvGuideView(
         channels: chans,
-        programs: const {},
+        programsOf: (_) => const [],
         row: 0,
         cursor: now,
         windowStart: DateTime(2026, 11, 3, 22),
