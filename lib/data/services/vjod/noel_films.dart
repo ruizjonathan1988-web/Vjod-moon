@@ -46,7 +46,8 @@ String motsSimples(String texte) {
 }
 
 final _titreDeNoel = RegExp(
-  r'\b(noel|christmas|xmas|santa claus|santa clause|grinch|home alone)\b'
+  r'\b(noel|christmas|xmas|grinch|home alone)\b'
+  r'|\bsanta\b(?! (fe|maria|barbara|cruz|monica|sangre)\b)'
   r'|rate l avion',
 );
 
@@ -55,11 +56,23 @@ final _motCleDeNoel = RegExp(r'\b(noel|christmas|santa claus)\b');
 /// Vrai si le titre, le titre d'origine ou un mot-clé du film parle de Noël.
 /// Revérifié ici : un serveur qui ignore le filtre rendrait tous ses films.
 bool estFilmDeNoel(AggregatedItem film) {
-  final titres = [film.name, film.rawData['OriginalTitle']?.toString() ?? ''];
-  if (titres.any((t) => _titreDeNoel.hasMatch(motsSimples(t)))) return true;
+  if (_titreParleDeNoel(film)) return true;
   final tags = film.rawData['Tags'];
   return tags is List &&
       tags.any((t) => _motCleDeNoel.hasMatch(motsSimples('$t')));
+}
+
+bool _titreParleDeNoel(AggregatedItem film) => [
+  film.name,
+  film.rawData['OriginalTitle']?.toString() ?? '',
+].any((t) => _titreDeNoel.hasMatch(motsSimples(t)));
+
+/// Noël est le sujet du film, pas seulement une scène (« christmas party »).
+bool _toutNoel(AggregatedItem film) {
+  if (_titreParleDeNoel(film)) return true;
+  final tags = film.rawData['Tags'];
+  const sujets = {'christmas', 'noel', 'santa claus', 'christmas movie'};
+  return tags is List && tags.any((t) => sujets.contains(motsSimples('$t')));
 }
 
 final _genresFamille = {for (final g in familyGenreNames) motsSimples(g)};
@@ -99,7 +112,16 @@ class FilmsDeNoel {
   /// Tous, le film du jour en tête.
   final List<AggregatedItem> tous;
 
-  const FilmsDeNoel({this.principal, this.enCours, this.tous = const []});
+  /// Le serveur n'a pas donné les fichiers, langues et bande-annonce du
+  /// [principal] : l'écran le dit et propose de réessayer.
+  final bool sansDetails;
+
+  const FilmsDeNoel({
+    this.principal,
+    this.enCours,
+    this.tous = const [],
+    this.sansDetails = false,
+  });
 
   /// Choisit parmi [trouves]. Un profil [enfant] ne reçoit que des films pour
   /// la famille. Pour les autres, le film du jour reste tout public quand il
@@ -115,7 +137,10 @@ class FilmsDeNoel {
     ];
     if (films.isEmpty) return const FilmsDeNoel();
     int rang(AggregatedItem f) =>
-        (_pourToutPetits(f) ? 0 : (_dur(f) ? 4 : 2)) + (f.isPlayed ? 1 : 0);
+        (_dur(f) ? 8 : 0) +
+        (_toutNoel(f) ? 0 : 4) +
+        (_pourToutPetits(f) ? 0 : 2) +
+        (f.isPlayed ? 1 : 0);
     films.sort((a, b) {
       final parRang = rang(a).compareTo(rang(b));
       if (parRang != 0) return parRang;
@@ -171,7 +196,7 @@ bool profilEnfant() {
 Future<FilmsDeNoel> chargerFilmsDeNoel({DateTime? jour}) async {
   final client = GetIt.instance<MediaServerClient>();
   final serveur = client.baseUrl;
-  final trouves = await RowDataSource(client)
+  final recherche = await RowDataSource(client)
       .searchOwnFilms(serveur, const [
         (
           tags: [
@@ -194,12 +219,16 @@ Future<FilmsDeNoel> chargerFilmsDeNoel({DateTime? jour}) async {
       ])
       .timeout(const Duration(seconds: 10));
   final choix = FilmsDeNoel.choisir(
-    trouves,
+    recherche.films,
     enfant: profilEnfant(),
     jour: jour ?? DateTime.now(),
   );
   final principal = choix.principal;
-  if (principal == null) return choix;
+  if (principal == null) {
+    // Une partie des recherches a raté : on ne peut pas dire « aucun film ».
+    if (!recherche.complete) throw StateError('recherche incomplète');
+    return choix;
+  }
   // La liste ne dit ni les fichiers, ni les langues, ni la bande-annonce.
   try {
     final complet = await client.itemsApi
@@ -216,6 +245,11 @@ Future<FilmsDeNoel> chargerFilmsDeNoel({DateTime? jour}) async {
     );
   } catch (e) {
     debugPrint('[Noel] Détails du film indisponibles : ${e.runtimeType}');
-    return choix;
+    return FilmsDeNoel(
+      principal: principal,
+      enCours: choix.enCours,
+      tous: choix.tous,
+      sansDetails: true,
+    );
   }
 }

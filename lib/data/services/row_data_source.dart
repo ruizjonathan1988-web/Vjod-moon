@@ -2662,8 +2662,9 @@ class RowDataSource {
 
   /// Every film of the server's own files found by one of [searches], a tag
   /// list or words of the title, once each. Throws when no search got an
-  /// answer, so a server that is down isn't taken for one without such films.
-  Future<List<AggregatedItem>> searchOwnFilms(
+  /// answer, so a server that is down isn't taken for one without such films;
+  /// [complete] is false when only some of them did.
+  Future<({List<AggregatedItem> films, bool complete})> searchOwnFilms(
     String serverId,
     List<({List<String>? tags, String? words})> searches,
   ) async {
@@ -2704,11 +2705,14 @@ class RowDataSource {
     final found = await Future.wait(searches.map(one));
     if (!answered && failure != null) throw failure!;
     final seen = <String>{};
-    return [
-      for (final list in found)
-        for (final item in list)
-          if (seen.add(item.id)) item,
-    ];
+    return (
+      films: [
+        for (final list in found)
+          for (final item in list)
+            if (seen.add(item.id)) item,
+      ],
+      complete: failure == null,
+    );
   }
 
   /// The movie libraries of the server's own files, leaving out an IPTV

@@ -356,6 +356,75 @@ void main() {
     expect(find.textContaining('FICHE'), findsNothing);
   });
 
+  testWidgets('un film arrivé pendant que l\'écran se ferme ne lance rien', (
+    tester,
+  ) async {
+    final reponse = Completer<FilmsDeNoel>();
+    await ouvrir(tester, chercher: () => reponse.future);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.binding.handlePopRoute();
+    await tester.pump(const Duration(milliseconds: 50));
+    reponse.complete(_films);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('ACCUEIL'), findsOneWidget);
+    expect(find.textContaining('FICHE'), findsNothing);
+  });
+
+  testWidgets('un message passé devant n\'est pas fermé par le film', (
+    tester,
+  ) async {
+    final reponse = Completer<FilmsDeNoel>();
+    await ouvrir(tester, chercher: () => reponse.future);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    unawaited(
+      showDialog<void>(
+        context: tester.element(find.byType(NoelScreen)),
+        builder: (_) => const AlertDialog(content: Text('MESSAGE')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    reponse.complete(_films);
+    await tester.pumpAndSettle();
+    expect(find.text('MESSAGE'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await toucher(tester, 'noel-principal');
+    expect(find.textContaining('FICHE /item/le-grinch'), findsOneWidget);
+  });
+
+  testWidgets('en mode enfant, ni bande-annonce ni choix du fichier', (
+    tester,
+  ) async {
+    await GetIt.instance<UserPreferences>().set(
+      UserPreferences.kidsModeEnabled,
+      true,
+    );
+    await ouvrir(tester);
+    expect(find.text('Lancer la magie'), findsOneWidget);
+    expect(find.byKey(const Key('noel-bande-annonce')), findsNothing);
+    expect(find.byKey(const Key('noel-sources')), findsNothing);
+  });
+
+  testWidgets('détails du film indisponibles : dit, avec « Réessayer »', (
+    tester,
+  ) async {
+    var essais = 0;
+    await ouvrir(
+      tester,
+      chercher: () async => essais++ == 0
+          ? FilmsDeNoel(principal: _klaus, tous: [_klaus], sansDetails: true)
+          : _films,
+    );
+    expect(
+      find.textContaining('bande-annonce indisponibles', findRichText: true),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Réessayer'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('noel-bande-annonce')), findsOneWidget);
+  });
+
   testWidgets('l\'Accueil qui finit de charger ne prend pas la sélection', (
     tester,
   ) async {

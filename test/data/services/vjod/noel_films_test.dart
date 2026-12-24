@@ -41,7 +41,8 @@ class _Items extends Fake implements ItemsApi {
   final bool enPanne;
   final bool detailsEnPanne;
   final recherches = <String>[];
-  _Items({this.enPanne = false, this.detailsEnPanne = false});
+  final bool moitieEnPanne;
+  _Items({this.moitieEnPanne = false, this.enPanne = false, this.detailsEnPanne = false});
 
   @override
   dynamic noSuchMethod(Invocation i) {
@@ -52,6 +53,10 @@ class _Items extends Fake implements ItemsApi {
 
   Future<Map<String, dynamic>> _liste(Map<Symbol, dynamic> args) async {
     if (enPanne) throw Exception('serveur coupé');
+    if (moitieEnPanne) {
+      if (args[#searchTerm] != 'avion') throw Exception('erreur 500');
+      return {'Items': const <dynamic>[]};
+    }
     recherches.add('${args[#searchTerm] ?? args[#tags]}');
     return {
       'Items': [
@@ -94,6 +99,7 @@ void main() {
     expect(noel('Maman, j’ai raté l’avion !'), isTrue);
     expect(noel('Maman, j\'ai encore raté l\'avion'), isTrue);
     expect(noel('Die Hard', ['christmas party']), isTrue);
+    expect(noel('Santa & Cie'), isTrue);
     expect(noel('Santa Fe'), isFalse);
     expect(noel('Noëlle et les autres'), isFalse);
     expect(noel('Y a-t-il un pilote dans l\'avion ?'), isFalse);
@@ -136,6 +142,14 @@ void main() {
     expect(noms, {'A', 'B'});
   });
 
+  test('une simple scène de Noël passe après un vrai film de Noël', () {
+    final choix = choisir([
+      film('Sorcier', tags: const ['christmas tree'], note: 9),
+      film('Klaus', note: 6),
+    ]);
+    expect(choix.principal!.name, 'Klaus');
+  });
+
   test('le film commencé a son bouton, sauf s\'il est seul', () {
     final commence = film('Commencé', position: 9000000000);
     final deux = choisir([commence, film('Neuf')]);
@@ -168,6 +182,14 @@ void main() {
       final films = await chargerFilmsDeNoel();
       expect(films.principal!.name, 'Le Grinch');
       expect(films.principal!.localTrailerCount, 0);
+      expect(films.sansDetails, isTrue);
+    });
+
+    test('une panne partielle sans film trouvé reste une panne', () {
+      GetIt.instance.registerSingleton<MediaServerClient>(
+        _Client(_Items(moitieEnPanne: true)),
+      );
+      expect(chargerFilmsDeNoel(), throwsStateError);
     });
 
     test('un serveur coupé n\'est pas pris pour un serveur sans film', () {

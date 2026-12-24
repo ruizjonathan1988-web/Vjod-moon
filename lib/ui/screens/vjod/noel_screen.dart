@@ -18,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../data/models/aggregated_item.dart';
 import '../../../data/services/vjod/noel_films.dart';
+import '../../../preference/user_preferences.dart';
 import '../../../util/detail_trailer.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/platform_detection.dart';
@@ -113,6 +114,13 @@ class _NoelScreenState extends State<NoelScreen> {
   bool _attendu = false;
   bool _occupe = false;
   bool _parti = false;
+  bool _attendBande = false;
+
+  /// En mode enfant, la fiche n'offre ni la bande-annonce ni le choix du
+  /// fichier : ici non plus.
+  final _modeEnfant =
+      GetIt.instance.isRegistered<UserPreferences>() &&
+      GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled);
 
   @override
   void initState() {
@@ -164,13 +172,18 @@ class _NoelScreenState extends State<NoelScreen> {
   }
 
   void _reessayer() {
-    setState(() => _etat = _Etat.cherche);
+    setState(() {
+      _etat = _Etat.cherche;
+      _films = const FilmsDeNoel();
+    });
     _bouton.requestFocus();
     unawaited(_chercher());
   }
 
+  /// Ne ferme que cet écran : s'il se referme déjà, ou si un message est passé
+  /// devant, fermer retirerait autre chose.
   void _fermer([String? destination]) {
-    if (_parti) return;
+    if (_parti || ModalRoute.of(context)?.isCurrent != true) return;
     _parti = true;
     Navigator.of(context).pop(destination);
   }
@@ -263,13 +276,17 @@ class _NoelScreenState extends State<NoelScreen> {
 
   Future<void> _bandeAnnonce(AggregatedItem film) => _seul(() async {
     if (film.localTrailerCount > 0) {
+      setState(() => _attendBande = true);
       List<Map<String, dynamic>> locales;
       try {
         locales = await GetIt.instance<MediaServerClient>().itemsApi
-            .getLocalTrailers(film.id);
+            .getLocalTrailers(film.id)
+            .timeout(const Duration(seconds: 8));
       } catch (e) {
         if (_lienBandeAnnonce(film) == null) rethrow;
         locales = const [];
+      } finally {
+        if (mounted) setState(() => _attendBande = false);
       }
       if (!mounted) return;
       final premiere = locales.where((t) => t['Id'] != null).firstOrNull;
@@ -396,7 +413,7 @@ class _NoelScreenState extends State<NoelScreen> {
     // Les tailles sont celles d'une image de 1280 sur 720.
     final s = cote
         ? math.min(l / 1280, h / 720).clamp(0.62, 1.6)
-        : (l / 480).clamp(0.72, 1.35);
+        : math.min(l / 480, h / 970).clamp(0.72, 1.35);
     final corps = _corps(context, s, centre: !cote);
     final boitier = _Boitier(
       annee: widget.fetes.annee,
@@ -429,14 +446,14 @@ class _NoelScreenState extends State<NoelScreen> {
                 if (cote)
                   Row(
                     children: [
-                      SizedBox(width: 400 * s, child: boitier),
-                      SizedBox(width: 44 * s),
+                      SizedBox(width: 440 * s, child: boitier),
+                      SizedBox(width: 24 * s),
                       Expanded(child: corps),
                     ],
                   )
                 else ...[
                   SizedBox(
-                    width: math.min(320 * s, h * 0.42),
+                    width: math.min(320 * s, h * 0.36),
                     child: boitier,
                   ),
                   SizedBox(height: 8 * s),
@@ -569,11 +586,15 @@ class _NoelScreenState extends State<NoelScreen> {
           Text.rich(
             TextSpan(
               children: [
-                TextSpan(
-                  text: '●  ',
-                  style: TextStyle(
-                    color: AppColorScheme.statusAvailable,
-                    fontSize: 12 * s,
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Padding(
+                    padding: EdgeInsets.only(right: 8 * s),
+                    child: Icon(
+                      Icons.circle,
+                      color: AppColorScheme.statusAvailable,
+                      size: 10 * s,
+                    ),
                   ),
                 ),
                 TextSpan(
@@ -588,6 +609,16 @@ class _NoelScreenState extends State<NoelScreen> {
                 ),
                 for (final detail in _details(film))
                   TextSpan(text: '  ·  $detail'),
+                if (_films.sansDetails)
+                  TextSpan(
+                    text: vjodText(
+                      context,
+                      fr: '  ·  langues et bande-annonce indisponibles',
+                      en: '  ·  languages and trailer unavailable',
+                      ru: '  ·  языки и трейлер недоступны',
+                      zh: '  ·  语言和预告片不可用',
+                    ),
+                  ),
               ],
             ),
             key: const Key('noel-film'),
@@ -654,13 +685,7 @@ class _NoelScreenState extends State<NoelScreen> {
               texte: sansFilm
                   ? accueil
                   : _attendu
-                  ? vjodText(
-                      context,
-                      fr: 'Un instant…',
-                      en: 'One moment…',
-                      ru: 'Минутку…',
-                      zh: '请稍候…',
-                    )
+                  ? _instant(context)
                   : vjodText(
                       context,
                       fr: 'Lancer la magie',
@@ -684,7 +709,7 @@ class _NoelScreenState extends State<NoelScreen> {
                 ),
                 onTap: () => _lancer(enCours),
               ),
-            if (_etat == _Etat.panne)
+            if (_etat == _Etat.panne || _films.sansDetails)
               _Bouton(
                 scale: s,
                 icone: Icons.refresh_rounded,
@@ -698,12 +723,15 @@ class _NoelScreenState extends State<NoelScreen> {
                 onTap: _reessayer,
               ),
             if (film != null &&
+                !_modeEnfant &&
                 (film.localTrailerCount > 0 || _lienBandeAnnonce(film) != null))
               _Bouton(
                 key: const Key('noel-bande-annonce'),
                 scale: s,
                 icone: Icons.movie_outlined,
-                texte: vjodText(
+                texte: _attendBande
+                    ? _instant(context)
+                    : vjodText(
                   context,
                   fr: 'Bande-annonce',
                   en: 'Trailer',
@@ -726,7 +754,7 @@ class _NoelScreenState extends State<NoelScreen> {
                 ),
                 onTap: _liste,
               ),
-            if (film != null && _versionsDe(film).isNotEmpty)
+            if (film != null && !_modeEnfant && _versionsDe(film).isNotEmpty)
               _Bouton(
                 key: const Key('noel-sources'),
                 scale: s,
@@ -754,6 +782,14 @@ class _NoelScreenState extends State<NoelScreen> {
     );
   }
 }
+
+String _instant(BuildContext context) => vjodText(
+  context,
+  fr: 'Un instant…',
+  en: 'One moment…',
+  ru: 'Минутку…',
+  zh: '请稍候…',
+);
 
 /// Le boîtier cadeau sur son étagère. L'année est écrite par-dessus l'image,
 /// qui resservira.
@@ -811,14 +847,30 @@ class _Boitier extends StatelessWidget {
                     left: 0,
                     right: 0,
                     top: 742 * u,
-                    child: Text(
-                      '●  ${vjodText(context, fr: 'Prêt', en: 'Ready', ru: 'Готово', zh: '已就绪')}',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: AppColorScheme.statusAvailable,
-                        fontSize: 17 * scale,
-                        fontWeight: FontWeight.w500,
-                      ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.circle,
+                          color: AppColorScheme.statusAvailable,
+                          size: 10 * scale,
+                        ),
+                        SizedBox(width: 8 * scale),
+                        Text(
+                          vjodText(
+                            context,
+                            fr: 'Prêt',
+                            en: 'Ready',
+                            ru: 'Готово',
+                            zh: '已就绪',
+                          ),
+                          style: TextStyle(
+                            color: AppColorScheme.statusAvailable,
+                            fontSize: 17 * scale,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
               ],
