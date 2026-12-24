@@ -34,6 +34,8 @@ class _ArenaHomeScreenState extends State<ArenaHomeScreen> {
     super.initState();
     unawaited(_load());
     _tick = Timer.periodic(const Duration(seconds: 10), (_) {
+      final life = WidgetsBinding.instance.lifecycleState;
+      if (life == AppLifecycleState.hidden || life == AppLifecycleState.paused) return;
       if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) unawaited(_load());
     });
   }
@@ -124,6 +126,7 @@ class _ArenaHomeScreenState extends State<ArenaHomeScreen> {
           title('EN DIRECT SUR ARENA'),
           for (final l in home.lives)
             _Line(
+              key: ValueKey('direct-${l.cup}-${l.match}'),
               scale: s,
               icon: Icons.sensors_rounded,
               color: vjodRed,
@@ -135,8 +138,11 @@ class _ArenaHomeScreenState extends State<ArenaHomeScreen> {
         title('TOURNOIS'),
         if (home.cups.isEmpty)
           PopBubble(text: 'L’arène est vide… Choisis un jeu et invite tes potes !', scale: s),
+        // Une clé : un match qui passe en direct pousse les lignes, la
+        // sélection de la télécommande suit la sienne.
         for (final c in home.cups)
           _Line(
+            key: ValueKey('tournoi-${c.id}'),
             scale: s,
             icon: c.phase == ArenaPhase.finished ? Icons.emoji_events_rounded : Icons.sports_esports_rounded,
             color: c.phase == ArenaPhase.finished ? arenaGold : vjodInk,
@@ -169,6 +175,7 @@ String arenaCupLine(ArenaCup c) {
 
 class _Line extends StatelessWidget {
   const _Line({
+    super.key,
     required this.scale,
     required this.icon,
     required this.color,

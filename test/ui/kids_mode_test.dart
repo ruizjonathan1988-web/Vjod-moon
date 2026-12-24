@@ -6,6 +6,7 @@ import 'package:moonfin/preference/home_section_config.dart';
 import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/data/models/aggregated_library.dart';
 import 'package:moonfin/preference/user_preferences.dart';
+import 'package:moonfin/ui/navigation/destinations.dart';
 import 'package:moonfin/ui/screens/detail/detail_buttons.dart';
 import 'package:moonfin/util/live_tv_library.dart';
 import 'package:moonfin/util/pin_code_util.dart';
@@ -547,6 +548,38 @@ void main() {
     });
   });
 
+
+  group('les pages fermées', () {
+    test('tout ce qui vient de Seerr ou des chaînes, même par un lien', () {
+      for (final path in [
+        Destinations.adminUsers,
+        Destinations.liveTvGuide,
+        Destinations.direct,
+        Destinations.sport,
+        Destinations.catalogue,
+        Destinations.explorer,
+        Destinations.bientot,
+        Destinations.enRoute,
+        '/seerr/media/603',
+      ]) {
+        expect(Destinations.closedInKidsMode(path), isTrue, reason: path);
+      }
+    });
+
+    test('la médiathèque, les replays et la télé des enfants restent ouverts', () {
+      for (final path in [
+        Destinations.home,
+        Destinations.search,
+        Destinations.allFavorites,
+        Destinations.replay,
+        Destinations.kidsTv,
+        '/library/films',
+        '/item/film',
+      ]) {
+        expect(Destinations.closedInKidsMode(path), isFalse, reason: path);
+      }
+    });
+  });
 
   group('the details screen style', () {
     Future<UserPreferences> withKidsMode(bool on) async {

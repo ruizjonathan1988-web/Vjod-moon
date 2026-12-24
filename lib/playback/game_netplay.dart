@@ -366,6 +366,7 @@ String netplayLabel(
   NetplayStatus status, {
   List<String> invite = const [],
   String? roomCode,
+  bool viaMaTv = false,
   bool slowLink = false,
 }) {
   switch (status.phase) {
@@ -373,6 +374,9 @@ String netplayLabel(
       if (roomCode != null) {
         return 'En attente de tes amis… Code de la partie : $roomCode '
             '(ils la trouvent aussi dans Jeux › Jouer en ligne).';
+      }
+      if (viaMaTv) {
+        return 'Ta partie se rouvre sur Ma TV… Un nouveau code arrive.';
       }
       if (invite.isEmpty) {
         return 'En attente de ton ami… Installe Tailscale pour qu\'il te '
@@ -412,7 +416,8 @@ String netplayEndMessage(NetplayEnd end, {required bool isHost}) {
     case NetplayEnd.peerLeft:
       return isHost
           ? 'Tes amis sont partis : tu continues seul.'
-          : 'La partie de ton ami s\'est arrêtée : tu continues seul.';
+          : 'La partie de ton ami s\'est arrêtée : tu peux la finir seul, mais '
+                'elle ne sera pas gardée.';
     case NetplayEnd.unreachable:
       return 'Impossible de joindre ton ami. Vérifie le code de la partie.';
     case NetplayEnd.otherGame:

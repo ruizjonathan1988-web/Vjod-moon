@@ -128,4 +128,38 @@ void main() {
       vm.dispose();
     });
   });
+
+  test('un autre mot ne montre plus les résultats du mot d\'avant', () {
+    fakeAsync((async) {
+      itemsFor('ali', [('Alien', 'Movie'), ('Ali Baba', 'Movie')]);
+      itemsFor('bob', [('Bob', 'Movie')]);
+      peopleFor('ali').complete({'Items': []});
+      peopleFor('bob').complete({'Items': []});
+      final vm = SearchViewModel(SearchRepository(client), client);
+      List<String> shown() => [
+        for (final g in vm.results)
+          for (final i in g.items) i.name,
+      ];
+
+      vm.searchDebounced('ali');
+      async.elapse(const Duration(milliseconds: 300));
+      expect(shown(), ['Alien', 'Ali Baba']);
+
+      // des lettres effacées : tout ce qui est affiché convient encore
+      vm.searchDebounced('al');
+      expect(shown(), ['Alien', 'Ali Baba']);
+
+      // un autre mot : seul reste ce qui lui répond
+      vm.searchDebounced('baba');
+      expect(vm.state, SearchState.loading);
+      expect(shown(), ['Ali Baba']);
+      vm.searchImmediate('bob');
+      expect(vm.state, SearchState.loading);
+      expect(shown(), isEmpty);
+
+      async.elapse(const Duration(milliseconds: 500));
+      expect(shown(), ['Bob']);
+      vm.dispose();
+    });
+  });
 }

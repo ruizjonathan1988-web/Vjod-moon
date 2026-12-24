@@ -35,6 +35,9 @@ class VjodArena(
     private val main = Handler(Looper.getMainLooper())
     private var worker: HandlerThread? = null
 
+    // L'image relue, gardée d'un envoi à l'autre (fil « vjod.arena » seulement).
+    private var picture: Bitmap? = null
+
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var waiting: String? = null
@@ -73,17 +76,28 @@ class VjodArena(
             result.success(null)
             return
         }
-        try {
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            PixelCopy.request(surface, bitmap, { status ->
-                val jpeg = if (status == PixelCopy.SUCCESS) encode(bitmap) else null
-                bitmap.recycle()
-                main.post { result.success(jpeg) }
-            }, workerHandler())
-        } catch (e: Exception) {
-            // La surface vient de partir (jeu quitté, veille).
-            result.success(null)
+        val handler = workerHandler()
+        // Jusqu'à Android 13, PixelCopy copie dans le fil qui l'appelle : sur le
+        // fil principal, chaque image envoyée retardait les boutons du joueur.
+        val queued = handler.post {
+            try {
+                val bitmap = pictureOf(width, height)
+                PixelCopy.request(surface, bitmap, { status ->
+                    val jpeg = if (status == PixelCopy.SUCCESS) encode(bitmap) else null
+                    main.post { result.success(jpeg) }
+                }, handler)
+            } catch (e: Exception) {
+                // La surface vient de partir (jeu quitté, veille).
+                main.post { result.success(null) }
+            }
         }
+        if (!queued) result.success(null)
+    }
+
+    private fun pictureOf(width: Int, height: Int): Bitmap {
+        val kept = picture
+        if (kept != null && kept.width == width && kept.height == height) return kept
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { picture = it }
     }
 
     private fun encode(bitmap: Bitmap): ByteArray? = runCatching {

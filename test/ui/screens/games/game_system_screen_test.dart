@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:moonfin/data/services/games/local_games.dart';
 import 'package:moonfin/data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import 'package:moonfin/data/services/retro_artwork/retro_artwork_cache.dart';
 import 'package:moonfin/data/services/retro_artwork/retro_artwork_data_source.dart';
@@ -22,6 +23,30 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _MockMediaServerClient extends Mock implements MediaServerClient {}
 
 class _MockGamesApi extends Mock implements GamesApi {}
+
+/// Un jeu de l'appareil, sans disque.
+class _DeviceGames extends LocalGamesStore {
+  @override
+  bool get loaded => true;
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  List<LocalGame> get games => [
+    LocalGame(
+      id: 'local:1',
+      path: '/jeux/sms/Alex Kidd.sms',
+      title: 'Alex Kidd',
+      fileName: 'Alex Kidd.sms',
+      system: 'sms',
+      sizeBytes: 1,
+      modified: DateTime(2026),
+      // Sa propre image : rien n'est demandé au réseau.
+      imagePath: '/jeux/sms/media/alex.png',
+    ),
+  ];
+}
 
 /// Fully controllable [RetroArtworkDataSource] fake. [onSubmitPriority], when
 /// set, lets a test hold the priority hint's future open to prove artwork
@@ -231,6 +256,115 @@ void main() {
 
     verify(() => gamesApi.getGames('retro', system: 'sms')).called(1);
     expect(find.byType(GamePosterCard), findsOneWidget);
+  });
+
+  // Z5-47 : rien n'était choisi, OK ne faisait rien.
+  testWidgets('après une panne, OK à la télécommande réessaie', (tester) async {
+    var down = true;
+    when(
+      () => gamesApi.getGames(any(), system: any(named: 'system')),
+    ).thenAnswer((_) async {
+      if (down) throw StateError('coupé');
+      return const [
+        GameSummary(
+          id: 'sonic',
+          title: 'Sonic',
+          system: 'sms',
+          core: 'genesis_plus_gx',
+          fileName: 'Sonic.sms',
+        ),
+      ];
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const GameSystemScreen(libraryId: 'retro', systemId: 'sms'),
+      ),
+    );
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(find.byType(FilledButton), findsOneWidget);
+
+    down = false;
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(find.byType(GamePosterCard), findsOneWidget);
+  });
+
+  // R-SILENCE-JEUX-12
+  testWidgets('serveur muet : les jeux de l\'appareil, une phrase et '
+      '« Réessayer » à la télécommande', (tester) async {
+    LocalGamesStore.instance = _DeviceGames();
+    addTearDown(() {
+      LocalGamesStore.instance = LocalGamesStore();
+    });
+    PlatformDetection.setInterfaceLayout(InterfaceLayout.tv);
+    addTearDown(
+      () => PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic),
+    );
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    Completer<List<GameSummary>>? answer;
+    when(
+      () => gamesApi.getGames(any(), system: any(named: 'system')),
+    ).thenAnswer((_) async {
+      final wait = answer;
+      if (wait == null) throw StateError('coupé');
+      return wait.future;
+    });
+    when(() => gamesApi.getGame(any(), any())).thenAnswer((_) async => null);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const GameSystemScreen(libraryId: 'retro', systemId: 'sms'),
+      ),
+    );
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.byType(GamePosterCard), findsOneWidget);
+    expect(find.text('Les jeux du serveur ne répondent pas.'), findsOneWidget);
+
+    tester
+        .widget<GamePosterCard>(find.byType(GamePosterCard))
+        .focusNode!
+        .requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    answer = Completer<List<GameSummary>>();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    // L'essai se voit, et la liste reste là.
+    expect(find.text('Nouvel essai…'), findsOneWidget);
+    expect(find.byType(GamePosterCard), findsOneWidget);
+
+    answer.complete(const [
+      GameSummary(
+        id: 'sonic',
+        title: 'Sonic',
+        system: 'sms',
+        core: 'genesis_plus_gx',
+        fileName: 'Sonic.sms',
+      ),
+    ]);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.byType(GamePosterCard), findsNWidgets(2));
+    expect(find.text('Les jeux du serveur ne répondent pas.'), findsNothing);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      startsWith('game_alpha_'),
+    );
+    await tester.pump(const Duration(seconds: 2));
   });
 
   testWidgets(

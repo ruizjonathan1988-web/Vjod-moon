@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -16,6 +17,7 @@ import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/preference/seerr_preferences.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/screens/home/home_view_model.dart';
+import 'package:moonfin/util/games/recent_games.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -39,11 +41,16 @@ class _Cache extends Fake implements HomeRowCacheStore {
 
   final List<HomeRow>? cached;
 
+  /// Combien de fois l'Accueil a été enregistré.
+  int saves = 0;
+
   @override
   Future<List<HomeRow>?> read(String cacheKey) async => cached;
 
   @override
-  Future<void> write(String cacheKey, List<HomeRow> rows) async {}
+  Future<void> write(String cacheKey, List<HomeRow> rows) async {
+    saves++;
+  }
 }
 
 HomeRow populated(String id, HomeRowType type, {int totalCount = 0}) => HomeRow(
@@ -116,7 +123,11 @@ void main() {
 
   tearDown(() => GetIt.instance.reset());
 
-  HomeViewModel model({List<HomeRow>? cached}) {
+  HomeViewModel model({
+    List<HomeRow>? cached,
+    _Cache? store,
+    bool disposeAfter = true,
+  }) {
     final client = _Client();
     when(() => client.userId).thenReturn('user');
     when(() => client.baseUrl).thenReturn('http://server');
@@ -129,9 +140,9 @@ void main() {
       client: client,
       mediaBarViewModel: mediaBar,
       multiServerRepo: _MultiServer(),
-      cacheStore: _Cache(cached),
+      cacheStore: store ?? _Cache(cached),
     );
-    addTearDown(vm.dispose);
+    if (disposeAfter) addTearDown(vm.dispose);
     return vm;
   }
 
@@ -186,7 +197,7 @@ void main() {
 
     final refreshing = vm.refresh();
     await resumeStarted.future;
-    await vm.loadMoreForRow(0);
+    await vm.loadMoreForRow('nextUp');
 
     verify(
       () => source.loadMore(
@@ -201,6 +212,34 @@ void main() {
 
     resume.complete(emptyResume);
     await refreshing;
+  });
+
+  test('la suite chargée est celle de la rangée affichée, même quand une rangée est masquée au-dessus', () async {
+    when(
+      () => source.loadMore(
+        row: any(named: 'row'),
+        serverId: any(named: 'serverId'),
+        offset: any(named: 'offset'),
+      ),
+    ).thenAnswer((_) async => (const <AggregatedItem>[], 10));
+    final vm = model();
+    final loading = vm.load();
+    await resumeStarted.future;
+    resume.complete(populated('resume', HomeRowType.resume, totalCount: 10));
+    await loading;
+    await vm.hideHomeRow('resume');
+    expect(vm.homeRows.first.id, 'nextUp');
+
+    await vm.loadMoreForRow(vm.homeRows.first.id);
+
+    final asked = verify(
+      () => source.loadMore(
+        row: captureAny(named: 'row'),
+        serverId: any(named: 'serverId'),
+        offset: any(named: 'offset'),
+      ),
+    ).captured;
+    expect([for (final row in asked) (row as HomeRow).id], ['nextUp']);
   });
 
   test('a page lands on its row after an earlier section settles', () async {
@@ -218,7 +257,7 @@ void main() {
     await pumpEventQueue();
     expect(ids(vm), ['resume', 'nextUp']);
 
-    final paging = vm.loadMoreForRow(1);
+    final paging = vm.loadMoreForRow('nextUp');
     resume.complete(emptyResume);
     await loading;
     final more = populated('more', HomeRowType.nextUp).items;
@@ -271,6 +310,25 @@ void main() {
     await refreshing;
   });
 
+  test('un profil quitté pendant le chargement de l\'Accueil n\'enregistre plus rien', () async {
+    final store = _Cache(null);
+    final vm = model(store: store, disposeAfter: false);
+    final loading = vm.load();
+    await resumeStarted.future;
+    var told = 0;
+    vm.addListener(() => told++);
+
+    vm.dispose();
+    resume.complete(populated('resume', HomeRowType.resume));
+    await loading;
+    await vm.load();
+
+    expect(told, 0);
+    // L'emplacement est unique : ce serait celui du profil suivant.
+    expect(store.saves, 0);
+    verify(() => source.loadResume('http://server')).called(1);
+  });
+
   test('a cold start hides sections the cache had nothing for', () async {
     final vm = model(cached: [populated('nextUp', HomeRowType.nextUp)]);
     final loading = vm.load();
@@ -306,5 +364,196 @@ void main() {
     resume.complete(populated('resume', HomeRowType.resume));
     await pumpEventQueue();
     expect(ids(vm), ['resume']);
+  });
+
+  test('un film commencé après coup ramène « Reprendre », au-dessus de la suite', () async {
+    final vm = await loadedWithEmptyResume();
+    expect(ids(vm), ['nextUp']);
+
+    final back = vm.refreshResumeAndNextUp();
+    await resumeStarted.future;
+    resume.complete(populated('resume', HomeRowType.resume));
+    await back;
+    expect(ids(vm), ['resume', 'nextUp']);
+  });
+
+  group('« Continuer » regroupée', () {
+    setUp(() async {
+      await prefs.set(UserPreferences.mergeContinueWatchingNextUp, true);
+      when(() => source.loadNextUp('http://server')).thenAnswer(
+        (_) async => const HomeRow(
+          id: 'nextUp',
+          title: 'Next Up',
+          rowType: HomeRowType.nextUp,
+        ),
+      );
+    });
+
+    /// Une partie de jeu toute fraîche suffit à remplir la rangée des
+    /// reprises qui ne viennent pas de la médiathèque.
+    Future<void> gameUnderWay() async {
+      GetIt.instance.registerSingleton<UserPreferences>(prefs);
+      await rememberGame(
+        RecentGame(route: 'jeu', title: 'Jeu', at: DateTime.now()),
+      );
+    }
+
+    /// Des titres et où chacun en est.
+    HomeRow titles(HomeRowType type, Map<String, int> positions) => HomeRow(
+      id: type == HomeRowType.resume ? 'resume' : 'nextUp',
+      title: '',
+      rowType: type,
+      totalCount: positions.length,
+      items: [
+        for (final MapEntry(:key, :value) in positions.entries)
+          AggregatedItem(
+            id: key,
+            serverId: 'server',
+            rawData: {
+              'Name': key,
+              'UserData': {'PlaybackPositionTicks': value},
+            },
+          ),
+      ],
+    );
+
+    void nextUpGives(Future<HomeRow> Function() answer) => when(
+      () => source.loadNextUp('http://server'),
+    ).thenAnswer((_) => answer());
+
+    test('garde les titres de la liste qui ne répond pas', () async {
+      List<String> shown(HomeViewModel vm) =>
+          [for (final item in vm.rows.single.items) item.id];
+      nextUpGives(() async => titles(HomeRowType.nextUp, {'épisode 2': 0}));
+      final vm = model();
+      await vm.load();
+      await resumeStarted.future;
+      resume.complete(titles(HomeRowType.resume, {'film': 600}));
+      await pumpEventQueue();
+      expect(shown(vm), unorderedEquals(['film', 'épisode 2']));
+
+      nextUpGives(() async => titles(HomeRowType.nextUp, {'épisode 3': 0}));
+      expectResumeLoad();
+      var back = vm.refreshResumeAndNextUp();
+      await resumeStarted.future;
+      resume.completeError(Exception('coupure'));
+      await back;
+      expect(shown(vm), unorderedEquals(['film', 'épisode 3']));
+
+      nextUpGives(() => Future.error(Exception('coupure')));
+      expectResumeLoad();
+      back = vm.refreshResumeAndNextUp();
+      await resumeStarted.future;
+      resume.complete(titles(HomeRowType.resume, {'autre film': 60}));
+      await back;
+      expect(shown(vm), unorderedEquals(['autre film', 'épisode 3']));
+    });
+
+    test('sans réponse, sa place ne tourne pas sans fin et se remplit au second essai', () {
+      fakeAsync((async) {
+        Future<HomeRow> down() => Future.error(Exception('coupure'));
+        nextUpGives(down);
+        when(() => source.loadResume('http://server'))
+            .thenAnswer((_) => down());
+        final vm = model();
+        unawaited(vm.load());
+        async.flushMicrotasks();
+        expect(ids(vm), isEmpty);
+
+        when(() => source.loadResume('http://server')).thenAnswer(
+          (_) async => titles(HomeRowType.resume, {'film': 600}),
+        );
+        async.elapse(const Duration(seconds: 31));
+        expect(ids(vm), ['resume']);
+      });
+    });
+
+    test('les deux listes muettes depuis dix minutes : la rangée n\'est plus dite à jour', () {
+      fakeAsync((async) {
+        Future<HomeRow> film() async =>
+            titles(HomeRowType.resume, {'film': 600});
+        when(() => source.loadResume('http://server'))
+            .thenAnswer((_) => film());
+        final vm = model();
+        unawaited(vm.load());
+        async.flushMicrotasks();
+        expect(ids(vm), ['resume']);
+
+        Future<HomeRow> down() => Future.error(Exception('coupure'));
+        nextUpGives(down);
+        when(() => source.loadResume('http://server'))
+            .thenAnswer((_) => down());
+        unawaited(vm.refreshResumeAndNextUp());
+        async.elapse(const Duration(minutes: 3));
+        expect(vm.isOutdated(vm.rows.single), isFalse);
+        async.elapse(const Duration(minutes: 10));
+        expect(vm.rows.single.items, isNotEmpty);
+        expect(vm.isOutdated(vm.rows.single), isTrue);
+
+        when(() => source.loadResume('http://server'))
+            .thenAnswer((_) => film());
+        async.elapse(const Duration(minutes: 10));
+        expect(vm.isOutdated(vm.rows.single), isFalse);
+      });
+    });
+
+    test('revient quand un film est commencé après coup', () async {
+      final vm = model();
+      await vm.load();
+      await resumeStarted.future;
+      resume.complete(emptyResume);
+      await pumpEventQueue();
+      expect(ids(vm), isEmpty);
+      expectResumeLoad();
+
+      final back = vm.refreshResumeAndNextUp();
+      await resumeStarted.future;
+      resume.complete(populated('resume', HomeRowType.resume));
+      await back;
+      expect(ids(vm), ['resume']);
+      expect(vm.rows.single.isLoading, isFalse);
+    });
+
+    test('revient aussi quand une autre rangée tient déjà sa place', () async {
+      await gameUnderWay();
+      final vm = model(
+        cached: [
+          populated(HomeViewModel.iptvResumeRowId, HomeRowType.pluginDynamic),
+        ],
+      );
+      await vm.load();
+      await resumeStarted.future;
+      resume.complete(populated('resume', HomeRowType.resume));
+      await pumpEventQueue();
+      expect(ids(vm), ['resume']);
+      expect(vm.rows.single.items.map((i) => i.id), contains('resume-item'));
+    });
+
+    test('laisse « Reprendre une partie » seule quand elle est vide', () async {
+      await gameUnderWay();
+      final vm = model();
+      await vm.load();
+      await resumeStarted.future;
+      resume.complete(emptyResume);
+      await pumpEventQueue();
+      expect(ids(vm), [HomeViewModel.iptvResumeRowId]);
+    });
+
+    test('ne revient pas quand la personne a éteint la section', () async {
+      await gameUnderWay();
+      await prefs.setHomeSectionsConfig([
+        for (final cfg in HomeSectionConfig.defaults())
+          cfg.copyWith(enabled: cfg.type == HomeSectionType.nextUp),
+      ]);
+      final vm = model();
+      await vm.load();
+
+      final back = vm.refreshResumeAndNextUp();
+      await resumeStarted.future;
+      resume.complete(populated('resume', HomeRowType.resume));
+      await back;
+      await pumpEventQueue();
+      expect(ids(vm), isEmpty);
+    });
   });
 }

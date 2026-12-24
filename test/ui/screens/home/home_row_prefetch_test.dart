@@ -52,6 +52,30 @@ void main() {
     });
   });
 
+  group('images larges préparées à côté de la carte choisie', () {
+    List<int> beside(int focused, {int? previous, bool light = false}) =>
+        neighborsToPrefetch(
+          focused: focused,
+          previous: previous,
+          itemCount: 5,
+          light: light,
+        );
+
+    test('les deux voisines, sans sortir de la rangée', () {
+      expect(beside(2), [3, 1]);
+      expect(beside(0), [1]);
+      expect(beside(4), [3]);
+    });
+
+    test('un petit appareil : seulement celle vers laquelle on va', () {
+      expect(beside(2, light: true), [3]);
+      expect(beside(2, previous: 1, light: true), [3]);
+      expect(beside(2, previous: 3, light: true), [1]);
+      expect(beside(4, previous: 3, light: true), isEmpty);
+      expect(beside(0, previous: 1, light: true), isEmpty);
+    });
+  });
+
   group('homeRowPrefetchTargets', () {
     test('skips rows that are loading or empty and caps the count', () {
       final targets = homeRowPrefetchTargets(

@@ -290,6 +290,10 @@ class GameSummary {
   final String id;
   final String title;
   final String system;
+
+  /// VJOD : le nom de la console à montrer, quand [system] n'est qu'un numéro
+  /// (RomM). Vide : [system] se lit tel quel.
+  final String systemName;
   final String core;
   final String fileName;
 
@@ -297,9 +301,13 @@ class GameSummary {
     required this.id,
     required this.title,
     required this.system,
+    this.systemName = '',
     required this.core,
     required this.fileName,
   });
+
+  /// La console, telle qu'on la montre.
+  String get systemLabel => systemName.isEmpty ? system : systemName;
 
   factory GameSummary.fromJson(Map<String, dynamic> json) => GameSummary(
         id: (json['id'] as String?) ?? '',
@@ -335,6 +343,13 @@ class GameDetail {
   final String id;
   final String title;
   final String system;
+
+  /// VJOD : voir [GameSummary.systemName].
+  final String systemName;
+
+  /// VJOD : jeu de RomM. Il se joue toujours dans l'émulateur intégré, là où
+  /// il existe, quitte à télécharger d'abord son moteur.
+  final bool fromRomm;
   final String core;
 
   /// Server-selected core for this game before any per-user override is applied.
@@ -390,6 +405,8 @@ class GameDetail {
     required this.id,
     required this.title,
     required this.system,
+    this.systemName = '',
+    this.fromRomm = false,
     required this.core,
     required this.fileName,
     required this.sizeBytes,
@@ -411,6 +428,9 @@ class GameDetail {
     this.overview,
     this.rating,
   }) : _coreOverridesAdvertised = supportsCoreOverrides;
+
+  /// La console, telle qu'on la montre.
+  String get systemLabel => systemName.isEmpty ? system : systemName;
 
   factory GameDetail.fromJson(Map<String, dynamic> json) => GameDetail(
     id: (json['id'] as String?) ?? '',

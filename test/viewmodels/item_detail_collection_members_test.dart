@@ -4,6 +4,7 @@ import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/repositories/item_mutation_repository.dart';
 import 'package:moonfin/data/repositories/mdblist_repository.dart';
+import 'package:moonfin/data/repositories/seerr_repository.dart';
 import 'package:moonfin/data/repositories/tmdb_repository.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/viewmodels/item_detail_view_model.dart';
@@ -16,6 +17,14 @@ class _Client extends Mock implements MediaServerClient {}
 class _ItemsApi extends Mock implements ItemsApi {}
 
 class _PluginSyncService extends Mock implements PluginSyncService {}
+
+/// Compte les demandes, et ne connaît aucune saga.
+class _Seerr extends Fake implements SeerrRepository {
+  int asked = 0;
+
+  @override
+  Future<void> ensureInitialized({bool force = false}) async => asked++;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -88,5 +97,37 @@ void main() {
     expect(vm.collectionItems, hasLength(2));
     expect(vm.collectionItems.map((i) => i.type), everyElement('Episode'));
     expect(vm.collectionItems.first.name, 'Flash vs. Arrow');
+  });
+
+  test('en mode enfant, une saga ne demande pas les films manquants à Seerr',
+      () async {
+    final seerr = _Seerr();
+    GetIt.instance.registerLazySingletonAsync<SeerrRepository>(
+      () async => seerr,
+    );
+    when(
+      () => GetIt.instance<PluginSyncService>().seerrAvailable,
+    ).thenReturn(true);
+    final tmdb = TmdbRepository(client);
+    Future<void> openSaga() async {
+      final vm = ItemDetailViewModel(
+        itemId: 'boxset-1',
+        client: client,
+        mutations: ItemMutationRepository(client),
+        mdbListRepository: MdbListRepository(client, tmdb),
+        tmdbRepository: tmdb,
+      );
+      await vm.load();
+      await pumpEventQueue();
+    }
+
+    final prefs = GetIt.instance<UserPreferences>();
+    await prefs.set(UserPreferences.kidsModeEnabled, true);
+    await openSaga();
+    expect(seerr.asked, 0);
+
+    await prefs.set(UserPreferences.kidsModeEnabled, false);
+    await openSaga();
+    expect(seerr.asked, 1);
   });
 }

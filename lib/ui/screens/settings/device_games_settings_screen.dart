@@ -309,6 +309,10 @@ class _DeviceGamesSettingsScreenState extends State<DeviceGamesSettingsScreen> {
   }
 
   List<Widget> _buildStatus(String? root) {
+    final ignored = deviceGamesUnsupportedLabel(
+      _store.unsupportedFiles,
+      _store.unsupportedArchives,
+    );
     final scanning = _store.scanning;
     final missing = root != null && !_exists(root);
     final String folder;
@@ -331,9 +335,10 @@ class _DeviceGamesSettingsScreenState extends State<DeviceGamesSettingsScreen> {
         useSettingsIconShell: true,
         leading: const Icon(Icons.sports_esports),
         title: Text(deviceGamesCountSummary(_store.games)),
-        subtitle: Text(
+        subtitle: Text([
           deviceGamesLastScanLabel(_store.lastScan, now: DateTime.now()),
-        ),
+          ?ignored,
+        ].join('\n')),
       ),
       DpadListTile(
         useSettingsIconShell: true,

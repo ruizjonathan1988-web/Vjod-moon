@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/data/services/seerr/seerr_page_cache.dart';
 
@@ -37,6 +38,25 @@ void main() {
   test('une demande faite vide tout, pour ne pas montrer un titre « à demander » déjà demandé', () {
     SeerrPageCache.store('k', {'a': 1}, DateTime(2026, 11, 8));
     SeerrPageCache.clear();
+    expect(SeerrPageCache.length, 0);
+  });
+
+  test('« En route », qui fait regarder ses téléchargements à Seerr, garde les pages déjà lues', () async {
+    final dio = Dio()
+      ..interceptors.addAll([
+        SeerrCacheReadInterceptor(Dio()),
+        // Rien ne part sur le réseau.
+        InterceptorsWrapper(
+          onRequest: (o, h) => h.resolve(Response<dynamic>(requestOptions: o, statusCode: 204)),
+        ),
+      ]);
+    SeerrPageCache.store('k', {'a': 1}, DateTime(2026, 11, 8));
+
+    await dio.post<dynamic>('$api/settings/jobs/download-sync/run');
+    expect(SeerrPageCache.length, 1);
+
+    // Une vraie demande, elle, vide toujours tout.
+    await dio.post<dynamic>('$api/request');
     expect(SeerrPageCache.length, 0);
   });
 

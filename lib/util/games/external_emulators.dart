@@ -295,9 +295,15 @@ class ExternalEmulators {
     }
   }
 
-  static Future<void> openStore(String package) async {
+  /// Faux si rien ne s'est ouvert : ni Play Store, ni navigateur.
+  static Future<bool> openStore(String package) async {
     try {
-      await _channel.invokeMethod<bool>('openStore', {'package': package});
-    } catch (_) {}
+      return await _channel.invokeMethod<bool>('openStore', {
+            'package': package,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
   }
 }

@@ -120,6 +120,20 @@ jobs:
 
       - name: Build
         run: |
+          # Les machines de GitHub ont 16 Go. Avec les 8 Go par défaut, Gradle et
+          # Kotlin les dépassent au second paquet, et GitHub coupe la machine sans
+          # dire pourquoi. Ce fichier passe avant android/gradle.properties.
+          mkdir -p ~/.gradle
+          cat >> ~/.gradle/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx5G -XX:MaxMetaspaceSize=2G -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError
+          kotlin.daemon.jvmargs=-Xmx2G
+          EOF
+          # Une ligne par minute : si GitHub coupe la machine, le journal dit
+          # combien il restait de mémoire.
+          while sleep 60; do
+            echo "[mémoire] $(free -m | awk '/^Mem/ {print $7 " Mo libres sur " $2}') ; $(ps -eo rss=,args= --sort=-rss | awk '/[G]radleDaemon|[K]otlinCompileDaemon|[g]en_snapshot/ {n = /GradleDaemon/ ? "Gradle" : /KotlinCompileDaemon/ ? "Kotlin" : "Dart"; printf "%s %d Mo, ", n, $1 / 1024}')"
+          done &
+          trap "kill $!" EXIT
           chmod +x build-android.sh
           ./build-android.sh ${{ matrix.target }}
 

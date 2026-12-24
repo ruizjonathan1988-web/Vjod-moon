@@ -69,9 +69,9 @@ void main() {
   });
 
   group('ce qu’on peut faire d’un match', () {
-    List<ArenaAction> actions(Map<String, Object?> match, String me, {bool play = true, bool online = true}) {
+    List<ArenaAction> actions(Map<String, Object?> match, String me, {bool play = true, bool online = true, DateTime? now}) {
       final cup = ArenaCup.fromJson(_cup(matchs: [match]))!;
-      return arenaActions(cup, cup.matches.single, me, canPlay: play, canOnline: online);
+      return arenaActions(cup, cup.matches.single, me, canPlay: play, canOnline: online, now: now);
     }
 
     test('joueur, créateur, simple curieux', () {
@@ -85,6 +85,16 @@ void main() {
       final m = _match('1-1', etat: 'encours', plus: {'enligne': true, 'salon': '4827', 'hote': 'Jon'});
       expect(actions(m, 'Juan'), [ArenaAction.join, ArenaAction.result]);
       expect(actions(m, 'Jon'), [ArenaAction.playOnline, ArenaAction.playHere, ArenaAction.result]);
+    });
+
+    test('pendant que l’autre ouvre la partie, on attend son code', () {
+      final m = _match('1-1', etat: 'encours', plus: {'enligne': true, 'salon': '', 'hote': 'Jon', 'debut': 5000});
+      DateTime after(int seconds) => DateTime.fromMillisecondsSinceEpoch((5000 + seconds) * 1000);
+      expect(actions(m, 'Juan', now: after(40)), [ArenaAction.result]);
+      // L'hôte, lui, peut rouvrir ; et deux minutes sans code, il a renoncé.
+      const all = [ArenaAction.playOnline, ArenaAction.playHere, ArenaAction.result];
+      expect(actions(m, 'Jon', now: after(40)), all);
+      expect(actions(m, 'Juan', now: after(120)), all);
     });
 
     test('sur un appareil qui ne joue pas (web) : dire le résultat seulement', () {
@@ -133,6 +143,36 @@ void main() {
       expect(no.error, 'Le tournoi est complet.');
       expect((await api((_) => json({'error': 'not found'}, 404)).home()).error, contains('3.136'));
       expect((await api((_) => throw http.ClientException('coupé')).home()).error, 'Ma TV ne répond pas.');
+    });
+
+    test('le code d’un match en ligne insiste, sans remettre un vieux code', () async {
+      const ref = ArenaMatchRef('ab12', '1-1');
+      var asked = 0;
+      final late = api((_) {
+        if (asked++ < 2) throw http.ClientException('coupé');
+        return json(_cup());
+      });
+      expect(await late.shareRoom('Jon', ref, '4827', pause: Duration.zero), '');
+      expect(asked, 3);
+
+      asked = 0;
+      final cut = api((_) {
+        asked++;
+        throw http.ClientException('coupé');
+      });
+      expect(await cut.shareRoom('Jon', ref, '4827', pause: Duration.zero), contains('4827'));
+      expect(asked, 4);
+      asked = 0;
+      expect(await cut.shareRoom('Jon', ref, '4827', wanted: () => asked < 1, pause: Duration.zero), '');
+      expect(asked, 1);
+    });
+
+    test('le match ouvert par l’autre entre-temps : l’hôte le sait', () async {
+      final taken = _cup(matchs: [_match('1-1', etat: 'encours', plus: {'enligne': true, 'hote': 'Juan'})]);
+      final said = await api(
+        (r) => r.url.path.endsWith('/agir') ? json({'error': 'ce match n’est pas ouvert par toi'}, 409) : json(taken),
+      ).shareRoom('Jon', const ArenaMatchRef('ab12', '1-1'), '4827', pause: Duration.zero);
+      expect(said, startsWith('Juan a déjà ouvert ce match'));
     });
 
     test('les images : envoyer, regarder, savoir s’arrêter', () async {

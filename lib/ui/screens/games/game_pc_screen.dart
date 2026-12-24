@@ -40,6 +40,7 @@ class _GamePcScreenState extends State<GamePcScreen> {
   bool _tailscale = false;
   final List<GamePcApp> _apps = gamePcApps(android: MoonlightLauncher.supported);
   Timer? _poll;
+  late final AppLifecycleListener _life;
 
   /// VJOD 5.61 : ce que le détecteur du PC du pote dit (null : rien reçu).
   GamePcPresence? _presence;
@@ -51,15 +52,25 @@ class _GamePcScreenState extends State<GamePcScreen> {
     _load();
     // Le voyant se met à jour tout seul tant que l'écran est ouvert.
     // Et les applis installées entre-temps (retour du magasin) se cochent.
-    _poll = Timer.periodic(const Duration(seconds: 15), (_) {
-      _refreshStatus();
-      _checkApps();
-    });
+    _poll = Timer.periodic(const Duration(seconds: 15), (_) => _look());
+    _life = AppLifecycleListener(onResume: _look);
+  }
+
+  /// Rien tant que VJOD est caché : Moonlight joue par-dessus, la box et le
+  /// Wi-Fi sont à lui. Au retour, tout de suite.
+  void _look() {
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (life == AppLifecycleState.hidden || life == AppLifecycleState.paused) {
+      return;
+    }
+    _refreshStatus();
+    _checkApps();
   }
 
   @override
   void dispose() {
     _poll?.cancel();
+    _life.dispose();
     super.dispose();
   }
 
@@ -159,9 +170,10 @@ class _GamePcScreenState extends State<GamePcScreen> {
       ),
     );
     if (result == null || !mounted) return;
+    final Future<String?> sent;
     if (result.remove) {
       await GamePcStore.remove(base.id);
-      unawaited(GamePcShare.remove(base.id));
+      sent = GamePcShare.remove(base.id);
     } else {
       final pc = result.config.copyWith(at: DateTime.now().millisecondsSinceEpoch);
       if (!pc.isSet) {
@@ -169,8 +181,12 @@ class _GamePcScreenState extends State<GamePcScreen> {
         return;
       }
       await GamePcStore.save(pc);
-      unawaited(GamePcShare.push(pc));
+      sent = GamePcShare.push(pc);
     }
+    // Sans attendre Ma TV : le PC est déjà réglé sur cet appareil.
+    unawaited(sent.then((notice) {
+      if (notice != null) _toast(notice);
+    }));
     final pcs = await GamePcStore.loadVisible();
     final config = await GamePcStore.load();
     if (!mounted) return;
