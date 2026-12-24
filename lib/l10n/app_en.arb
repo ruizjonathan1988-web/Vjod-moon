@@ -1185,7 +1185,7 @@
   "@librivoxDescription": {
     "description": "Subtitle for audiobook discovery section"
   },
-  "titlesCount": "{count} titles",
+  "titlesCount": "{count, plural, =1{1 title} other{{count} titles}}",
   "@titlesCount": {
     "description": "Label showing number of titles",
     "placeholders": {
