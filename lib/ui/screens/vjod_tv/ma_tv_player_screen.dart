@@ -90,6 +90,10 @@ class MaTvPlayerScreen extends StatefulWidget {
   State<MaTvPlayerScreen> createState() => _MaTvPlayerScreenState();
 }
 
+/// Après une saccade : passé à une source encore reposée, à une qui a déjà
+/// saccadé (toutes l'ont fait), ou à aucune.
+enum _Switched { fresh, again, none }
+
 class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSystemUi {
   static const _zapDelay = Duration(milliseconds: 420);
   static const _bannerTime = Duration(seconds: 5);
@@ -174,7 +178,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
 
   void _forgetStatus() {
     if (!mounted) return;
-    if (_failed || !_picture || _waiting || _pausedAt != null) {
+    if (_failed || !_picture || _waiting || _looking || _pausedAt != null) {
       _statusTimer = Timer(_statusFor, _forgetStatus);
       return;
     }
@@ -237,6 +241,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   /// Secondes passées en pause avant la première image.
   int _pausedFor = 0;
   int _numberAsk = 0;
+  bool _looking = false;
   String _number = '';
   Set<String> _favorites = {};
 
@@ -530,7 +535,12 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   final List<DateTime> _stalls = [];
   final StallMemory _stalled = StallMemory();
   bool _waiting = false;
-  DateTime? _switchedAt;
+
+  /// Le temps laissé à la source qu'on vient de prendre.
+  Timer? _switchRest;
+
+  /// Les sources essayées depuis que l'image est bloquée.
+  final Set<String> _frozenOn = {};
   Timer? _freezeTimer;
 
   static const _stallWindow = Duration(seconds: 45);
@@ -545,28 +555,40 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _freezeTimer?.cancel();
     _freezeTimer = null;
     _armSmooth(b);
+    if (!b) _frozenOn.clear();
     if (!b || _replaying != null || _delay > Duration.zero) return;
     final now = DateTime.now();
     _stalls
       ..removeWhere((t) => now.difference(t) > _stallWindow)
       ..add(now);
     if (_stalls.length >= _stallsToSwitch) {
-      unawaited(_switchForStalls(_t('saccades répétées', 'repeated stutters', 'частые подтормаживания', '反复卡顿')));
-      _armFreeze(_afterSwitch);
+      unawaited(_switchAndWatch(_t('saccades répétées', 'repeated stutters', 'частые подтормаживания', '反复卡顿')));
       return;
     }
     _armFreeze(_longFreeze);
   }
 
   /// Toujours bloquée après [after] : une autre source, puis la suivante tant
-  /// que l'image ne repart pas et qu'il en reste une.
-  void _armFreeze(Duration after) {
+  /// que l'image ne repart pas. Un seul tour : après la dernière ([last]), on
+  /// le dit et on s'arrête.
+  void _armFreeze(Duration after, {bool last = false}) {
     _freezeTimer?.cancel();
-    final seq = _tuneSeq;
-    _freezeTimer = Timer(after, () async {
-      final more = await _switchForStalls(_t('image bloquée', 'frozen picture', 'картинка застыла', '画面冻结'));
-      if (mounted && more && _waiting && _picture && _pausedAt == null && seq == _tuneSeq) _armFreeze(_afterSwitch);
+    _freezeTimer = Timer(after, () {
+      if (!last) {
+        unawaited(_switchAndWatch(_t('image bloquée', 'frozen picture', 'картинка застыла', '画面冻结')));
+        return;
+      }
+      setState(() => _status = _t('Image bloquée sur toutes les sources · essaie une autre chaîne', 'Picture frozen on every source · try another channel', 'Картинка застыла на всех источниках · попробуй другой канал', '所有片源画面均冻结 · 请换其他频道'));
+      _reportFailure();
+      _showBanner(time: const Duration(seconds: 12));
     });
+  }
+
+  Future<void> _switchAndWatch(String why) async {
+    final seq = _tuneSeq;
+    final got = await _switchForStalls(why);
+    if (!mounted || seq != _tuneSeq || !_waiting || !_picture || _pausedAt != null) return;
+    if (got != _Switched.none) _armFreeze(_afterSwitch, last: got == _Switched.again);
   }
 
   /// Plafond appris : [_smoothFor] d'image sans saccade sur une source 4K
@@ -591,16 +613,14 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     await MaTvCeiling.smooth(data.current?.height);
   }
 
-  /// Faux : plus aucune source à essayer.
-  Future<bool> _switchForStalls(String why) async {
+  Future<_Switched> _switchForStalls(String why) async {
     final now = DateTime.now();
-    final last = _switchedAt;
-    if (last != null && now.difference(last) < _afterSwitch) return true;
-    _switchedAt = now;
+    if (_switchRest?.isActive ?? false) return _Switched.fresh;
+    _switchRest = Timer(_afterSwitch, () {});
     _stalls.clear();
     final ch = _channel;
     final data = await _sources.channel(ch.number);
-    if (!mounted || data == null || _channel.id != ch.id) return true;
+    if (!mounted || data == null || _channel.id != ch.id) return _Switched.fresh;
     final cur = data.current;
     if (cur != null) {
       _stalled.remember(ch.id, cur.key, now);
@@ -619,7 +639,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       setState(() => _status = '${_t('Ça saccade', 'Stuttering', 'Подтормаживает', '卡顿')} ($why) ${_t('et aucune autre source à essayer', 'and no other source to try', 'и других источников нет', '且没有其他片源可试')}');
       _reportFailure();
       _showBanner(time: const Duration(seconds: 6));
-      return false;
+      return _Switched.none;
     }
     // Same picture or lighter first (the connection may be what's short),
     // in the relay's own order; heavier ones after.
@@ -631,7 +651,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         '${pick.resolutionLabel.isEmpty ? pick.quality : pick.resolutionLabel}…');
     _showBanner(time: const Duration(seconds: 6));
     await _sources.prefer(data.id, pick.key);
-    return true;
+    return _frozenOn.add(pick.key) && !next.retry ? _Switched.fresh : _Switched.again;
   }
 
   void _screensaver(bool on) {
@@ -712,7 +732,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _screensaver(false);
     _away.detach();
     MaTvHealth.instance.down.removeListener(_onHealth);
-    for (final t in [_statusTimer, _holdTimer, _replayTimer, _replayWait, _zapCoverTimer, _sleepTimer, _clock, _zapTimer, _bannerTimer, _watchdog, _summaryTimer, _numberTimer, _refreshTimer, _seekTimer, _freezeTimer, _smoothTimer, _sportsTimer, _flashTimer, _sportSoon]) {
+    for (final t in [_statusTimer, _switchRest, _holdTimer, _replayTimer, _replayWait, _zapCoverTimer, _sleepTimer, _clock, _zapTimer, _bannerTimer, _watchdog, _summaryTimer, _numberTimer, _refreshTimer, _seekTimer, _freezeTimer, _smoothTimer, _sportsTimer, _flashTimer, _sportSoon]) {
       t?.cancel();
     }
     for (final s in _subs) {
@@ -870,7 +890,8 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _zapTimer?.cancel();
     _tried.clear();
     _stalls.clear();
-    _switchedAt = null;
+    _switchRest?.cancel();
+    _frozenOn.clear();
     setState(() {
       _status = _t('Ouverture…', 'Opening…', 'Открытие…', '正在打开…');
       _sourceLine = null;
@@ -1117,6 +1138,10 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
 
   /// The "next source" action shown when everything failed.
   void _tryNextSource() {
+    if (_replayDone) {
+      _goLive();
+      return;
+    }
     if (_engineStopped) {
       _reopenHere();
       return;
@@ -1192,7 +1217,9 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     final mine = _intent, ask = ++_numberAsk;
     setState(() => _status = '${_t('Recherche de la chaîne', 'Looking for channel', 'Поиск канала', '正在查找频道')} $n…');
     _showBanner(time: const Duration(seconds: 30));
+    _looking = true;
     final all = await _client.allChannels();
+    if (ask == _numberAsk) _looking = false;
     // Zappé entre-temps : ce numéro n'est plus attendu.
     if (!mounted || mine != _intent || ask != _numberAsk) return;
     if (all == null) {
@@ -1240,6 +1267,12 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     if (_replaying != null) {
       final start = _replayStart;
       final from = _replayFrom;
+      if (_replayDone && start != null) {
+        // Fini, moteur au repos : reculer le rouvre ; plus loin, il n'y a rien.
+        final to = _replayAt.add(Duration(seconds: seconds));
+        if (seconds < 0) _openReplayAt(to.isBefore(start) ? start : to);
+        return;
+      }
       if (_engineStopped && start != null) {
         // Le moteur est arrêté : on déplace l'endroit où « Lecture » rouvrira.
         final to = _replayAt.add(Duration(seconds: seconds));
@@ -1340,7 +1373,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       // Depuis la notification, écran éteint. Sans le droit au son, la lecture
       // reprendra au retour ; des écouteurs branchés depuis le donnent.
       final paused = _pausedAt != null;
-      if (!_away.comeBack() || !paused) return;
+      if (!_away.comeBack() || (!paused && !_replayDone)) return;
     }
     if (_failed && _pausedAt == null) {
       // Rien ne joue : « Lecture » fait ce que dit le message.
@@ -1479,6 +1512,13 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         _picture = true;
         _replayCuts.remove(now);
         setState(() => _status = null);
+        // Ou bien elle finit sa réserve : si elle s'arrête, c'était une coupure.
+        final seen = _engine.position, seq = _tuneSeq;
+        _replayWait = Timer(const Duration(seconds: 8), () {
+          if (!mounted || seq != _tuneSeq || !_picture || _pausedAt != null || _engine.position > seen) return;
+          _picture = false;
+          _replayCut(seen);
+        });
         return;
       }
       _reopenHere();

@@ -61,6 +61,21 @@ void main() {
       await h.leave(tester);
     });
 
+    testWidgets('image bloquée partout : un tour des sources, puis on le dit', (tester) async {
+      await h.open(tester, five);
+      h.engine.picture();
+      await tester.pump();
+      h.engine.buffer(true);
+      await tester.pump(const Duration(seconds: 6));
+      expect(h.preferred, ['b']);
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(seconds: 10));
+      }
+      expect(h.preferred.length, lessThanOrEqualTo(3));
+      expect(find.textContaining('Image bloquée sur toutes les sources'), findsWidgets);
+      await h.leave(tester);
+    });
+
     testWidgets('un message reste affiché quand le moteur redit que tout va bien', (tester) async {
       await h.open(tester, five);
       h.engine.picture();
@@ -324,7 +339,25 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       h.engine.position = const Duration(minutes: 10, seconds: 1);
       await tester.pump(const Duration(seconds: 2));
+      h.engine.position = const Duration(minutes: 10, seconds: 9);
+      await tester.pump(const Duration(seconds: 8));
       expect(h.engine.opened, hasLength(1));
+      await h.leave(tester);
+    });
+
+    testWidgets('mpv finit sa réserve après une vraie coupure : le replay est rouvert', (tester) async {
+      final p = MaTvPlayerHarness.program('Hier', startedAgo: const Duration(hours: 20), length: _hour);
+      await h.open(tester, five, replay: p);
+      h.engine.picture();
+      h.engine.position = const Duration(minutes: 10);
+      await tester.pump();
+      h.engine.fail();
+      await tester.pump(const Duration(milliseconds: 500));
+      h.engine.position = const Duration(minutes: 10, seconds: 1);
+      await tester.pump(const Duration(seconds: 2));
+      expect(h.engine.opened, hasLength(1));
+      await tester.pump(const Duration(seconds: 10));
+      expect(h.engine.opened, hasLength(2));
       await h.leave(tester);
     });
 
@@ -478,6 +511,24 @@ void main() {
       await h.settle(tester);
       expect(find.byType(MaTvPlayerScreen), findsNothing);
       await tester.pump(const Duration(seconds: 15));
+    }, variant: _android);
+
+    testWidgets('« Replay terminé », veille, puis OK : le direct, comme promis', (tester) async {
+      final p = MaTvPlayerHarness.program('Fini', startedAgo: const Duration(hours: 5), length: _hour);
+      await h.open(tester, five, replay: p);
+      h.engine.picture();
+      h.engine.position = const Duration(minutes: 63);
+      await tester.pump(const Duration(seconds: 3));
+      h.engine.end();
+      await h.settle(tester);
+      life(tester, away);
+      await tester.pump();
+      life(tester, back);
+      await h.settle(tester);
+      expect(h.engine.opened, hasLength(1));
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(last(), '/tv/play/c1.ts');
+      await h.leave(tester);
     }, variant: _android);
 
     testWidgets('« Avec écouteurs », sans écouteurs : la 2e chaîne ouverte revient aussi', (tester) async {
