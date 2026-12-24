@@ -90,6 +90,42 @@ void main() {
     }
   });
 
+  test('sauvegarde arrivée trop tard pour être chargée : pas remplacée sans '
+      'prévenir, RomM compris', () async {
+    for (final romm in [false, true]) {
+      final stored = UnreadSaveGuard()..unreachable();
+      // « Charger », puis « Reprendre » sans attendre : elle arrive ensuite.
+      stored.leftAside();
+      Future<String?> refusal() =>
+          stored.refusal(() async => [1, 2, 3], keepsOthers: romm);
+      expect(stored.unread, isTrue);
+      expect(await refusal(), contains('rien n\'est remplacé'));
+      // Prévenu, le joueur insiste.
+      expect(await refusal(), isNull);
+      stored.settled();
+      expect(stored.unread, isFalse);
+    }
+  });
+
+  test('sauvegarde jamais lue : RomM la met lui-même de côté, le module non', () async {
+    final stored = UnreadSaveGuard()..unreachable();
+    Future<List<int>?> read() async => [1, 2, 3];
+    expect(await stored.refusal(read, keepsOthers: true), isNull);
+    expect(
+      await stored.refusal(read, keepsOthers: false),
+      contains('rien n\'est remplacé'),
+    );
+  });
+
+  test('sauvegarde lue au lancement : la recharger trop tard ne protège rien de '
+      'plus', () async {
+    final stored = UnreadSaveGuard()..leftAside();
+    expect(
+      await stored.refusal(() async => [1, 2, 3], keepsOthers: false),
+      isNull,
+    );
+  });
+
   test('la partie à reprendre attend que le jeu tourne', () async {
     // Prêt, mais pas lancé : le lecteur n'a pas encore d'état à rendre.
     final states = <Object?>[null, '', 'AAAA'];

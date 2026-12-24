@@ -1,5 +1,5 @@
-/// Ce qu'une partie quittée laisse à dire : son écran est déjà parti, la fiche
-/// du jeu le dit à sa place, une seule fois.
+/// Ce qu'une partie quittée laisse à dire : son écran s'en va, la fiche du jeu
+/// le dit à sa place, une seule fois.
 abstract final class GameExitNotice {
   static String? _gameId;
   static String? _message;

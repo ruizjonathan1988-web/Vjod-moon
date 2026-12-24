@@ -530,8 +530,10 @@ void main() {
     String core = 'snes',
     void Function(PhonePadServer server)? onPhonePads,
     Finder? until,
+    GlobalKey<NavigatorState>? navigatorKey,
   }) async {
     final router = GoRouter(
+      navigatorKey: navigatorKey,
       initialLocation: '/home',
       routes: [
         GoRoute(
@@ -555,6 +557,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp.router(
         routerConfig: router,
+        // The app wraps its navigator in an overlay the same way.
+        builder: navigatorKey == null
+            ? null
+            : (_, child) =>
+                  Overlay(initialEntries: [OverlayEntry(builder: (_) => child!)]),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
       ),
@@ -1601,9 +1608,12 @@ void main() {
       await tapRow(tester, 'Sauvegarder la partie');
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.textContaining('déjà en train'), findsWidgets);
+      // Un appui de plus ne la fait pas durer après la sauvegarde.
+      await tapRow(tester, 'Sauvegarder la partie');
       expect(player.saveStateCount, 1);
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
+      expect(find.textContaining('déjà en train'), findsNothing);
 
       await tapRow(tester, 'Quitter');
       expect(find.text('Continuer à jouer'), findsOneWidget);
@@ -1615,6 +1625,47 @@ void main() {
       expect(find.text('Continuer à jouer'), findsOneWidget);
       expect(player.resumeCount, resumed);
       expect(find.text('Partie sauvegardée.'), findsWidgets);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('« Sauvegarder », puis quitter sans attendre : un envoi raté se dit '
+      'même une fois le jeu fermé', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(
+        tester,
+        startFresh: true,
+        navigatorKey: appRouter.routerDelegate.navigatorKey,
+      );
+      await letDiskWork(tester);
+
+      final sending = gamesApi.pendingPut = Completer<void>();
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await tapRow(tester, 'Sauvegarder la partie');
+      await letDiskWork(tester);
+      await tapRow(tester, 'Quitter');
+      await tapRow(tester, 'Quitter sans sauvegarder');
+      await letDiskWork(
+        tester,
+        done: () => find.text('home').evaluate().isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+      // Rien à dire quand la fiche demande : l'envoi est encore en route.
+      expect(GameExitNotice.take('game1'), isNull);
+
+      sending.completeError(const SocketException('injoignable'));
+      await letDiskWork(tester);
+      expect(
+        find.text('Ta partie n\'a pas pu être sauvegardée.'),
+        findsOneWidget,
+      );
+      expect(GameExitNotice.take('game1'), isNull);
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

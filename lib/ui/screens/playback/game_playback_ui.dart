@@ -7,7 +7,11 @@ import 'package:get_it/get_it.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
+import '../../../util/games/game_exit_notice.dart';
+import '../../../util/games/romm_service.dart';
 import '../../../util/system_ui.dart';
+import '../../navigation/app_router.dart';
+import '../../widgets/floating_notification.dart';
 
 /// Wraps an index-driven game menu selection, including reverse navigation.
 ///
@@ -75,6 +79,38 @@ void showGamePlaybackMessage(
   ScaffoldMessenger.of(
     context,
   ).showSnackBar(SnackBar(content: Text(message), duration: duration));
+}
+
+/// La fin d'une sauvegarde encore en route quand le joueur a quitté sans
+/// l'attendre. La fiche du jeu ne demande qu'une fois, au retour : l'écran déjà
+/// parti ([gone]), la phrase passe par-dessus la page où on est.
+void sayLateSaveEnd({
+  required String gameId,
+  required bool saved,
+  required bool romm,
+  required bool gone,
+  String? failure,
+}) {
+  if (!gone) {
+    if (!saved) {
+      GameExitNotice.keep(gameId, failure ?? 'Impossible de sauvegarder la partie.');
+    }
+    return;
+  }
+  final message = !saved
+      ? 'Ta partie n\'a pas pu être sauvegardée.'
+      : romm
+      ? RommGamesApi.takeKeptNotice()
+      : null;
+  final context = appRouter.routerDelegate.navigatorKey.currentContext;
+  if (message == null || context == null || !context.mounted) return;
+  FloatingNotification.show(
+    context,
+    'Jeux',
+    message,
+    null,
+    icon: Icons.sports_esports_rounded,
+  );
 }
 
 /// The orientations a game screen allows for a [GamePlaybackOrientation].

@@ -532,6 +532,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   // wakes, which would otherwise re-fire controllersChanged repeatedly.
   bool _notifiedNavigationOnly = false;
   bool _exiting = false;
+
+  /// L'écran a rendu la main : la fiche du jeu a déjà demandé ce qu'il y avait
+  /// à dire.
+  bool _gone = false;
   // Shows the saving indicator and holds the menu while an exit saves.
   bool _savingForExit = false;
   // True once the native session has been told to stop. Separate from
@@ -3120,8 +3124,13 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// depuis.
   bool get _sendingThisState => _sending != null && _sendingTurn == _menuTurn;
 
+  /// « Déjà en train de se sauvegarder », dit une fois par envoi : les phrases
+  /// attendent leur tour, et parleraient encore une fois la partie sauvegardée.
+  bool _sendingSaid = false;
+
   /// True only when the state actually reached the server.
   Future<bool> _persistState() {
+    _sendingSaid = false;
     late final Future<bool> sending;
     sending = _sendState(_sending).whenComplete(() {
       if (identical(_sending, sending)) _sending = null;
@@ -3185,6 +3194,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
   Future<void> _saveState() async {
     if (_sendingThisState) {
+      if (_sendingSaid) return;
+      _sendingSaid = true;
       _showTransientMessage('Ta partie est déjà en train de se sauvegarder.');
       return;
     }
@@ -3197,11 +3208,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     // « Sauvegarder et quitter » attend ce même envoi : il en dit la fin.
     if (_savingForExit && !_exiting) return;
-    if (_exiting) {
-      // L'écran s'en va : la fiche le dira.
-      if (!saved && mounted) {
-        GameExitNotice.keep(widget.gameId, _saveFailedMessage);
-      }
+    if (_exiting || !mounted) {
+      _sayLateSaveEnd(saved);
       return;
     }
     // Gardée ici faute de RomM : dit maintenant, le joueur éteint parfois sans
@@ -3220,6 +3228,14 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
   }
 
+  void _sayLateSaveEnd(bool saved) => sayLateSaveEnd(
+    gameId: widget.gameId,
+    saved: saved,
+    romm: _gamesApi is RommGamesApi,
+    gone: _gone || !mounted,
+    failure: _saveFailedMessage,
+  );
+
   /// Leaves only once the state is stored. Exiting on a failed save is the
   /// exact outcome the exit warning exists to prevent, so a failure keeps the
   /// game running and says so.
@@ -3234,11 +3250,15 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     } catch (_) {
       saved = false;
     }
+    // Une demande d'Android a ouvert une autre page par-dessus le jeu.
+    if (!mounted) {
+      _sayLateSaveEnd(saved);
+      return;
+    }
     if (saved) {
       await _exit(stateSaved: true);
       return;
     }
-    if (!mounted) return;
     setState(() => _savingForExit = false);
     if (_error != null) return;
     _showTransientMessage('$_saveFailedMessage Le jeu reste ouvert.');
@@ -4112,6 +4132,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   // then kills the process, so an empty stack goes home instead.
   void _leave() {
     if (!mounted) return;
+    _gone = true;
     if (context.canPop()) {
       context.pop();
     } else {
