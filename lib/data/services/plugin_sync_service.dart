@@ -17,6 +17,7 @@ import 'server_messages_service.dart';
 import 'settings_stream_transport.dart';
 import 'storage_path_service.dart';
 import 'synced_fields.dart';
+import 'vjod/ma_tv_health.dart';
 import 'vjod/ma_tv_reports.dart';
 import '../../ui/widgets/navigation_layout.dart';
 import '../../preference/home_section_config.dart';
@@ -947,7 +948,7 @@ class PluginSyncService extends ChangeNotifier {
   }
 
   /// Null unless the settings couldn't go: then what the server answered, or 0
-  /// when it said nothing.
+  /// when it said nothing, its nginx answering for it included.
   ///
   /// [force] skips the identity check, since an explicit push means overwrite
   /// whatever the server holds. The snapshot only proves what this device sent
@@ -1023,7 +1024,7 @@ class PluginSyncService extends ChangeNotifier {
         _sendFailed = _unsent().isNotEmpty;
       }
       final status = error is DioException ? error.response?.statusCode : null;
-      if (status == null) return 0;
+      if (status == null || !MaTvHealth.isAnswer(status)) return 0;
       // A full disk, or an account that may not write: the settings work here
       // and never reach the other devices, which nobody can tell from the app.
       MaTvReports.instance.report(

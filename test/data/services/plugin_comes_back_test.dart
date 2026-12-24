@@ -348,7 +348,10 @@ void main() {
     plugin.status = null;
     await service.askAgain(client);
     await pumpEventQueue();
-    plugin.sendStatus = 507;
+    // La première synchronisation envoie déjà un profil.
+    plugin
+      ..sentProfiles.clear()
+      ..sendStatus = 507;
     for (final expanded in [true, false, true]) {
       await prefs.set(UserPreferences.fullScreenRows, expanded);
       await settle();
@@ -377,6 +380,25 @@ void main() {
       isNull,
     );
     expect(plugin.sentProfiles, isNotEmpty);
+  });
+
+  test('Jellyfin arrêté derrière son nginx : pas une réponse, pas un refus', () async {
+    plugin.status = null;
+    await service.askAgain(client);
+    await pumpEventQueue();
+    for (final stopped in [502, 503, 504]) {
+      plugin.sendStatus = stopped;
+      expect(
+        await service.pushSettingsForProfile(
+          client,
+          profile: service.syncProfile,
+          force: true,
+        ),
+        0,
+      );
+    }
+    await pumpEventQueue();
+    expect(await MaTvReports.instance.pending(), isEmpty);
   });
 
   test('un profil illisible part dans les signalements, une fois', () async {
