@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +17,7 @@ class _MaTv extends MaTvClient {
   int asked = 0;
   int opened = 0;
   bool down = false;
+  Completer<void>? slowChannels;
   List<SportEvent> events = const [];
 
   @override
@@ -32,6 +35,7 @@ class _MaTv extends MaTvClient {
   @override
   Future<List<MaTvChannel>?> channelsByIds(List<String> ids) async {
     opened++;
+    await slowChannels?.future;
     return null;
   }
 }
@@ -63,15 +67,22 @@ void main() {
     await tearDownBottomNav();
   });
 
-  Future<void> show(WidgetTester tester, {String? watch, Size size = const Size(1280, 720)}) async {
-    tester.view.physicalSize = size;
+  /// L'alerte que le routeur donne à la page.
+  final alert = ValueNotifier<String?>(null);
+
+  Future<void> show(WidgetTester tester, {String? watch}) async {
+    alert.value = watch;
+    tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       locale: const Locale('fr'),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: SportScreen(watchEventId: watch),
+      home: ValueListenableBuilder(
+        valueListenable: alert,
+        builder: (_, id, _) => SportScreen(watchEventId: id),
+      ),
     ));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
@@ -145,6 +156,41 @@ void main() {
     tv.down = false;
     await tester.pump(const Duration(minutes: 3));
     expect(tv.opened, 0);
+    await close(tester);
+  });
+
+  testWidgets('une alerte touchée pendant qu’on regarde autre chose s’ouvre quand même', (tester) async {
+    await show(tester);
+    await cover(tester);
+    alert.value = 'm5';
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tv.opened, 1);
+    expect(find.text('Ma TV ne répond pas pour le moment.'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('un film lancé pendant que Ma TV cherche la chaîne n’est pas recouvert', (tester) async {
+    tv.slowChannels = Completer();
+    await show(tester, watch: 'm3');
+    expect(tv.opened, 1);
+    await cover(tester);
+    tv.slowChannels!.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Ma TV ne répond pas pour le moment.'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('« Réessayer » relance l’alerte', (tester) async {
+    tv.down = true;
+    await show(tester, watch: 'm3');
+    await tester.pump(const Duration(seconds: 21));
+    await tester.pump(const Duration(seconds: 1));
+    tv.down = false;
+    await tester.tap(find.text('Réessayer'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tv.opened, 1);
     await close(tester);
   });
 

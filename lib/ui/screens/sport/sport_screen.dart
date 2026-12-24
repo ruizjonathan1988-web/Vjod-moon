@@ -67,6 +67,16 @@ class _Replay {
   const _Replay({required this.id, required this.title, required this.subtitle, this.imageUrl});
 }
 
+/// Une alerte de match touchée : [covered] si un autre écran était déjà posé
+/// sur Sport à ce moment-là, [opening] une fois sa chaîne demandée.
+class _AlertWatch {
+  _AlertWatch(this.id, {required this.covered});
+
+  final String id;
+  final bool covered;
+  bool opening = false;
+}
+
 const _liveRed = Color(0xFFE5484D);
 
 class _SportScreenState extends State<SportScreen> {
@@ -154,31 +164,51 @@ class _SportScreenState extends State<SportScreen> {
     if (mounted) setState(() => _loading = false);
   }
 
-  /// Le match de l'alerte touchée, à ouvrir dès que Ma TV donne la liste.
-  String? _pendingWatch;
+  /// L'alerte touchée, tant que son match n'est pas ouvert.
+  _AlertWatch? _alert;
   Timer? _watchLimit;
   Timer? _watchRetry;
+
+  /// Un film, le lecteur ou un autre écran est posé sur cette page.
+  bool get _covered => !TickerMode.getValuesNotifier(context).value.enabled;
 
   /// Passé 20 secondes, on n'ouvre plus rien : la personne regarde peut-être
   /// déjà autre chose.
   void _expectWatch(String? id) {
     _dropWatch();
     if (id == null) return;
-    _pendingWatch = id;
+    final alert = _alert = _AlertWatch(id, covered: _covered);
     _watchLimit = Timer(const Duration(seconds: 20), () {
+      final wanted = _stillWanted(alert);
       _dropWatch();
-      if (_whileSeen.seen) _say('Ma TV ne répond pas pour le moment.');
+      if (!wanted) return;
+      _say(
+        'Ma TV ne répond pas pour le moment.',
+        action: SnackBarAction(
+          label: 'Réessayer',
+          onPressed: () {
+            if (!mounted) return;
+            _expectWatch(id);
+            unawaited(_loadLive());
+          },
+        ),
+      );
     });
   }
 
+  /// Partie voir autre chose depuis : rien ne s'ouvre par-dessus. Mais une
+  /// alerte touchée pendant qu'on regarde déjà quelque chose s'ouvre bien.
+  bool _stillWanted(_AlertWatch a) => mounted && identical(a, _alert) && (a.covered || !_covered);
+
   void _dropWatch() {
-    _pendingWatch = null;
+    _alert = null;
     _watchLimit?.cancel();
     _watchRetry?.cancel();
   }
 
   void _retryWatch() {
-    if (!mounted || _pendingWatch == null) return;
+    final alert = _alert;
+    if (!mounted || alert == null || alert.opening) return;
     _watchRetry?.cancel();
     _watchRetry = Timer(const Duration(seconds: 5), () => unawaited(_loadLive()));
   }
@@ -199,16 +229,17 @@ class _SportScreenState extends State<SportScreen> {
         _day = data.events;
         _live = sportLiveRow(data.events, DateTime.now());
       });
-      final want = _pendingWatch;
-      if (want != null) {
-        _dropWatch();
-        final e = data.events.where((e) => e.id == want && e.channels.isNotEmpty).firstOrNull;
-        if (!_whileSeen.seen) {
-          // Partie ailleurs entre-temps : rien ne s'ouvre par-dessus.
-        } else if (e != null) {
-          unawaited(_watchChannel(e));
-        } else {
+      final alert = _alert;
+      if (alert != null && !alert.opening) {
+        final e = data.events.where((e) => e.id == alert.id && e.channels.isNotEmpty).firstOrNull;
+        if (!_stillWanted(alert)) {
+          _dropWatch();
+        } else if (e == null) {
+          _dropWatch();
           _say('Ma TV n’a plus de chaîne pour ce match.');
+        } else {
+          alert.opening = true;
+          unawaited(_watchChannel(e, alert: alert));
         }
       }
       await recordings;
@@ -337,10 +368,10 @@ class _SportScreenState extends State<SportScreen> {
 
   // ── Actions ──────────────────────────────────────────────────────────
 
-  void _say(String text) {
+  void _say(String text, {SnackBarAction? action}) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+      ..showSnackBar(SnackBar(content: Text(text), action: action));
   }
 
   /// VJOD 5.37 : enregistrer un match sur sa chaîne (ou annuler s'il est
@@ -497,9 +528,14 @@ class _SportScreenState extends State<SportScreen> {
     return true;
   }
 
-  Future<void> _watchChannel(tv.SportEvent e, {bool fromKickOff = false}) async {
+  Future<void> _watchChannel(tv.SportEvent e, {bool fromKickOff = false, _AlertWatch? alert}) async {
     final chans = await _tv.channelsByIds([for (final c in e.channels) c.id]);
     if (!mounted) return;
+    if (alert != null) {
+      final wanted = _stillWanted(alert);
+      if (identical(alert, _alert)) _dropWatch();
+      if (!wanted) return;
+    }
     if (chans == null || chans.isEmpty) {
       _say('Ma TV ne répond pas pour le moment.');
       return;
