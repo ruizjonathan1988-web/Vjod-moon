@@ -59,6 +59,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   final _backgroundService = GetIt.instance<BackgroundService>();
   final _prefs = GetIt.instance<UserPreferences>();
   final _scrollController = ScrollController();
+  final _firstGenre = FocusNode(debugLabel: 'firstGenre');
   StreamSubscription<String?>? _backgroundSub;
   String? _backdropUrl;
   bool _disposed = false;
@@ -107,6 +108,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     _backgroundSub?.cancel();
     _prefs.removeListener(_onChanged);
     _scrollController.dispose();
+    _firstGenre.dispose();
     super.dispose();
   }
 
@@ -388,6 +390,10 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   @override
   Widget build(BuildContext context) =>
       RequestInitialFocus(
+        // La télécommande arrive sur le premier genre, pas sur la maison.
+        targetNode: _drawn && (_isLoading || _genres.isNotEmpty)
+            ? _firstGenre
+            : null,
         child: QuickReturnWrapper(
           scrollController: _scrollController,
           child: _buildContent(context),
@@ -526,6 +532,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
             return GenreGridCard(
               genre: genre,
               artAsset: _artOf(genre),
+              focusNode: index == 0 ? _firstGenre : null,
               cardFocusExpansion: _prefs.get(
                 UserPreferences.cardFocusExpansion,
               ),
