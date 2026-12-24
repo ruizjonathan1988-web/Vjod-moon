@@ -66,6 +66,7 @@ import '../play_episode.dart';
 import '../playlist_sort_filter_bar.dart';
 import '../item_detail_screen.dart'
     show
+        vjodFicheAllowed,
         DetailActionButtons,
         DetailCastRow,
         DetailChaptersRow,
@@ -97,6 +98,7 @@ import '../../../widgets/seerr/seerr_stats_card.dart';
 import '../../../widgets/seerr_icons.dart';
 import '../../../widgets/vjod/vjod_widgets.dart';
 import '../../../widgets/vjod/vjod_source_color.dart';
+import '../../../widgets/vjod/vjod_sources_panel.dart' show VjodFicheGlow;
 
 double _desktopUiScale({UserPreferences? prefs}) {
   final effectivePrefs = prefs ?? GetIt.instance<UserPreferences>();
@@ -733,6 +735,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     _collectionFirstFocusNode.dispose();
     _seasonsFirstFocusNode.dispose();
     _vjodBelowFirst.dispose();
+    _sourcesFocus.dispose();
     _episodesFirstFocusNode.dispose();
     _overviewFocusNode.dispose();
     _personMoviesFirstFocusNode.dispose();
@@ -807,8 +810,12 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
   /// Right of the action buttons goes to the Up Next card when it's present,
   /// otherwise into the tab rail.
   void _focusRightOfActions() {
-    if (_upNextFocusNode.context != null) {
+    if (_sourcesFocus.context != null) {
+      _sourcesFocus.requestFocus();
+    } else if (_upNextFocusNode.context != null) {
       _upNextFocusNode.requestFocus();
+    } else if (_vm.item case final item? when _vjodBelow(item)) {
+      // Rien à droite : on reste sur le bouton.
     } else {
       _focusSelectedTab();
     }
@@ -4218,6 +4225,10 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     double maxWidth = 800,
     VoidCallback? onArrowRight,
   }) {
+    final vjod = switch (_vm.item) {
+      final item? => _vjodMeta(item),
+      null => false,
+    };
     return ConstrainedBox(
       constraints: BoxConstraints(
         maxWidth: _landscape ? maxWidth : double.infinity,
@@ -4239,7 +4250,9 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
         },
         onArrowRight: onArrowRight,
         onCollapse: widget.onCollapseBiography,
+        collapsedLines: vjod ? (_landscape ? 2 : 3) : null,
         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          fontSize: vjod && _landscape ? 19 * _vjodU : null,
           height: 1.45,
           color: AppColorScheme.onBackground.withValues(alpha: 0.85),
         ),
@@ -4257,6 +4270,8 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     TextTheme textTheme,
   ) {
     if (item.mediaSources.length <= 1 ||
+        // La fiche VJOD dit déjà la version dans « Sources & langues ».
+        (_vjodBelow(item) && vjodFicheAllowed(widget.prefs)) ||
         !_sections.shows(DetailSection.versionBadge)) {
       return const [];
     }
@@ -4294,7 +4309,8 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     // VJOD dit d'où vient le titre, en couleur (comme les badges des
     // affiches) : vert sur le serveur, violet par l'IPTV, rouge à demander.
     final source = _vjodTheme ? _heroSource : null;
-    if (source != null) return source.$1;
+    // Sur le serveur, « Prêt » le dit déjà juste dessous.
+    if (source != null) return _vm.isSeerrOnly ? source.$1 : null;
     final because = _vm.because;
     // VJOD says "not here yet" on top and gives the reason its own box.
     if (_vjodTheme && _vm.isSeerrOnly) return l10n.tonightNotHereYet;
@@ -4899,6 +4915,16 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
                 : _tabBarDownTarget(tabs),
             upTarget: _overviewFocusNode,
             autoPlay: widget.autoPlay,
+            vjodFiche: _vjodBelow(item),
+            sourcesBeside: _sourcesBeside(context, item),
+            onOpenSources: _sourcesFit(context, item)
+                ? () {
+                    setState(() => _sourcesClosed = false);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) _sourcesFocus.requestFocus();
+                    });
+                  }
+                : null,
             modernStyle: true,
             fullWidthPrimary: !_landscape,
             maxVisibleButtonsOverride: null,
@@ -5407,6 +5433,8 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
               ),
             ),
           ),
+        if (item != null && _vjodMeta(item))
+          VjodFicheGlow(series: item.type == 'Series'),
       ],
     );
   }
@@ -5482,6 +5510,36 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
   bool _vjodBelow(AggregatedItem item) =>
       _vjodTheme &&
       (item.type == 'Movie' || item.type == 'Series' || _vm.isSeerrOnly);
+
+  // Le volet « Sources & langues », à droite sur la télé et les grands écrans.
+  final FocusNode _sourcesFocus = FocusNode(debugLabel: 'vjodSourcesFirst');
+  bool _sourcesClosed = false;
+
+  bool _sourcesFit(BuildContext context, AggregatedItem item) =>
+      _landscape &&
+      _vjodBelow(item) &&
+      vjodFicheAllowed(widget.prefs) &&
+      MediaQuery.sizeOf(context).width >= 1000;
+
+  bool _sourcesBeside(BuildContext context, AggregatedItem item) =>
+      !_sourcesClosed && _sourcesFit(context, item);
+
+  Widget _buildSourcesPanel(AggregatedItem item) => DetailActionButtons(
+    viewModel: _vm,
+    itemId: item.id,
+    selectedMediaSourceId: widget.selectedMediaSourceId,
+    onSelectedMediaSourceChanged: widget.onSelectedMediaSourceChanged,
+    tvPlayFocusNode: widget.initialFocusNode,
+    downTarget: _vjodBelowFirst,
+    modernStyle: true,
+    vjodFiche: true,
+    vjodSourcesOnly: true,
+    sourcesFocusNode: _sourcesFocus,
+    onCloseSources: () {
+      setState(() => _sourcesClosed = true);
+      widget.initialFocusNode?.requestFocus();
+    },
+  );
 
   bool _vjodMeta(AggregatedItem item) =>
       _vjodTheme &&
@@ -5818,64 +5876,65 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     FocusNode? focusNode,
   }) {
     final l10n = AppLocalizations.of(context);
+    // Prêt se tait ; le reste se dit sous l'affiche, jamais dessus.
     final (label, color) = switch (kind) {
-      // Les mêmes mots et couleurs que sous les affiches de Films et Séries.
-      0 => (l10n.seerrTagReady, AppColorScheme.statusAvailable),
+      0 => (null, null),
       1 => (l10n.seerrTagRequested, AppColorScheme.statusRequested),
       3 => ('IPTV', vjodIptvColor),
       _ => (l10n.vjodToRequest, AppColorScheme.accent),
     };
     final u = _vjodU;
-    final w = 108.0 * u;
+    final w = 122.0 * u;
     return Padding(
-      padding: EdgeInsets.only(right: 11 * u),
+      padding: EdgeInsets.only(right: 16 * u),
       child: VjodFocusable(
         focusNode: focusNode,
         onTap: onTap,
-        builder: (context, focused) => AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
+        builder: (context, focused) => SizedBox(
           width: w,
-          height: w * 1.5,
-          decoration: BoxDecoration(
-            color: AppColorScheme.surface,
-            borderRadius: BorderRadius.circular(4),
-            boxShadow: vjodFocusRing(0.8, on: focused),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Stack(
-            fit: StackFit.expand,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              if (url != null) OfflineAwareImage(imageUrl: url, fit: BoxFit.cover),
-              Positioned(
-                left: 5 * u,
-                top: 5 * u,
-                child: Container(
-                  padding: EdgeInsets.symmetric(horizontal: 6 * u, vertical: 2 * u),
-                  decoration: BoxDecoration(
-                    color: const Color(0xD90B0B0D),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 6 * u,
-                        height: 6 * u,
-                        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                      ),
-                      SizedBox(width: 4 * u),
-                      Text(
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                width: w,
+                height: w * 1.5,
+                decoration: BoxDecoration(
+                  color: AppColorScheme.surface,
+                  borderRadius: BorderRadius.circular(4),
+                  boxShadow: vjodFocusRing(0.8, on: focused),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: url == null
+                    ? null
+                    : OfflineAwareImage(imageUrl: url, fit: BoxFit.cover),
+              ),
+              if (label != null) ...[
+                SizedBox(height: 7 * u),
+                Row(
+                  children: [
+                    Container(
+                      width: 7 * u,
+                      height: 7 * u,
+                      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                    ),
+                    SizedBox(width: 5 * u),
+                    Flexible(
+                      child: Text(
                         label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: kind == 2 ? Colors.white : color,
-                          fontSize: 13 * u,
-                          fontWeight: FontWeight.w700,
+                          color: AppColorScheme.onSurface,
+                          fontSize: 15 * u,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -6180,6 +6239,17 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
       url = 'https://image.tmdb.org/t/p/w185$profilePath';
     }
     final d = 75.0 * u;
+    // Beaucoup de seconds rôles n'ont pas de portrait.
+    final blank = ColoredBox(
+      color: AppColorScheme.onSurface.withValues(alpha: 0.1),
+      child: Center(
+        child: Icon(
+          Icons.person_rounded,
+          size: 38 * u,
+          color: AppColorScheme.onSurface.withValues(alpha: 0.45),
+        ),
+      ),
+    );
     return Padding(
       padding: EdgeInsets.only(right: 12 * u),
       child: VjodFocusable(
@@ -6207,8 +6277,12 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: url == null
-                    ? null
-                    : OfflineAwareImage(imageUrl: url, fit: BoxFit.cover),
+                    ? blank
+                    : OfflineAwareImage(
+                        imageUrl: url,
+                        fit: BoxFit.cover,
+                        errorWidget: (_, _, _) => blank,
+                      ),
               ),
               SizedBox(height: 8 * u),
               Text(
@@ -6318,6 +6392,20 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
                 );
               },
             ),
+          if (shown.where((e) => e.isPlayed).length case final seen when seen > 0)
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 6 * _vjodU,
+                vertical: 9 * _vjodU,
+              ),
+              child: Text(
+                l10n.vjodSeenOf(seen, shown.length),
+                style: TextStyle(
+                  color: AppColorScheme.onSurface.withValues(alpha: 0.75),
+                  fontSize: _landscape ? 18 * _vjodU : 15,
+                ),
+              ),
+            ),
         ]),
         SizedBox(height: 18 * _vjodU),
         _vjodRow([
@@ -6390,7 +6478,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
       top = _vjodSeriesSection(context, item, first: _vjodBelowFirst);
     }
 
-    // Then the cast and the same-vein titles, side by side, on every page.
+    // Puis « Qui joue » et « Dans le même esprit », l'un sous l'autre.
     var actors = _vm.actors;
     var actorServer = item.serverId;
     if (actors.isEmpty) {
@@ -6408,9 +6496,9 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              _vjodSectionTitle(l10n.castMembers),
+              _vjodSectionTitle(l10n.vjodWhoPlays),
               _vjodRow(top: top == null, [
-                for (final (i, p) in actors.take(_landscape ? 4 : 10).indexed)
+                for (final (i, p) in actors.take(12).indexed)
                   _vjodPerson(
                     p,
                     actorServer,
@@ -6429,35 +6517,19 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
             mainAxisSize: MainAxisSize.min,
             children: [
               _vjodSectionTitle(l10n.vjodSameSpirit),
-              _vjodRow(top: top == null, sameTiles),
+              _vjodRow(top: top == null && cast == null, sameTiles),
             ],
           );
     Widget? pair;
     if (cast != null || same != null) {
-      if (_landscape && cast != null && same != null) {
-        // The cast keeps its own width; the posters get what is left and
-        // scroll inside it, so the two never run into each other.
-        pair = Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: 4 * 104 * u),
-              child: cast,
-            ),
-            SizedBox(width: 50 * u),
-            Expanded(child: ClipRect(child: same)),
-          ],
-        );
-      } else {
-        pair = Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ?cast,
-            if (cast != null && same != null) SizedBox(height: 28 * u),
-            ?same,
-          ],
-        );
-      }
+      pair = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ?cast,
+          if (cast != null && same != null) SizedBox(height: 28 * u),
+          ?same,
+        ],
+      );
     }
     if (top == null && pair == null) return const SizedBox.shrink();
     return Padding(
@@ -6698,6 +6770,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
             scrollController: _scrollController,
             aboveHero: aboveHeroWidget,
             isBoxSet: item.type == 'BoxSet',
+            side: _sourcesBeside(context, item) ? _buildSourcesPanel(item) : null,
           )
         : ModernPortraitLayout(
             backdrop: backdrop,

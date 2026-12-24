@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import '../../../../preference/preference_constants.dart';
@@ -21,6 +23,10 @@ class ModernLandscapeLayout extends StatelessWidget {
   final Widget? aboveHero;
   final bool isBoxSet;
 
+  /// Le volet « Sources & langues » d'une fiche VJOD, à droite. Sa place est
+  /// réservée dès l'ouverture : le texte ne bouge pas quand il se remplit.
+  final Widget? side;
+
   const ModernLandscapeLayout({
     super.key,
     required this.backdrop,
@@ -32,6 +38,7 @@ class ModernLandscapeLayout extends StatelessWidget {
     this.scrollController,
     this.aboveHero,
     this.isBoxSet = false,
+    this.side,
   });
 
   /// The width of the left hero column. The action row measures itself
@@ -47,6 +54,9 @@ class ModernLandscapeLayout extends StatelessWidget {
             : (size.width * 0.50).clamp(360.0, 680.0))
       : (size.width * 0.85).clamp(450.0, 1100.0);
 
+  /// La largeur du volet, celle de la maquette dessinée en 1334 de large.
+  static double sideWidthFor(Size size) => (size.width * 0.24).clamp(230.0, 380.0);
+
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
@@ -56,6 +66,8 @@ class ModernLandscapeLayout extends StatelessWidget {
 
     final hasLeftSidebar = GetIt.instance<UserPreferences>().get(UserPreferences.navbarPosition) == NavbarPosition.left;
     final leftPadding = hasLeftSidebar ? 120.0 : 40.0;
+    const sideGap = 32.0;
+    final sideWidth = sideWidthFor(size);
 
     return Stack(
       fit: StackFit.expand,
@@ -79,7 +91,12 @@ class ModernLandscapeLayout extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       SizedBox(
-                        width: heroWidth,
+                        width: side == null
+                            ? heroWidth
+                            : math.min(
+                                heroWidth,
+                                size.width - leftPadding - 40 - sideGap - sideWidth,
+                              ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
@@ -90,6 +107,10 @@ class ModernLandscapeLayout extends StatelessWidget {
                           ],
                         ),
                       ),
+                      if (side != null) ...[
+                        const Spacer(),
+                        SizedBox(width: sideWidth, child: side),
+                      ],
                       if (upNext != null)
                         Expanded(
                           child: Align(
