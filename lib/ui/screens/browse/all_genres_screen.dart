@@ -112,8 +112,11 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
 
   /// Le dessin de ce genre, quand les tuiles sont larges : il est livré avec
   /// l'appli, donc rien à demander au serveur pour l'image.
+  /// Les autres thèmes gardent les images du serveur.
   String? _artOf(GenreCardData genre) =>
-      _imageType == ImageType.thumb ? vjodGenreArt(genre.name) : null;
+      _drawn ? vjodGenreArt(genre.name) : null;
+
+  bool get _drawn => vjodRayonsDrawn && _imageType == ImageType.thumb;
 
   Future<void> _load() async {
     final token = ++_loadToken;
@@ -400,7 +403,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     final hasBackdrop = !isMobile &&
         !hideBackdrops &&
         _backdropUrl != null &&
-        _imageType != ImageType.thumb;
+        !_drawn;
     return Scaffold(
       backgroundColor: _navyBackground,
       body: Stack(
@@ -439,10 +442,18 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
                     SizedBox(width: 12 * desktopScale),
                     Expanded(
                       child: Text(
-                        AppLocalizations.of(context).genres.toUpperCase(),
+                        vjodRayonsDrawn
+                            ? AppLocalizations.of(context).genres.toUpperCase()
+                            : AppLocalizations.of(context).allGenres,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: vjodDisplay(36 * desktopScale),
+                        style: vjodRayonsDrawn
+                            ? vjodDisplay(36 * desktopScale)
+                            : TextStyle(
+                                fontSize: 26 * desktopScale,
+                                fontWeight: FontWeight.w300,
+                                color: AppColorScheme.onSurface,
+                              ),
                       ),
                     ),
                     FocusableToolbarButton(

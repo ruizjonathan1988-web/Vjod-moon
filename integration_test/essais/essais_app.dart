@@ -17,6 +17,7 @@ import 'package:moonfin/main.dart' as app;
 import 'package:moonfin/ui/navigation/app_router.dart';
 import 'package:moonfin/ui/navigation/destinations.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_whats_new.dart';
+import 'package:moonfin/util/image_errors.dart';
 import 'package:moonfin/util/platform_detection.dart';
 
 const _serveur = String.fromEnvironment('VJOD_SERVEUR');
@@ -37,6 +38,16 @@ final _ecrans = <String, String>{
   'fiche-film': Destinations.item(_id('phare')),
   'fiche-serie': Destinations.item(_id('elyria')),
   'en-route': Destinations.enRoute,
+};
+
+/// Ce que chaque écran doit montrer pour compter comme ouvert.
+final _attendus = <String, RegExp>{
+  'explorer': RegExp('pépites', caseSensitive: false),
+  'genres': RegExp('comédie', caseSensitive: false),
+  'films': RegExp('phare|cendres|mamie|chemin|baobab|virage', caseSensitive: false),
+  'series': RegExp('elyria|étage 9|coup de feu|plein cadre|buzzer', caseSensitive: false),
+  'fiche-film': RegExp('gardienne de phare', caseSensitive: false),
+  'fiche-serie': RegExp('menacé par les ténèbres', caseSensitive: false),
 };
 
 /// Une taille de fenêtre, en points : l'écran simulé en a deux par point.
@@ -125,6 +136,16 @@ Future<void> _parcours() async {
     final ligne = '$ici : $texte';
     if (!defauts.contains(ligne)) defauts.add(ligne);
   };
+  // Une panne hors dessin (un bouton, une demande au serveur) passe par là.
+  final avant = WidgetsBinding.instance.platformDispatcher.onError;
+  WidgetsBinding.instance.platformDispatcher.onError = (e, pile) {
+    if (!isImageLoadException(e)) {
+      debugPrint('[essai] $ici\n$e\n$pile');
+      final ligne = '$ici : ${'$e'.split('\n').first}';
+      if (!defauts.contains(ligne)) defauts.add(ligne);
+    }
+    return avant?.call(e, pile) ?? true;
+  };
 
   final formes = PlatformDetection.isTV ? _tele : _fold;
   Future<void> forme(_Forme f) async {
@@ -141,7 +162,14 @@ Future<void> _parcours() async {
     await forme(formes.first);
     // Le compte inventé, sans mot de passe.
     final alex = find.text('Alex');
-    final trouve = await guette(alex, 60);
+    // La télé demande d'abord quel serveur : le faux s'appelle « Maison ».
+    final maison = find.text('Maison');
+    await guette(find.byWidgetPredicate((w) => w is Text && (w.data == 'Alex' || w.data == 'Maison')), 60);
+    if (alex.evaluate().isEmpty && maison.evaluate().isNotEmpty) {
+      await photo('${formes.first.nom}-00-serveur');
+      await tester.tap(maison.first, warnIfMissed: false);
+    }
+    final trouve = await guette(alex, 30);
     await photo('${formes.first.nom}-00-connexion');
     _faut(trouve, 'la page de connexion ne montre pas le compte');
     await tester.tap(alex.first, warnIfMissed: false);
@@ -165,8 +193,19 @@ Future<void> _parcours() async {
         if (formes.length > 1) await forme(f);
         appRouter.go(e.value);
         await attends(1000);
-        await attends(5000);
+        // Un écran vide, en panne ou parti ailleurs n'est pas un écran vu.
+        final attendu = _attendus[e.key];
+        if (attendu != null && !await guette(find.textContaining(attendu, findRichText: true), 20)) {
+          defauts.add('$ici : « ${attendu.pattern} » ne s’affiche pas');
+        }
+        if (adresse() != Uri.parse(e.value).path) {
+          defauts.add('$ici : l’écran montré est ${adresse()}');
+        }
+        await attends(4000);
         await photo('${f.nom}-${e.key}');
+        if (find.text('Réessayer').evaluate().isNotEmpty) {
+          defauts.add('$ici : l’écran propose de réessayer');
+        }
 
         if (PlatformDetection.isTV) {
           // La télécommande : la sélection doit exister et bouger.
