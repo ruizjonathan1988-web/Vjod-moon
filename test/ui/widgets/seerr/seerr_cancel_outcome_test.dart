@@ -6,6 +6,7 @@ import 'package:get_it/get_it.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
+import 'package:moonfin/data/services/seerr/for_you_service.dart';
 import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/data/services/seerr/seerr_error.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
@@ -22,13 +23,18 @@ class _FakeSeerr extends Fake implements SeerrRepository {
   /// Les demandes refusées : celle-ci et les suivantes.
   int refusedFrom = 0;
 
-  SeerrMovieDetails get _details => const SeerrMovieDetails(
+  /// Quelqu'un d'autre l'a demandé aussi.
+  bool second = false;
+
+  SeerrMovieDetails get _details => SeerrMovieDetails(
     id: 42,
     title: 'Dune',
     mediaInfo: SeerrMediaInfo(
       status: 2,
       requests: [
-        SeerrRequest(id: 7, status: SeerrRequest.statusPending, type: 'movie', is4k: false, requestedBy: SeerrUser(id: 1)),
+        const SeerrRequest(id: 7, status: SeerrRequest.statusPending, type: 'movie', is4k: false, requestedBy: SeerrUser(id: 1)),
+        if (second)
+          const SeerrRequest(id: 8, status: SeerrRequest.statusApproved, type: 'movie', is4k: false, requestedBy: SeerrUser(id: 2)),
       ],
     ),
   );
@@ -49,8 +55,12 @@ class _FakeSeerr extends Fake implements SeerrRepository {
   Future<SeerrMovieDetails> getMovieDetails(int tmdbId) async => _details;
 
   @override
+  Future<void> declineRequest(int requestId) async {}
+
+  @override
   Future<void> deleteRequest(int requestId) async {
     if (refusal case final refusal? when requestId >= refusedFrom) throw refusal;
+    ForYouService.instance.forgetRequest(requestId);
   }
 }
 
@@ -133,5 +143,74 @@ void main() {
     expect(vm.state.requestError, isNotNull);
     seerr.refusedFrom = 0;
     expect(await vm.cancelRequests([7]), SeerrCancelOutcome.failed);
+  });
+
+  test('demande annulée : l’Accueil ne dit plus « Demandé »', () async {
+    final service = ForYouService.instance..reset();
+    addTearDown(service.reset);
+    service.markRequested('movie', 42);
+    final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
+    addTearDown(vm.dispose);
+    await vm.load('42', 'movie');
+    final before = service.requestedChanges.value;
+    await vm.cancelRequests([7]);
+    expect(service.requestedKeys, isEmpty);
+    expect(service.requestedChanges.value, greaterThan(before));
+  });
+
+  test('demande annulée : une liste lue avant ne dit plus « Demandé »', () async {
+    final service = ForYouService.instance..reset();
+    addTearDown(service.reset);
+    final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
+    addTearDown(vm.dispose);
+    await vm.load('42', 'movie');
+    await vm.cancelRequests([7]);
+    expect(service.shownStatus(SeerrMediaStatus.pending, 'movie', 42), isNull);
+    // Déjà là : il le reste. Redemandé : il le redevient.
+    expect(
+      service.shownStatus(SeerrMediaStatus.available, 'movie', 42),
+      SeerrMediaStatus.available,
+    );
+    service.markRequested('movie', 42);
+    expect(
+      service.shownStatus(SeerrMediaStatus.pending, 'movie', 42),
+      SeerrMediaStatus.pending,
+    );
+  });
+
+  test('redemandé ailleurs : la fiche relue le dit, les listes aussi', () async {
+    final service = ForYouService.instance..reset();
+    addTearDown(service.reset);
+    service.forgetRequested('movie', 42);
+    final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
+    addTearDown(vm.dispose);
+    await vm.load('42', 'movie');
+    expect(
+      service.shownStatus(SeerrMediaStatus.pending, 'movie', 42),
+      SeerrMediaStatus.pending,
+    );
+  });
+
+  test('demande refusée depuis la fiche : plus « Demandé »', () async {
+    final service = ForYouService.instance..reset();
+    addTearDown(service.reset);
+    service.markRequested('movie', 42);
+    final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
+    addTearDown(vm.dispose);
+    await vm.load('42', 'movie');
+    await vm.declineRequest(7);
+    expect(service.shownStatus(null, 'movie', 42), isNull);
+  });
+
+  test('une demande sur deux annulée : le titre reste demandé', () async {
+    final service = ForYouService.instance..reset();
+    addTearDown(service.reset);
+    service.markRequested('movie', 42, requestId: 7);
+    seerr.second = true;
+    final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
+    addTearDown(vm.dispose);
+    await vm.load('42', 'movie');
+    await vm.cancelRequests([7]);
+    expect(service.requestedKeys, {'movie:42'});
   });
 }

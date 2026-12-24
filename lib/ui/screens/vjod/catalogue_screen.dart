@@ -460,7 +460,11 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   String get _mediaType => widget.isTv ? 'tv' : 'movie';
 
   CatalogueAvailability _availabilityOf(SeerrDiscoverItem item) => catalogueAvailability(
-    seerrStatus: item.mediaInfo?.status,
+    seerrStatus: ForYouService.instance.shownStatus(
+      item.mediaInfo?.status,
+      _mediaType,
+      item.id,
+    ),
     hasIptv: providerCopyNow(series: widget.isTv, tmdbId: '${item.id}') != null,
     // La liste, chargée avant, ignore encore ce qui vient d'être demandé.
     askedHere: ForYouService.instance.isRequested(_mediaType, item.id),
