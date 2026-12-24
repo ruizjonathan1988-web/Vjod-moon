@@ -300,7 +300,8 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   @override
   void didPopNext() {
     _routeIsCovered = false;
-    if (mounted) setState(() {});
+    // Le choix a pu changer dans la console qu'on quitte : c'est le même.
+    if (mounted) setState(() => _filter = readGameOriginFilter());
     // Un jeu a pu être préparé, ou effacé dans les réglages.
     _refreshReadyBadges();
   }
