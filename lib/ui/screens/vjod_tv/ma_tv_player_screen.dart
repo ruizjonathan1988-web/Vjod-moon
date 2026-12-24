@@ -580,7 +580,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       }
       setState(() => _status = _t('Image bloquée sur toutes les sources · essaie une autre chaîne', 'Picture frozen on every source · try another channel', 'Картинка застыла на всех источниках · попробуй другой канал', '所有片源画面均冻结 · 请换其他频道'));
       _reportFailure();
-      _showBanner(time: const Duration(seconds: 12));
+      _showBanner(time: const Duration(minutes: 5));
     });
   }
 
