@@ -387,6 +387,36 @@ void main() {
     });
   });
 
+  group('stopped from a phone', () {
+    late int ended;
+    setUp(() {
+      ended = 0;
+      manager.sessionEndedStream.listen((_) => ended++);
+    });
+
+    test('tells the player to leave', () async {
+      await manager.playItems([_Item('film')]);
+      await manager.stopFromAfar();
+      await _settle();
+
+      expect(ended, 1);
+    });
+
+    test('leaves alone a title sent right after', () async {
+      await manager.playItems([_Item('film')]);
+      backend.stopGate = Completer<void>();
+      final stopped = manager.stopFromAfar();
+      final sent = manager.playItems([_Item('other')]);
+      await _settle();
+      backend.stopGate!.complete();
+      await Future.wait([stopped, sent]);
+      await _settle();
+
+      expect(ended, 0);
+      expect(manager.queueService.currentItem, isNotNull);
+    });
+  });
+
   group('a title that cannot be opened', () {
     test('is reported when the next episode was asked for', () async {
       await manager.playItems([_Item('e1'), _Item('e2')]);
@@ -430,6 +460,35 @@ void main() {
 
       expect(manager.bringupState.phase, isNot(PlaybackBringupPhase.failed));
     });
+  });
+
+  test('a stream that runs dry is recovered even when nothing follows', () async {
+    resolver.playMethod = StreamPlayMethod.transcode;
+    manager.autoAdvanceEnabled = false;
+    var ended = 0;
+    final sub = manager.sessionEndedStream.listen((_) => ended++);
+    await manager.playItems([_Item('film', runtime: const Duration(minutes: 30))]);
+    reachEnd(const Duration(minutes: 12));
+    await _settle();
+
+    expect(ended, 0);
+    reachEnd(const Duration(minutes: 30));
+    await _settle();
+    expect(ended, 1, reason: 'the real end still closes the player');
+    await sub.cancel();
+  });
+
+  test('a library that announces too little still stops at its end', () async {
+    manager.autoAdvanceEnabled = false;
+    await manager.playItems([
+      _Item('e1', runtime: const Duration(minutes: 25)),
+      _Item('e2'),
+    ]);
+    reachEnd(const Duration(minutes: 25));
+    await _settle();
+
+    expect(backend.playedUrls, hasLength(1));
+    expect(service.stopPositions, hasLength(1));
   });
 
   group('a file shorter than the library says', () {

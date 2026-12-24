@@ -102,14 +102,19 @@ class IptvCastSource {
   /// point), so the Chromecast is told to start at its beginning.
   final Duration offset;
 
+  /// La durée du film entier, zéro quand Ma TV ne la donne pas.
+  final Duration total;
+
   /// Shown instead of casting, in French. Null when [url] is set.
   final String? problem;
 
-  const IptvCastSource(this.url, this.contentType, {this.offset = Duration.zero}) : problem = null;
+  const IptvCastSource(this.url, this.contentType, {this.offset = Duration.zero, this.total = Duration.zero})
+    : problem = null;
   const IptvCastSource.impossible(String message)
     : url = '',
       contentType = '',
       offset = Duration.zero,
+      total = Duration.zero,
       problem = message;
 
   bool get ok => problem == null && url.isNotEmpty;
@@ -149,10 +154,12 @@ IptvCastSource? castSourceFromMaTv(int status, String body) {
     if (uri == null || !uri.isScheme('https') || uri.host.isEmpty) return null;
     final type = json['type']?.toString() ?? '';
     final offset = json['offset'] is num ? (json['offset'] as num).toDouble() : 0.0;
+    final total = json['duration'] is num ? (json['duration'] as num).toDouble() : 0.0;
     return IptvCastSource(
       url,
       type.isEmpty ? 'application/x-mpegURL' : type,
       offset: Duration(milliseconds: (offset * 1000).round()),
+      total: Duration(milliseconds: (total * 1000).round()),
     );
   } catch (_) {
     return null;

@@ -288,3 +288,21 @@ int sportBestChannel(List<MaTvChannel> chans, String firstId, List<String> names
   }
   return best;
 }
+
+/// Les lignes de la grille « Sport » : combien de cartes sur chacune, chaque
+/// ligne prenant tout ce qui tient dans [wide], comme un `Wrap`.
+List<int> sportCardLines(List<double> widths, double wide, double gap) {
+  final lines = <int>[];
+  var used = 0.0;
+  for (final w in widths) {
+    // La même tolérance que Flutter, pour des lignes identiques.
+    if (lines.isEmpty || used + gap + w - wide > 1e-10) {
+      lines.add(1);
+      used = w;
+    } else {
+      lines.last++;
+      used += gap + w;
+    }
+  }
+  return lines;
+}

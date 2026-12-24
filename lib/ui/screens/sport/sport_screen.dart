@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:custom_tv_text_field/custom_tv_text_field.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
@@ -21,6 +22,7 @@ import '../../../data/services/vjod/vjod_alerts.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
+import '../../../util/while_seen.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
@@ -48,6 +50,10 @@ class SportScreen extends StatefulWidget {
 
   const SportScreen({super.key, this.watchEventId});
 
+  /// Un autre Ma TV pour les essais.
+  @visibleForTesting
+  static MaTvClient? clientForTest;
+
   @override
   State<SportScreen> createState() => _SportScreenState();
 }
@@ -62,13 +68,23 @@ class _Replay {
   const _Replay({required this.id, required this.title, required this.subtitle, this.imageUrl});
 }
 
+/// Une alerte de match touchée : [covered] si un autre écran était déjà posé
+/// sur Sport à ce moment-là, [opening] une fois sa chaîne demandée.
+class _AlertWatch {
+  _AlertWatch(this.id, {required this.covered});
+
+  final String id;
+  bool covered;
+  bool opening = false;
+}
+
 const _liveRed = Color(0xFFE5484D);
 
 class _SportScreenState extends State<SportScreen> {
   late final ScrollController _tabScroll = TabScrollMemory.controller('sport');
   late final arr.SportarrClient? _arr =
       GetIt.instance.isRegistered<arr.SportarrClient>() ? GetIt.instance<arr.SportarrClient>() : null;
-  final MaTvClient _tv = MaTvClient();
+  final MaTvClient _tv = SportScreen.clientForTest ?? MaTvClient();
 
   SportFilter _filter = SportFilter.all;
 
@@ -87,7 +103,7 @@ class _SportScreenState extends State<SportScreen> {
   bool _loading = true;
   String? _error;
   tv.SportsChoices _choices = tv.SportsChoices.read();
-  Timer? _refresh;
+  final _whileSeen = WhileSeen();
 
   // Recherche d'une compétition à demander.
   bool _searching = false;
@@ -104,10 +120,17 @@ class _SportScreenState extends State<SportScreen> {
   @override
   void initState() {
     super.initState();
-    _pendingWatch = widget.watchEventId;
+    _expectWatch(widget.watchEventId);
     unawaited(_loadAll());
-    // Les scores bougent : « En direct » se relit chaque minute.
-    _refresh = Timer.periodic(const Duration(minutes: 1), (_) => unawaited(_loadLive()));
+    // Les scores bougent : « En direct » se relit chaque minute, tant que
+    // l'onglet se voit.
+    _whileSeen.every(const Duration(minutes: 1), _loadLive);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _whileSeen.follow(context);
   }
 
   @override
@@ -115,7 +138,7 @@ class _SportScreenState extends State<SportScreen> {
     super.didUpdateWidget(old);
     final want = widget.watchEventId;
     if (want != null && want != old.watchEventId) {
-      _pendingWatch = want;
+      _expectWatch(want);
       unawaited(_loadLive());
     }
   }
@@ -123,7 +146,9 @@ class _SportScreenState extends State<SportScreen> {
   @override
   void dispose() {
     _tabScroll.dispose();
-    _refresh?.cancel();
+    _whileSeen.dispose();
+    _watchLimit?.cancel();
+    _watchRetry?.cancel();
     _searchCtl.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -140,27 +165,115 @@ class _SportScreenState extends State<SportScreen> {
     if (mounted) setState(() => _loading = false);
   }
 
-  String? _pendingWatch;
+  /// L'alerte touchée, tant que son match n'est pas ouvert.
+  _AlertWatch? _alert;
+  Timer? _watchLimit;
+  Timer? _watchRetry;
+
+  /// Un film, le lecteur ou un autre écran est posé sur cette page.
+  bool get _covered => !TickerMode.getValuesNotifier(context).value.enabled;
+
+  /// Passé 20 secondes, on n'ouvre plus rien : la personne regarde peut-être
+  /// déjà autre chose.
+  void _expectWatch(String? id) {
+    _dropWatch();
+    _missed = null;
+    if (id == null) return;
+    final alert = _alert = _AlertWatch(id, covered: _covered);
+    // L'alerte a pu fermer elle-même ce qui couvrait Sport : on le voit une
+    // fois l'écran redessiné.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) alert.covered = _covered;
+    });
+    _watchLimit = Timer(const Duration(seconds: 20), () {
+      if (_takeWatch(alert)) _sayRetry(id);
+    });
+  }
+
+  void _sayRetry(String id, [String text = 'Ma TV ne répond pas pour le moment.']) => _say(
+    text,
+    action: SnackBarAction(
+      label: 'Réessayer',
+      onPressed: () {
+        if (!mounted) return;
+        _expectWatch(id);
+        unawaited(_loadLive());
+      },
+    ),
+  );
+
+  /// L'alerte abandonnée parce que VJOD n'était plus devant : on le dit au
+  /// retour.
+  String? _missed;
+
+  void _sayMissed() {
+    final id = _missed;
+    _missed = null;
+    if (mounted && id != null) _sayRetry(id, 'Tu as quitté VJOD avant l’ouverture du match.');
+  }
+
+  /// Partie voir autre chose depuis : rien ne s'ouvre par-dessus. Mais une
+  /// alerte touchée pendant qu'on regarde déjà quelque chose s'ouvre bien.
+  bool _stillWanted(_AlertWatch a) =>
+      mounted && identical(a, _alert) && (a.covered || !_covered);
+
+  /// Clôt l'alerte ; vrai s'il faut encore y répondre. Rien ne s'ouvre quand
+  /// l'appli n'est plus devant.
+  bool _takeWatch(_AlertWatch a) {
+    final wanted = _stillWanted(a);
+    if (identical(a, _alert)) _dropWatch();
+    if (!wanted || SchedulerBinding.instance.framesEnabled) return wanted;
+    _missed = a.id;
+    _whileSeen.run(_sayMissed);
+    return false;
+  }
+
+  void _dropWatch() {
+    _alert = null;
+    _watchLimit?.cancel();
+    _watchRetry?.cancel();
+  }
+
+  void _retryWatch() {
+    final alert = _alert;
+    if (!mounted || alert == null || alert.opening) return;
+    _watchRetry?.cancel();
+    _watchRetry = Timer(const Duration(seconds: 5), () => unawaited(_loadLive()));
+  }
 
   Future<void> _loadLive() async {
     final c = tv.SportsChoices.read();
+    // En même temps que les matchs : leurs scores dépendent de cette liste.
+    final recordings = _loadRecordings();
     try {
       final data = await _tv.sports(kinds: c.kinds, teams: tv.sportServerTeams(c.teams, c.reminders), limit: 120);
-      if (!mounted || data == null) return;
+      if (data == null) return _retryWatch();
+      // Au premier affichage, un instant pour elle ; ensuite les scores restent
+      // cachés jusqu'à sa réponse.
+      if (_recs == null) await recordings.timeout(const Duration(seconds: 2), onTimeout: () {});
+      if (!mounted) return;
       setState(() {
         _choices = c;
         _day = data.events;
         _live = sportLiveRow(data.events, DateTime.now());
       });
-      final want = _pendingWatch;
-      if (want != null) {
-        _pendingWatch = null;
-        final e = data.events.where((e) => e.id == want && e.channels.isNotEmpty).firstOrNull;
-        if (e != null) unawaited(_watchChannel(e));
+      final alert = _alert;
+      if (alert != null && !alert.opening) {
+        final e = data.events.where((e) => e.id == alert.id && e.channels.isNotEmpty).firstOrNull;
+        if (!_stillWanted(alert) || !SchedulerBinding.instance.framesEnabled) {
+          _takeWatch(alert);
+        } else if (e == null) {
+          _dropWatch();
+          _say('Ma TV n’a plus de chaîne pour ce match.');
+        } else {
+          alert.opening = true;
+          unawaited(_watchChannel(e, alert: alert));
+        }
       }
-      await _loadRecordings();
+      await recordings;
     } catch (e) {
       debugPrint('[Sport] Ma TV: $e');
+      _retryWatch();
     }
   }
 
@@ -283,10 +396,16 @@ class _SportScreenState extends State<SportScreen> {
 
   // ── Actions ──────────────────────────────────────────────────────────
 
-  void _say(String text) {
+  void _say(String text, {SnackBarAction? action}) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+      ..showSnackBar(SnackBar(
+        content: Text(text),
+        action: action,
+        // Un message avec bouton resterait sinon affiché sans fin.
+        persist: false,
+        duration: Duration(seconds: action == null ? 4 : 8),
+      ));
   }
 
   /// VJOD 5.37 : enregistrer un match sur sa chaîne (ou annuler s'il est
@@ -443,11 +562,12 @@ class _SportScreenState extends State<SportScreen> {
     return true;
   }
 
-  Future<void> _watchChannel(tv.SportEvent e, {bool fromKickOff = false}) async {
+  Future<void> _watchChannel(tv.SportEvent e, {bool fromKickOff = false, _AlertWatch? alert}) async {
     final chans = await _tv.channelsByIds([for (final c in e.channels) c.id]);
     if (!mounted) return;
+    if (alert != null && !_takeWatch(alert)) return;
     if (chans == null || chans.isEmpty) {
-      _say('Ma TV ne répond pas pour le moment.');
+      alert == null ? _say('Ma TV ne répond pas pour le moment.') : _sayRetry(alert.id);
       return;
     }
     var index = sportBestChannel(chans, e.channels.first.id, [e.home, e.away, e.competition]);
@@ -642,7 +762,6 @@ class _SportScreenState extends State<SportScreen> {
       ),
     );
 
-    final children = _searching ? _searchContent(s) : _hubContent(s);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -650,10 +769,15 @@ class _SportScreenState extends State<SportScreen> {
         Expanded(
           child: RefreshIndicator(
             onRefresh: _loadAll,
-            child: ListView(
-              controller: _tabScroll,
-              padding: EdgeInsets.fromLTRB(left, 0, left, 40),
-              children: children,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final wide = box.maxWidth - 2 * left;
+                return ListView(
+                  controller: _tabScroll,
+                  padding: EdgeInsets.fromLTRB(left, 0, left, 40),
+                  children: _searching ? _searchContent(s, wide) : _hubContent(s, wide),
+                );
+              },
             ),
           ),
         ),
@@ -731,21 +855,45 @@ class _SportScreenState extends State<SportScreen> {
   );
 
   /// Une rangée qui défile de côté sous « Tout », une grille sous un filtre.
-  Widget _cards(List<Widget> cards, double height, double s, {required bool row}) {
-    if (!row) return Wrap(spacing: 15 * s, runSpacing: 18 * s, children: cards);
-    return SizedBox(
+  /// La grille est donnée ligne par ligne : la page ne construit que celles
+  /// qu'on approche. [width] : la largeur d'une carte, [last] celle de la
+  /// dernière si elle diffère ; [wide] : la place.
+  List<Widget> _cards(
+    List<Widget> cards,
+    double height,
+    double s, {
+    required bool row,
+    required double width,
+    double? last,
+    required double wide,
+  }) {
+    final gap = 15 * s;
+    if (!row) {
+      final widths = [for (final (i, _) in cards.indexed) i == cards.length - 1 ? last ?? width : width];
+      final out = <Widget>[];
+      var from = 0;
+      for (final count in sportCardLines(widths, wide, gap)) {
+        out.add(Padding(
+          padding: EdgeInsets.only(top: from == 0 ? 0 : 18 * s),
+          child: Wrap(spacing: gap, runSpacing: 18 * s, children: cards.sublist(from, from + count)),
+        ));
+        from += count;
+      }
+      return out;
+    }
+    return [SizedBox(
       height: height,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         clipBehavior: Clip.none,
         itemCount: cards.length,
-        separatorBuilder: (_, _) => SizedBox(width: 15 * s),
+        separatorBuilder: (_, _) => SizedBox(width: gap),
         itemBuilder: (context, i) => cards[i],
       ),
-    );
+    )];
   }
 
-  List<Widget> _searchContent(double s) {
+  List<Widget> _searchContent(double s, double wide) {
     final q = _searchedFor;
     if (_searchBusy) {
       return [Padding(padding: EdgeInsets.only(top: 24 * s), child: const Align(alignment: Alignment.centerLeft, child: CircularProgressIndicator()))];
@@ -755,12 +903,19 @@ class _SportScreenState extends State<SportScreen> {
       if (note != null) _note(note, s),
       if (_results.isNotEmpty) ...[
         _section('Compétitions', s),
-        _cards([for (final l in _results) _leagueCard(l, s, autofocus: false)], 0, s, row: false),
+        ..._cards(
+          [for (final l in _results) _leagueCard(l, s, autofocus: false)],
+          0,
+          s,
+          row: false,
+          width: 165 * s,
+          wide: wide,
+        ),
       ],
     ];
   }
 
-  List<Widget> _hubContent(double s) {
+  List<Widget> _hubContent(double s, double wide) {
     final all = _filter == SportFilter.all;
     final out = <Widget>[];
     var focusGiven = false;
@@ -814,7 +969,7 @@ class _SportScreenState extends State<SportScreen> {
         ),
       ];
       if (_live.isEmpty) out.add(_note('Aucun match aujourd’hui dans les sports que tu suis.', s));
-      out.add(_cards(cards, wideH, s, row: all));
+      out.addAll(_cards(cards, wideH, s, row: all, width: wideW, last: wideW * 0.6, wide: wide));
     }
 
     if (all || _filter == SportFilter.upcoming) {
@@ -825,7 +980,7 @@ class _SportScreenState extends State<SportScreen> {
         out.add(_note('Rien de prévu pour l’instant dans tes compétitions.', s));
       } else if (_upcoming.isNotEmpty) {
         final now = DateTime.now();
-        out.add(_cards([
+        out.addAll(_cards([
           for (final e in _upcoming.take(all ? 20 : 60))
             _WideCard(
               width: wideW,
@@ -837,7 +992,7 @@ class _SportScreenState extends State<SportScreen> {
               title: e.title,
               onTap: () => _openUpcoming(e),
             ),
-        ], wideH, s, row: all));
+        ], wideH, s, row: all, width: wideW, wide: wide));
       }
     }
 
@@ -847,7 +1002,7 @@ class _SportScreenState extends State<SportScreen> {
       if (!any && !all) {
         out.add(_note('Les matchs récupérés par Sportarr arriveront ici.', s));
       } else if (any) {
-        out.add(_cards([
+        out.addAll(_cards([
           for (final r in _replays)
             _WideCard(
               width: wideW,
@@ -870,7 +1025,7 @@ class _SportScreenState extends State<SportScreen> {
               title: e.show,
               onTap: () => unawaited(playReplay(context, e)),
             ),
-        ], wideH, s, row: all));
+        ], wideH, s, row: all, width: wideW, wide: wide));
       }
     }
 
@@ -895,9 +1050,9 @@ class _SportScreenState extends State<SportScreen> {
       } else if (_leagues.isEmpty) {
         out.add(_note('Aucune compétition suivie. Appuie sur la loupe pour en demander une.', s));
       } else {
-        out.add(_cards([
+        out.addAll(_cards([
           for (final l in _leagues) _leagueCard(l, s, autofocus: takeFocus()),
-        ], posterH, s, row: all));
+        ], posterH, s, row: all, width: posterW, wide: wide));
       }
     }
     return out;
