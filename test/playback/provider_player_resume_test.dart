@@ -259,7 +259,9 @@ void main() {
       await tester.pump();
       await h.play(tester, _m(40), _m(40, 10));
       for (var i = 0; i < 4; i++) {
-        engine().fail();
+        // mpv annonce le même échec plusieurs fois.
+        engine().fail('tcp');
+        engine().fail('ouverture');
         await tester.pump(const Duration(seconds: 9));
         await h.settle(tester);
       }
@@ -411,14 +413,13 @@ void main() {
         await tester.tap(find.byIcon(i == 0 ? Icons.bedtime_outlined : Icons.bedtime_rounded));
         await tester.pump();
       }
+      // Une nouvelle en retard du moteur ne garde pas la télé allumée.
+      engine().lateNews = true;
       await h.play(tester, _m(44, 20), _m(44, 50));
       expect(find.textContaining('Épisode suivant'), findsNothing);
       expect(engine().isPlaying, isTrue);
       await h.play(tester, _m(44, 50), _m(44, 59));
       expect(engine().isPlaying, isFalse);
-      // Une nouvelle en retard du moteur ne garde pas la télé allumée.
-      engine().setPlaying(true);
-      engine().setPlaying(false);
       engine().at(_m(44, 59));
       engine().end();
       await tester.pump(const Duration(seconds: 20));

@@ -763,7 +763,7 @@ class WebVodEngine implements VodEngine {
   @override
   Future<void> open(String url, Map<String, String> headers, {Duration start = Duration.zero}) async {
     // Ce fichier passe déjà par le relais : inutile de réessayer sans.
-    final relayed = _relayUrl != null && url == _fileUrl;
+    final relayed = (_relayUrl != null || _switching) && url == _fileUrl;
     _fileUrl = url;
     _fileStart = start;
     _triedRelay = false;
@@ -791,6 +791,8 @@ class WebVodEngine implements VodEngine {
   // from there (Ma TV prepares from the start point onwards).
   @override
   bool reopensFor(Duration position) {
+    // Le relais se prépare : c'est de ce nouvel endroit qu'il doit partir.
+    if (_switching) return true;
     if (_relayUrl == null) return false;
     final local = position - _offset;
     return local < Duration.zero || local > _backend.duration + const Duration(seconds: 10);

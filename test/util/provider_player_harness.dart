@@ -40,6 +40,9 @@ class FakeVodEngine implements VodEngine {
 
   final opened = <({String url, Duration start})>[];
   bool isPlaying = false;
+
+  /// Comme ExoPlayer : une nouvelle « joue encore » arrive après la pause.
+  bool lateNews = false;
   bool disposed = false;
 
   @override
@@ -70,6 +73,7 @@ class FakeVodEngine implements VodEngine {
     _playing.add(on);
   }
 
+  void firstPicture() => _first.add(null);
   void at(Duration p) => _position.add(p);
   void buffer(bool on) => _buffering.add(on);
   void fail([String message = 'coupé']) {
@@ -128,6 +132,7 @@ class FakeVodEngine implements VodEngine {
   @override
   Future<void> pause() async {
     log.add('pause');
+    if (lateNews) setPlaying(true);
     setPlaying(false);
   }
 
@@ -220,6 +225,9 @@ class FakeCatalog extends Fake implements XtreamCatalog {
     if (delay != null) await Future<void>.delayed(delay);
     return XtreamSeriesInfo(plot: '', cover: '', seasons: seasonsOf[id] ?? seasons);
   }
+
+  @override
+  String movieUrl(XtreamTitle movie, {String quality = '', int? source}) => 'https://exemple.test/film/${movie.id}.mkv';
 
   @override
   String episodeUrl(XtreamEpisode episode) => 'https://exemple.test/ep/${episode.id}.mkv';

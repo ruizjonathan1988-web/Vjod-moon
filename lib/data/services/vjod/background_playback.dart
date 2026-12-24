@@ -130,7 +130,7 @@ class VjodBackgroundPlayback {
   /// out: no change). The service lets the processor and the Wi-Fi sleep while
   /// paused.
   static Future<void> update(Object owner, {String? title, String? text, bool? playing}) async {
-    if (!identical(owner, _owner)) return;
+    if (!identical(owner, _owner) || !enabled) return;
     final changed = (title != null && title != _title) || (text != null && text != _text) ||
         (playing != null && playing != _playing);
     _title = title ?? _title;

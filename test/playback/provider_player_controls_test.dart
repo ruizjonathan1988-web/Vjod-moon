@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:moonfin/data/services/vjod/iptv_progress.dart';
 import 'package:moonfin/ui/screens/vjod/provider_player_screen.dart';
 
 import '../util/provider_player_harness.dart';
@@ -228,6 +229,130 @@ void main() {
     expect(find.textContaining('trop lourde'), findsNothing);
     engine().show(_two);
     await tester.pump();
+    await h.leave(tester);
+  });
+
+  testWidgets('changer de version avec la carte affichée ne casse pas l\'écran', (tester) async {
+    h.catalog.copies = [fakeCopy('s1', kind: 'series'), fakeCopy('s2', kind: 'series', tag: 'EN')];
+    h.catalog.seasonsOf = {
+      's2': {1: [fakeEpisode(1, account: '2')]},
+    };
+    await episode(tester);
+    await openMenu(tester, Icons.video_library_outlined);
+    await tester.pump(const Duration(seconds: 2));
+    await h.settle(tester);
+    await h.play(tester, _m(44, 22), _m(44, 26));
+    await tester.tap(find.textContaining('Anglais').last);
+    await h.settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(engine().opened.last.url, 'https://exemple.test/ep/2-1.mkv');
+    expect(find.textContaining('Épisode suivant'), findsNothing);
+    await h.leave(tester);
+  });
+
+  testWidgets('erreur pendant la carte « Épisode suivant » : OK réessaie', (tester) async {
+    await episode(tester);
+    await h.play(tester, _m(44, 22), _m(44, 26));
+    await tester.pump();
+    for (var i = 0; i < 4; i++) {
+      engine().fail();
+      await tester.pump(const Duration(seconds: 9));
+      await h.settle(tester);
+    }
+    expect(find.text('Réessayer'), findsOneWidget);
+    final before = engine().opened.length;
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await h.settle(tester);
+    expect(engine().opened, hasLength(before + 1));
+    engine().show(_episode);
+    await tester.pump();
+    await h.leave(tester);
+  });
+
+  testWidgets('échec avec un menu ouvert : le menu garde la télécommande, puis « Réessayer »', (tester) async {
+    await h.start(tester);
+    await h.open(tester, fakeFilmUrl, watch: fakeFilm);
+    await openMenu(tester, Icons.info_outline_rounded);
+    final menu = FocusManager.instance.primaryFocus;
+    engine().fail();
+    await h.settle(tester);
+    expect(FocusManager.instance.primaryFocus, same(menu));
+    await tester.tapAt(const Offset(5, 5));
+    await h.settle(tester);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'ProviderPlayerRetry');
+    await h.leave(tester);
+  });
+
+  testWidgets('version choisie sans l\'épisode, pendant un essai automatique : un message, pas une roue', (tester) async {
+    h.catalog.copies = [
+      for (final (id, tag) in [('s1', 'FR'), ('s2', 'FR'), ('s3', 'ES')]) fakeCopy(id, kind: 'series', tag: tag),
+    ];
+    h.catalog.seasonsOf = {'s3': {}};
+    h.catalog.delays = {'s2': const Duration(seconds: 20)};
+    await episode(tester, picture: false);
+    engine().fail();
+    await h.settle(tester);
+    await openMenu(tester, Icons.video_library_outlined);
+    await tester.pump(const Duration(seconds: 2));
+    await h.settle(tester);
+    await tester.tap(find.textContaining('Espagnol').last);
+    await h.settle(tester);
+    await tester.pump(const Duration(seconds: 25));
+    await h.settle(tester);
+    expect(find.text('Réessayer'), findsOneWidget);
+    await h.leave(tester);
+  });
+
+  testWidgets('un même échec annoncé deux fois ne brûle qu\'une version', (tester) async {
+    h.catalog.copies = [fakeCopy('f0'), fakeCopy('f1'), fakeCopy('f2')];
+    await h.start(tester);
+    await h.open(tester, 'https://exemple.test/film/f0.mkv', watch: const IptvWatch(kind: 'movie', id: 'f0', name: 'Film', tmdb: '42'));
+    engine().fail('tcp');
+    engine().fail('ouverture');
+    await h.settle(tester);
+    // La copie du départ, puis la suivante de la liste.
+    expect(engine().opened.last.url, 'https://exemple.test/film/f1.mkv');
+    expect(engine().opened, hasLength(2));
+    await h.leave(tester);
+  });
+
+  testWidgets('doigt immobile sur la barre : elle reste, et le saut se fait', (tester) async {
+    await film(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await h.settle(tester);
+    final finger = await tester.startGesture(tester.getRect(find.byType(Slider)).center);
+    await finger.moveBy(const Offset(40, 0));
+    await tester.pump(const Duration(seconds: 7));
+    expect(find.byType(Slider), findsOneWidget);
+    await finger.up();
+    await tester.pump();
+    expect(asked('seek'), 1);
+    await h.leave(tester);
+  });
+
+  testWidgets('image venue pendant un blocage : la suite est surveillée', (tester) async {
+    await h.start(tester);
+    await h.open(tester, fakeFilmUrl, watch: fakeFilm);
+    engine().buffer(true);
+    await tester.pump(const Duration(seconds: 40));
+    engine().firstPicture();
+    await tester.pump(const Duration(seconds: 36));
+    expect(find.textContaining('trop lourde'), findsOneWidget);
+    // La source repart : la télé reste allumée.
+    engine().setPlaying(true);
+    await h.play(tester, _m(1), _m(1, 3));
+    expect(find.textContaining('trop lourde'), findsNothing);
+    expect(h.screensaver.holders, hasLength(1));
+    await h.leave(tester);
+  });
+
+  testWidgets('relancé depuis l\'écran verrouillé : la lecture compte de nouveau', (tester) async {
+    await episode(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.mediaPause);
+    await tester.pump();
+    engine().setPlaying(true);
+    await h.play(tester, _m(44, 22), _m(44, 26));
+    expect(find.textContaining('Lire ('), findsOneWidget);
     await h.leave(tester);
   });
 
