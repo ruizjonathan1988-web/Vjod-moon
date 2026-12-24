@@ -96,7 +96,7 @@ class _FakeMaTv extends MaTvClient {
   static const _server = TvSourcesServer(url: 'https://exemple.test', key: 'essai');
 
   @override
-  String? get user => null;
+  String? get user => 'essai';
   @override
   TvSourcesClient sourcesClient() => TvSourcesClient(httpClient: _client, server: _server);
 }

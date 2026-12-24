@@ -438,7 +438,9 @@ class MaTvClient {
 
   /// La chaîne est en pause : Ma TV continue de garder la suite (Ma TV 3.141 ;
   /// une version plus ancienne répond comme à [shiftInfo], sans rien garder).
-  Future<void> holdShift(MaTvChannel channel) => _get('/tv/api/shift', {'id': channel.id, 'hold': '1'});
+  Future<void> holdShift(MaTvChannel channel) =>
+      // Le même appareil que pour l'image : Ma TV reste sur la même connexion.
+      _get('/tv/api/shift', {..._who, 'id': channel.id, 'hold': '1'});
 
   /// A past programme (or the current one from its start), when the provider
   /// keeps it.

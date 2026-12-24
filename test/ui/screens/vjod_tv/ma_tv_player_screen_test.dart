@@ -274,6 +274,8 @@ void main() {
       await key(tester, LogicalKeyboardKey.mediaPause);
       await tester.pump(const Duration(minutes: 3));
       expect(h.asked.where((u) => u.queryParameters['hold'] == '1').length, greaterThanOrEqualTo(4));
+      // Comme pour l'image, sinon Ma TV prendrait une connexion de plus.
+      expect(h.asked.where((u) => u.queryParameters['hold'] == '1').map((u) => u.queryParameters['u']), everyElement('essai'));
       // « Pause » encore : toujours en pause.
       await key(tester, LogicalKeyboardKey.mediaPause);
       expect(h.engine.opened, hasLength(1));
