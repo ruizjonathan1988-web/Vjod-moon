@@ -182,23 +182,35 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('VJOD quitté pendant l’attente : rien ne s’ouvre au retour', (tester) async {
-    tv.down = true;
-    await show(tester, watch: 'm3');
-    final binding = tester.binding;
-    for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
-      binding.handleAppLifecycleStateChanged(s);
-    }
-    tv.down = false;
-    await tester.pump(const Duration(seconds: 25));
-    for (final s in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
-      binding.handleAppLifecycleStateChanged(s);
-    }
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump(const Duration(minutes: 1));
-    expect(tv.opened, 0);
-    await close(tester);
-  });
+  for (final (cas, coupe) in [
+    ('Ma TV muette', (_MaTv t) => t.down = true),
+    ('Ma TV répond pendant l’absence', (_MaTv t) => t.down = false),
+  ]) {
+    testWidgets('VJOD quitté pendant l’attente ($cas) : rien ne s’ouvre, on le dit au retour', (tester) async {
+      tv.down = true;
+      await show(tester, watch: 'm3');
+      final binding = tester.binding;
+      for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+        binding.handleAppLifecycleStateChanged(s);
+      }
+      coupe(tv);
+      await tester.pump(const Duration(seconds: 25));
+      await tester.pump(const Duration(minutes: 5));
+      expect(tv.opened, 0);
+      tv.down = false;
+      for (final s in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        binding.handleAppLifecycleStateChanged(s);
+      }
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(tv.opened, 0);
+      expect(find.text('Tu as quitté VJOD avant l’ouverture du match.'), findsOneWidget);
+      await tester.tap(find.text('Réessayer'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(tv.opened, 1);
+      await close(tester);
+    });
+  }
 
   testWidgets('« Réessayer » relance l’alerte', (tester) async {
     tv.down = true;
