@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:custom_tv_text_field/custom_tv_text_field.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
@@ -73,7 +74,7 @@ class _AlertWatch {
   _AlertWatch(this.id, {required this.covered});
 
   final String id;
-  final bool covered;
+  bool covered;
   bool opening = false;
 }
 
@@ -178,27 +179,38 @@ class _SportScreenState extends State<SportScreen> {
     _dropWatch();
     if (id == null) return;
     final alert = _alert = _AlertWatch(id, covered: _covered);
+    // L'alerte a pu fermer elle-même ce qui couvrait Sport : on le voit une
+    // fois l'écran redessiné.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) alert.covered = _covered;
+    });
     _watchLimit = Timer(const Duration(seconds: 20), () {
       final wanted = _stillWanted(alert);
       _dropWatch();
-      if (!wanted) return;
-      _say(
-        'Ma TV ne répond pas pour le moment.',
-        action: SnackBarAction(
-          label: 'Réessayer',
-          onPressed: () {
-            if (!mounted) return;
-            _expectWatch(id);
-            unawaited(_loadLive());
-          },
-        ),
-      );
+      if (wanted) _sayRetry(id);
     });
   }
 
+  void _sayRetry(String id) => _say(
+    'Ma TV ne répond pas pour le moment.',
+    action: SnackBarAction(
+      label: 'Réessayer',
+      onPressed: () {
+        if (!mounted) return;
+        _expectWatch(id);
+        unawaited(_loadLive());
+      },
+    ),
+  );
+
   /// Partie voir autre chose depuis : rien ne s'ouvre par-dessus. Mais une
   /// alerte touchée pendant qu'on regarde déjà quelque chose s'ouvre bien.
-  bool _stillWanted(_AlertWatch a) => mounted && identical(a, _alert) && (a.covered || !_covered);
+  /// Ni quand l'appli n'est plus devant.
+  bool _stillWanted(_AlertWatch a) =>
+      mounted &&
+      identical(a, _alert) &&
+      (a.covered || !_covered) &&
+      SchedulerBinding.instance.framesEnabled;
 
   void _dropWatch() {
     _alert = null;
@@ -371,7 +383,13 @@ class _SportScreenState extends State<SportScreen> {
   void _say(String text, {SnackBarAction? action}) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text), action: action));
+      ..showSnackBar(SnackBar(
+        content: Text(text),
+        action: action,
+        // Un message avec bouton resterait sinon affiché sans fin.
+        persist: false,
+        duration: Duration(seconds: action == null ? 4 : 8),
+      ));
   }
 
   /// VJOD 5.37 : enregistrer un match sur sa chaîne (ou annuler s'il est
@@ -537,7 +555,7 @@ class _SportScreenState extends State<SportScreen> {
       if (!wanted) return;
     }
     if (chans == null || chans.isEmpty) {
-      _say('Ma TV ne répond pas pour le moment.');
+      alert == null ? _say('Ma TV ne répond pas pour le moment.') : _sayRetry(alert.id);
       return;
     }
     var index = sportBestChannel(chans, e.channels.first.id, [e.home, e.away, e.competition]);

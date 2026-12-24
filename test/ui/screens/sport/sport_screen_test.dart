@@ -182,6 +182,24 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('VJOD quitté pendant l’attente : rien ne s’ouvre au retour', (tester) async {
+    tv.down = true;
+    await show(tester, watch: 'm3');
+    final binding = tester.binding;
+    for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      binding.handleAppLifecycleStateChanged(s);
+    }
+    tv.down = false;
+    await tester.pump(const Duration(seconds: 25));
+    for (final s in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      binding.handleAppLifecycleStateChanged(s);
+    }
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(minutes: 1));
+    expect(tv.opened, 0);
+    await close(tester);
+  });
+
   testWidgets('« Réessayer » relance l’alerte', (tester) async {
     tv.down = true;
     await show(tester, watch: 'm3');
@@ -189,8 +207,15 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     tv.down = false;
     await tester.tap(find.text('Réessayer'));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(seconds: 1));
     expect(tv.opened, 1);
+    // Les chaînes ne répondent pas non plus : on peut encore réessayer, et le
+    // message s'en va tout seul.
+    expect(find.text('Réessayer'), findsOneWidget);
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(find.text('Réessayer'), findsNothing);
     await close(tester);
   });
 
