@@ -403,15 +403,18 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
 
     /// A shared text that carries a playlist link becomes a TV-add deep link.
     /// Only ACTION_SEND text/plain is read, and only the first http(s) URL in
-    /// it; anything else returns null so normal deep links keep their path.
+    /// it; any other intent returns null so normal deep links keep their path.
     private fun tvAddLinkFrom(intent: Intent): String? {
         if (intent.action != Intent.ACTION_SEND || intent.type != "text/plain") {
             return null
         }
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return null
+        // Formatted text isn't a String, and a shared file brings no text at all:
+        // VJOD opened for nothing, and says so.
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            ?: return "moonfin://tvadd"
         // An invitation to the seedbox's catalogue passes through as it is.
         Regex("moonfin://vjodcatalog\\?\\S+").find(text)?.let { return it.value.trim() }
-        // Text with no address in it: VJOD opened for nothing, and says so.
+        // The same for text with no address in it.
         val match = Regex("https?://\\S+").find(text) ?: return "moonfin://tvadd"
         val url = match.value.trim()
         // The bare address of the catalogue file counts as an invitation too.
