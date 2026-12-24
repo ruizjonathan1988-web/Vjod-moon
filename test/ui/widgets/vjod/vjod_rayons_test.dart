@@ -129,7 +129,10 @@ void main() {
     poignee.dispose();
   });
 
-  testWidgets('la télécommande arrive sur le premier genre, pas sur la maison', (tester) async {
+  for (final tele in [true, false]) {
+    testWidgets(tele ? 'la télécommande arrive sur le premier genre, pas sur la maison' : 'au doigt, aucun genre n’est encadré d’avance', (tester) async {
+    PlatformDetection.setTvMode(tele);
+    addTearDown(() => PlatformDetection.setTvMode(false));
     await GetIt.instance.reset();
     ThemeRegistry.setActiveById(ThemeRegistry.vjodId);
     addTearDown(() {
@@ -181,9 +184,10 @@ void main() {
     final choisi = FocusManager.instance.primaryFocus!.context!;
     expect(
       find.descendant(of: find.byWidget(choisi.widget), matching: find.text('Action')),
-      findsOneWidget,
+      tele ? findsOneWidget : isNot(findsOneWidget),
     );
   });
+  }
 
   for (final (famille, titre) in [
     (VjodFamily.themes, 'Thèmes'),

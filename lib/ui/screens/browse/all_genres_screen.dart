@@ -390,8 +390,9 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   @override
   Widget build(BuildContext context) =>
       RequestInitialFocus(
-        // La télécommande arrive sur le premier genre, pas sur la maison.
-        targetNode: _drawn && (_isLoading || _genres.isNotEmpty)
+        // La télécommande arrive sur le premier genre, pas sur la maison. Au
+        // doigt, un genre encadré semblerait déjà choisi.
+        targetNode: PlatformDetection.isTV && _drawn && (_isLoading || _genres.isNotEmpty)
             ? _firstGenre
             : null,
         child: QuickReturnWrapper(
