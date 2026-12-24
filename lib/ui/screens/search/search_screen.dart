@@ -215,6 +215,8 @@ class _SearchScreenState extends State<SearchScreen>
   Future<SeerrRepository?> _connectSeerr() async {
     // Kids Mode: nothing says the age of what Seerr finds, so it isn't asked.
     if (_userPreferences.get(UserPreferences.kidsModeEnabled)) return null;
+    // It's asked through the server: out of reach, only downloads are searched.
+    if (shouldUseOfflineCatalog()) return null;
     final getIt = GetIt.instance;
     if (!getIt.isRegistered<SeerrRepository>()) return null;
     final repo = await getIt.getAsync<SeerrRepository>();
@@ -1316,10 +1318,21 @@ class _SearchScreenState extends State<SearchScreen>
   }
 
   /// The sources that didn't answer this search, by the name people know.
-  List<String> get _silentSources => [
-    if (_vm.failedSources.contains(SearchSource.seerr)) 'Seerr',
-    if (_vm.failedSources.contains(SearchSource.maTv)) 'Ma TV',
-  ];
+  List<String> get _silentSources {
+    final failed = _vm.failedSources;
+    return [
+      if (failed.contains(SearchSource.people))
+        vjodText(context, fr: 'ton serveur', en: 'your server', ru: 'твой сервер', zh: '你的服务器'),
+      // Turned off in the settings, nobody waits for it.
+      if (failed.contains(SearchSource.seerr) &&
+          _userPreferences.get(UserPreferences.seerrEnabled))
+        'Seerr',
+      if (failed.contains(SearchSource.iptv))
+        (_vm.providerCatalog?.isMaTv ?? false)
+            ? 'Ma TV'
+            : vjodText(context, fr: 'l\'IPTV', en: 'IPTV', ru: 'IPTV', zh: 'IPTV'),
+    ];
+  }
 
   Widget _buildBody() {
     final nothing =
@@ -1352,7 +1365,7 @@ class _SearchScreenState extends State<SearchScreen>
                     context,
                     fr: 'Rien trouvé, mais $silent ne répond${several ? 'ent' : ''} pas. Réessaie dans un instant.',
                     en: 'Nothing found, but $silent ${several ? 'aren\'t' : 'isn\'t'} answering. Try again in a moment.',
-                    ru: 'Ничего не найдено, но $silent не отвечает. Попробуй чуть позже.',
+                    ru: 'Ничего не найдено, но $silent не отвеча${several ? 'ют' : 'ет'}. Попробуй чуть позже.',
                     zh: '没有找到，但 $silent 没有响应。请稍后再试。',
                   ),
             textAlign: TextAlign.center,
@@ -1496,10 +1509,10 @@ class _SearchScreenState extends State<SearchScreen>
             child: Text(
               vjodText(
                 context,
-                fr: 'Ton serveur ne répond pas : ses titres manquent.',
-                en: 'Your server isn\'t answering: its titles are missing.',
-                ru: 'Твой сервер не отвечает: его фильмов нет в списке.',
-                zh: '你的服务器没有响应：缺少它的作品。',
+                fr: 'Ton serveur ne répond pas : il peut manquer des titres.',
+                en: 'Your server isn\'t answering: some titles may be missing.',
+                ru: 'Твой сервер не отвечает: некоторых фильмов может не быть.',
+                zh: '你的服务器没有响应：可能缺少一些作品。',
               ),
               style: TextStyle(
                 color: AppColorScheme.onSurface.withAlpha(179),
