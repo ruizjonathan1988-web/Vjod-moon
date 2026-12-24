@@ -164,6 +164,27 @@ void main() {
     ).thenReturn('');
   }
 
+  testWidgets('« Appareil » : les rangées du serveur s\'en vont, « Tous » les '
+      'ramène', (tester) async {
+    bothOrigins();
+    await open(tester);
+    expect(find.byType(VjodGameShelfRow), findsOneWidget);
+
+    await tester.tap(find.text('Appareil'));
+    await tester.pump();
+    expect(find.byType(VjodGameShelfRow), findsNothing);
+    expect(find.text('Mario'), findsNothing);
+    expect(find.byType(GameSystemCard), findsOneWidget);
+
+    await tester.tap(find.text('Serveur'));
+    await tester.pump();
+    expect(find.byType(VjodGameShelfRow), findsOneWidget);
+
+    await tester.tap(find.text('Tous'));
+    await tester.pump();
+    expect(find.byType(VjodGameShelfRow), findsOneWidget);
+  });
+
   testWidgets('filtre changé dans une console : l\'écran Jeux suit au retour', (
     tester,
   ) async {

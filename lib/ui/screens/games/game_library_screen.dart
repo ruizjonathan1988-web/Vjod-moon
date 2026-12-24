@@ -158,6 +158,13 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   /// (RomM et serveur), au lieu de la seule carte RomM.
   List<VjodGameShelf> _shelves = const [];
 
+  /// « Appareil » : ni les rangées de RomM et du serveur, ni les jeux à leur
+  /// demander.
+  bool get _deviceOnly => _showFilter && _filter == GameOriginFilter.device;
+
+  /// Les rangées à l'écran.
+  List<VjodGameShelf> get _shownShelves => _deviceOnly ? const [] : _shelves;
+
   /// D'autres rangées arrivent sous celles-ci.
   bool _shelvesLoading = false;
 
@@ -693,7 +700,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             ),
           ),
         ],
-        for (final (i, shelf) in _shelves.indexed)
+        for (final (i, shelf) in _shownShelves.indexed)
           VjodGameShelfRow(
             shelf: shelf,
             scale: layoutScale,
@@ -702,12 +709,12 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             onOpenGame: _openShelfGame,
             onOpenSystem: _openShelfSystem,
           ),
-        if (_shelvesLoading || _loading)
+        if ((_shelvesLoading && !_deviceOnly) || _loading)
           Padding(
             padding: EdgeInsets.symmetric(vertical: 28 * layoutScale),
             child: const Center(child: CircularProgressIndicator()),
           ),
-        if (_shelvesMissing && !(_romm && _hasError))
+        if (_shelvesMissing && !_deviceOnly && !(_romm && _hasError))
           _notice(
             RommStore.silent || RommStore.refused
                 ? RommStore.failure
@@ -718,15 +725,15 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
           ),
         // Le reste vient une fois les rangées toutes là : elles s'ajoutent
         // au-dessus, et le pousseraient sous les yeux.
-        if (!_shelvesLoading || _shelves.isEmpty) ...[
+        if (!_shelvesLoading || _shownShelves.isEmpty) ...[
           // VJOD 5.51 : les jeux populaires qu'on n'a pas, à demander.
-          if (_shelves.isNotEmpty)
+          if (_shownShelves.isNotEmpty)
             VjodRequestShelves(shelves: _shelves, scale: layoutScale, side: side),
           if (_systems.isNotEmpty)
             Padding(
               padding: EdgeInsets.fromLTRB(side, 22 * layoutScale, side, 0),
               child: Text(
-                _shelves.isEmpty ? 'CONSOLES' : 'TOUTES LES CONSOLES',
+                _shownShelves.isEmpty ? 'CONSOLES' : 'TOUTES LES CONSOLES',
                 style: vjodDisplay(24 * layoutScale),
               ),
             ),
@@ -837,7 +844,8 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
                   : null,
               libraryId: widget.libraryId,
               serverIdentity: _retroArtworkServerIdentity,
-              autofocus: PlatformDetection.isTV && index == 0 && _shelves.isEmpty,
+              autofocus:
+                  PlatformDetection.isTV && index == 0 && _shownShelves.isEmpty,
               focusNode: getGridItemFocusNode(index, prefix: 'game_system'),
               focusColor: focusColor,
               cardFocusExpansion: cardFocusExpansion,
