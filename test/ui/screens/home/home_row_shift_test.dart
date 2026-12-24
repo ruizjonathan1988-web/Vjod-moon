@@ -194,9 +194,18 @@ void main() {
 
   group('la place du panneau d’infos sous « Ce soir »', () {
     test('aucun vide sous le bandeau, sauf à la télécommande', () {
-      expect(homeKeepsInfoRoom(underVjodBar: true, remote: false), isFalse);
-      expect(homeKeepsInfoRoom(underVjodBar: true, remote: true), isTrue);
-      expect(homeKeepsInfoRoom(underVjodBar: false, remote: false), isTrue);
+      bool keeps({bool vjod = true, bool remote = false, double bar = 480}) =>
+          homeKeepsInfoRoom(
+            underVjodBar: vjod,
+            remote: remote,
+            barHeight: bar,
+            bandBottom: 196,
+            transition: 96,
+          );
+      expect(keeps(), isFalse);
+      expect(keeps(remote: true), isTrue);
+      expect(keeps(vjod: false), isTrue);
+      expect(keeps(bar: 280), isTrue, reason: 'bandeau trop court');
     });
 
     test('le panneau reste quand la première rangée s’arrête dessous', () {
@@ -213,16 +222,6 @@ void main() {
       );
       expect(collapse(keepsRoom: false), lessThan(resting));
       expect(collapse(keepsRoom: true), bar - 48);
-      // Un bandeau plus court que le panneau.
-      expect(
-        homeInfoCollapseOffset(
-          barHeight: 200,
-          bandBottom: 196,
-          keepsRoom: false,
-          transition: 96,
-        ),
-        0,
-      );
     });
   });
 }

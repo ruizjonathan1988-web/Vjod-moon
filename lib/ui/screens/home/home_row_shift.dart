@@ -174,9 +174,15 @@ double? homeOffsetKeepingRow({
 /// banner ends well above the foot of a tall window. The band is drawn over
 /// the foot of the banner instead. With a [remote] the banner fills the
 /// screen: the hole is never seen, and the room keeps the first row clear of
-/// the banner.
-bool homeKeepsInfoRoom({required bool underVjodBar, required bool remote}) =>
-    !underVjodBar || remote;
+/// the banner. So does a banner too short to hold the band: it could never
+/// come back from under it.
+bool homeKeepsInfoRoom({
+  required bool underVjodBar,
+  required bool remote,
+  required double barHeight,
+  required double bandBottom,
+  required double transition,
+}) => !underVjodBar || remote || barHeight <= bandBottom + transition;
 
 /// Scrolled up past this, the info band makes way for the banner again.
 ///
