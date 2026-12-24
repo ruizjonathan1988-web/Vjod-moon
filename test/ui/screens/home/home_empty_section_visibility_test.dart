@@ -468,6 +468,35 @@ void main() {
       });
     });
 
+    test('les deux listes muettes depuis dix minutes : la rangée n\'est plus dite à jour', () {
+      fakeAsync((async) {
+        Future<HomeRow> film() async =>
+            titles(HomeRowType.resume, {'film': 600});
+        when(() => source.loadResume('http://server'))
+            .thenAnswer((_) => film());
+        final vm = model();
+        unawaited(vm.load());
+        async.flushMicrotasks();
+        expect(ids(vm), ['resume']);
+
+        Future<HomeRow> down() => Future.error(Exception('coupure'));
+        nextUpGives(down);
+        when(() => source.loadResume('http://server'))
+            .thenAnswer((_) => down());
+        unawaited(vm.refreshResumeAndNextUp());
+        async.elapse(const Duration(minutes: 3));
+        expect(vm.isOutdated(vm.rows.single), isFalse);
+        async.elapse(const Duration(minutes: 10));
+        expect(vm.rows.single.items, isNotEmpty);
+        expect(vm.isOutdated(vm.rows.single), isTrue);
+
+        when(() => source.loadResume('http://server'))
+            .thenAnswer((_) => film());
+        async.elapse(const Duration(minutes: 10));
+        expect(vm.isOutdated(vm.rows.single), isFalse);
+      });
+    });
+
     test('revient quand un film est commencé après coup', () async {
       final vm = model();
       await vm.load();
