@@ -4270,6 +4270,8 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     TextTheme textTheme,
   ) {
     if (item.mediaSources.length <= 1 ||
+        // La fiche VJOD dit déjà la version dans « Sources & langues ».
+        (_vjodBelow(item) && vjodFicheAllowed(widget.prefs)) ||
         !_sections.shows(DetailSection.versionBadge)) {
       return const [];
     }
