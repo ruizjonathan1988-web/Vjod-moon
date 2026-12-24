@@ -73,6 +73,23 @@ void main() {
     },
   );
 
+  test('sauvegarde injoignable au lancement : jamais remplacée sans le dire',
+      () async {
+    final muette = await checkUnreadSave(() async => throw StateError('muet'));
+    expect(muette, UnreadSave.silent);
+    expect(muette.refusal, contains('VJOD ne la remplace pas'));
+
+    final revenue = await checkUnreadSave(() async => [1, 2, 3]);
+    expect(revenue, UnreadSave.back);
+    expect(revenue.refusal, contains('rien n\'est remplacé'));
+
+    for (final rien in <List<int>?>[null, const []]) {
+      final absente = await checkUnreadSave(() async => rien);
+      expect(absente, UnreadSave.absent);
+      expect(absente.refusal, isNull);
+    }
+  });
+
   test('la partie à reprendre attend que le jeu tourne', () async {
     // Prêt, mais pas lancé : le lecteur n'a pas encore d'état à rendre.
     final states = <Object?>[null, '', 'AAAA'];

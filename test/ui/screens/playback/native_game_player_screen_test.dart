@@ -26,6 +26,7 @@ import 'package:moonfin/util/core_input_descriptors.dart';
 import 'package:moonfin/util/focus/gamepad/gamepad_suppressor.dart';
 import 'package:moonfin/util/game_cores.dart';
 import 'package:moonfin/util/game_storage.dart';
+import 'package:moonfin/util/games/romm.dart';
 import 'package:moonfin/util/games/romm_service.dart';
 import 'package:moonfin/util/native_controller_mapping.dart';
 import 'package:moonfin/util/platform_detection.dart';
@@ -1528,6 +1529,70 @@ void main() {
         [1, 2, 3],
       ]);
     } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('RomM n\'a pas reçu la partie : « Sauvegarder » le dit tout de '
+      'suite', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final romm = _SilentRomm();
+      when(() => client.gamesApi).thenReturn(romm);
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      await letDiskWork(tester);
+      ScaffoldMessenger.of(
+        tester.element(find.byType(NativeGamePlayerScreen)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+
+      // Ce que fait putSave quand RomM se tait (voir romm_saves_test.dart).
+      RommGamesApi.lastSaveKeptHere = true;
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      final row = find.text('Sauvegarder la partie');
+      await tester.tap(row);
+      await letDiskWork(tester, done: () => row.evaluate().isEmpty);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(romm.kept, hasLength(1));
+      expect(find.text(rommSaveKeptMessage), findsWidgets);
+    } finally {
+      RommGamesApi.lastSaveKeptHere = false;
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('sauvegarde du jeu impossible à écrire : l\'avis se lit par-dessus '
+      'le menu, et attend le retour dans l\'appli', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    const avis = 'La sauvegarde faite dans le jeu n\'a pas pu être enregistrée';
+    try {
+      await openGame(tester);
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      player.emitCoreMessage(avis);
+      await tester.pump();
+      // Dessiné après le menu dans la même pile, donc devant son voile.
+      final ordre = tester.allElements.toList();
+      expect(
+        ordre.indexOf(tester.element(find.text(avis))),
+        greaterThan(ordre.indexOf(tester.element(find.text('Reprendre')))),
+      );
+      await tester.pump(const Duration(seconds: 7));
+      expect(find.text(avis), findsNothing);
+
+      // Accueil : la pause d'arrière-plan fait la même découverte.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      player.emitCoreMessage(avis);
+      await tester.pump(const Duration(seconds: 60));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text(avis), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.text(avis), findsNothing);
+    } finally {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       debugDefaultTargetPlatformOverride = null;
     }
   });

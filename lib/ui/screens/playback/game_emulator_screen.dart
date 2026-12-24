@@ -44,6 +44,42 @@ Future<void> persistGameEmulatorExit({
   await persistSettings();
 }
 
+/// Une sauvegarde injoignable au lancement : ce qu'on sait d'elle au moment d'en
+/// enregistrer une autre par-dessus.
+@visibleForTesting
+enum UnreadSave {
+  /// Il n'y en a pas : rien à perdre.
+  absent,
+
+  /// Toujours pas de réponse : la remplacer l'effacerait à l'aveugle.
+  silent,
+
+  /// Elle est là, et le joueur ne l'a pas reprise.
+  back;
+
+  /// La phrase à montrer au lieu de sauvegarder, null si on peut.
+  String? get refusal => switch (this) {
+    absent => null,
+    silent =>
+      'Ta sauvegarde d\'avant est injoignable : VJOD ne la remplace pas. '
+          'Réessaie dans un moment.',
+    back =>
+      'Ta sauvegarde d\'avant répond de nouveau : rien n\'est remplacé. '
+          'Charge-la dans le menu, ou sauvegarde encore une fois pour la '
+          'remplacer.',
+  };
+}
+
+@visibleForTesting
+Future<UnreadSave> checkUnreadSave(Future<List<int>?> Function() read) async {
+  try {
+    final save = await read();
+    return save == null || save.isEmpty ? UnreadSave.absent : UnreadSave.back;
+  } catch (_) {
+    return UnreadSave.silent;
+  }
+}
+
 /// Appelle [load] dès que le jeu tourne, donc dès qu'il sait rendre son état
 /// ([readState]). Le lecteur s'annonce prêt bien avant (bouton à cliquer,
 /// émulateur à télécharger), et une partie donnée trop tôt est perdue sans un
@@ -127,6 +163,13 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
   /// La sauvegarde n'a pas pu être lue au lancement (serveur muet) : rien ne
   /// la remplace sans que le joueur le demande.
   bool _saveUnread = false;
+
+  /// Elle a répondu depuis, et le joueur le sait : sauvegarder encore la
+  /// remplace, c'est son choix.
+  bool _replaceAnnounced = false;
+
+  /// Pourquoi la dernière sauvegarde demandée n'a pas été faite.
+  String? _saveRefusal;
 
   // EmulatorJS settings (control remaps + options) sync per user, not per game, so they use a
   // fixed sentinel id + the "settings" save kind. Restored into localStorage at document start
@@ -1166,9 +1209,22 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     return result;
   }
 
-  void _showTransientMessage(String message) {
+  void _showTransientMessage(
+    String message, {
+    Duration duration = const Duration(seconds: 3),
+  }) {
     if (!mounted) return;
-    showGamePlaybackMessage(context, message);
+    showGamePlaybackMessage(context, message, duration: duration);
+  }
+
+  /// [after] : ce que devient le jeu, quand ce n'est pas évident.
+  void _sayNotSaved([String after = '']) {
+    final refusal = _saveRefusal;
+    if (refusal != null) {
+      _showTransientMessage(refusal, duration: const Duration(seconds: 8));
+    } else {
+      _showTransientMessage('Impossible de sauvegarder la partie.$after');
+    }
   }
 
   Future<void> _saveAction() async {
@@ -1178,7 +1234,14 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     } catch (_) {
       // Le joueur le sait juste après, comme pour un état vide.
     }
-    if (!saved) _showTransientMessage('Impossible de sauvegarder la partie.');
+    if (!saved) {
+      _sayNotSaved();
+    } else if (_romm) {
+      final kept = RommGamesApi.takeKeptNotice();
+      if (kept != null) {
+        _showTransientMessage(kept, duration: const Duration(seconds: 8));
+      }
+    }
     _closeOverlay();
   }
 
@@ -1196,7 +1259,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       await _exit(saveState: false);
       return;
     }
-    if (mounted) _showTransientMessage('Impossible de sauvegarder la partie. Le jeu continue.');
+    _sayNotSaved(' Le jeu continue.');
   }
 
   /// Reprend la partie RomM une fois le jeu lancé.
@@ -1235,6 +1298,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
           forceEmulatorJs: true,
         );
         _saveUnread = false;
+        _replaceAnnounced = false;
         if (bytes != null && bytes.isNotEmpty) {
           _hasSave = true;
           final b64 = base64.encode(bytes);
@@ -1308,6 +1372,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
   /// here is a silent "no save happened", so callers that gate on it must not
   /// treat a skip as success.
   Future<bool> _saveState() async {
+    _saveRefusal = null;
     final controller = _controller;
     final games = _stateGames;
     // Every one of these is a silent "no save happened", and the user is told
@@ -1340,6 +1405,21 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
         '(moonfinGetState returned ${value == null ? 'null' : value.runtimeType})',
       );
       return false;
+    }
+    // « Elle n'est pas perdue » : jamais remplacée sans que le joueur le sache.
+    // RomM met lui-même de côté une partie jamais lue ici.
+    if (_saveUnread && !_replaceAnnounced && !_romm) {
+      final before = await checkUnreadSave(
+        () => loadGameStateWithMigration(
+          games,
+          widget.gameId,
+          widget.core,
+          forceEmulatorJs: true,
+        ),
+      );
+      _saveRefusal = before.refusal;
+      _replaceAnnounced = before == UnreadSave.back;
+      if (before != UnreadSave.absent) return false;
     }
     final bytes = base64.decode(value);
     await games.putSave(

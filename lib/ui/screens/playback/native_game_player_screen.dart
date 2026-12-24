@@ -896,10 +896,17 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   // the latest one briefly over the game rather than dropping it.
   void _showCoreMessage(String? message) {
     if (message == null || message.isEmpty || !mounted) return;
-    _coreMessageTimer?.cancel();
     setState(() => _coreMessage = message);
+    _timeCoreMessage();
+  }
+
+  /// Six secondes à l'écran : celles passées hors de l'appli ne comptent pas,
+  /// personne n'y lit « la sauvegarde n'a pas pu être enregistrée ».
+  void _timeCoreMessage() {
+    _coreMessageTimer?.cancel();
+    if (_coreMessage == null || _inBackground) return;
     _coreMessageTimer = Timer(const Duration(seconds: 6), () {
-      if (mounted) setState(() => _coreMessage = null);
+      if (mounted && !_inBackground) setState(() => _coreMessage = null);
     });
   }
 
@@ -2741,6 +2748,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed) _timeCoreMessage();
     // Nothing is running before the texture exists, and resuming then would
     // start a session the load path has not finished setting up.
     if (_textureId == null || _exiting) return;
@@ -3061,7 +3069,16 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     } catch (_) {
       // Le joueur le sait juste après, comme pour un état vide.
     }
-    if (!saved) _showTransientMessage(_saveFailedMessage);
+    if (!saved) {
+      _showTransientMessage(_saveFailedMessage);
+    } else if (_gamesApi is RommGamesApi) {
+      // Gardée ici faute de RomM : dit maintenant, le joueur éteint parfois
+      // sans repasser par la fiche.
+      final kept = RommGamesApi.takeKeptNotice();
+      if (kept != null) {
+        _showTransientMessage(kept, duration: const Duration(seconds: 8));
+      }
+    }
     if (mounted) _closeOverlay();
   }
 
@@ -4180,34 +4197,6 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             ),
           if (_netplayStatus != null && _error == null && !_netplayEndHidden)
             _buildNetplayBadge(pictureRect),
-          if (_coreMessage != null && _error == null)
-            Positioned(
-              left: 24,
-              right: 24,
-              top: padBelow ? pictureRect.bottom + 8 : null,
-              bottom: padBelow ? null : 24,
-              // Purely informational, so it never takes a press meant for the
-              // on-screen pad underneath it.
-              child: IgnorePointer(
-                child: SafeArea(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black87,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      _coreMessage!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white, fontSize: 16),
-                    ),
-                  ),
-                ),
-              ),
-            ),
           if (_textureId != null && !_overlayOpen && usesOnScreenControls)
             TouchGamepad(
               core: widget.core,
@@ -4240,6 +4229,36 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           if (_startHeld && !_overlayOpen)
             _buildHoldIndicator(top: padBelow ? pictureRect.bottom + 8 : null),
           if (_overlayOpen) _buildOverlay(),
+          // Par-dessus le menu : une sauvegarde du jeu qui n'a pas pu s'écrire se
+          // découvre à la pause, donc en l'ouvrant, et souvent pour quitter.
+          if (_coreMessage != null && _error == null)
+            Positioned(
+              left: 24,
+              right: 24,
+              top: padBelow ? pictureRect.bottom + 8 : null,
+              bottom: padBelow ? null : 24,
+              // Purely informational, so it never takes a press meant for the
+              // on-screen pad underneath it.
+              child: IgnorePointer(
+                child: SafeArea(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black87,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      _coreMessage!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 16),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (_phonePads != null && _phonePadCardVisible && _error == null)
             Positioned(
               top: 16,
