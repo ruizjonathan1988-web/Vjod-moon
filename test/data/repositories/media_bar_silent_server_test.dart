@@ -50,7 +50,10 @@ class _Films implements ItemsApi {
   });
 }
 
-class _Images extends Mock implements ImageApi {}
+class _Images implements ImageApi {
+  @override
+  dynamic noSuchMethod(Invocation call) => 'http://maison/image';
+}
 
 /// Un serveur en bonne santé.
 class _Healthy extends _Client {
