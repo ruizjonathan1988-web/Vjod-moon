@@ -1,13 +1,19 @@
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+/// A part of a [VjodCardPage] that is a sliver: built as it comes near.
+abstract class VjodSliverPart extends StatelessWidget {
+  const VjodSliverPart({super.key});
+}
+
 /// Cards of one width, set in lines the way a [Wrap] does, for a
 /// [VjodCardPage]: only the lines near the screen are built. A [Wrap] builds
 /// every card, picture included, and the remote weighs them all at each press.
-class VjodCardLines extends StatelessWidget {
+class VjodCardLines extends VjodSliverPart {
   /// What the lines have to fill.
   final double width;
   final double cardWidth;
@@ -53,7 +59,7 @@ class VjodCardLines extends StatelessWidget {
   }
 }
 
-/// A page that scrolls through [parts]: [VjodCardLines] are built as they come
+/// A page that scrolls through [parts]: a [VjodSliverPart] is built as it comes
 /// near, any other widget from the start.
 ///
 /// One line at a time for the remote: an arrow held down on a slow box is
@@ -66,11 +72,15 @@ class VjodCardPage extends StatefulWidget {
   final double margin;
   final List<Widget> parts;
 
+  /// How far beyond the screen things are built (null: Flutter's own).
+  final double? cacheExtent;
+
   const VjodCardPage({
     super.key,
     required this.controller,
     required this.margin,
     required this.parts,
+    this.cacheExtent,
   });
 
   @override
@@ -102,11 +112,15 @@ class _VjodCardPageState extends State<VjodCardPage> {
     onKeyEvent: _onKey,
     child: CustomScrollView(
       controller: widget.controller,
+      scrollCacheExtent: switch (widget.cacheExtent) {
+        final extent? => ScrollCacheExtent.pixels(extent),
+        null => null,
+      },
       slivers: [
         for (final part in widget.parts)
           SliverPadding(
             padding: EdgeInsets.symmetric(horizontal: widget.margin),
-            sliver: part is VjodCardLines
+            sliver: part is VjodSliverPart
                 ? part
                 : SliverToBoxAdapter(child: part),
           ),

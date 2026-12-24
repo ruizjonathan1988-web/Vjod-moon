@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
 import '../../preference/seerr_preferences.dart';
+import '../../util/vjod_log.dart';
 import '../repositories/seerr_repository.dart';
+import '../services/seerr/for_you_service.dart';
 import '../services/seerr/seerr_api_models.dart';
 import '../services/seerr/seerr_download_progress.dart';
 import '../services/seerr/seerr_models.dart';
@@ -96,10 +99,18 @@ class SeerrRequestsViewModel extends ChangeNotifier {
 
   Timer? _downloadPollTimer;
 
+  /// How far down Seerr's list was read, the hidden ones included, so a
+  /// refresh reads as far and the viewer finds their place again.
+  int _reached = 0;
+
+  /// Counts the loads, so an answer for an earlier filter is dropped.
+  int _loads = 0;
+
   SeerrRequestsViewModel(this._repo, [this._prefs]);
 
   @override
   void dispose() {
+    _loads++;
     _downloadPollTimer?.cancel();
     super.dispose();
   }
@@ -168,7 +179,12 @@ class SeerrRequestsViewModel extends ChangeNotifier {
   }
 
   Future<void> load({bool isRefresh = false}) async {
+    final ticket = ++_loads;
+    if (!isRefresh) _reached = 0;
     _state = _state.copyWith(
+      // Nothing to read on from until the first page is in.
+      hasMore: isRefresh && _state.hasMore,
+      isLoadingMore: false,
       isLoading: !isRefresh,
       isRefreshing: isRefresh,
       requests: isRefresh ? _state.requests : const [],
@@ -187,9 +203,11 @@ class SeerrRequestsViewModel extends ChangeNotifier {
         filter: filter.apiValue,
         sort: _state.sort,
         requestedBy: user.canViewAllRequests ? null : user.id,
-        limit: _pageSize,
+        limit: isRefresh ? math.max(_pageSize, _reached) : _pageSize,
         offset: 0,
       );
+      if (ticket != _loads) return;
+      _reached = response.results.length;
 
       _state = SeerrRequestsState(
         requests: _visibleRequests(response.results, filter),
@@ -206,6 +224,7 @@ class SeerrRequestsViewModel extends ChangeNotifier {
       _hydrateSummaries(_state.requests);
       await _loadCounts(user);
     } catch (e) {
+      if (ticket != _loads) return;
       _state = _state.copyWith(
         isLoading: false,
         isRefreshing: false,
@@ -218,39 +237,58 @@ class SeerrRequestsViewModel extends ChangeNotifier {
 
   Future<void> loadMore() async {
     if (_state.isLoading ||
+        _state.isRefreshing ||
         _state.isLoadingMore ||
         !_state.hasMore ||
         _state.currentUser == null) {
       return;
     }
 
+    final ticket = _loads;
     _state = _state.copyWith(isLoadingMore: true);
     notifyListeners();
 
     try {
       final user = _state.currentUser!;
-      final response = await _repo.getRequests(
-        filter: _state.filter.apiValue,
-        sort: _state.sort,
-        requestedBy: user.canViewAllRequests ? null : user.id,
-        limit: _pageSize,
-        offset: _state.requests.length,
-      );
+      final shown = {for (final r in _state.requests) r.id};
+      final added = <SeerrRequest>[];
+      var hasMore = true;
+      // A whole page of old declined requests shows nothing: read on, or the
+      // list would seem to end there.
+      for (var page = 0; page < 5 && hasMore && added.isEmpty; page++) {
+        final response = await _repo.getRequests(
+          filter: _state.filter.apiValue,
+          sort: _state.sort,
+          requestedBy: user.canViewAllRequests ? null : user.id,
+          limit: _pageSize,
+          offset: _reached,
+        );
+        if (ticket != _loads) return;
+        _reached += response.results.length;
+        added.addAll(
+          _visibleRequests(
+            response.results,
+            _state.filter,
+          ).where((r) => shown.add(r.id)),
+        );
+        hasMore =
+            response.results.isNotEmpty && _hasMorePages(response, _reached);
+      }
 
-      final merged = [
-        ..._state.requests,
-        ..._visibleRequests(response.results, _state.filter)
-            .where((r) => !_state.requests.any((e) => e.id == r.id)),
-      ];
       _state = _state.copyWith(
         isLoadingMore: false,
-        requests: merged,
-        hasMore: response.results.isNotEmpty &&
-            _hasMorePages(response, merged.length),
+        requests: [..._state.requests, ...added],
+        hasMore: hasMore,
       );
-      _hydrateSummaries(response.results);
-    } catch (_) {
-      _state = _state.copyWith(isLoadingMore: false, hasMore: false);
+      _hydrateSummaries(added);
+    } catch (e) {
+      if (ticket != _loads) return;
+      _state = _state.copyWith(
+        isLoadingMore: false,
+        hasMore: false,
+        // With nothing shown yet, « aucune demande » would be wrong.
+        error: _state.requests.isEmpty ? e : null,
+      );
     }
     notifyListeners();
     _syncDownloadPolling();
@@ -337,16 +375,44 @@ class SeerrRequestsViewModel extends ChangeNotifier {
 
   Future<void> refresh() => load(isRefresh: true);
 
-  Future<void> approveRequest(int requestId) =>
+  /// Each action gives back what stopped it, null once done.
+  Future<Object?> approveRequest(int requestId) =>
       _runAction(requestId, () => _repo.approveRequest(requestId));
 
-  Future<void> declineRequest(int requestId) =>
-      _runAction(requestId, () => _repo.declineRequest(requestId));
+  Future<Object?> declineRequest(int requestId) =>
+      _runAction(requestId, () async {
+        await _repo.declineRequest(requestId);
+        final declined = _state.requests
+            .where((r) => r.id == requestId)
+            .firstOrNull;
+        final tmdbId = declined?.media?.tmdbId;
+        if (declined == null || tmdbId == null) return;
+        unawaited(_forgetIfNoneLeft(declined.type, tmdbId));
+      });
 
-  Future<void> retryRequest(int requestId) =>
+  /// Asks Seerr, since the list shows only one filter and what was read of it.
+  Future<void> _forgetIfNoneLeft(String mediaType, int tmdbId) async {
+    try {
+      final info = mediaType == 'tv'
+          ? (await _repo.getTvDetails(tmdbId)).mediaInfo
+          : (await _repo.getMovieDetails(tmdbId)).mediaInfo;
+      if (info?.requests?.any((r) => r.isUnderWay) ?? false) {
+        ForYouService.instance.markRequested(mediaType, tmdbId);
+      } else {
+        ForYouService.instance.forgetRequested(mediaType, tmdbId);
+      }
+    } catch (e) {
+      vjodLogError('Demandes restantes après un refus', e);
+    }
+  }
+
+  Future<Object?> retryRequest(int requestId) =>
       _runAction(requestId, () => _repo.retryRequest(requestId));
 
-  Future<void> _runAction(int requestId, Future<void> Function() action) async {
+  Future<Object?> _runAction(
+    int requestId,
+    Future<void> Function() action,
+  ) async {
     _state = _state.copyWith(actioningRequestId: requestId);
     notifyListeners();
 
@@ -356,9 +422,11 @@ class SeerrRequestsViewModel extends ChangeNotifier {
       _repo.invalidateBadgeCount();
       final user = _state.currentUser;
       if (user != null) await _loadCounts(user);
-    } catch (_) {
+      return null;
+    } catch (e) {
       _state = _state.copyWith(actioningRequestId: null);
       notifyListeners();
+      return e;
     }
   }
 
@@ -376,6 +444,7 @@ class SeerrRequestsViewModel extends ChangeNotifier {
       notifyListeners();
       _syncDownloadPolling();
     } catch (_) {
+      _state = _state.copyWith(actioningRequestId: null);
       await load(isRefresh: true);
     }
   }

@@ -10,6 +10,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
 import '../../../data/services/seerr/seerr_download_progress.dart';
+import '../../../data/services/seerr/seerr_error.dart';
 import '../../../data/services/seerr/seerr_models.dart';
 import '../../../data/viewmodels/seerr_issues_view_model.dart';
 import '../../../data/viewmodels/seerr_requests_view_model.dart';
@@ -20,7 +21,9 @@ import '../../../preference/preference_constants.dart';
 import '../../../preference/seerr_preferences.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
+import '../../../util/vjod_text.dart';
 import '../../widgets/adaptive/adaptive_glass.dart';
+import '../../widgets/floating_notification.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/overlay_sheet.dart';
 import '../../widgets/seerr_download_progress_bar.dart';
@@ -90,6 +93,41 @@ Color _onStatusColor(Color background) =>
     ThemeData.estimateBrightnessForColor(background) == Brightness.light
     ? Colors.black87
     : Colors.white;
+
+/// Waits for [action], which gives back what stopped it, and says so over
+/// whatever is open by then. True once done.
+Future<bool> _orSay(BuildContext context, Future<Object?> action) async {
+  final root = Navigator.of(context, rootNavigator: true).context;
+  final error = await action;
+  if (error == null) return true;
+  if (!root.mounted) return false;
+  final l10n = AppLocalizations.of(root);
+  FloatingNotification.show(
+    root,
+    vjodText(
+      root,
+      fr: 'Seerr ne l’a pas fait',
+      en: 'Seerr didn’t do it',
+      ru: 'Seerr этого не сделал',
+      zh: 'Seerr 未能完成',
+    ),
+    error is SeerrRequestException
+        ? error.kind == SeerrRequestErrorKind.permission
+              ? l10n.requestErrorPermission
+              : error.serverMessage ??
+                    vjodText(
+                      root,
+                      fr: 'Réessaie dans un moment.',
+                      en: 'Try again in a moment.',
+                      ru: 'Попробуйте чуть позже.',
+                      zh: '请稍后再试。',
+                    )
+        : describeError(error, l10n),
+    null,
+    icon: Icons.error_outline_rounded,
+  );
+  return false;
+}
 
 class SeerrRequestsScreen extends StatefulWidget {
   final int initialTab;
@@ -188,7 +226,21 @@ class _SeerrRequestsScreenState extends State<SeerrRequestsScreen>
   }
 
   void _onChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) => _fillRequests());
+  }
+
+  /// Old declined requests are hidden, which can leave a list too short to
+  /// scroll, or empty, with more to read.
+  void _fillRequests() {
+    final vm = _requestsVm;
+    if (!mounted || vm == null || !vm.state.hasMore) return;
+    if (vm.state.error != null) return;
+    final short = _requestsScroll.hasClients
+        ? _requestsScroll.position.maxScrollExtent <= 0
+        : vm.state.requests.isEmpty;
+    if (short) vm.loadMore();
   }
 
   void _onRequestsScroll() {
@@ -403,7 +455,7 @@ class _SeerrRequestsScreenState extends State<SeerrRequestsScreen>
     SeerrRequestsState s,
     AppLocalizations l10n,
   ) {
-    if (s.isLoading) {
+    if (s.isLoading || (s.requests.isEmpty && s.hasMore && s.error == null)) {
       return _buildSkeletonList();
     }
 
@@ -440,9 +492,9 @@ class _SeerrRequestsScreenState extends State<SeerrRequestsScreen>
           canManage: s.canManageRequests,
           isActioning: s.actioningRequestId == req.id,
           onTap: () => _onRequestTap(req),
-          onApprove: () => vm.approveRequest(req.id),
-          onDecline: () => vm.declineRequest(req.id),
-          onRetry: () => vm.retryRequest(req.id),
+          onApprove: () => _orSay(context, vm.approveRequest(req.id)),
+          onDecline: () => _orSay(context, vm.declineRequest(req.id)),
+          onRetry: () => _orSay(context, vm.retryRequest(req.id)),
           onFocusGained: () => _snapToTileRow(index),
           splitRequester: _splitRequester,
         ),
@@ -514,9 +566,9 @@ class _SeerrRequestsScreenState extends State<SeerrRequestsScreen>
                 canManage: s.canManageRequests,
                 isActioning: s.actioningRequestId == req.id,
                 onTap: () => _onRequestTap(req),
-                onApprove: () => vm.approveRequest(req.id),
-                onDecline: () => vm.declineRequest(req.id),
-                onRetry: () => vm.retryRequest(req.id),
+                onApprove: () => _orSay(context, vm.approveRequest(req.id)),
+                onDecline: () => _orSay(context, vm.declineRequest(req.id)),
+                onRetry: () => _orSay(context, vm.retryRequest(req.id)),
               ),
             );
           },
@@ -629,9 +681,12 @@ class _SeerrRequestsScreenState extends State<SeerrRequestsScreen>
                 canResolve: vm.canResolve(issue),
                 isActioning: s.actioningIssueId == issue.id,
                 onTap: () => _showIssueDialog(issue),
-                onResolve: () => issue.isOpen
-                    ? vm.resolveIssue(issue.id)
-                    : vm.reopenIssue(issue.id),
+                onResolve: () => _orSay(
+                  context,
+                  issue.isOpen
+                      ? vm.resolveIssue(issue.id)
+                      : vm.reopenIssue(issue.id),
+                ),
               ),
             );
           },
@@ -2235,9 +2290,13 @@ class _IssueThreadDialogState extends State<_IssueThreadDialog> {
     final message = _commentController.text.trim();
     if (message.isEmpty || _sending) return;
     setState(() => _sending = true);
-    await widget.vm.addComment(widget.issueId, message);
+    final sent = await _orSay(
+      context,
+      widget.vm.addComment(widget.issueId, message),
+    );
     if (mounted) {
-      _commentController.clear();
+      // What wasn't sent stays in the field.
+      if (sent) _commentController.clear();
       setState(() => _sending = false);
     }
   }
@@ -2265,8 +2324,8 @@ class _IssueThreadDialogState extends State<_IssueThreadDialog> {
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
+              _orSay(context, widget.vm.deleteIssue(widget.issueId));
               Navigator.pop(context);
-              widget.vm.deleteIssue(widget.issueId);
             },
             style: TextButton.styleFrom(
               foregroundColor: AppColorScheme.statusError,
@@ -2384,9 +2443,12 @@ class _IssueThreadDialogState extends State<_IssueThreadDialog> {
                     label: issue.isOpen ? l10n.resolveAction : l10n.reopenAction,
                     onPressed: isActioning
                         ? null
-                        : () => issue.isOpen
-                              ? vm.resolveIssue(issue.id)
-                              : vm.reopenIssue(issue.id),
+                        : () => _orSay(
+                            context,
+                            issue.isOpen
+                                ? vm.resolveIssue(issue.id)
+                                : vm.reopenIssue(issue.id),
+                          ),
                   ),
                 ),
               if (vm.canDelete(issue)) ...[

@@ -1,18 +1,24 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
+import 'package:moonfin/data/services/seerr/for_you_service.dart';
 import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/preference/seerr_preferences.dart';
+import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/screens/seerr/bientot_screen.dart';
 import 'package:moonfin/ui/screens/vjod/catalogue_screen.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_shelf.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_widgets.dart';
+import 'package:moonfin/util/platform_detection.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../widgets/bottom_nav/bottom_nav_fakes.dart';
@@ -26,6 +32,9 @@ class _Seerr extends Fake implements SeerrRepository {
   /// La suite de la liste (« Voir plus ») ne répond pas ; a un film de plus.
   bool moreDown = false;
   bool hasMore = false;
+  int moreOnServer = 0;
+  int toAsk = 0;
+  bool asked = false;
 
   @override
   bool get isAvailable => true;
@@ -45,9 +54,23 @@ class _Seerr extends Fake implements SeerrRepository {
           SeerrDiscoverPage(
             results: [
               if (first && hasTitle)
-                const SeerrDiscoverItem(id: 1, title: 'Film en tête'),
+                SeerrDiscoverItem(
+                  id: 1,
+                  title: 'Film en tête',
+                  mediaInfo: asked ? const SeerrMediaInfo(status: 2) : null,
+                ),
+              if (first)
+                for (var i = 0; i < toAsk; i++)
+                  SeerrDiscoverItem(id: 500 + i, title: 'Film demandable $i'),
               if (!first && hasMore)
                 const SeerrDiscoverItem(id: 4, title: 'Film de la suite'),
+              if (!first)
+                for (var i = 0; i < moreOnServer; i++)
+                  SeerrDiscoverItem(
+                    id: 100 + i,
+                    title: 'Film du serveur $i',
+                    mediaInfo: const SeerrMediaInfo(status: 5),
+                  ),
             ],
           ),
         );
@@ -123,6 +146,7 @@ void main() {
       () async => seerr,
     );
     MaTvClient.forgetCache();
+    ForYouService.instance.reset();
     maTvDown = false;
     channels = [];
     replayDown = false;
@@ -178,8 +202,14 @@ void main() {
   Future<void> open(
     WidgetTester tester, [
     Widget screen = const CatalogueScreen(isTv: false),
+    Size? size,
   ]) async {
     usePhoneView(tester);
+    if (size != null) {
+      tester.view
+        ..physicalSize = size
+        ..devicePixelRatio = 1;
+    }
     await tester.pumpWidget(
       MaterialApp(
         locale: const Locale('fr'),
@@ -191,13 +221,19 @@ void main() {
     await settle(tester);
   }
 
+  /// Choisit un filtre, en vue ou rangé dans « Plus ».
   Future<void> pick(WidgetTester tester, String filter) async {
-    await tester.tap(
-      find.descendant(
-        of: find.byType(VjodSegmented),
-        matching: find.text(filter),
-      ),
+    final shown = find.descendant(
+      of: find.byType(VjodSegmented),
+      matching: find.text(filter),
     );
+    if (shown.evaluate().isNotEmpty) {
+      await tester.tap(shown);
+    } else {
+      await tester.tap(find.text('Plus'));
+      await settle(tester);
+      await tester.tap(find.text(filter).last);
+    }
     await settle(tester);
   }
 
@@ -247,7 +283,7 @@ void main() {
     seerr.upcomingDown = false;
     await pick(tester, 'Tout');
     await pick(tester, 'Bientôt');
-    expect(find.text('Film à venir'), findsOneWidget);
+    expect(find.text('Film à venir'), findsWidgets);
     expect(find.text('Réessayer'), findsNothing);
   }, () => MockClient(maTv)));
 
@@ -279,7 +315,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Voir plus'), findsNothing);
-    expect(find.text('Film en tête'), findsOneWidget);
+    expect(find.text('Film en tête'), findsWidgets);
 
     seerr
       ..moreDown = false
@@ -288,7 +324,89 @@ void main() {
     await tester.tap(find.text('Réessayer'));
     await settle(tester);
     expect(find.text('Réessayer'), findsNothing);
-    expect(find.text('Film de la suite'), findsOneWidget);
+    expect(find.text('Film de la suite'), findsWidgets);
+  }, () => MockClient(maTv)));
+
+  // Les films du serveur se rangent au-dessus : l'affiche choisie part trop
+  // loin de l'écran pour être construite.
+  testWidgets('la télécommande garde une affiche quand la sienne part au loin', (
+    tester,
+  ) => http.runWithClient(() async {
+    PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic);
+    PlatformDetection.setTvMode(true);
+    addTearDown(() => PlatformDetection.setTvMode(false));
+    await GetIt.instance<UserPreferences>().set(
+      UserPreferences.navbarPosition,
+      NavbarPosition.left,
+    );
+    seerr
+      ..toAsk = 60
+      ..moreOnServer = 200;
+    await open(tester, const CatalogueScreen(isTv: false), const Size(960, 540));
+    final more = tester
+        .widget<VjodFocusable>(
+          find.ancestor(
+            of: find.text('Voir plus', skipOffstage: false),
+            matching: find.byType(VjodFocusable, skipOffstage: false),
+          ),
+        )
+        .onTap!;
+    for (var i = 0; i < 5; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await settle(tester);
+    }
+    more();
+    await settle(tester);
+    final focus = FocusManager.instance.primaryFocus!;
+    expect(
+      focus.context!.findAncestorWidgetOfExactType<VjodShelfPoster>(),
+      isNotNull,
+    );
+    expect(focus.rect.top, inInclusiveRange(0, 540));
+  }, () => MockClient(maTv)));
+
+  testWidgets('une demande faite sur la fiche se voit sur l’affiche au retour', (
+    tester,
+  ) => http.runWithClient(() async {
+    await open(tester);
+    await pick(tester, 'Bientôt');
+    Finder on(String label) => find.descendant(
+      of: find.byType(VjodShelfPoster),
+      matching: find.text(label),
+    );
+    expect(on('À demander'), findsOneWidget);
+
+    // La fiche s'ouvre par-dessus, le film y est demandé, puis Retour.
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+    navigator.push(
+      MaterialPageRoute<void>(builder: (_) => const SizedBox.expand()),
+    );
+    await settle(tester);
+    ForYouService.instance.markRequested('movie', 2, requestId: 9);
+    navigator.pop();
+    await settle(tester);
+    expect(on('Demandé'), findsOneWidget);
+    expect(on('À demander'), findsNothing);
+
+    // Demande annulée : de nouveau à demander.
+    ForYouService.instance.forgetRequest(9);
+    await settle(tester);
+    expect(on('À demander'), findsOneWidget);
+  }, () => MockClient(maTv)));
+
+  testWidgets('demande annulée, dans une liste qui la disait déjà : à demander', (
+    tester,
+  ) => http.runWithClient(() async {
+    seerr.asked = true;
+    await open(tester);
+    Finder on(String label) => find.descendant(
+      of: find.byType(VjodShelfPoster),
+      matching: find.text(label),
+    );
+    expect(on('Demandé'), findsOneWidget);
+    ForYouService.instance.forgetRequested('movie', 1);
+    await settle(tester);
+    expect(on('Demandé'), findsNothing);
   }, () => MockClient(maTv)));
 
   testWidgets('la télé du moment est relue, sans un mot si Ma TV se tait', (

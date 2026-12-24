@@ -24,9 +24,12 @@ import '../../widgets/poster_size_settings_dialog.dart';
 import '../../widgets/focus/context_menu_sheet.dart';
 import '../../widgets/quick_return_wrapper.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
+import '../../widgets/vjod/vjod_rayon_tile.dart';
+import '../../widgets/vjod/vjod_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import 'package:moonfin/util/state_mounted.dart';
 import '../../../util/genre_fr.dart';
+import '../../../util/vjod_rayon_art.dart';
 
 Color get _navyBackground => AppColorScheme.background;
 const _horizontalPadding = 60.0;
@@ -56,6 +59,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   final _backgroundService = GetIt.instance<BackgroundService>();
   final _prefs = GetIt.instance<UserPreferences>();
   final _scrollController = ScrollController();
+  final _firstGenre = FocusNode(debugLabel: 'firstGenre');
   StreamSubscription<String?>? _backgroundSub;
   String? _backdropUrl;
   bool _disposed = false;
@@ -104,8 +108,17 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     _backgroundSub?.cancel();
     _prefs.removeListener(_onChanged);
     _scrollController.dispose();
+    _firstGenre.dispose();
     super.dispose();
   }
+
+  /// Le dessin de ce genre, quand les tuiles sont larges : il est livré avec
+  /// l'appli, donc rien à demander au serveur pour l'image.
+  /// Les autres thèmes gardent les images du serveur.
+  String? _artOf(GenreCardData genre) =>
+      _drawn ? vjodGenreArt(genre.name) : null;
+
+  bool get _drawn => vjodRayonsDrawn && _imageType == ImageType.thumb;
 
   Future<void> _load() async {
     final token = ++_loadToken;
@@ -196,7 +209,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     final needsWork = _genres
         .where(
           (genre) =>
-              genre.isGenreFallback ||
+              (genre.isGenreFallback && _artOf(genre) == null) ||
               groupCollections ||
               genre.itemCount == 0,
         )
@@ -240,7 +253,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
           : _videoGenreItemTypes;
 
       // This genre has art of its own, so the count is all that is missing.
-      if (!genre.isGenreFallback) {
+      if (!genre.isGenreFallback || _artOf(genre) != null) {
         final response = await _client.itemsApi.getItems(
           genreIds: genreIdList(genre.id),
           includeItemTypes: includeItemTypes,
@@ -377,6 +390,11 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   @override
   Widget build(BuildContext context) =>
       RequestInitialFocus(
+        // La télécommande arrive sur le premier genre, pas sur la maison. Au
+        // doigt, un genre encadré semblerait déjà choisi.
+        targetNode: PlatformDetection.isTV && _drawn && (_isLoading || _genres.isNotEmpty)
+            ? _firstGenre
+            : null,
         child: QuickReturnWrapper(
           scrollController: _scrollController,
           child: _buildContent(context),
@@ -387,7 +405,12 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     final isMobile = _isCompact(context);
     final desktopScale = _desktopUiScaleFactor();
     final hideBackdrops = _prefs.get(UserPreferences.hideBackdropsInLibraries);
-    final hasBackdrop = !isMobile && !hideBackdrops && _backdropUrl != null;
+    // Les dessins des genres se lisent sur un fond uni, pas sur l'image d'un
+    // film.
+    final hasBackdrop = !isMobile &&
+        !hideBackdrops &&
+        _backdropUrl != null &&
+        !_drawn;
     return Scaffold(
       backgroundColor: _navyBackground,
       body: Stack(
@@ -404,6 +427,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
               color: _navyBackground.withAlpha(hasBackdrop ? 140 : 191),
             ),
           ),
+          if (!hasBackdrop) const Positioned.fill(child: VjodExplorerGlow()),
           Column(
             children: [
               Padding(
@@ -423,7 +447,16 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
                       tooltip: AppLocalizations.of(context).home,
                       onTap: () => context.go(Destinations.home),
                     ),
-                    SizedBox(width: 4 * desktopScale),
+                    SizedBox(width: (vjodRayonsDrawn ? 12 : 4) * desktopScale),
+                    if (vjodRayonsDrawn)
+                      Expanded(
+                        child: Text(
+                          AppLocalizations.of(context).genres.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: vjodDisplay(36 * desktopScale),
+                        ),
+                      ),
                     FocusableToolbarButton(
                       icon: Icons.settings,
                       size: 42 * desktopScale,
@@ -431,15 +464,17 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
                       tooltip: AppLocalizations.of(context).displaySettings,
                       onTap: _showSettingsDialog,
                     ),
-                    SizedBox(width: 12 * desktopScale),
-                    Text(
-                      AppLocalizations.of(context).allGenres,
-                      style: TextStyle(
-                        fontSize: 26 * desktopScale,
-                        fontWeight: FontWeight.w300,
-                        color: AppColorScheme.onSurface,
+                    if (!vjodRayonsDrawn) ...[
+                      SizedBox(width: 12 * desktopScale),
+                      Text(
+                        AppLocalizations.of(context).allGenres,
+                        style: TextStyle(
+                          fontSize: 26 * desktopScale,
+                          fontWeight: FontWeight.w300,
+                          color: AppColorScheme.onSurface,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -497,6 +532,8 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
             final genre = _genres[index];
             return GenreGridCard(
               genre: genre,
+              artAsset: _artOf(genre),
+              focusNode: index == 0 ? _firstGenre : null,
               cardFocusExpansion: _prefs.get(
                 UserPreferences.cardFocusExpansion,
               ),
