@@ -363,6 +363,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       );
       // Lue au premier essai, avant « Réessayer ».
       if (_storedSaveKnown) _unreadSave.notResumed();
+      _notTaken(unread: true);
       _showTransientMessage(
         'Ta sauvegarde est injoignable pour l\'instant : le jeu part du début. '
         'Elle n\'est pas perdue.',
@@ -390,6 +391,15 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         'Elle n\'est pas perdue.',
         duration: const Duration(seconds: 8),
       );
+    }
+  }
+
+  /// Le jeu n'a pas pris la sauvegarde rangée. RomM la croyait peut-être vue
+  /// ici : la prochaine l'effacerait au lieu de la mettre de côté.
+  void _notTaken({bool unread = false}) {
+    final games = _gamesApi;
+    if (games is RommGamesApi) {
+      unawaited(games.notTaken(_stateKey, unread: unread));
     }
   }
 
@@ -3326,7 +3336,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         if (stored) _unreadSave.settled();
         _showTransientMessage('Aucune sauvegarde pour ce jeu.');
       } else if (!_stillInMenu(turn)) {
-        if (stored) _unreadSave.leftAside();
+        if (stored) _leaveStoredSave();
         // Elle remplacerait ce qu'on vient de jouer.
         if (turn == _loadTurn) {
           _sayLeftAside(
@@ -3335,7 +3345,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           );
         }
       } else if (!await _player.loadState(Uint8List.fromList(save))) {
-        if (stored) _unreadSave.leftAside();
+        if (stored) _leaveStoredSave();
         _showTransientMessage(
           'Cette sauvegarde ne marche pas avec cet émulateur.',
         );
@@ -3344,10 +3354,17 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _rememberPile();
       }
     } catch (_) {
+      // Lue, peut-être, avant que l'émulateur échoue.
+      if (stored) _notTaken();
       _showTransientMessage('Impossible de charger la sauvegarde.');
     } finally {
       _closeOverlayAfter(turn);
     }
+  }
+
+  void _leaveStoredSave() {
+    _unreadSave.leftAside();
+    _notTaken();
   }
 
   Future<void> _restart() async {

@@ -687,17 +687,25 @@ class RommGamesApi extends GamesApi {
     final owner = _ownerOf();
     final local = _deviceKey(gameId, owner);
     final romId = rommRomIdFromSaveKey(gameId);
+    _lastReads.remove(local);
     // D'un seul tenant : une sauvegarde passée entre les deux ferait prendre
     // la vieille copie pour la neuve.
-    final (kept, read) = await _inTurn(
+    final (kept, read, sending) = await _inTurn(
       local,
       () async => (
         await device?.getSave(local),
         romId == null ? null : await _noteOrNull(device, local),
+        _uncopied[local],
       ),
     );
     final copy = kept == null || kept.isEmpty ? null : kept;
     if (romId == null) return copy;
+    // Le jeu rouvert avant la fin de l'envoi : RomM n'a encore que la partie
+    // d'avant.
+    if (sending != null) {
+      _tell(romId, '');
+      return sending;
+    }
     final note = read ?? const RommSaveNote();
     // Faux quand on a sauvegardé pendant la lecture (« Charger », puis
     // « Reprendre » sans attendre) : la partie d'ici est la plus neuve. Ou
@@ -771,8 +779,9 @@ class RommGamesApi extends GamesApi {
       var moved = false;
       await _inTurn(local, () async {
         final now = await _noteOrNull(device, local);
-        if (!same(now)) {
-          moved = now != null;
+        final sent = _uncopied.containsKey(local);
+        if (sent || !same(now)) {
+          moved = sent || now != null;
           return;
         }
         final opened = RommSaveNote(
@@ -780,6 +789,7 @@ class RommGamesApi extends GamesApi {
           owner: owner,
           seen: state.updatedAt,
         );
+        _lastReads[local] = (before: note, seen: opened.seen);
         try {
           await device?.putSave(local, bytes);
           await _writeNote(device, local, opened);
@@ -808,16 +818,11 @@ class RommGamesApi extends GamesApi {
           // la sienne à côté, au lieu de l'écraser.
           await _inTurn(local, () async {
             if (!await untouched()) return;
+            _lastReads[local] = (before: note, seen: '');
             await _keepNote(
               device,
               local,
-              RommSaveNote(
-                key: note.key,
-                owner: note.owner,
-                pendingSince: note.pendingSince,
-                copyBehind: true,
-                aside: note.aside,
-              ),
+              note.copyWith(seen: '', unanswered: const []),
             );
           });
         }
@@ -826,6 +831,43 @@ class RommGamesApi extends GamesApi {
       // « Pas de partie » ferait jouer de zéro, puis remplacer la vraie en
       // quittant.
       throw _error(e);
+    }
+  }
+
+  /// La note d'avant la dernière lecture qui l'a changée, et la version que
+  /// cette lecture dit vue : voir [notTaken].
+  static final Map<String, ({RommSaveNote before, String seen})> _lastReads =
+      {};
+
+  /// Le jeu n'a pas pris la partie que RomM garde : elle ne compte plus comme
+  /// vue ici, sinon la prochaine sauvegarde l'écraserait au lieu de la mettre de
+  /// côté. [unread] : RomM ne l'a pas rendue au lancement, même si la fiche
+  /// l'avait lue. Sinon « Charger » vient de la lire pour rien, et la dernière
+  /// vue redevient celle d'avant : la nôtre, peut-être.
+  Future<void> notTaken(String gameId, {bool unread = false}) async {
+    try {
+      final device = await _device();
+      final local = _deviceKey(gameId, _ownerOf());
+      await _inTurn(local, () async {
+        final now = await _readNote(device, local);
+        final read = _lastReads.remove(local);
+        final RommSaveNote left;
+        if (unread) {
+          left = now.copyWith(seen: '', unanswered: const []);
+        } else if (read != null && read.seen == now.seen) {
+          left = now.copyWith(
+            seen: read.before.seen,
+            unanswered: read.before.unanswered,
+            // Vrai seulement si cette lecture n'a pas rafraîchi la copie.
+            copyBehind: now.copyBehind && read.before.copyBehind,
+          );
+        } else {
+          return;
+        }
+        await _keepNote(device, local, left);
+      });
+    } catch (e) {
+      debugPrint('[RomM] Partie non prise, note inchangée : $e');
     }
   }
 
@@ -890,6 +932,12 @@ class RommGamesApi extends GamesApi {
         debugPrint('[RomM] Copie sur l\'appareil impossible : $e');
         // La copie d'avant est toujours là : sa note aussi.
         if (noted) await _keepNote(device, local, before);
+      } finally {
+        if (kept) {
+          _uncopied.remove(local);
+        } else {
+          _uncopied[local] = data;
+        }
       }
     });
     try {
@@ -911,8 +959,14 @@ class RommGamesApi extends GamesApi {
       _keptMessage = rommKeptMessageFor(_error(e).status, viaMaTv: _viaMaTv);
       lastSaveKeptHere = true;
       _keptHereTold = false;
+    } finally {
+      if (identical(_uncopied[local], data)) _uncopied.remove(local);
     }
   }
+
+  /// Les parties en route sans copie ici (navigateur, appareil plein) : tant
+  /// que RomM ne les a pas, elles ne sont nulle part ailleurs.
+  static final Map<String, List<int>> _uncopied = {};
 
   /// Ce qu'on attend l'envoi avant de rendre la main, la copie faite ici.
   @visibleForTesting

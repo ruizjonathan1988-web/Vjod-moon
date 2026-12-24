@@ -205,9 +205,17 @@ class _SilentRomm extends RommGamesApi {
 
   final List<List<int>> kept = [];
 
-  /// RomM revenu : la partie qu'il rend.
+  /// RomM revenu : la partie qu'il rend, une fois [pendingGet] passé.
   List<int>? back;
+  Completer<void>? pendingGet;
   int stateReads = 0;
+
+  /// Les parties que le jeu n'a pas prises, pas même lues ou non.
+  final List<({bool unread})> untaken = [];
+
+  @override
+  Future<void> notTaken(String gameId, {bool unread = false}) async =>
+      untaken.add((unread: unread));
 
   @override
   Future<GameDetail?> getGame(String libraryId, String gameId) =>
@@ -225,6 +233,7 @@ class _SilentRomm extends RommGamesApi {
   Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async {
     if (kind != 'state') return null;
     stateReads++;
+    await pendingGet?.future;
     return back ?? (throw RommException('RomM ne répond pas.'));
   }
 
@@ -2028,6 +2037,67 @@ void main() {
         [1, 2, 3],
       ]);
       expect(romm.stateReads, reads);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('RomM : une partie que le jeu n\'a pas prise ne compte pas comme vue '
+      'ici', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final romm = _SilentRomm();
+      when(() => client.gamesApi).thenReturn(romm);
+      // Muet au lancement, même si la fiche du jeu l'avait lue.
+      await openGame(tester);
+      await letDiskWork(tester);
+      expect(romm.untaken, [(unread: true)]);
+      romm.untaken.clear();
+
+      Future<void> openMenu() async {
+        ScaffoldMessenger.of(
+          tester.element(find.byType(NativeGamePlayerScreen)),
+        ).clearSnackBars();
+        await tester.pumpAndSettle();
+        player.emitMenuPressed();
+        await tester.pumpAndSettle();
+      }
+
+      // Arrivée une fois le menu refermé.
+      romm.back = [9, 9, 9];
+      final coming = romm.pendingGet = Completer<void>();
+      await openMenu();
+      await tapRow(tester, 'Charger la sauvegarde');
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      coming.complete();
+      await letDiskWork(tester);
+      expect(player.loadedStates, isEmpty);
+      expect(romm.untaken, [(unread: false)]);
+
+      Future<void> load() async {
+        await openMenu();
+        final row = find.text('Charger la sauvegarde');
+        await tapRow(tester, 'Charger la sauvegarde');
+        await letDiskWork(tester, done: () => row.evaluate().isEmpty);
+        await tester.pumpAndSettle();
+      }
+
+      // Refusée par l'émulateur, puis l'émulateur lâche.
+      player.loadStateResult = false;
+      await load();
+      expect(romm.untaken, hasLength(2));
+      player.loadStateError = PlatformException(code: 'casse');
+      await load();
+      expect(romm.untaken, hasLength(3));
+
+      // Prise : elle est vue ici.
+      player
+        ..loadStateError = null
+        ..loadStateResult = true;
+      await load();
+      expect(player.loadedStates.last, [9, 9, 9]);
+      expect(romm.untaken, hasLength(3));
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

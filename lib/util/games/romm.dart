@@ -705,6 +705,7 @@ class RommSaveNote {
   RommSaveNote copyWith({
     String? key,
     String? owner,
+    String? seen,
     String? pendingSince,
     bool? copyBehind,
     String? aside,
@@ -712,7 +713,7 @@ class RommSaveNote {
   }) => RommSaveNote(
     key: key ?? this.key,
     owner: owner ?? this.owner,
-    seen: seen,
+    seen: seen ?? this.seen,
     pendingSince: pendingSince ?? this.pendingSince,
     copyBehind: copyBehind ?? this.copyBehind,
     aside: aside ?? this.aside,
@@ -811,7 +812,7 @@ const String rommAsideOursMessage =
     'Tu as joué ailleurs depuis : c\'est cette partie-là qui reprend. Celle '
     'd\'ici est rangée dans RomM.';
 const String rommAsideTheirsMessage =
-    'Une partie jouée ailleurs n\'avait pas pu être lue ici : elle est rangée '
+    'Une autre partie de ce jeu n\'avait pas pu être lue ici : elle est rangée '
     'dans RomM, et celle d\'ici continue.';
 const String _rommOldCopy =
     ' : tu reprends la partie gardée ici, peut-être pas la plus récente.';

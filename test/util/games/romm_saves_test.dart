@@ -883,6 +883,118 @@ void main() {
     });
   });
 
+  for (final (i, (ou, web: web, plein: plein)) in const [
+    ('navigateur', web: true, plein: false),
+    ('appareil plein', web: false, plein: true),
+    ('appareil avec de la place', web: false, plein: false),
+  ].indexed) {
+    group('$ou :', () {
+      final jeu = 'lr-snes-${60 + i}';
+      final rangee = '$jeu--jon1.state';
+      final aCote = '$jeu--jon1--autre.state';
+
+      /// Dès maintenant, l'appareil n'a plus de place pour la partie.
+      Future<void> remplir() async {
+        if (!plein) return;
+        final dossier = (await RommGamesApi.deviceSaves())!.saveDirPath;
+        await Directory(
+          '${localGameSaveFilePath(dossier, '$jeu--jon1')}.tmp',
+        ).create(recursive: true);
+      }
+
+      if (web || plein) {
+        test('RomM se tait au lancement, la fiche avait lu la partie : la '
+            'première sauvegarde la met à côté', () async {
+          await remplir();
+          final api = ouvrir(web: web);
+          romm.ranger(rangee, [1], ilYA(const Duration(hours: 1)));
+          expect(await api.getSave(jeu), [1]);
+          romm.coupe = true;
+          await expectLater(api.getSave(jeu), throwsA(isA<RommException>()));
+          await api.notTaken(jeu, unread: true);
+          romm.coupe = false;
+          await api.putSave(jeu, [2]);
+          expect(romm.parties[rangee]!.contenu, [2]);
+          expect(romm.parties[aCote]!.contenu, [1]);
+          expect(await api.getSave(jeu), [2]);
+          expect(
+            RommGamesApi.takeResumeNotice('${60 + i}'),
+            rommAsideTheirsMessage,
+          );
+        });
+      }
+
+      test('« Charger » lit la partie d\'un autre appareil, sans que le jeu la '
+          'prenne : la sauvegarde suivante la met à côté', () async {
+        final api = ouvrir(web: web);
+        romm.ranger(rangee, [1], ilYA(const Duration(days: 2)));
+        expect(await api.getSave(jeu), [1]);
+        await remplir();
+        romm.ranger(rangee, [2], ilYA(const Duration(hours: 1)));
+        expect(await api.getSave(jeu), [2]);
+        await api.notTaken(jeu);
+        await api.putSave(jeu, [3]);
+        expect(romm.parties[rangee]!.contenu, [3]);
+        expect(romm.parties[aCote]!.contenu, [2]);
+        expect(await api.getSave(jeu), [3]);
+      });
+
+      test('« Charger » relit celle d\'ici, sans que le jeu la prenne : rien à '
+          'mettre à côté', () async {
+        final api = ouvrir(web: web);
+        await remplir();
+        await api.putSave(jeu, [1]);
+        expect(await api.getSave(jeu), [1]);
+        await api.notTaken(jeu);
+        await api.putSave(jeu, [2]);
+        expect(await api.getSave(jeu), [2]);
+        expect(romm.parties.keys, [rangee]);
+      });
+
+      test('jeu rouvert avant la fin de l\'envoi : la partie qui part reprend',
+          () async {
+        final api = ouvrir(web: web);
+        romm.ranger(rangee, [1], ilYA(const Duration(hours: 1)));
+        expect(await api.getSave(jeu), [1]);
+        await remplir();
+        final arrivee = Completer<void>();
+        romm.barriere = arrivee.future;
+        romm.appels.clear();
+        final envoi = api.putSave(jeu, [2]);
+        await attendre(() => romm.appels.any((a) => a.startsWith('POST')));
+        expect(await api.getSave(jeu), [2]);
+        arrivee.complete();
+        await envoi;
+        expect(await api.getSave(jeu), [2]);
+        expect(romm.parties.keys, [rangee]);
+      });
+
+      test('« Charger » commencé avant la sauvegarde : c\'est elle qu\'il rend',
+          () async {
+        final api = ouvrir(web: web);
+        romm.ranger(rangee, [1], ilYA(const Duration(days: 2)));
+        expect(await api.getSave(jeu), [1]);
+        await remplir();
+        romm.ranger(rangee, [2], ilYA(const Duration(hours: 1)));
+        final lecture = Completer<void>();
+        romm.contenuEnRetard = lecture.future;
+        romm.appels.clear();
+        final charge = api.getSave(jeu);
+        await attendre(() => romm.appels.any((a) => a.endsWith('/content')));
+        final arrivee = Completer<void>();
+        romm.barriere = arrivee.future;
+        final envoi = api.putSave(jeu, [3]);
+        await attendre(() => romm.appels.any((a) => a.startsWith('POST')));
+        lecture.complete();
+        expect(await charge, [3]);
+        arrivee.complete();
+        await envoi;
+        expect(romm.parties[rangee]!.contenu, [3]);
+        expect(romm.parties[aCote]!.contenu, [2]);
+      });
+    });
+  }
+
   test('une liste coupée en route n\'est pas « aucune partie »', () async {
     romm.pageDErreur = '[{"id": 1, "file_name": "lr-sn';
     await expectLater(ouvrir().getSave(cle), throwsA(isA<RommException>()));

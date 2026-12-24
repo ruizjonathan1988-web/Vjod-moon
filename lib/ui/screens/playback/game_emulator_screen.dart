@@ -139,6 +139,9 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
 
   GamesApi? get _stateGames => _romm ? RommStore.api : _client.gamesApi;
 
+  String get _stateKey =>
+      gameStateKey(widget.gameId, widget.core, forceEmulatorJs: true);
+
   /// La partie RomM à charger dès que le jeu tourne (le lecteur ne sait pas
   /// la lire lui-même dans RomM).
   List<int>? _pendingRommState;
@@ -373,6 +376,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       hasSave = existing != null && existing.isNotEmpty;
     } catch (_) {
       _stored.unreachable();
+      _notTaken(unread: true);
       if (!widget.startFresh) {
         _showTransientMessage(
           'Ta sauvegarde est injoignable pour l\'instant : le jeu part du '
@@ -406,7 +410,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       gameName: widget.gameName,
       // Auto-load only when resuming and a save exists (avoids a 404 fetch otherwise).
       includeSaveUrl: !_romm && hasSave && !widget.startFresh,
-      saveId: gameStateKey(widget.gameId, widget.core, forceEmulatorJs: true),
+      saveId: _stateKey,
     );
 
     if (_romm) {
@@ -1368,6 +1372,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
         load: () => _giveState(bytes),
       );
     } catch (_) {
+      _stored.notResumed();
       _showTransientMessage('Impossible de reprendre la partie.');
     }
   }
@@ -1397,10 +1402,21 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
           );
         }
       } catch (_) {
+        // Lue, peut-être, avant que l'émulateur échoue.
+        _notTaken();
         _showTransientMessage('Impossible de charger la sauvegarde.');
       }
     }
     if (_stillInMenu(turn)) _closeOverlay();
+  }
+
+  /// Le jeu n'a pas pris la sauvegarde rangée. RomM la croyait peut-être vue
+  /// ici : la prochaine l'effacerait au lieu de la mettre de côté.
+  void _notTaken({bool unread = false}) {
+    final games = _stateGames;
+    if (games is RommGamesApi) {
+      unawaited(games.notTaken(_stateKey, unread: unread));
+    }
   }
 
   Future<void> _loadStored(GamesApi games, int turn) async {
@@ -1424,6 +1440,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
       case StoredLoad.absent:
         _showTransientMessage('Aucune sauvegarde pour ce jeu.');
       case StoredLoad.tooLate:
+        _notTaken();
         _hasSave = true;
         // Elle remplacerait ce qu'on vient de jouer.
         if (turn == _loadTurn) {
@@ -1559,10 +1576,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     );
     if (_saveRefusal != null) return false;
     final bytes = base64.decode(value);
-    await games.putSave(
-      gameStateKey(widget.gameId, widget.core, forceEmulatorJs: true),
-      bytes,
-    );
+    await games.putSave(_stateKey, bytes);
     _hasSave = true;
     _stored.settled();
     debugPrint('[GameEmulatorScreen] Save state persisted: ${bytes.length} B');

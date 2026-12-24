@@ -158,8 +158,8 @@ Future<UnreadSave> checkUnreadSave(Future<List<int>?> Function() read) async {
 class UnreadSaveGuard {
   bool _unread = false;
 
-  /// Lue depuis, sans être reprise. RomM la croit vue ici, et ne la mettrait
-  /// plus de côté.
+  /// Lue, sans être reprise : RomM peut la croire vue ici, et ne plus la mettre
+  /// de côté.
   bool _leftAside = false;
 
   /// Elle est là, et le joueur le sait : sauvegarder encore la remplace, c'est
