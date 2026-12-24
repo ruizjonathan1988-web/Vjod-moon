@@ -2660,6 +2660,57 @@ class RowDataSource {
     }
   }
 
+  /// Every film of the server's own files found by one of [searches], a tag
+  /// list or words of the title, once each. Throws when no search got an
+  /// answer, so a server that is down isn't taken for one without such films.
+  Future<List<AggregatedItem>> searchOwnFilms(
+    String serverId,
+    List<({List<String>? tags, String? words})> searches,
+  ) async {
+    var answered = false;
+    Object? failure;
+    Future<List<AggregatedItem>> one(
+      ({List<String>? tags, String? words}) search,
+    ) async {
+      try {
+        return await _searchOwnMovieLibraries(serverId, (parentId) async {
+          try {
+            final response = await _client.itemsApi.getItems(
+              parentId: parentId,
+              includeItemTypes: const ['Movie'],
+              tags: search.tags,
+              searchTerm: search.words,
+              recursive: true,
+              limit: 100,
+              fields: '$_fields,Tags,OriginalTitle',
+              enableImageTypes: _imageTypes,
+              imageTypeLimit: _imageTypeLimit,
+              enableTotalRecordCount: false,
+            );
+            answered = true;
+            return response;
+          } catch (e) {
+            failure = e;
+            rethrow;
+          }
+        });
+      } catch (e) {
+        debugPrint('[RowDataSource] Film search failed: ${e.runtimeType}');
+        failure = e;
+        return const [];
+      }
+    }
+
+    final found = await Future.wait(searches.map(one));
+    if (!answered && failure != null) throw failure!;
+    final seen = <String>{};
+    return [
+      for (final list in found)
+        for (final item in list)
+          if (seen.add(item.id)) item,
+    ];
+  }
+
   /// The movie libraries of the server's own files, leaving out an IPTV
   /// provider's catalogue: "ready tonight" means a file of yours, never a
   /// stream that may have gone. Falls back to the usual scope when the
