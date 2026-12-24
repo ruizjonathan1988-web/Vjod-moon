@@ -177,6 +177,7 @@ class _SportScreenState extends State<SportScreen> {
   /// déjà autre chose.
   void _expectWatch(String? id) {
     _dropWatch();
+    _missed = null;
     if (id == null) return;
     final alert = _alert = _AlertWatch(id, covered: _covered);
     // L'alerte a pu fermer elle-même ce qui couvrait Sport : on le voit une
@@ -185,14 +186,12 @@ class _SportScreenState extends State<SportScreen> {
       if (mounted) alert.covered = _covered;
     });
     _watchLimit = Timer(const Duration(seconds: 20), () {
-      final wanted = _stillWanted(alert);
-      _dropWatch();
-      if (wanted) _sayRetry(id);
+      if (_takeWatch(alert)) _sayRetry(id);
     });
   }
 
-  void _sayRetry(String id) => _say(
-    'Ma TV ne répond pas pour le moment.',
+  void _sayRetry(String id, [String text = 'Ma TV ne répond pas pour le moment.']) => _say(
+    text,
     action: SnackBarAction(
       label: 'Réessayer',
       onPressed: () {
@@ -203,14 +202,31 @@ class _SportScreenState extends State<SportScreen> {
     ),
   );
 
+  /// L'alerte abandonnée parce que VJOD n'était plus devant : on le dit au
+  /// retour.
+  String? _missed;
+
+  void _sayMissed() {
+    final id = _missed;
+    _missed = null;
+    if (mounted && id != null) _sayRetry(id, 'Tu as quitté VJOD avant l’ouverture du match.');
+  }
+
   /// Partie voir autre chose depuis : rien ne s'ouvre par-dessus. Mais une
   /// alerte touchée pendant qu'on regarde déjà quelque chose s'ouvre bien.
-  /// Ni quand l'appli n'est plus devant.
   bool _stillWanted(_AlertWatch a) =>
-      mounted &&
-      identical(a, _alert) &&
-      (a.covered || !_covered) &&
-      SchedulerBinding.instance.framesEnabled;
+      mounted && identical(a, _alert) && (a.covered || !_covered);
+
+  /// Clôt l'alerte ; vrai s'il faut encore y répondre. Rien ne s'ouvre quand
+  /// l'appli n'est plus devant.
+  bool _takeWatch(_AlertWatch a) {
+    final wanted = _stillWanted(a);
+    if (identical(a, _alert)) _dropWatch();
+    if (!wanted || SchedulerBinding.instance.framesEnabled) return wanted;
+    _missed = a.id;
+    _whileSeen.run(_sayMissed);
+    return false;
+  }
 
   void _dropWatch() {
     _alert = null;
@@ -244,8 +260,8 @@ class _SportScreenState extends State<SportScreen> {
       final alert = _alert;
       if (alert != null && !alert.opening) {
         final e = data.events.where((e) => e.id == alert.id && e.channels.isNotEmpty).firstOrNull;
-        if (!_stillWanted(alert)) {
-          _dropWatch();
+        if (!_stillWanted(alert) || !SchedulerBinding.instance.framesEnabled) {
+          _takeWatch(alert);
         } else if (e == null) {
           _dropWatch();
           _say('Ma TV n’a plus de chaîne pour ce match.');
@@ -549,11 +565,7 @@ class _SportScreenState extends State<SportScreen> {
   Future<void> _watchChannel(tv.SportEvent e, {bool fromKickOff = false, _AlertWatch? alert}) async {
     final chans = await _tv.channelsByIds([for (final c in e.channels) c.id]);
     if (!mounted) return;
-    if (alert != null) {
-      final wanted = _stillWanted(alert);
-      if (identical(alert, _alert)) _dropWatch();
-      if (!wanted) return;
-    }
+    if (alert != null && !_takeWatch(alert)) return;
     if (chans == null || chans.isEmpty) {
       alert == null ? _say('Ma TV ne répond pas pour le moment.') : _sayRetry(alert.id);
       return;
