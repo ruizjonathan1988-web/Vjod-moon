@@ -1907,6 +1907,27 @@ void main() {
     }
   });
 
+  /// « Sauvegarder », puis [label] pendant l'envoi, qui rate juste après.
+  Future<void> failSaveBehind(WidgetTester tester, String label) async {
+    final sending = gamesApi.pendingPut = Completer<void>();
+    final sent = gamesApi.statePuts;
+    player.emitMenuPressed();
+    await tester.pumpAndSettle();
+    await tapRow(tester, 'Sauvegarder la partie');
+    await letDiskWork(tester, done: () => gamesApi.statePuts > sent);
+    await tapRow(tester, label);
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(find.textContaining('finit de se sauvegarder'), findsWidgets);
+    sending.completeError(const SocketException('disque plein'));
+    await letDiskWork(tester);
+    gamesApi.pendingPut = null;
+    // Les phrases attendent leur tour.
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('« Sauvegarder » raté : ni « Recommencer » ni « Charger » '
       'n\'effacent la partie', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -1918,33 +1939,13 @@ void main() {
       await letDiskWork(tester);
       final loaded = player.loadedStates.length;
 
-      Future<void> failBehind(String label) async {
-        final sending = gamesApi.pendingPut = Completer<void>();
-        final sent = gamesApi.statePuts;
-        player.emitMenuPressed();
-        await tester.pumpAndSettle();
-        await tapRow(tester, 'Sauvegarder la partie');
-        await letDiskWork(tester, done: () => gamesApi.statePuts > sent);
-        await tapRow(tester, label);
-        await tester.pump(const Duration(milliseconds: 1500));
-        expect(find.textContaining('finit de se sauvegarder'), findsWidgets);
-        sending.completeError(const SocketException('disque plein'));
-        await letDiskWork(tester);
-        gamesApi.pendingPut = null;
-        // Les phrases attendent leur tour.
-        await tester.pump(const Duration(seconds: 4));
-        await tester.pumpAndSettle();
-        await tester.pump(const Duration(seconds: 4));
-        await tester.pumpAndSettle();
-      }
-
-      await failBehind('Recommencer');
+      await failSaveBehind(tester, 'Recommencer');
       expect(player.restartCount, 0);
       expect(find.textContaining('n\'a pas recommencé'), findsWidgets);
       await tester.pump(const Duration(seconds: 7));
       await tester.pumpAndSettle();
 
-      await failBehind('Charger la sauvegarde');
+      await failSaveBehind(tester, 'Charger la sauvegarde');
       expect(player.loadedStates, hasLength(loaded));
       expect(find.textContaining('n\'a pas été chargée'), findsWidgets);
       await tester.pump(const Duration(seconds: 7));
@@ -1956,6 +1957,55 @@ void main() {
       await tapRow(tester, 'Recommencer');
       await tester.pumpAndSettle();
       expect(player.restartCount, 1);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('« Sauvegarder » raté pendant que les réglages s\'enregistrent : '
+      'le jeu ne repart pas non plus', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      player
+        ..capturedState = Uint8List.fromList([1, 2, 3])
+        ..options = const [
+          GameCoreOption(
+            id: 'option',
+            label: 'Option',
+            current: 'a',
+            choices: ['a', 'b'],
+          ),
+        ];
+      await openGame(tester, startFresh: true);
+      await letDiskWork(tester);
+      // Ouverts une fois : « Recommencer » les enregistre d'abord, et le serveur
+      // muet le retient quatre secondes.
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await tapRow(tester, 'Réglages de l\'émulateur');
+      await tester.pumpAndSettle();
+      expect(find.text('Option:  a'), findsOneWidget);
+      player.emitButton(8, true);
+      await tester.pumpAndSettle();
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Reprendre'), findsNothing);
+      gamesApi.settingsStall = true;
+
+      await failSaveBehind(tester, 'Recommencer');
+      expect(player.restartCount, 0);
+      expect(find.textContaining('n\'a pas recommencé'), findsWidgets);
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pumpAndSettle();
+
+      await failSaveBehind(
+        tester,
+        'Réinitialiser les réglages de l\'émulateur',
+      );
+      expect(player.restartCount, 0);
+      expect(find.textContaining('sans relancer ta partie'), findsWidgets);
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pumpAndSettle();
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

@@ -3352,6 +3352,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
   Future<void> _restart() async {
     final turn = _restartTurn = ++_menuTurn;
+    // Dès l'appui : raté pendant que les réglages s'enregistrent, l'envoi ne
+    // se verrait plus.
+    final arrived = _sendingArrived();
     try {
       // _applyOption persists in the background. Re-send and flush the
       // visible values here so an immediate restart cannot race that
@@ -3360,7 +3363,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         await _player.setOption(option.id, option.current);
       }
       await _persistOptionsBriefly();
-      if (!await _sendingArrived() || !_stillInMenu(turn)) {
+      if (!await arrived || !_stillInMenu(turn)) {
         if (turn == _restartTurn) {
           _sayLeftAside(
             'Le jeu n\'a pas recommencé : ta partie reste comme elle est.',
@@ -3399,6 +3402,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   // Restart immediately because many cores only read these during initialization.
   Future<void> _resetEmulatorSettings() async {
     final turn = _restartTurn = ++_menuTurn;
+    // Dès l'appui, comme « Recommencer ».
+    final arrived = _sendingArrived();
     try {
       final options = await _player.getOptions();
       if (options.isEmpty) return;
@@ -3420,7 +3425,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             .toList(growable: false);
       });
       await _persistOptionsBriefly();
-      if (!await _sendingArrived() || !_stillInMenu(turn)) {
+      if (!await arrived || !_stillInMenu(turn)) {
         if (turn == _restartTurn) {
           _sayLeftAside(
             'Réglages réinitialisés, sans relancer ta partie : « Recommencer » '
