@@ -179,6 +179,8 @@ class _Lifecycle with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.paused && state != AppLifecycleState.hidden) return;
     if (VjodBackgroundPlayback._owner == null || VjodBackgroundPlayback.allowsSoundNow) return;
-    VjodBackgroundPlayback._onCommand?.call('pause');
+    // Après tous les autres observateurs : un lecteur qui s'arrête lui-même
+    // (AppAway) doit l'avoir su d'abord, quel que soit l'ordre d'inscription.
+    scheduleMicrotask(() => VjodBackgroundPlayback._onCommand?.call('pause'));
   }
 }

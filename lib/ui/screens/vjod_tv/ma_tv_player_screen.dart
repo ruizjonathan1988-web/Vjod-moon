@@ -158,7 +158,28 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   String? _tunedId;
   ({List<MaTvChannel> list, int index, String catId, String catLabel})? _tunedSnap;
   ({List<MaTvChannel> list, int index, String catId, String catLabel})? _prev;
-  String? _status;
+  String? _said;
+  Timer? _statusTimer;
+
+  /// Le message à l'écran. Pendant la lecture il s'efface au bout de quelques
+  /// secondes : le bandeau dit alors de nouveau « Différé » ou « En pause ».
+  String? get _status => _said;
+  set _status(String? text) {
+    _said = text;
+    _statusTimer?.cancel();
+    if (text != null) _statusTimer = Timer(_statusFor, _forgetStatus);
+  }
+
+  static const _statusFor = Duration(seconds: 8);
+
+  void _forgetStatus() {
+    if (!mounted) return;
+    if (_failed || !_picture || _waiting || _pausedAt != null) {
+      _statusTimer = Timer(_statusFor, _forgetStatus);
+      return;
+    }
+    setState(() => _status = null);
+  }
 
   // Back in time: how far behind live the picture is (zero = live), and
   // when it was paused.
@@ -208,6 +229,14 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   Timer? _replayWait;
   DateTime? _replayStoppedAt;
   DateTime? _replayEndedAt;
+
+  /// « Replay terminé » : rien ne le rouvre tout seul.
+  bool _replayDone = false;
+  Uri? _openedUri;
+
+  /// Secondes passées en pause avant la première image.
+  int _pausedFor = 0;
+  int _numberAsk = 0;
   String _number = '';
   Set<String> _favorites = {};
 
@@ -395,10 +424,12 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       _picture = true;
       _failed = false;
       _reconnectMissed = false;
-      _waiting = false;
       _trouble.picture();
       _zapCover = false;
-      _armSmooth(false);
+      _armSmooth(_waiting);
+      // La réserve se remplit encore derrière la première image : ce n'est pas
+      // une saccade, sauf si cela dure.
+      if (_waiting && _replaying == null && _delay == Duration.zero) _armFreeze(_longFreeze);
       final opened = _openedAt;
       if (!mounted) return;
       // How long the picture took, shown a moment: the number to compare
@@ -486,7 +517,8 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   bool _fallBackToMpv() {
     final ch = _openedCh;
     if (ch == null || TvEngineChoice.value != 'auto' || _engine is! ExoTvEngine) return false;
-    final uri = _replaying == null && _delay == Duration.zero ? _client.liveUri(ch) : null;
+    // Un replay ou un différé passe à mpv à la même adresse.
+    final uri = _openedUri;
     if (uri == null) return false;
     _mpvChannels.add(ch.id);
     setState(() => _status = _t('Pas d’image avec ExoPlayer : essai avec mpv…', 'No picture with ExoPlayer: trying mpv…', 'Нет картинки с ExoPlayer: пробуем mpv…', 'ExoPlayer 无画面：改用 mpv…'));
@@ -520,11 +552,20 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       ..add(now);
     if (_stalls.length >= _stallsToSwitch) {
       unawaited(_switchForStalls(_t('saccades répétées', 'repeated stutters', 'частые подтормаживания', '反复卡顿')));
+      _armFreeze(_afterSwitch);
       return;
     }
-    _freezeTimer = Timer(_longFreeze, () {
-      _freezeTimer = null;
-      if (mounted) unawaited(_switchForStalls(_t('image bloquée', 'frozen picture', 'картинка застыла', '画面冻结')));
+    _armFreeze(_longFreeze);
+  }
+
+  /// Toujours bloquée après [after] : une autre source, puis la suivante tant
+  /// que l'image ne repart pas et qu'il en reste une.
+  void _armFreeze(Duration after) {
+    _freezeTimer?.cancel();
+    final seq = _tuneSeq;
+    _freezeTimer = Timer(after, () async {
+      final more = await _switchForStalls(_t('image bloquée', 'frozen picture', 'картинка застыла', '画面冻结'));
+      if (mounted && more && _waiting && _picture && _pausedAt == null && seq == _tuneSeq) _armFreeze(_afterSwitch);
     });
   }
 
@@ -550,15 +591,16 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     await MaTvCeiling.smooth(data.current?.height);
   }
 
-  Future<void> _switchForStalls(String why) async {
+  /// Faux : plus aucune source à essayer.
+  Future<bool> _switchForStalls(String why) async {
     final now = DateTime.now();
     final last = _switchedAt;
-    if (last != null && now.difference(last) < _afterSwitch) return;
+    if (last != null && now.difference(last) < _afterSwitch) return true;
     _switchedAt = now;
     _stalls.clear();
     final ch = _channel;
     final data = await _sources.channel(ch.number);
-    if (!mounted || data == null || _channel.id != ch.id) return;
+    if (!mounted || data == null || _channel.id != ch.id) return true;
     final cur = data.current;
     if (cur != null) {
       _stalled.remember(ch.id, cur.key, now);
@@ -577,7 +619,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       setState(() => _status = '${_t('Ça saccade', 'Stuttering', 'Подтормаживает', '卡顿')} ($why) ${_t('et aucune autre source à essayer', 'and no other source to try', 'и других источников нет', '且没有其他片源可试')}');
       _reportFailure();
       _showBanner(time: const Duration(seconds: 6));
-      return;
+      return false;
     }
     // Same picture or lighter first (the connection may be what's short),
     // in the relay's own order; heavier ones after.
@@ -589,6 +631,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         '${pick.resolutionLabel.isEmpty ? pick.quality : pick.resolutionLabel}…');
     _showBanner(time: const Duration(seconds: 6));
     await _sources.prefer(data.id, pick.key);
+    return true;
   }
 
   void _screensaver(bool on) {
@@ -621,6 +664,9 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         }
       });
       if (!on) _showBanner();
+      // La petite fenêtre a fermé le panneau Sources : ce qui avait lâché
+      // derrière repart.
+      if (on && _reconnectMissed && !_picture) _reopenHere();
     }));
     _pipSubs.add(pip.onPiPAction.listen((action) {
       if (action == 'playPause') _playPause();
@@ -666,7 +712,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _screensaver(false);
     _away.detach();
     MaTvHealth.instance.down.removeListener(_onHealth);
-    for (final t in [_holdTimer, _replayTimer, _replayWait, _zapCoverTimer, _sleepTimer, _clock, _zapTimer, _bannerTimer, _watchdog, _summaryTimer, _numberTimer, _refreshTimer, _seekTimer, _freezeTimer, _smoothTimer, _sportsTimer, _flashTimer, _sportSoon]) {
+    for (final t in [_statusTimer, _holdTimer, _replayTimer, _replayWait, _zapCoverTimer, _sleepTimer, _clock, _zapTimer, _bannerTimer, _watchdog, _summaryTimer, _numberTimer, _refreshTimer, _seekTimer, _freezeTimer, _smoothTimer, _sportsTimer, _flashTimer, _sportSoon]) {
       t?.cancel();
     }
     for (final s in _subs) {
@@ -696,13 +742,18 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     if (mine == null || !mine.isActive) return;
     _leaving = true;
     // Tout de suite : appli réduite, l'écran ne se ferme qu'au retour.
+    _holdTimer?.cancel();
     _stopEngine();
     nav.popUntil((r) => r == mine || r.isFirst);
     if (mine.isCurrent && nav.canPop()) {
+      // Écran éteint, [dispose] attend aussi : la notification et ce qui garde
+      // le téléphone éveillé s'arrêtent dès maintenant.
+      unawaited(VjodBackgroundPlayback.stop(this));
       nav.pop();
     } else {
       // Rien derrière : l'écran reste, « Lecture » ou OK le relance.
       _leaving = false;
+      _tellPlaying();
       setState(() {
         _failed = true;
         _status = _t('Lecture arrêtée · OK pour reprendre', 'Playback stopped · OK to resume', 'Остановлено · OK — продолжить', '播放已停止 · 按 OK 继续');
@@ -740,7 +791,9 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _awayAt = null;
     // Par-dessus (guide, multivue) ou non, la chaîne reprend dessous.
     if (since == null || !mounted || _leaving || _list.isEmpty || _inMultiview) return;
-    if (_pausedAt != null) return;
+    if (_pausedAt != null || _replayDone) return;
+    // Le rattrapage n'a pas avancé pendant l'absence.
+    _catchAt = DateTime.now();
     if (_replaying == null && _failed) {
       _reopenHere();
       return;
@@ -757,7 +810,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
 
   /// Ma TV est revenue après une panne : la chaîne à l'écran aussi.
   void _onHealth() {
-    if (MaTvHealth.instance.down.value || !mounted || _picture || _pausedAt != null) return;
+    if (MaTvHealth.instance.down.value || !mounted || _picture || _pausedAt != null || _replayDone) return;
     if (_away.isAway || _leaving || _inMultiview || _openedCh == null) return;
     _reopenHere();
   }
@@ -848,6 +901,10 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     }
     final seq = ++_tuneSeq;
     final kind = _sourceKind;
+    _engineStopped = false;
+    _replayDone = false;
+    _waiting = false;
+    _pausedFor = 0;
     _screensaver(true);
     _tellPlaying();
     _reconnectAfter = null;
@@ -869,7 +926,6 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _freezeTimer?.cancel();
     _freezeTimer = null;
     _picture = false;
-    _engineStopped = false;
     if (!retry && _openedCh?.id != ch.id) {
       _zapCover = true;
       _zapCoverTimer?.cancel();
@@ -878,6 +934,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       });
     }
     _openedCh = ch;
+    _openedUri = uri;
     _retried = retry;
     _openedAt = DateTime.now();
     _catchPos = null;
@@ -923,9 +980,12 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       _watchdog?.cancel();
       return;
     }
-    // En pause avant l'image : rien à rouvrir.
-    if (_pausedAt != null) return;
-    final waited = DateTime.now().difference(_openedAt ?? DateTime.now());
+    // En pause avant l'image : rien à rouvrir, et ce temps ne compte pas.
+    if (_pausedAt != null) {
+      _pausedFor++;
+      return;
+    }
+    final waited = DateTime.now().difference(_openedAt ?? DateTime.now()) - Duration(seconds: _pausedFor);
     // A slow source is not ExoPlayer's fault: it keeps the channel (retry, then
     // the next source, as mpv would). It hands over only when it plays the
     // sound without a picture.
@@ -1128,12 +1188,13 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       _showBanner();
       return;
     }
-    final mine = ++_intent;
+    // Ne périme rien : le numéro peut ne pas exister.
+    final mine = _intent, ask = ++_numberAsk;
     setState(() => _status = '${_t('Recherche de la chaîne', 'Looking for channel', 'Поиск канала', '正在查找频道')} $n…');
     _showBanner(time: const Duration(seconds: 30));
     final all = await _client.allChannels();
     // Zappé entre-temps : ce numéro n'est plus attendu.
-    if (!mounted || mine != _intent) return;
+    if (!mounted || mine != _intent || ask != _numberAsk) return;
     if (all == null) {
       setState(() => _status = _t('Ma TV ne répond pas', 'Ma TV is not answering', 'Ma TV не отвечает', 'Ma TV 无响应'));
       _showBanner();
@@ -1177,9 +1238,19 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       return;
     }
     if (_replaying != null) {
-      final pos = _engine.position + Duration(seconds: seconds);
       final start = _replayStart;
       final from = _replayFrom;
+      if (_engineStopped && start != null) {
+        // Le moteur est arrêté : on déplace l'endroit où « Lecture » rouvrira.
+        final to = _replayAt.add(Duration(seconds: seconds));
+        _replayFrom = to.isBefore(start) ? start : to;
+        _replayPos = Duration.zero;
+        if (_pausedAt == null) _reopenHere();
+        setState(() => _status = seconds < 0 ? '−30 s' : '+30 s');
+        _showBanner(time: const Duration(seconds: 2));
+        return;
+      }
+      final pos = _engine.position + Duration(seconds: seconds);
       _trouble.seeked();
       if (pos < Duration.zero && start != null && from != null && from.isAfter(start)) {
         // Rouvert en cours de route : ce qui précède se redemande.
@@ -1241,9 +1312,9 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   }
 
   /// Sans tampon : l'image reprend dans la réserve du lecteur, ou au direct
-  /// s'il a été arrêté.
+  /// s'il a été arrêté ou coupé.
   void _resumeHere() {
-    if (_engineStopped) {
+    if (_engineStopped || !_picture) {
       _goLive();
       return;
     }
@@ -1265,6 +1336,17 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   /// PLAY/PAUSE: the picture stops; it starts again where it stopped, out of
   /// the buffer, so nothing is missed.
   void _playPause() {
+    if (_away.isAway) {
+      // Depuis la notification, écran éteint. Sans le droit au son, la lecture
+      // reprendra au retour ; des écouteurs branchés depuis le donnent.
+      final paused = _pausedAt != null;
+      if (!_away.comeBack() || !paused) return;
+    }
+    if (_failed && _pausedAt == null) {
+      // Rien ne joue : « Lecture » fait ce que dit le message.
+      _tryNextSource();
+      return;
+    }
     if (_replaying != null) {
       if (_catchUp) {
         final at = _pausedAt;
@@ -1308,7 +1390,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   /// direct, le téléphone reste éveillé : il demande à Ma TV de garder la suite.
   void _tellPlaying() => unawaited(VjodBackgroundPlayback.update(
         this,
-        playing: _pausedAt == null && !_away.isAway,
+        playing: _pausedAt == null && !_engineStopped && !_replayDone && !_away.isAway,
         awake: _holdTimer?.isActive ?? false,
       ));
 
@@ -1392,6 +1474,13 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     _replayWait?.cancel();
     _replayWait = Timer(const Duration(milliseconds: 1200), () {
       if (!mounted || mine != _intent || _picture || _replaying == null || _away.isAway) return;
+      if (_engine.position > position + const Duration(milliseconds: 300)) {
+        // mpv annonce aussi des erreurs sans suite : l'image avance toujours.
+        _picture = true;
+        _replayCuts.remove(now);
+        setState(() => _status = null);
+        return;
+      }
       _reopenHere();
     });
   }
@@ -1433,6 +1522,8 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
       _status = _t('Replay terminé · OK pour revenir au direct', 'Replay finished · OK to go back to live', 'Повтор окончен · OK — в эфир', '回放结束 · 按 OK 回到直播');
       _failed = true;
     });
+    _replayDone = true;
+    _tellPlaying();
     _showBanner(time: const Duration(minutes: 5));
     _screensaver(false);
   }
@@ -1555,7 +1646,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     final now = DateTime.now();
     final elapsed = now.difference(_catchAt ?? now);
     _catchAt = now;
-    if (_pausedAt != null) {
+    if (_pausedAt != null || _away.isAway) {
       _catchPos = null;
       return;
     }
@@ -1908,6 +1999,7 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
 
   /// Un réglage change (qualité, lecteur) : rouvrir au même endroit.
   void _reopenSame() {
+    if (_replayDone) return;
     if (_replaying != null && _picture) _replayPos = _engine.position;
     _reopenHere();
   }

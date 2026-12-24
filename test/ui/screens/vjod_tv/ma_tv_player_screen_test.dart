@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:moonfin/data/services/sport/match_catch_up.dart';
+import 'package:moonfin/data/services/vjod/background_playback.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_health.dart';
+import 'package:moonfin/playback/iptv_exo_policy.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/screens/vjod_tv/ma_tv_player_screen.dart';
 import 'package:moonfin/ui/screens/vjod_tv/vjod_player_band.dart';
@@ -72,6 +74,12 @@ void main() {
       }
       await tester.pump();
       expect(find.textContaining('Pas de chaîne 99'), findsWidgets);
+      // Puis il s'en va, bandeau rouvert compris.
+      await tester.pump(const Duration(seconds: 8));
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(find.text('Revenir au direct'), findsNothing);
+      expect(find.text('Chaînes'), findsOneWidget);
+      expect(find.textContaining('Pas de chaîne 99'), findsNothing);
       await h.leave(tester);
     });
 
@@ -212,13 +220,35 @@ void main() {
       h.kept = DateTime.now().subtract(_hour);
       await h.open(tester, five);
       h.engine.picture();
+      await key(tester, LogicalKeyboardKey.mediaRewind);
+      expect(last(), '/tv/shift/c1.ts');
+      h.engine.picture();
       h.slowShift = Completer<void>();
       await key(tester, LogicalKeyboardKey.mediaRewind);
-      await key(tester, LogicalKeyboardKey.channelUp);
+      await tester.tap(find.text('Revenir au direct'));
+      await h.settle(tester);
+      expect(last(), '/tv/play/c1.ts');
       h.slowShift!.complete();
       await h.settle(tester);
-      expect(last(), '/tv/play/c2.ts');
-      expect(h.engine.opened, hasLength(2));
+      expect(last(), '/tv/play/c1.ts');
+      await h.leave(tester);
+    });
+
+    testWidgets('différé perdu pendant une panne de Ma TV : le direct, pas un écran figé', (tester) async {
+      h.kept = DateTime.now().subtract(_hour);
+      await h.open(tester, five);
+      h.engine.picture();
+      await key(tester, LogicalKeyboardKey.mediaRewind);
+      h.engine.picture();
+      await tester.pump();
+      h.kept = null;
+      MaTvHealth.instance.failed(() async => false);
+      h.engine.fail();
+      await tester.pump(const Duration(seconds: 12));
+      expect(MaTvHealth.instance.down.value, isTrue);
+      MaTvHealth.instance.answered();
+      await h.settle(tester);
+      expect(last(), '/tv/play/c1.ts');
       await h.leave(tester);
     });
 
@@ -272,6 +302,62 @@ void main() {
       await h.leave(tester);
     });
 
+    testWidgets('ExoPlayer ne sait pas lire le replay : mpv, à la même adresse', (tester) async {
+      final exo = FakeExoTvEngine()..lastTrouble = ExoTrouble.exo;
+      h.engine = exo;
+      final p = MaTvPlayerHarness.program('Hier', startedAgo: const Duration(hours: 20), length: _hour);
+      await h.open(tester, five, replay: p);
+      exo.fail();
+      await h.settle(tester);
+      expect(exo.opened, hasLength(2));
+      expect(exo.opened.last, exo.opened.first);
+      await h.leave(tester);
+    });
+
+    testWidgets('une erreur sans suite de mpv ne rouvre rien', (tester) async {
+      final p = MaTvPlayerHarness.program('Hier', startedAgo: const Duration(hours: 20), length: _hour);
+      await h.open(tester, five, replay: p);
+      h.engine.picture();
+      h.engine.position = const Duration(minutes: 10);
+      await tester.pump();
+      h.engine.fail();
+      await tester.pump(const Duration(milliseconds: 500));
+      h.engine.position = const Duration(minutes: 10, seconds: 1);
+      await tester.pump(const Duration(seconds: 2));
+      expect(h.engine.opened, hasLength(1));
+      await h.leave(tester);
+    });
+
+    testWidgets('un numéro inconnu n\'empêche pas la reprise après une coupure', (tester) async {
+      final p = MaTvPlayerHarness.program('Hier', startedAgo: const Duration(hours: 20), length: _hour);
+      await h.open(tester, five, replay: p);
+      h.engine.picture();
+      await tester.pump();
+      h.engine.fail();
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit9);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(seconds: 2));
+      expect(h.engine.opened, hasLength(2));
+      await h.leave(tester);
+    });
+
+    testWidgets('coupé en pause : reculer déplace l\'endroit où la lecture reprend', (tester) async {
+      final p = MaTvPlayerHarness.program('Hier', startedAgo: const Duration(hours: 20), length: _hour);
+      await h.open(tester, five, replay: p);
+      final start = startOf(h.engine.opened.single);
+      h.engine.picture();
+      h.engine.position = const Duration(minutes: 20);
+      await tester.pump(const Duration(seconds: 3));
+      await key(tester, LogicalKeyboardKey.mediaPause);
+      h.engine.fail();
+      await h.settle(tester);
+      await key(tester, LogicalKeyboardKey.mediaRewind);
+      expect(h.engine.opened, hasLength(1));
+      await key(tester, LogicalKeyboardKey.mediaPlay);
+      expect(startOf(h.engine.opened.last) - start, 20 * 60 - 30);
+      await h.leave(tester);
+    });
+
     testWidgets('« Depuis le début » d\'une émission en cours continue au bout', (tester) async {
       final p = MaTvPlayerHarness.program('En cours', startedAgo: const Duration(minutes: 30), length: const Duration(minutes: 80));
       await h.open(tester, five, replay: p);
@@ -296,6 +382,13 @@ void main() {
       await h.settle(tester);
       expect(find.textContaining('Replay terminé'), findsWidgets);
       expect(h.screensaver.holders, isEmpty);
+      // Une panne de Ma TV pendant la nuit ne le relance pas.
+      MaTvHealth.instance.failed(() async => false);
+      await tester.pump(const Duration(seconds: 12));
+      expect(MaTvHealth.instance.down.value, isTrue);
+      MaTvHealth.instance.answered();
+      await h.settle(tester);
+      expect(h.engine.opened, hasLength(1));
       await key(tester, LogicalKeyboardKey.enter);
       expect(last(), '/tv/play/c1.ts');
       expect(h.screensaver.holders, hasLength(1));
@@ -320,10 +413,22 @@ void main() {
       await h.settle(tester);
     }
 
+    void life(WidgetTester tester, List<AppLifecycleState> states) {
+      for (final s in states) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+    }
+
+    const away = [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused];
+    const back = [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed];
+
+    var stopped = 0;
     final sent = <Map<Object?, Object?>>[];
     setUp(() {
+      stopped = 0;
       sent.clear();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (c) async {
+        if (c.method == 'stop') stopped++;
         if (c.method == 'start') sent.add(c.arguments as Map<Object?, Object?>);
         return c.method == 'headphones' ? false : true;
       });
@@ -357,6 +462,42 @@ void main() {
       expect(find.text('accueil'), findsOneWidget);
       expect(h.engine.opened, hasLength(1));
       await tester.pump(const Duration(seconds: 15));
+    }, variant: _android);
+
+    testWidgets('« Arrêter » écran éteint rend le téléphone tout de suite', (tester) async {
+      PlatformDetection.setTvMode(false);
+      await h.open(tester, five);
+      h.engine.picture();
+      await tester.pump();
+      life(tester, away);
+      stopped = 0;
+      await command(tester, 'stop');
+      expect(h.engine.log.last, 'stop');
+      expect(stopped, 1);
+      life(tester, back);
+      await h.settle(tester);
+      expect(find.byType(MaTvPlayerScreen), findsNothing);
+      await tester.pump(const Duration(seconds: 15));
+    }, variant: _android);
+
+    testWidgets('« Avec écouteurs », sans écouteurs : la 2e chaîne ouverte revient aussi', (tester) async {
+      PlatformDetection.setTvMode(false);
+      await VjodBackgroundPlayback.setMode(VjodBackgroundMode.headphones);
+      await h.open(tester, five);
+      await h.leave(tester);
+      await h.open(tester, five);
+      h.engine.picture();
+      await tester.pump();
+      final before = h.engine.opened.length;
+      life(tester, away);
+      await tester.pump();
+      // « Lecture », sans le droit au son : ce sera au retour.
+      await command(tester, 'playPause');
+      expect(h.engine.opened, hasLength(before));
+      life(tester, back);
+      await h.settle(tester);
+      expect(h.engine.opened, hasLength(before + 1));
+      await h.leave(tester);
     }, variant: _android);
 
     testWidgets('pause depuis la notification : « Lecture » s\'y affiche, et la suite est gardée', (tester) async {

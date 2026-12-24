@@ -20,6 +20,15 @@ class AppAway with WidgetsBindingObserver {
   bool _away = false;
   bool get isAway => _away;
 
+  /// Le son a de nouveau le droit de jouer, appli toujours derrière (écouteurs
+  /// branchés puis « Lecture » dans la notification). Vrai si c'est reparti.
+  bool comeBack() {
+    if (!_away || !VjodBackgroundPlayback.keepsPlaying) return false;
+    _away = false;
+    onBack();
+    return true;
+  }
+
   void attach() => WidgetsBinding.instance.addObserver(this);
   void detach() => WidgetsBinding.instance.removeObserver(this);
 

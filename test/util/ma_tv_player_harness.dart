@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
 import 'package:moonfin/data/services/vjod/tv_sources.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/playback/iptv_exo_policy.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/screens/vjod_tv/ma_tv_player_screen.dart';
 import 'package:moonfin/ui/screens/vjod_tv/tv_engine.dart';
@@ -76,6 +77,16 @@ class FakeTvEngine implements TvEngine {
   Widget view() => const ColoredBox(color: Colors.black);
   @override
   Future<void> dispose() async => log.add('dispose');
+}
+
+/// Le même, pris pour ExoPlayer : [lastTrouble] dit ce qui a raté.
+class FakeExoTvEngine extends FakeTvEngine implements ExoTvEngine {
+  @override
+  ExoTrouble lastTrouble = ExoTrouble.unknown;
+  @override
+  bool get isPlaying => false;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _FakeMaTv extends MaTvClient {
@@ -176,6 +187,7 @@ class MaTvPlayerHarness {
     final store = PreferenceStore();
     await store.init();
     prefs = UserPreferences(store);
+    GetIt.instance.registerSingleton<PreferenceStore>(store);
     GetIt.instance.registerSingleton<UserPreferences>(prefs);
     GetIt.instance.registerSingleton<ScreensaverController>(screensaver);
     MaTvPlayerScreen.engineForTest = () => engine;
