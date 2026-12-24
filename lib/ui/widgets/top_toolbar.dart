@@ -291,6 +291,10 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
   /// La barre qui a publié les onglets du bas (VJOD 5.43).
   static _TopToolbarState? _bottomTabsPublisher;
 
+  /// Ce que « Plus » ouvre, tel qu'au dernier dessin : la barre du bas garde
+  /// le même bouton quand un onglet arrive derrière lui.
+  List<VjodNavItem> _moreTabs = const [];
+
   bool get _isCurrentRoute => ModalRoute.of(context)?.isCurrent ?? true;
 
   void _onEnRouteCount() {
@@ -1086,6 +1090,9 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
   /// dire (matchs du jour de Ma TV ou Sportarr relié), jamais en mode enfant.
   bool get _sportConfigured => !_kidsMode && sportTabVisible();
 
+  bool get _seerrOn =>
+      !_kidsMode && GetIt.instance<PluginSyncService>().seerrAvailable;
+
   bool get _isGamesActive {
     final route = widget.activeRoute ?? '';
     return route.startsWith('/games') ||
@@ -1151,8 +1158,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     final series = _libraryOfType('tvshows');
     final games = _gamesLibrary;
     final sport = _sportConfigured;
-    final seerr =
-        !_kidsMode && GetIt.instance<PluginSyncService>().seerrAvailable;
+    final seerr = _seerrOn;
     final narrow = TopToolbar.vjodNarrow(context);
     final tabs = <VjodNavItem>[
       VjodNavItem(
@@ -1174,14 +1180,24 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           label: l10n.vjodTabMovies,
           icon: Icons.movie_outlined,
           selected: _isCatalogueActive(tv: false),
-          onTap: () => _openCatalogue(movies, tv: false, seerr: seerr),
+          // Lu à l'appui : la barre du bas garde ces onglets tant que leur nom
+          // ne change pas, et les bibliothèques arrivent souvent après.
+          onTap: () => _openCatalogue(
+            _libraryOfType('movies'),
+            tv: false,
+            seerr: _seerrOn,
+          ),
         ),
       if (series != null || seerr)
         VjodNavItem(
           label: l10n.vjodTabSeries,
           icon: Icons.tv_rounded,
           selected: _isCatalogueActive(tv: true),
-          onTap: () => _openCatalogue(series, tv: true, seerr: seerr),
+          onTap: () => _openCatalogue(
+            _libraryOfType('tvshows'),
+            tv: true,
+            seerr: _seerrOn,
+          ),
         ),
       // VJOD 5.33 : avec Ma TV, un seul onglet « Direct » réunit la TV et le
       // Replay ; le guide, la liste des chaînes et tout le replay s'ouvrent
@@ -1233,6 +1249,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           selected: _isGamesActive,
           onTap: () {
             if (_isGamesActive) return;
+            final games = _gamesLibrary;
             if (games != null) {
               _openLibrary(games);
             } else {
@@ -1300,7 +1317,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
         },
         dropped: const {'Replay'},
       );
-      final more = split.more;
+      final more = _moreTabs = split.more;
       final enRoute = TopToolbar.vjodEnRouteCount.value;
       published = [
         ...split.bar,
@@ -1313,7 +1330,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
                     enRoute > 0
                 ? enRoute
                 : null,
-            onTap: () => _openMoreTabs(more),
+            onTap: () => _openMoreTabs(_moreTabs),
           ),
       ];
     }
