@@ -42,6 +42,16 @@ class MaTvMultiviewScreen extends StatefulWidget {
   @visibleForTesting
   static MaTvClient? clientForTest;
 
+  /// L'écran partagé ouvert : la notification est celle du lecteur dessous, qui
+  /// lui passe ses ordres.
+  static _MaTvMultiviewScreenState? _open;
+
+  /// Appli derrière : écouteurs débranchés, ou « Arrêter ».
+  static void goAway() => _open?._away.goAway();
+
+  /// « Lecture » dans la notification, le son étant de nouveau permis.
+  static void comeBack() => _open?._away.comeBack();
+
   const MaTvMultiviewScreen({super.key, required this.channels, required this.first, this.tiles = 2});
 
   @override
@@ -70,6 +80,7 @@ class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> with WidgetsB
     SchedulerBinding.instance.addTimingsCallback(_onTimings);
     WidgetsBinding.instance.addObserver(this);
     _away.attach();
+    MaTvMultiviewScreen._open = this;
   }
 
   void _screensaver(bool on) {
@@ -116,6 +127,7 @@ class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> with WidgetsB
     SchedulerBinding.instance.removeTimingsCallback(_onTimings);
     WidgetsBinding.instance.removeObserver(this);
     _away.detach();
+    if (identical(MaTvMultiviewScreen._open, this)) MaTvMultiviewScreen._open = null;
     _screensaver(false);
     unawaited(_memorySub?.cancel());
     if (_several) unawaited(MaTvMultiview.setOpen(false));

@@ -118,6 +118,33 @@ void main() {
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   });
 
+  testWidgets('« Arrêter » écran éteint coupe aussi l\'écran partagé', (tester) async {
+    await h.open(tester, chans);
+    h.engine.picture();
+    await tester.pump();
+    final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+    // Comme le menu du lecteur, sans dépendre de la puissance de l'appareil.
+    unawaited(nav.push(MaterialPageRoute<MaTvChannel>(builder: (_) => MaTvMultiviewScreen(channels: chans, first: chans[0]))));
+    await h.settle(tester);
+    engines.single.picture();
+    await tester.pump();
+    for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    expect(engines.single.log.last, 'open');
+    MaTvMultiviewScreen.goAway();
+    await tester.pump();
+    expect(engines.single.log.last, 'dispose');
+    MaTvMultiviewScreen.comeBack();
+    await h.settle(tester);
+    expect(engines, hasLength(2));
+    for (final s in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    await h.leave(tester);
+    await tester.pump(const Duration(seconds: 30));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   group('Guide', () {
     Map<String, Object?> one(String id, String title, DateTime at) => {
       id: [
@@ -129,6 +156,7 @@ void main() {
       h.guide.addAll([() async => null, () async => one('c1', 'Enfin là', DateTime.now())]);
       await show(tester, MaTvGuideScreen(channels: chans, startIndex: 0));
       expect(find.textContaining('Enfin là'), findsNothing);
+      expect(find.textContaining('Ma TV ne répond pas'), findsOneWidget);
       await tester.pump(const Duration(seconds: 6));
       await h.settle(tester);
       expect(find.textContaining('Enfin là'), findsWidgets);

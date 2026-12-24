@@ -79,6 +79,8 @@ class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
   Timer? _clock;
   Timer? _fetchTimer;
   Timer? _retryTimer;
+  static const _firstRetry = Duration(seconds: 5);
+  Duration _retryIn = _firstRetry;
   String? _toast;
   Timer? _toastTimer;
   Set<String> _favorites = {};
@@ -180,9 +182,12 @@ class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
       // Ma TV n'a pas répondu : ces lignes seront redemandées.
       _asked.removeAll(ids);
       _retryTimer?.cancel();
-      _retryTimer = Timer(const Duration(seconds: 5), () => unawaited(_fetch()));
+      _retryTimer = Timer(_retryIn, () => unawaited(_fetch()));
+      if (_retryIn == _firstRetry) _say(_tn('Ma TV ne répond pas, nouvel essai…', 'Ma TV is not answering, trying again…', 'Ma TV не отвечает, новая попытка…', 'Ma TV 无响应，正在重试…'));
+      if (_retryIn < const Duration(minutes: 1)) _retryIn *= 2;
       return;
     }
+    _retryIn = _firstRetry;
     setState(() => _progs.addAll(got));
   }
 

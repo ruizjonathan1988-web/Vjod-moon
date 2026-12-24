@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../../../util/vjod_log.dart';
 import 'ma_tv.dart';
 import 'ma_tv_ad_breaks.dart';
 
@@ -134,7 +135,12 @@ class MaTvRecorder {
     if (s == null) return null;
     try {
       final r = await http.get(s.endpoint('/tv/api/rec')).timeout(_timeout);
-      if (r.statusCode != 200) return null;
+      if (r.statusCode != 200) {
+        vjodLogError('Enregistrements : liste', 'code ${r.statusCode}');
+        // Un Ma TV qui n'enregistre pas : rien à cacher ni à marquer.
+        if (r.statusCode == 404) last ??= const MaTvRecordings();
+        return null;
+      }
       final j = jsonDecode(utf8.decode(r.bodyBytes));
       if (j is! Map) return null;
       final out = MaTvRecordings(
@@ -152,7 +158,8 @@ class MaTvRecorder {
       );
       last = out;
       return out;
-    } catch (_) {
+    } catch (e) {
+      vjodLogError('Enregistrements : liste', e);
       return null;
     }
   }
