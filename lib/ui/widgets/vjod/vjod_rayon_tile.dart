@@ -67,6 +67,7 @@ class VjodRayonTile extends StatelessWidget {
   /// Le grand rayon du moment : titre en Anton.
   final bool large;
   final bool autofocus;
+  final FocusNode? focusNode;
   final VoidCallback onTap;
 
   const VjodRayonTile({
@@ -82,6 +83,7 @@ class VjodRayonTile extends StatelessWidget {
     this.icon,
     this.large = false,
     this.autofocus = false,
+    this.focusNode,
   });
 
   @override
@@ -96,6 +98,7 @@ class VjodRayonTile extends StatelessWidget {
       onTap: onTap,
       child: VjodFocusable(
         autofocus: autofocus,
+        focusNode: focusNode,
         onTap: onTap,
         builder: (context, focused) => Padding(
           padding: EdgeInsets.all(ringOf(s)),
