@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:gamepads/gamepads.dart';
@@ -13,13 +14,16 @@ import 'package:go_router/go_router.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/services/retro_artwork/retro_artwork_activity_gate.dart';
+import 'package:moonfin/data/services/vjod/ma_tv_reports.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/playback/game_failure.dart';
 import 'package:moonfin/playback/game_netplay.dart';
 import 'package:moonfin/playback/game_pile_mark.dart';
 import 'package:moonfin/playback/native_game_player.dart';
 import 'package:moonfin/ui/screens/playback/native_controller_mapping_screen.dart';
 import 'package:moonfin/ui/screens/playback/native_game_player_screen.dart';
 import 'package:moonfin/util/core_input_descriptors.dart';
+import 'package:moonfin/util/focus/gamepad/gamepad_suppressor.dart';
 import 'package:moonfin/util/game_cores.dart';
 import 'package:moonfin/util/game_storage.dart';
 import 'package:moonfin/util/native_controller_mapping.dart';
@@ -129,8 +133,16 @@ class _FakeGamesApi extends GamesApi {
     String destPath, {
     void Function(int received, int total)? onProgress,
   }) async {
+    romDownloads++;
+    final error = downloadError;
+    if (error != null) throw error;
     await File(destPath).writeAsBytes([1, 2, 3]);
   }
+
+  int romDownloads = 0;
+
+  /// La connexion coupe pendant le téléchargement du jeu.
+  Object? downloadError;
 
   @override
   Future<void> downloadBios(
@@ -235,6 +247,16 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
   /// Le moteur refuse de démarrer, avec cette erreur.
   Object? loadError;
 
+  /// Retient le moteur pendant qu'il charge le jeu.
+  Completer<void>? pendingLoad;
+
+  /// Le moteur meurt dès ses premières images.
+  String? diesOnStart;
+
+  /// load, start et stop, dans l'ordre.
+  final List<String> calls = [];
+  int get loadCount => calls.where((call) => call == 'load').length;
+
   /// Les réglages lus sans lancer de jeu, pour l'écran d'erreur.
   List<GameCoreOption> probed = const [];
 
@@ -250,6 +272,8 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
     bool hardwareRenderingEnabled = true,
   }) async {
     loadOptions = options;
+    calls.add('load');
+    await pendingLoad?.future;
     final error = loadError;
     if (error != null) throw error;
     this.hardwareRenderingEnabled = hardwareRenderingEnabled;
@@ -264,7 +288,12 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
   }
 
   @override
-  Future<void> start() async {}
+  Future<void> start() async {
+    calls.add('start');
+    final message = diesOnStart;
+    if (message != null) emitError(message);
+  }
+
   @override
   Future<void> pause() async {
     pauseCount++;
@@ -279,6 +308,7 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
   Future<void> restart() async {}
   @override
   Future<void> stop() async {
+    calls.add('stop');
     stopCount++;
   }
 
@@ -296,9 +326,12 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
   /// Les sauvegardes données au moteur, dans l'ordre.
   final List<List<int>> loadedStates = [];
   bool loadStateResult = true;
+  Object? loadStateError;
 
   @override
   Future<bool> loadState(Uint8List data) async {
+    final error = loadStateError;
+    if (error != null) throw error;
     loadedStates.add(data);
     return loadStateResult;
   }
@@ -306,8 +339,11 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
   Future<void> setFastForward(int factor) async {}
   @override
   Future<void> pulseButton(int index, {int durationMs = 150}) async {}
+  /// Les boutons envoyés au jeu par le clavier.
+  final List<int> masks = [];
+
   @override
-  Future<void> setInput(int port, int mask) async {}
+  Future<void> setInput(int port, int mask) async => masks.add(mask);
   @override
   Future<List<GameCoreOption>> getOptions() async => options;
   @override
@@ -375,6 +411,9 @@ void main() {
   late _MockMediaServerClient client;
   late _FakeNativeGamePlayer player;
   late _FakeGamesApi gamesApi;
+
+  /// Les pannes parties vers Ma TV.
+  late List<MaTvReport> reports;
 
   const nativeControl = MethodChannel('moonfin/native_game_control');
 
@@ -537,6 +576,8 @@ void main() {
       RetroArtworkActivityGate(),
     );
     player = _FakeNativeGamePlayer();
+    reports = [];
+    sendGameFailure = (report, key) => reports.add(report);
   });
 
   tearDown(() async {
@@ -1408,6 +1449,198 @@ void main() {
       await tester.tap(reset);
       await tester.pumpAndSettle();
       expect(String.fromCharCodes(gamesApi.saves[own]!), 'option=bon');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  final retry = find.text('Réessayer');
+
+  /// « Réessayer » sous la télécommande, sans rien avoir touché.
+  bool retryFocused() =>
+      FocusManager.instance.primaryFocus?.debugLabel == 'Réessayer';
+
+  testWidgets('connexion coupée : une phrase simple, « Réessayer » déjà choisi, '
+      'et le jeu part au deuxième essai', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.downloadError = DioException.connectionError(
+        requestOptions: RequestOptions(path: 'https://serveur.exemple/jeu.sfc'),
+        reason: 'Connection reset',
+      );
+      await openGame(tester, until: retry);
+      expect(find.text(gameConnectionLostMessage), findsOneWidget);
+      expect(find.textContaining('DioException'), findsNothing);
+      // Un autre lecteur n'y changerait rien.
+      expect(find.textContaining('EmulatorJS'), findsNothing);
+      await tester.pump();
+      expect(retryFocused(), isTrue);
+      // La manette de l'ordinateur, lue par l'appli, y arrive aussi.
+      expect(GamepadSuppressor.suppressed, isFalse);
+      expect(reports.single.message, contains('réseau, connectionError'));
+      expect(reports.single.message, isNot(contains('exemple')));
+      expect(reports.single.where, 'jeu');
+
+      gamesApi.downloadError = null;
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await letDiskWork(
+        tester,
+        done: () => find.byType(Texture).evaluate().isNotEmpty,
+      );
+      expect(retry, findsNothing);
+      expect(gamesApi.romDownloads, 2);
+      expect(GamepadSuppressor.suppressed, isTrue);
+
+      // Et le clavier joue de nouveau.
+      player.masks.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      expect(player.masks, [1, 0]);
+
+      await tester.pumpWidget(const SizedBox());
+      expect(GamepadSuppressor.suppressed, isFalse);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('« Réessayer » deux fois de suite n\'ouvre qu\'un jeu', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      player.loadError = PlatformException(code: 'load_failed');
+      await openGame(tester, until: retry);
+      expect(find.text('L\'émulateur de ce jeu ne démarre pas.'), findsOneWidget);
+      expect(reports.single.message, contains('moteur, load_failed'));
+      expect(reports.single.title, isEmpty);
+
+      player.loadError = null;
+      await tester.tap(retry);
+      await tester.tap(retry, warnIfMissed: false);
+      await letDiskWork(
+        tester,
+        done: () => find.byType(Texture).evaluate().isNotEmpty,
+      );
+      await letDiskWork(tester);
+      expect(player.loadCount, 2);
+      expect(find.byType(Texture), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('moteur mort dès ses premières images : l\'erreur, pas un écran '
+      'figé, et on peut réessayer', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      player.diesOnStart = 'The emulator core stopped unexpectedly.';
+      await openGame(tester, until: retry);
+      await letDiskWork(tester);
+      expect(find.text(gameStoppedMessage), findsOneWidget);
+      // Cette phrase-là n'apprend rien à personne.
+      expect(find.textContaining('unexpectedly'), findsNothing);
+      expect(find.byType(Texture), findsNothing);
+      expect(player.loadedStates, isEmpty);
+      expect(player.calls.last, 'stop');
+      expect(retryFocused(), isTrue);
+
+      player.diesOnStart = null;
+      await tester.tap(retry);
+      await letDiskWork(
+        tester,
+        done: () => find.byType(Texture).evaluate().isNotEmpty,
+      );
+      expect(find.text(gameStoppedMessage), findsNothing);
+      expect(player.loadedStates, [
+        [9, 9, 9],
+      ]);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('Retour pendant un nouvel essai : le jeu ne part pas derrière la '
+      'fiche', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      player.loadError = PlatformException(code: 'load_failed');
+      await openGame(tester, until: retry);
+      player.loadError = null;
+      final loading = player.pendingLoad = Completer<void>();
+      await tester.tap(retry);
+      await letDiskWork(tester, done: () => player.loadCount == 2);
+
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pump();
+      // L'écran est encore là le temps de l'animation.
+      expect(find.byType(NativeGamePlayerScreen), findsOneWidget);
+      loading.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('home'), findsOneWidget);
+      expect(player.calls, isNot(contains('start')));
+      expect(player.calls.last, 'stop');
+      expect(reports, hasLength(1));
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('moteur mort dans le menu : l\'erreur se lit, sans menu par-dessus '
+      'ni « Réessayer » qui perdrait la partie', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      await openGame(tester);
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Reprendre'), findsOneWidget);
+
+      player.emitError('Missing file scph5501.bin');
+      await tester.pumpAndSettle();
+      expect(find.text('Reprendre'), findsNothing);
+      expect(find.text(gameStoppedMessage), findsOneWidget);
+      expect(find.text('Missing file scph5501.bin'), findsOneWidget);
+      expect(retry, findsNothing);
+      expect(reports.single.message, contains('Missing file'));
+      expect(reports.single.message, isNot(contains('scph5501')));
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('invité : après un essai raté, il entre bien chez son ami et sa '
+      'sauvegarde reste à l\'abri', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      // Premier essai : l'ami est injoignable, puis le moteur lâche en
+      // reprenant la partie de l'invité.
+      var inside = false;
+      mockNetplay(
+        () => inside
+            ? guestStatus(phase: 2, frame: 120, myPorts: 2)
+            : guestStatus(phase: 3, end: 2),
+      );
+      player.loadStateError = PlatformException(code: 'casse');
+      await openGame(
+        tester,
+        netplay: const NetplaySetup.join('100.64.0.2'),
+        until: retry,
+      );
+
+      inside = true;
+      player.loadStateError = null;
+      await tester.tap(retry);
+      await letDiskWork(
+        tester,
+        done: () => find.byType(Texture).evaluate().isNotEmpty,
+      );
+      expect(player.loadedStates, isEmpty);
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(find.text('Reprendre'), findsOneWidget);
+      expect(find.text('Sauvegarder la partie'), findsNothing);
+      expect(find.text('Charger la sauvegarde'), findsNothing);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
