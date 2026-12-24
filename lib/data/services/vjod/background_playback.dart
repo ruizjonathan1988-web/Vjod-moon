@@ -48,6 +48,7 @@ class VjodBackgroundPlayback {
   static bool _bound = false;
   static String _title = '';
   static String _text = '';
+  static bool _playing = true;
 
   /// Whether this device may play on in the background (phone or tablet on
   /// Android; set per device, on by default).
@@ -125,13 +126,16 @@ class VjodBackgroundPlayback {
     await _send(playing: true);
   }
 
-  /// The channel changed, or the picture was paused.
-  static Future<void> update(Object owner, {String? title, String? text, bool playing = true}) async {
-    if (!identical(owner, _owner)) return;
-    final changed = (title != null && title != _title) || (text != null && text != _text);
+  /// The channel changed, or the picture was paused or resumed ([playing] left
+  /// out: no change). The service lets the processor and the Wi-Fi sleep while
+  /// paused.
+  static Future<void> update(Object owner, {String? title, String? text, bool? playing}) async {
+    if (!identical(owner, _owner) || !enabled) return;
+    final changed = (title != null && title != _title) || (text != null && text != _text) ||
+        (playing != null && playing != _playing);
     _title = title ?? _title;
     _text = text ?? _text;
-    if (changed || !playing) await _send(playing: playing);
+    if (changed) await _send(playing: playing ?? _playing);
   }
 
   /// The player closes.
@@ -143,6 +147,7 @@ class VjodBackgroundPlayback {
   }
 
   static Future<void> _send({required bool playing}) async {
+    _playing = playing;
     try {
       await _channel.invokeMethod<bool>('start', {'title': _title, 'text': _text, 'playing': playing});
     } catch (_) {}
