@@ -22,7 +22,9 @@ VjodNavItem _t(String l) => VjodNavItem(label: l, onTap: () {});
 
 /// Les bibliothèques, rendues seulement quand le test le décide.
 class _LateViews extends ChangeNotifier implements UserViewsRepository {
-  final answer = Completer<List<AggregatedLibrary>>();
+  /// Créée au premier appel, donc dans le test : créée dans `setUp`, elle ne
+  /// répondrait qu'une fois le test fini.
+  late final answer = Completer<List<AggregatedLibrary>>();
 
   @override
   Future<List<AggregatedLibrary>> getUserViews() => answer.future;

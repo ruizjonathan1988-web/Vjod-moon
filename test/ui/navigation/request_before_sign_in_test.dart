@@ -51,6 +51,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         navigatorKey: appRouter.routerDelegate.navigatorKey,
+        // The app wraps its navigator in an overlay the same way.
+        builder: (_, child) =>
+            Overlay(initialEntries: [OverlayEntry(builder: (_) => child!)]),
         locale: const Locale('fr'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
