@@ -11,6 +11,7 @@ on:
     paths:
       - 'integration_test/essais/**'
       - 'tool/essais/**'
+      - 'test_driver/essais.dart'
       - '.github/workflows/essais-appareils.yml'
 
 permissions:
@@ -68,11 +69,11 @@ jobs:
           arch: x86_64
           target: default
           cores: 4
-          ram-size: 3072M
+          ram-size: 2560M
           disk-size: 6G
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash tool/essais/lancer.sh ${{ matrix.appareil }}
+          script: bash tool/essais/lancer.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
