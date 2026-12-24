@@ -41,6 +41,7 @@ void main() {
         expect(File(art!).existsSync(), isTrue, reason: '$art manque');
       }
       expect(File(vjodAllGenresArt).existsSync(), isTrue);
+      expect(File(vjodBooksMusicArt).existsSync(), isTrue);
     });
 
     test('un genre trouve son dessin en français comme en anglais', () {
@@ -60,6 +61,7 @@ void main() {
     test('aucun dessin livré ne sert à rien', () {
       final servis = {
         vjodAllGenresArt,
+        vjodBooksMusicArt,
         for (final c in vjodCollections) ?vjodCollectionArt(c.id),
         for (final g in const [
           'Action', 'Aventure', 'Animation', 'Comédie', 'Romance', 'Fantastique', 'Mystère',

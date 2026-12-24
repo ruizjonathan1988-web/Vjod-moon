@@ -75,6 +75,7 @@ import '../navigation/app_router.dart';
 import 'adaptive/sf_symbol.dart';
 import 'vjod/vjod_widgets.dart';
 import 'vjod/vjod_phone_tabs.dart';
+import 'vjod/vjod_section.dart';
 import '../../util/vjod_light.dart';
 import '../../util/while_seen.dart';
 
@@ -1166,6 +1167,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
         icon: Icons.home_rounded,
         selected: _isActive(Destinations.home),
         focusNode: narrow ? null : _homeFocus,
+        section: VjodSection.accueil,
         onTap: () {
           if (_isActive(Destinations.home)) {
             homeRefreshBus.request(newMediaBar: true);
@@ -1179,6 +1181,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
         VjodNavItem(
           label: l10n.vjodTabMovies,
           icon: Icons.movie_outlined,
+          section: VjodSection.films,
           selected: _isCatalogueActive(tv: false),
           // Lu à l'appui : la barre du bas garde ces onglets tant que leur nom
           // ne change pas, et les bibliothèques arrivent souvent après.
@@ -1192,6 +1195,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
         VjodNavItem(
           label: l10n.vjodTabSeries,
           icon: Icons.tv_rounded,
+          section: VjodSection.series,
           selected: _isCatalogueActive(tv: true),
           onTap: () => _openCatalogue(
             _libraryOfType('tvshows'),
@@ -1207,6 +1211,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           label: 'Direct',
           icon: Icons.live_tv_rounded,
           selected: _isDirectActive,
+          section: VjodSection.direct,
           onTap: () {
             if (_isActive(Destinations.direct)) return;
             context.navigateTopLevel(Destinations.direct);
@@ -1220,6 +1225,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
         label: l10n.vjodTvTab,
         icon: Icons.live_tv_rounded,
         selected: _isTvActive,
+        section: VjodSection.direct,
         onTap: () {
           if (_isTvActive) return;
           context.navigateTopLevel(_tvRoute);
@@ -1232,6 +1238,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
         label: 'Replay',
         icon: Icons.replay_rounded,
         selected: _isActive(Destinations.replay),
+        section: VjodSection.direct,
         onTap: () {
           if (_isActive(Destinations.replay)) return;
           context.navigateTopLevel(Destinations.replay);
@@ -1247,6 +1254,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           label: 'Jeux',
           icon: Icons.sports_esports_outlined,
           selected: _isGamesActive,
+          section: VjodSection.jeux,
           onTap: () {
             if (_isGamesActive) return;
             final games = _gamesLibrary;
@@ -1263,6 +1271,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           label: 'Sport',
           icon: Icons.sports_soccer_outlined,
           selected: _isActive(Destinations.sport),
+          section: VjodSection.sport,
           onTap: () {
             if (_isActive(Destinations.sport)) return;
             context.navigateTopLevel(Destinations.sport);
@@ -1276,6 +1285,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
         VjodNavItem(
           label: vjodText(context, fr: 'Explorer', en: 'Explore', ru: 'Обзор', zh: '探索'),
           icon: Icons.explore_outlined,
+          section: VjodSection.explorer,
           selected: _isActive(Destinations.explorer),
           onTap: () {
             if (_isActive(Destinations.explorer)) return;
@@ -1288,7 +1298,9 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
         VjodNavItem(
           label: l10n.enRouteTitle,
           badge: TopToolbar.vjodEnRouteCount.value,
-          icon: Icons.downloading_rounded,
+          icon: Icons.shopping_cart_outlined,
+          section: VjodSection.route,
+          trailing: true,
           selected: _isActive(Destinations.enRoute),
           onTap: () {
             if (_isActive(Destinations.enRoute)) return;
@@ -1326,6 +1338,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
             label: 'Plus',
             icon: Icons.more_horiz_rounded,
             selected: more.any((t) => t.selected),
+            section: more.where((t) => t.selected).firstOrNull?.section,
             badge: more.any((t) => t.label == l10n.enRouteTitle) &&
                     enRoute > 0
                 ? enRoute
@@ -1374,6 +1387,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
               use24Hour: _prefs.get(UserPreferences.use24HourClock),
             ),
       tabs: narrow ? const [] : tabs,
+      hiddenTabs: narrow ? tabs : const [],
       searchHint: vjodText(
         context,
         fr: 'Film, série, acteur, chaîne…',

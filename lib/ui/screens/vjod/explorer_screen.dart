@@ -8,16 +8,23 @@ import 'package:server_core/server_core.dart';
 
 import '../../../data/models/aggregated_item.dart';
 import '../../../data/viewmodels/seerr_discover_view_model.dart';
+import '../../../data/models/aggregated_library.dart';
+import '../../../data/repositories/seerr_repository.dart';
+import '../../../data/repositories/user_views_repository.dart';
+import '../../../data/services/plugin_sync_service.dart';
 import '../../../data/services/row_data_source.dart';
+import '../../../data/services/vjod/vjod_collection_service.dart';
 import '../../../data/services/vjod/vjod_collections.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
+import '../../../util/game_library.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/vjod_rayon_art.dart';
 import '../../layout/screen_form.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
+import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../../widgets/vjod/vjod_rayon_tile.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../../navigation/tab_scroll_memory.dart';
@@ -101,6 +108,13 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
   List<AggregatedItem> _palmares = const [];
   List<AggregatedItem> _sagas = const [];
 
+  /// Les bibliothèques de livres, de BD et de musique, gardées d'une visite à
+  /// l'autre pour que leur tuile ne change pas de place à chaque ouverture.
+  static List<AggregatedLibrary> _booksMusic = const [];
+
+  /// Les titres prêts de chaque ambiance, comptés l'une après l'autre.
+  final Map<String, ({int ready, bool more})> _ready = {};
+
   /// La famille demandée par l'adresse (`?rayon=studios`), où s'ouvrir.
   VjodFamily? _family;
   bool _addressRead = false;
@@ -157,6 +171,83 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
   void initState() {
     super.initState();
     unawaited(_loadServerCollections());
+    unawaited(_loadBooksMusic());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _countReady());
+  }
+
+  Future<void> _loadBooksMusic() async {
+    if (!GetIt.instance.isRegistered<UserViewsRepository>()) return;
+    try {
+      final views = await GetIt.instance<UserViewsRepository>().getUserViews();
+      final found = [
+        for (final lib in views)
+          if (const {'books', 'audiobooks', 'music'}
+                  .contains(lib.collectionType.toLowerCase()) &&
+              !isGameLibrary(lib.id, lib.collectionType, lib.name))
+            lib,
+      ];
+      if (mounted) setState(() => _booksMusic = found);
+    } catch (e) {
+      debugPrint('[Explorer] Livres et musique : $e');
+    }
+  }
+
+  /// Une seule bibliothèque s'ouvre tout de suite ; plusieurs, on choisit.
+  Future<void> _openBooksMusic(String title) async {
+    var lib = _booksMusic.first;
+    if (_booksMusic.length > 1) {
+      final id = await showVjodActionSheet(
+        context,
+        title: title,
+        actions: [
+          for (final l in _booksMusic)
+            VjodSheetAction(
+              l.id,
+              switch (l.collectionType.toLowerCase()) {
+                'music' => Icons.album_outlined,
+                'audiobooks' => Icons.headphones_outlined,
+                _ => Icons.menu_book_outlined,
+              },
+              l.name,
+            ),
+        ],
+      );
+      if (id == null || !mounted) return;
+      lib = _booksMusic.firstWhere((l) => l.id == id);
+    }
+    unawaited(
+      context.push(
+        libraryRoute(lib.id, lib.collectionType, lib.name, serverId: lib.serverId),
+      ),
+    );
+  }
+
+  /// Compte les titres prêts des ambiances, une à la fois pour ne pas gêner
+  /// l'écran. Un compte raté laisse sa tuile sans nombre, jamais un zéro faux.
+  Future<void> _countReady() async {
+    final di = GetIt.instance;
+    if (!mounted ||
+        !di.isRegistered<SeerrRepository>() ||
+        !di.isRegistered<PluginSyncService>() ||
+        !di<PluginSyncService>().seerrAvailable) {
+      return;
+    }
+    final now = DateTime.now();
+    try {
+      final repo = await di.getAsync<SeerrRepository>();
+      await repo.ensureInitialized();
+      for (final c in vjodCollections) {
+        if (c.family != VjodFamily.ambiances || !c.inSeason(now)) continue;
+        if (!mounted) return;
+        final count = await VjodCollectionService.readyCount(repo, c);
+        if (!mounted) return;
+        if (count != null && count.ready > 0) {
+          setState(() => _ready[c.id] = count);
+        }
+      }
+    } catch (e) {
+      debugPrint('[Explorer] Titres prêts non comptés : $e');
+    }
   }
 
   /// The studio's or the service's logo, from Seerr's own lists.
@@ -297,6 +388,17 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
       art: vjodCollectionArt(c.id),
       logoUrl: _logoFor(c),
       large: large,
+      ready: switch (_ready[c.id]) {
+        (:final ready, :final more) => '$ready${more ? '+' : ''}',
+        null => null,
+      },
+      readyLabel: switch (_ready[c.id]) {
+        (:final ready, :final more) =>
+          french
+              ? '${more ? 'au moins ' : ''}$ready ${ready > 1 ? 'titres prêts' : 'titre prêt'}'
+              : '${more ? 'at least ' : ''}$ready ready to play',
+        null => null,
+      },
       autofocus: autofocus,
       focusNode: focusNode,
       onTap: () => _openCollection(c, french),
@@ -307,6 +409,16 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
       for (final c in vjodCollections)
         if (c.family == family && c.id != moment.id && c.inSeason(now)) c,
     ];
+
+    VjodRayonTile allGenres(double w, double h) => VjodRayonTile(
+      width: w,
+      height: h,
+      scale: s,
+      title: l10n.allGenres,
+      art: vjodAllGenresArt,
+      onTap: () => context.push(Destinations.allGenres),
+    );
+    final booksTitle = french ? 'Livres, BD et musique' : 'Books, comics and music';
 
     final children = <Widget>[
       padded(
@@ -332,14 +444,19 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
               icon: Icons.calendar_month_outlined,
               onTap: () => context.push(Destinations.bientot),
             ),
-            (w, h) => VjodRayonTile(
-              width: w,
-              height: h,
-              scale: s,
-              title: l10n.allGenres,
-              art: vjodAllGenresArt,
-              onTap: () => context.push(Destinations.allGenres),
-            ),
+            // Avec des livres ou de la musique, « Tous les genres » passe au
+            // bout des thèmes.
+            if (_booksMusic.isEmpty)
+              allGenres
+            else
+              (w, h) => VjodRayonTile(
+                width: w,
+                height: h,
+                scale: s,
+                title: booksTitle,
+                art: vjodBooksMusicArt,
+                onTap: () => _openBooksMusic(booksTitle),
+              ),
             for (final c in of(VjodFamily.ready))
               (w, h) => collectionTile(c, w: w, h: h),
           ],
@@ -365,12 +482,16 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
               key: PageStorageKey('explorer-${family.name}'),
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.symmetric(horizontal: edge),
-              itemCount: collections.length,
+              itemCount:
+                  collections.length +
+                  (family == VjodFamily.themes && _booksMusic.isNotEmpty ? 1 : 0),
               separatorBuilder: (_, _) => SizedBox(width: gap),
-              itemBuilder: (_, i) => collectionTile(
-                collections[i],
-                focusNode: i == 0 && family == _family ? _familyFocus : null,
-              ),
+              itemBuilder: (_, i) => i == collections.length
+                  ? allGenres(tileW, tileH)
+                  : collectionTile(
+                      collections[i],
+                      focusNode: i == 0 && family == _family ? _familyFocus : null,
+                    ),
             ),
           ),
         );

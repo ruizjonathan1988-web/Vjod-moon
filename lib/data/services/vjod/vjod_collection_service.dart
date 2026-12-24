@@ -274,6 +274,29 @@ abstract final class VjodCollectionService {
     return ordered;
   }
 
+  /// Combien de titres de [collection] sont prêts à regarder, parmi ceux que
+  /// montrent ses [pages] premières pages : les mêmes que l'Accueil, gardées
+  /// une demi-heure. [more] : la collection continue après. Null quand rien
+  /// n'a pu être compté.
+  static Future<({int ready, bool more})?> readyCount(
+    SeerrRepository repo,
+    VjodCollection collection, {
+    int pages = 2,
+  }) async {
+    final ready = <int>{};
+    var more = false;
+    for (var p = 1; p <= pages; p++) {
+      final page = await fetchPage(repo, collection, page: p);
+      if (page == null) return null;
+      for (final item in page.results) {
+        if (item.isAvailable && !item.isBlacklisted) ready.add(item.id);
+      }
+      more = page.totalPages > p;
+      if (!more) break;
+    }
+    return (ready: ready.length, more: more);
+  }
+
   /// Available, then requested or downloading, then the rest. Stable.
   static List<SeerrDiscoverItem> availableFirst(List<SeerrDiscoverItem> items) {
     int rank(SeerrDiscoverItem item) {
