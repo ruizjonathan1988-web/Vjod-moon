@@ -722,6 +722,21 @@ class HomeViewModel extends ChangeNotifier {
   /// admin hears of it. Sooner, it most likely mends itself.
   static const _failingTooLong = Duration(minutes: 10);
 
+  /// Nothing is asked while the app sleeps, or while a film covers Home: a
+  /// miss before and another after are no proof of a long failure, so the
+  /// reports count from there.
+  bool _asleep = false;
+  DateTime? _awakeSince;
+  DateTime? _retryOwedSince;
+
+  void appHidden() => _asleep = true;
+
+  void appShown() {
+    if (!_asleep) return;
+    _asleep = false;
+    _awakeSince = clock.now();
+  }
+
   /// The rows still showing the titles of a source that fails for too long.
   final Set<String> _outdatedRowIds = {};
   bool isOutdated(HomeRow row) => _outdatedRowIds.contains(row.id);
@@ -747,6 +762,7 @@ class HomeViewModel extends ChangeNotifier {
       if (seen == null) {
         _retryNow();
       } else {
+        _retryOwedSince ??= clock.now();
         seen(_retryNow);
       }
     });
@@ -754,6 +770,7 @@ class HomeViewModel extends ChangeNotifier {
 
   void _retryNow() {
     if (_disposedVjod) return;
+    _noteBackOnHome();
     _lastEmptyRetry = clock.now();
     _retries++;
     final due = _gaveNothing.values.toList();
@@ -761,6 +778,14 @@ class HomeViewModel extends ChangeNotifier {
     _loadDue(due, 2);
     if (_continueIncomplete) unawaited(_loadResumeAndNextUpInBackground());
     if (_liveUnanswered) unawaited(refreshLiveRows());
+  }
+
+  void _noteBackOnHome() {
+    final owed = _retryOwedSince;
+    if (owed == null) return;
+    _retryOwedSince = null;
+    final now = clock.now();
+    if (now.difference(owed) > _retryAfter.first) _awakeSince = now;
   }
 
   void _noteAnswer(HomeSectionConfig cfg) {
@@ -800,6 +825,12 @@ class HomeViewModel extends ChangeNotifier {
     _retryEmptySectionsSoon();
     if (!_silentTooLong(cfg.stableId)) return;
     final rows = _rowsForConfig(_rows, cfg).toList();
+    _markOutdated(rows);
+    final awake = _awakeSince;
+    if (_asleep ||
+        (awake != null && clock.now().difference(awake) < _failingTooLong)) {
+      return;
+    }
     // One word for all the rows of Seerr: it answers, it has no way in.
     final notConnected = error is _SeerrNotConnected;
     final name =
@@ -824,7 +855,6 @@ class HomeViewModel extends ChangeNotifier {
           ? 'accueil|seerr-connexion'
           : 'accueil|${cfg.stableId}',
     );
-    _markOutdated(rows);
   }
 
   /// Whether a freshly fetched row gives way to the one already on screen.
@@ -933,6 +963,7 @@ class HomeViewModel extends ChangeNotifier {
       _rowsPagedThisLoad.clear();
       _emptyRetry?.cancel();
       _emptyRetry = null;
+      _noteBackOnHome();
       _gaveNothing.clear();
       _emptyAskedAgain.clear();
     }

@@ -401,6 +401,7 @@ class _HomeShellState extends State<_HomeShell>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _viewModel.appShown();
       if (HomeViewModel.resumeNeedsFullRefresh(
         lastFullLoad: _viewModel.lastFullLoadAt,
         now: DateTime.now(),
@@ -415,6 +416,7 @@ class _HomeShellState extends State<_HomeShell>
         (state == AppLifecycleState.inactive &&
             !PlatformDetection.isDesktop &&
             !PlatformDetection.isWeb)) {
+      if (state != AppLifecycleState.inactive) _viewModel.appHidden();
       _themeMusicService.fadeOutAndStop();
     }
   }

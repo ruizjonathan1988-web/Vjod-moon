@@ -357,6 +357,36 @@ void main() {
       expect(vm.isOutdated(row()), isFalse);
       async.elapse(const Duration(hours: 1));
       expect(loaded, hasLength(4));
+
+      // Une autre rate une fois avant la veille, et une fois au réveil :
+      // personne ne sait depuis quand elle est en panne. Même essai que le
+      // reste, les signalements ne passent pas d'une fausse horloge à l'autre.
+      expect(reports(), hasLength(1));
+      HomeRow other() => vm.rows.firstWhere((r) => r.id == idOf(5));
+      final owed = <void Function()>[];
+      vm.whenSeen = owed.add;
+      broken.add(idOf(5));
+      unawaited(vm.refresh());
+      async.flushMicrotasks();
+      vm.appHidden();
+      async.elapse(const Duration(hours: 3));
+      vm.appShown();
+      unawaited(vm.refresh());
+      async.flushMicrotasks();
+      expect(vm.isOutdated(other()), isTrue, reason: 'elle date d\'avant');
+      expect(reports(), hasLength(1));
+
+      // Pareil quand un film couvre l'Accueil.
+      async.elapse(const Duration(hours: 3));
+      owed.last();
+      async.flushMicrotasks();
+      expect(reports(), hasLength(1));
+
+      // Toujours en panne, l'Accueil resté à l'écran.
+      vm.whenSeen = null;
+      async.elapse(const Duration(minutes: 13));
+      expect(reports(), hasLength(2));
+      expect(reports().last.message, contains('plus de 10 min'));
     });
   });
 
