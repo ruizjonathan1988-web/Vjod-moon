@@ -533,6 +533,22 @@ void main() {
       expect(loaded, isNot(contains(idOf(0))));
     });
 
+    test('déplacer une rangée ne fait pas oublier la place d\'une absente', () async {
+      // Aucun match en ce moment : « Sport en direct », mise en tête, manque.
+      await prefs.set(
+        UserPreferences.vjodHomeRaised,
+        ['vjod_sport_live', for (var n = 0; n < 10; n++) idOf(n)].join('|'),
+      );
+      final vm = model(cached: lastTime());
+      await vm.load();
+
+      await vm.moveHomeRow(idOf(2), -1);
+      expect(
+        prefs.get(UserPreferences.vjodHomeRaised).split('|').take(4),
+        ['vjod_sport_live', idOf(0), idOf(2), idOf(1)],
+      );
+    });
+
     test('sans rien en mémoire, elles se chargent toutes', () async {
       await prefs.set(UserPreferences.vjodHomeHidden, 'playlists');
       final vm = model();

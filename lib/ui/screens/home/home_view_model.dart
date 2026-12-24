@@ -220,8 +220,9 @@ class HomeViewModel extends ChangeNotifier {
   ];
 
   /// Déplace la rangée [id] d'un cran ([by] = -1 monte, +1 descend) dans
-  /// l'ordre de l'Accueil. L'ordre entier est retenu : il prime ensuite sur
-  /// l'ordre selon l'heure.
+  /// l'ordre de l'Accueil. L'ordre entier est retenu, avec la place des
+  /// rangées absentes en ce moment : il prime ensuite sur l'ordre selon
+  /// l'heure.
   Future<void> moveHomeRow(String id, int by) async {
     final ids = [for (final r in homeRowsForArranging) r.id];
     final from = ids.indexOf(id);
@@ -230,7 +231,10 @@ class HomeViewModel extends ChangeNotifier {
     ids
       ..removeAt(from)
       ..insert(to, id);
-    await _prefs.set(UserPreferences.vjodHomeRaised, ids.join('|'));
+    await _prefs.set(
+      UserPreferences.vjodHomeRaised,
+      withAbsentRows(ids, _homeOrder).join('|'),
+    );
     notifyListeners();
   }
 
