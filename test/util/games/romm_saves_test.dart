@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/playback/local_game_launch.dart';
 import 'package:moonfin/util/games/game_cleanup.dart';
@@ -686,6 +687,22 @@ void main() {
       await api.putSave(cle, [6]);
       expect(romm.parties[nom]!.contenu, [6]);
       expect(romm.parties.containsKey(autre), isFalse);
+    });
+
+    test('la liaison meurt en plein envoi : dit au bout d\'une minute', () {
+      fakeAsync((async) {
+        romm.barriere = Completer<void>().future;
+        Object? erreur;
+        unawaited(
+          ouvrir(web: true).putSave('lr-snes-43', [5]).catchError((Object e) {
+            erreur = e;
+          }),
+        );
+        async.elapse(const Duration(seconds: 55));
+        expect(erreur, isNull);
+        async.elapse(const Duration(seconds: 10));
+        expect(erreur, isA<RommException>());
+      });
     });
   });
 

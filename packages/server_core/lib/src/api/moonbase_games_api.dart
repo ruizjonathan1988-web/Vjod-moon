@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'games_api.dart';
 import '../models/games_models.dart';
 import '../models/server_type.dart';
+import '../network/upload_while_moving.dart';
 
 /// Talks to the Moonbase plugin retro-games (EmulatorJS) endpoints under /Moonfin/Games and
 /// /Moonfin/EmulatorJS. These endpoints are identical on Jellyfin and Emby (the Moonbase
@@ -344,19 +345,30 @@ class MoonbaseGamesApi implements GamesApi {
     }
   }
 
+  static const _inBrowser = bool.fromEnvironment('dart.library.js_interop');
+
   @override
   Future<void> putSave(
     String gameId,
     List<int> data, {
     String kind = 'state',
   }) async {
-    await _dio.put(
-      '/Moonfin/Games/Saves/${Uri.encodeComponent(gameId)}',
-      queryParameters: {'kind': kind},
-      data: Stream.fromIterable([data]),
-      options: Options(
-        contentType: 'application/octet-stream',
-        headers: {Headers.contentLengthHeader: data.length},
+    await uploadWhileMoving(
+      data,
+      (upload) => _dio.put(
+        '/Moonfin/Games/Saves/${Uri.encodeComponent(gameId)}',
+        queryParameters: {'kind': kind},
+        data: upload.body,
+        cancelToken: upload.cancelToken,
+        onSendProgress: upload.onSendProgress,
+        options: Options(
+          contentType: 'application/octet-stream',
+          headers: {Headers.contentLengthHeader: data.length},
+          sendTimeout: upload.sendTimeout,
+          // A browser times the whole exchange with this one, not just the wait
+          // for the answer: a big save never made it over a slow line.
+          receiveTimeout: _inBrowser ? upload.sendTimeout : null,
+        ),
       ),
     );
   }

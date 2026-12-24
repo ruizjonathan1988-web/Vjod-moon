@@ -1232,15 +1232,25 @@ class RommGamesApi extends GamesApi {
 
   /// Range [data] dans RomM sous [fileName] et rend la date qu'il lui donne.
   Future<String> _upload(int romId, String fileName, List<int> data) async {
-    final response = await _dio.postUri<String>(
-      _uri('/states', {'rom_id': '$romId', 'emulator': rommEmulatorFolder}),
-      data: FormData.fromMap({
-        'stateFile': MultipartFile.fromBytes(data, filename: fileName),
-      }),
-      options: Options(
-        headers: _auth,
-        responseType: ResponseType.plain,
-        receiveTimeout: _bigFile,
+    final response = await uploadWhileMoving(
+      data,
+      (upload) => _dio.postUri<String>(
+        _uri('/states', {'rom_id': '$romId', 'emulator': rommEmulatorFolder}),
+        data: FormData.fromMap({
+          'stateFile': MultipartFile.fromStream(
+            () => upload.body,
+            data.length,
+            filename: fileName,
+          ),
+        }),
+        cancelToken: upload.cancelToken,
+        onSendProgress: upload.onSendProgress,
+        options: Options(
+          headers: _auth,
+          responseType: ResponseType.plain,
+          sendTimeout: upload.sendTimeout,
+          receiveTimeout: _bigFile,
+        ),
       ),
     );
     return parseRommStateDate(response.data ?? '');

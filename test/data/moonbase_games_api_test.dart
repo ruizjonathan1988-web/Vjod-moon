@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_core/server_core.dart';
 
@@ -285,6 +286,99 @@ void main() {
     await adapter.allCancelled.future;
     expect(adapter.active, 0);
   });
+
+  group('sending a big save over a bad line', () {
+    final save = Uint8List.fromList(
+      List.generate(10 * _SlowLine.pieceSize, (i) => i % 251),
+    );
+
+    MoonbaseGamesApi over(_SlowLine line) => MoonbaseGamesApi(
+      Dio()..httpClientAdapter = line,
+      () => 'http://redstar.example:8101',
+      () => 'test-token',
+      ServerType.jellyfin,
+    );
+
+    test('it dies half way: given up a minute later, not a quarter of an '
+        'hour', () {
+      fakeAsync((async) {
+        final line = _SlowLine(diesAt: save.length ~/ 3);
+        Object? error;
+        unawaited(
+          over(line).putSave('zelda', save).catchError((Object e) {
+            error = e;
+          }),
+        );
+        async.elapse(const Duration(minutes: 1));
+        expect(error, isNull);
+        expect(line.dropped, isFalse);
+        async.elapse(const Duration(minutes: 1));
+        expect(
+          error,
+          isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.sendTimeout,
+          ),
+        );
+        expect(line.dropped, isTrue);
+      });
+    });
+
+    test('it is slow but still moving: the save makes it', () {
+      fakeAsync((async) {
+        final line = _SlowLine();
+        var saved = false;
+        unawaited(
+          over(line).putSave('zelda', save).then((_) => saved = true),
+        );
+        async.elapse(const Duration(minutes: 1));
+        expect(saved, isFalse);
+        async.elapse(const Duration(minutes: 1));
+        expect(saved, isTrue);
+        expect(line.received.toBytes(), save);
+        expect(line.dropped, isFalse);
+      });
+    });
+  });
+}
+
+/// A line that carries 8 KB a second, until it dies for good.
+class _SlowLine implements HttpClientAdapter {
+  _SlowLine({this.diesAt});
+
+  static const pieceSize = 64 * 1024;
+
+  final int? diesAt;
+  final received = BytesBuilder();
+  bool dropped = false;
+
+  Future<void> _carry(Stream<Uint8List> body) async {
+    await for (final piece in body) {
+      received.add(piece);
+      if (received.length >= (diesAt ?? double.infinity)) {
+        await Completer<void>().future;
+      }
+      await Future<void>.delayed(Duration(seconds: piece.length ~/ 8192));
+    }
+  }
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    unawaited(cancelFuture?.then((_) => dropped = true));
+    // The only limit Dio's own adapter puts on this part.
+    final limit = options.sendTimeout;
+    final carried = _carry(requestStream!);
+    await (limit == null ? carried : carried.timeout(limit));
+    return ResponseBody.fromString('', 204);
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _BlockingArtworkAdapter implements HttpClientAdapter {
