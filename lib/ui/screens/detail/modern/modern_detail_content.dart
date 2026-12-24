@@ -5873,64 +5873,65 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     FocusNode? focusNode,
   }) {
     final l10n = AppLocalizations.of(context);
+    // Prêt se tait ; le reste se dit sous l'affiche, jamais dessus.
     final (label, color) = switch (kind) {
-      // Les mêmes mots et couleurs que sous les affiches de Films et Séries.
-      0 => (l10n.seerrTagReady, AppColorScheme.statusAvailable),
+      0 => (null, null),
       1 => (l10n.seerrTagRequested, AppColorScheme.statusRequested),
       3 => ('IPTV', vjodIptvColor),
       _ => (l10n.vjodToRequest, AppColorScheme.accent),
     };
     final u = _vjodU;
-    final w = 108.0 * u;
+    final w = 122.0 * u;
     return Padding(
-      padding: EdgeInsets.only(right: 11 * u),
+      padding: EdgeInsets.only(right: 16 * u),
       child: VjodFocusable(
         focusNode: focusNode,
         onTap: onTap,
-        builder: (context, focused) => AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
+        builder: (context, focused) => SizedBox(
           width: w,
-          height: w * 1.5,
-          decoration: BoxDecoration(
-            color: AppColorScheme.surface,
-            borderRadius: BorderRadius.circular(4),
-            boxShadow: vjodFocusRing(0.8, on: focused),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Stack(
-            fit: StackFit.expand,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              if (url != null) OfflineAwareImage(imageUrl: url, fit: BoxFit.cover),
-              Positioned(
-                left: 5 * u,
-                top: 5 * u,
-                child: Container(
-                  padding: EdgeInsets.symmetric(horizontal: 6 * u, vertical: 2 * u),
-                  decoration: BoxDecoration(
-                    color: const Color(0xD90B0B0D),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 6 * u,
-                        height: 6 * u,
-                        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                      ),
-                      SizedBox(width: 4 * u),
-                      Text(
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                width: w,
+                height: w * 1.5,
+                decoration: BoxDecoration(
+                  color: AppColorScheme.surface,
+                  borderRadius: BorderRadius.circular(4),
+                  boxShadow: vjodFocusRing(0.8, on: focused),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: url == null
+                    ? null
+                    : OfflineAwareImage(imageUrl: url, fit: BoxFit.cover),
+              ),
+              if (label != null) ...[
+                SizedBox(height: 7 * u),
+                Row(
+                  children: [
+                    Container(
+                      width: 7 * u,
+                      height: 7 * u,
+                      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                    ),
+                    SizedBox(width: 5 * u),
+                    Flexible(
+                      child: Text(
                         label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: kind == 2 ? Colors.white : color,
-                          fontSize: 13 * u,
-                          fontWeight: FontWeight.w700,
+                          color: AppColorScheme.onSurface,
+                          fontSize: 15 * u,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ),
+              ],
             ],
           ),
         ),
