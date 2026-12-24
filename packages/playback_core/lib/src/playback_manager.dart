@@ -3402,6 +3402,16 @@ class PlaybackManager implements AudioOwnable {
     }
   }
 
+  /// A stop asked for from somewhere else, such as a phone. Nobody is at this
+  /// screen to leave the player, so it is told the session is over. Not when
+  /// another title was started meanwhile: the player is showing that one.
+  Future<void> stopFromAfar() async {
+    final stopping = stop(userInitiated: false);
+    final intent = _viewerIntentGeneration;
+    await stopping;
+    if (intent == _viewerIntentGeneration) _notifySessionEnded();
+  }
+
   /// Ends the server/backend ownership of a backgrounded video while keeping
   /// the expected queued item available for a fresh resolution on return.
   Future<bool> stopForBackground(dynamic expectedItem) async {

@@ -352,4 +352,114 @@ void main() {
       await close(tester);
     });
   });
+
+  group('arrêter', () {
+    Future<void> open(WidgetTester tester, {int episodes = 1}) async {
+      for (final channel in [
+        const MethodChannel('window_manager'),
+        SystemChannels.platform,
+      ]) {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (call) async => call.method.startsWith('is') ? false : null,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            null,
+          ),
+        );
+      }
+      manager.queueService.setQueue([
+        for (var i = 1; i <= episodes; i++) _episode('e$i', 'Épisode $i'),
+      ]);
+      await pumpPlayer(tester);
+      manager.state
+        ..setPlaying(true)
+        ..setDuration(const Duration(minutes: 40))
+        ..setPosition(const Duration(minutes: 30));
+      await tester.pump();
+    }
+
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    /// One press on the sleep timer: 30 min, 1 h, 1 h 30, end of the episode.
+    Future<void> pressSleep(WidgetTester tester, int times) async {
+      for (var i = 0; i < times; i++) {
+        await tester.tap(
+          find
+              .byWidgetPredicate(
+                (w) =>
+                    w is Icon &&
+                    (w.icon == Icons.bedtime_outlined ||
+                        w.icon == Icons.bedtime_rounded),
+              )
+              .first,
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+    }
+
+    testWidgets('par la notification, commandes affichées', (tester) async {
+      await open(tester);
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'vjod/background',
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('command', 'stop'),
+        ),
+        (_) {},
+      );
+      await settle(tester);
+
+      expect(manager.transport, ['stop']);
+      expect(find.byType(VideoPlayerScreen), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('par la minuterie, commandes affichées', (tester) async {
+      await open(tester);
+      await pressSleep(tester, 1);
+      await tester.pump(const Duration(minutes: 29, seconds: 58));
+      expect(manager.transport, isEmpty);
+      await tester.tapAt(const Offset(400, 300));
+      await tester.pump(const Duration(seconds: 3));
+      await settle(tester);
+
+      expect(manager.transport, containsAllInOrder(['pause', 'stop']));
+      expect(find.byType(VideoPlayerScreen), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('à la fin de l’épisode : une pause n’avance pas l’heure', (
+      tester,
+    ) async {
+      await open(tester, episodes: 2);
+      expect(manager.autoAdvanceEnabled, isTrue);
+      await pressSleep(tester, 4);
+      expect(manager.autoAdvanceEnabled, isFalse);
+
+      manager.state.setPlaying(false);
+      await tester.pump(const Duration(minutes: 20));
+      expect(manager.transport, isEmpty);
+
+      // Pas de carte « Épisode suivant », qui lancerait la suite.
+      manager.state.setPosition(const Duration(minutes: 40));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(NextUpOverlay), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('minuterie retirée : l’enchaînement revient', (tester) async {
+      await open(tester, episodes: 2);
+      await pressSleep(tester, 5);
+
+      expect(manager.autoAdvanceEnabled, isTrue);
+      await close(tester);
+    });
+  });
 }

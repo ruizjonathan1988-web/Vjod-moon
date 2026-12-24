@@ -464,17 +464,17 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   void _cycleSleep() {
     _sleepStep = nextVideoSleepStep(_sleepStep);
     _sleepTimer?.cancel();
-    final delay = videoSleepDelay(_sleepStep, _state.position, _state.duration, speed: _state.playbackSpeed);
-    if (delay != null) {
-      _sleepTimer = Timer(delay - (_sleepStep == -1 ? const Duration(seconds: 2) : Duration.zero), () {
+    if (_sleepStep > 0) {
+      _sleepTimer = Timer(Duration(minutes: _sleepStep), () {
         if (!mounted) return;
-        // Pause, puis on referme : l'épisode suivant ne se lance pas.
+        // Pause, puis on referme, même si les commandes sont affichées.
         _manager.pause();
-        Navigator.of(context).maybePop();
+        unawaited(_exitPlayback());
       });
-    } else {
-      _sleepStep = 0;
     }
+    // « Fin de l'épisode » : c'est la vraie fin qui arrête, pas une durée
+    // calculée d'avance, qu'une pause ou un saut rendrait fausse.
+    _syncMediaQueuingPreference();
     if (mounted) setState(() {});
     _showControls();
   }
@@ -2834,9 +2834,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   }
 
   void _syncMediaQueuingPreference() {
-    _manager.autoAdvanceEnabled = _prefs.get(
-      UserPreferences.autoplayNextEpisode,
-    );
+    _manager.autoAdvanceEnabled =
+        _sleepStep != -1 && _prefs.get(UserPreferences.autoplayNextEpisode);
   }
 
   void _onSyncPlayChanged() {
@@ -2956,6 +2955,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final nextUpBehavior = _prefs.get(UserPreferences.nextUpBehavior);
     if (_areSeekPromptsSuppressed() ||
         nextUpBehavior == NextUpBehavior.disabled ||
+        // The viewer asked to stop at the end of this one.
+        _sleepStep == -1 ||
         _nextUpDismissed ||
         _showNextUp) {
       return false;
@@ -3744,7 +3745,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         } else if (cmd == 'pause') {
           if (_state.isPlaying) _manager.pause();
         } else if (cmd == 'stop') {
-          Navigator.of(context).maybePop();
+          // Pas comme la touche Retour, qui ferme d'abord les commandes.
+          unawaited(_exitPlayback());
         }
       },
     ));

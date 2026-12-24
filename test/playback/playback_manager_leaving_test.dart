@@ -306,6 +306,36 @@ void main() {
     });
   });
 
+  group('stopped from a phone', () {
+    late int ended;
+    setUp(() {
+      ended = 0;
+      manager.sessionEndedStream.listen((_) => ended++);
+    });
+
+    test('tells the player to leave', () async {
+      await manager.playItems([_Item('film')]);
+      await manager.stopFromAfar();
+      await _settle();
+
+      expect(ended, 1);
+    });
+
+    test('leaves alone a title sent right after', () async {
+      await manager.playItems([_Item('film')]);
+      backend.stopGate = Completer<void>();
+      final stopped = manager.stopFromAfar();
+      final sent = manager.playItems([_Item('other')]);
+      await _settle();
+      backend.stopGate!.complete();
+      await Future.wait([stopped, sent]);
+      await _settle();
+
+      expect(ended, 0);
+      expect(manager.queueService.currentItem, isNotNull);
+    });
+  });
+
   group('a title that cannot be opened', () {
     test('is reported when the next episode was asked for', () async {
       await manager.playItems([_Item('e1'), _Item('e2')]);
