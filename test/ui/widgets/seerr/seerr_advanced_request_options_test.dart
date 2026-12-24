@@ -200,6 +200,28 @@ void main() {
     expect(controller.effectiveServerId, 1);
   });
 
+  testWidgets('un autre serveur choisi ne reçoit pas le profil enregistré', (tester) async {
+    seerr.down[2] = _refus('panne');
+    final controller = SeerrAdvancedRequestController(isTv: true)
+      ..applySavedPreferences(serverId: '1', profileId: '10', rootFolderId: '100');
+    unawaited(controller.load());
+    await tester.pumpAndSettle();
+    controller.onServerChanged(2);
+
+    // « Réessayer » : le premier répond encore, pas le deuxième.
+    unawaited(controller.load());
+    await tester.pumpAndSettle();
+    expect(controller.effectiveServerId, 2);
+    expect(controller.effectiveProfileId, isNull);
+    expect(controller.effectiveRootFolderPath, isNull);
+
+    seerr.down.clear();
+    unawaited(controller.load());
+    await tester.pumpAndSettle();
+    expect(controller.effectiveProfileId, 20);
+    expect(controller.effectiveRootFolderPath, '/series-ru');
+  });
+
   testWidgets('un serveur lent ne retarde pas les autres', (tester) async {
     seerr
       ..gate = Completer<void>()

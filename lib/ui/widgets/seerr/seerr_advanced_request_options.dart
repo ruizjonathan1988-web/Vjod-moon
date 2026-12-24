@@ -288,6 +288,11 @@ class SeerrAdvancedRequestController extends ChangeNotifier {
 
   void onServerChanged(int? value) {
     selectedServerId = value;
+    // The saved choices belong to the saved server: a later read must not fill
+    // this one's blanks with them.
+    _savedServerId = null;
+    _savedProfileId = null;
+    _savedRootFolderId = null;
     selectedProfileId = null;
     selectedRootFolderId = null;
     _applyServerDefaults();
