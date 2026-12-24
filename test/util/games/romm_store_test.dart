@@ -85,6 +85,34 @@ void main() {
     expect(RommStore.silent, isFalse);
   });
 
+  test('RomM refuse la clé de Ma TV (401) : ce n\'est pas « ne répond pas »',
+      () async {
+    await RommStore.load();
+    expect(RommStore.refused, isFalse);
+
+    code = 401;
+    GameLists.clear();
+    RommStore.forgetMaTvProbe();
+    await RommStore.load();
+    expect(RommStore.configured, isTrue);
+    expect(RommStore.refused, isTrue);
+    expect(RommStore.failure, 'RomM refuse la clé de Ma TV.');
+
+    // Clé remise dans Ma TV : plus rien à dire.
+    code = 200;
+    RommStore.forgetMaTvProbe();
+    await RommStore.load();
+    expect(RommStore.refused, isFalse);
+  });
+
+  test('pourquoi les jeux de RomM manquent : une raison vraie par code', () {
+    for (final muet in [null, 502, 503, 504]) {
+      expect(rommFailureMessage(muet), 'RomM ne répond pas.');
+    }
+    expect(rommFailureMessage(500), 'RomM a répondu une erreur (500).');
+    expect(rommFailureMessage(401), contains('la clé de cet appareil'));
+  });
+
   test('Ma TV sans RomM (503) : RomM n\'existe pas ici', () async {
     code = 503;
     await RommStore.load();

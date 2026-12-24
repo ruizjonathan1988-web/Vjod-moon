@@ -589,7 +589,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         if (_hasError)
           _notice(
             _romm
-                ? 'RomM ne répond pas.'
+                ? RommStore.failure
                 : 'Les jeux du serveur ne répondent pas.',
             _load,
             layoutScale,
@@ -708,8 +708,8 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
           ),
         if (_shelvesMissing && !(_romm && _hasError))
           _notice(
-            RommStore.silent
-                ? 'RomM ne répond pas.'
+            RommStore.silent || RommStore.refused
+                ? RommStore.failure
                 : 'Certaines consoles n\'ont pas répondu.',
             _loadShelves,
             layoutScale,

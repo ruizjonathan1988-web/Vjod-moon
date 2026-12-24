@@ -328,7 +328,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       setState(() {
         _loading = false;
         _error = romm
-            ? 'RomM ne répond pas.'
+            ? RommStore.failure
             : 'Ce serveur ne gère pas les jeux.';
       });
       return;
@@ -420,7 +420,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
         // Une autre partie que celle attendue s'ouvre. Au retour du jeu, on
         // sait déjà que RomM se tait.
         final notice = RommGamesApi.takeResumeNotice(game.id);
-        if (!quiet || notice != rommOldCopyMessage) _say(notice);
+        if (!quiet || !isRommOldCopyMessage(notice)) _say(notice);
       }
     } catch (_) {
       if (quiet || !mounted || generation != _saveCheckGeneration) return;

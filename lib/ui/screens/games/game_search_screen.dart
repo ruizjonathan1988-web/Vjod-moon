@@ -221,8 +221,8 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
               _retrying
                   ? 'Nouvel essai…'
                   : _missing
-                  ? (RommStore.silent
-                        ? 'RomM ne répond pas.'
+                  ? (RommStore.silent || RommStore.refused
+                        ? RommStore.failure
                         : 'Certaines consoles n\'ont pas répondu.')
                   : _left == 1
                   ? 'Encore une console à lire…'

@@ -363,6 +363,38 @@ void main() {
       expect(RommGamesApi.savesWaiting, isFalse);
     });
 
+    test('clé refusée : la vraie raison est dite, pas une panne qui passera',
+        () async {
+      romm.ranger(nom, [1], ilYA(const Duration(days: 2)));
+      expect(await ouvrir().getSave(cle), [1]);
+      for (final code in [401, 403]) {
+        romm.codeMaTv = code;
+        final api = ouvrir();
+        expect(await api.getSave(cle), isNotNull);
+        final reprise = RommGamesApi.takeResumeNotice('42');
+        expect(reprise, contains('RomM refuse la clé de cet appareil'));
+        expect(isRommOldCopyMessage(reprise), isTrue);
+        await api.putSave(cle, [2]);
+        final gardee = RommGamesApi.takeKeptNotice();
+        expect(gardee, contains('quand RomM sera rebranché'));
+        expect(gardee, isNot(contains('toute seule')));
+        await expectLater(
+          api.getSystems('romm'),
+          throwsA(
+            isA<RommException>()
+                .having((e) => e.status, 'code', code)
+                .having((e) => e.message, 'message', contains('rebranche-le')),
+          ),
+        );
+        // Rebranché : la partie part comme promis.
+        romm.codeMaTv = null;
+        await ouvrir().sendPendingSaves();
+        expect(romm.parties[nom]!.contenu, [2]);
+        expect(await api.getSave(cle), [2]);
+        RommGamesApi.takeResumeNotice('42');
+      }
+    });
+
     test('RomM dit non (trop gros) : pas de fausse promesse', () async {
       romm.codeMaTv = 413;
       await ouvrir().putSave(cle, [2]);

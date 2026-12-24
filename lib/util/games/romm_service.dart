@@ -125,6 +125,13 @@ class RommStore {
         GameLists.knownSystems(api, rommLibraryId) == null;
   }
 
+  /// RomM répond, mais refuse la clé : réessayer ne suffira pas.
+  static bool get refused => rommKeyRefused(_api?.lastStatus);
+
+  /// Pourquoi les jeux de RomM manquent, d'après sa dernière réponse.
+  static String get failure =>
+      rommFailureMessage(_api?.lastStatus, viaMaTv: _viaMaTv);
+
   @visibleForTesting
   static ({String url, String key})? Function(String service) relayOf =
       maTvServiceRelay;
@@ -338,15 +345,36 @@ class RommGamesApi extends GamesApi {
     return RommException(rommErrorMessage(null));
   }
 
+  bool get _viaMaTv => _token == rommMaTvToken;
+
+  /// Le code de la dernière lecture ratée, null si RomM a bien répondu ou n'a
+  /// rien répondu du tout.
+  int? get lastStatus => _lastStatus;
+  int? _lastStatus;
+
+  /// [error] en clair, et retenue pour les écrans. Une fois branché, un 401
+  /// vise la clé : personne n'a tapé de mot de passe.
+  RommException _failed(Object error) {
+    final e = _error(error);
+    _lastStatus = e.status;
+    return rommKeyRefused(e.status)
+        ? RommException(
+            rommFailureMessage(e.status, viaMaTv: _viaMaTv),
+            e.status,
+          )
+        : e;
+  }
+
   Future<String> _getText(String route, [Map<String, String>? query]) async {
     try {
       final response = await _dio.getUri<String>(
         _uri(route, query),
         options: Options(headers: _auth, responseType: ResponseType.plain),
       );
+      _lastStatus = null;
       return response.data ?? '';
     } catch (e) {
-      throw _error(e);
+      throw _failed(e);
     }
   }
 
@@ -513,10 +541,11 @@ class RommGamesApi extends GamesApi {
           receiveTimeout: const Duration(seconds: 25),
         ),
       );
+      _lastStatus = null;
       final data = response.data ?? const [];
       body = data is Uint8List ? data : Uint8List.fromList(data);
     } catch (e) {
-      throw _error(e);
+      throw _failed(e);
     }
     // Plusieurs Mo : lus ici, l'image se figerait sur une petite box.
     final page = body.length < 64 * 1024
@@ -610,7 +639,7 @@ class RommGamesApi extends GamesApi {
         cancelToken: cancel,
       );
     } catch (e) {
-      throw _error(e);
+      throw _failed(e);
     } finally {
       _romDownloads.remove(destPath);
     }
@@ -727,12 +756,15 @@ class RommGamesApi extends GamesApi {
       _tell(romId, aside);
       return bytes;
     } catch (e) {
-      // RomM ne répond pas : la copie de l'appareil, si elle existe.
+      // RomM ne la donne pas : la copie de l'appareil, si elle existe.
       debugPrint('[RomM] Lecture de la partie impossible : $e');
       if (copy != null) {
         // Pas encore envoyée, c'est bien la dernière d'ici : c'est déjà dit.
         if (!note.pending) {
-          _resumeNotices.putIfAbsent(romId, () => rommOldCopyMessage);
+          _resumeNotices.putIfAbsent(
+            romId,
+            () => rommOldCopyMessageFor(_error(e).status, viaMaTv: _viaMaTv),
+          );
         }
         return copy;
       }
@@ -746,7 +778,7 @@ class RommGamesApi extends GamesApi {
   static final Map<int, String> _resumeNotices = {};
 
   static void _tell(int romId, String aside) {
-    if (_resumeNotices[romId] == rommOldCopyMessage) {
+    if (isRommOldCopyMessage(_resumeNotices[romId])) {
       _resumeNotices.remove(romId);
     }
     if (aside.isEmpty) return;
@@ -830,9 +862,7 @@ class RommGamesApi extends GamesApi {
       debugPrint('[RomM] Partie pas encore envoyée : $e');
       if (!kept) throw _error(e);
       savesWaiting = true;
-      _keptMessage = rommRefusesForGood(_error(e).status)
-          ? rommSaveRefusedMessage
-          : rommSaveKeptMessage;
+      _keptMessage = rommKeptMessageFor(_error(e).status, viaMaTv: _viaMaTv);
       lastSaveKeptHere = true;
       _keptHereTold = false;
     }

@@ -748,6 +748,35 @@ const String rommSaveRefusedMessage =
     'RomM n\'a pas accepté ta partie : elle est gardée sur cet appareil '
     'seulement.';
 
+/// RomM répond, mais plus avec cette clé : supprimée dans son profil, ou
+/// privée de ses droits. Attendre n'y changera rien.
+bool rommKeyRefused(int? status) => status == 401 || status == 403;
+
+/// La clé refusée : celle de l'appareil, ou celle que Ma TV garde pour tous.
+String _rommRefusal(bool viaMaTv) => viaMaTv
+    ? 'RomM refuse la clé de Ma TV'
+    : 'RomM refuse la clé de cet appareil';
+
+String _rommCause(int? status, bool viaMaTv) => rommKeyRefused(status)
+    ? _rommRefusal(viaMaTv)
+    : status == null || const {408, 502, 503, 504}.contains(status)
+    ? 'RomM ne répond pas'
+    : 'RomM a répondu une erreur ($status)';
+
+/// Pourquoi les jeux de RomM manquent à l'écran.
+String rommFailureMessage(int? status, {bool viaMaTv = false}) =>
+    rommKeyRefused(status) && !viaMaTv
+    ? '${_rommRefusal(false)} : rebranche-le dans les réglages RomM.'
+    : '${_rommCause(status, viaMaTv)}.';
+
+/// Ce qui attend une partie que RomM n'a pas prise.
+String rommKeptMessageFor(int? status, {bool viaMaTv = false}) {
+  if (rommRefusesForGood(status)) return rommSaveRefusedMessage;
+  if (!rommKeyRefused(status)) return rommSaveKeptMessage;
+  return '${_rommRefusal(viaMaTv)} : ta partie est gardée ici, elle partira '
+      'quand RomM sera rebranché.';
+}
+
 /// Dits à la reprise : la partie qui s'ouvre n'est peut-être pas celle
 /// qu'on attend. Rien n'est perdu, l'autre est dans RomM, à côté.
 const String rommAsideOursMessage =
@@ -756,9 +785,16 @@ const String rommAsideOursMessage =
 const String rommAsideTheirsMessage =
     'Une partie jouée ailleurs n\'avait pas pu être lue ici : elle est rangée '
     'dans RomM, et celle d\'ici continue.';
-const String rommOldCopyMessage =
-    'RomM ne répond pas : tu reprends la partie gardée ici, peut-être pas la '
-    'plus récente.';
+const String _rommOldCopy =
+    ' : tu reprends la partie gardée ici, peut-être pas la plus récente.';
+const String rommOldCopyMessage = 'RomM ne répond pas$_rommOldCopy';
+
+/// La même, avec la vraie raison : [rommOldCopyMessage] si RomM se tait.
+String rommOldCopyMessageFor(int? status, {bool viaMaTv = false}) =>
+    '${_rommCause(status, viaMaTv)}$_rommOldCopy';
+
+bool isRommOldCopyMessage(String? message) =>
+    message != null && message.endsWith(_rommOldCopy);
 
 /// RomM a répondu qu'il ne prendra jamais cette partie (jeu retiré, fichier
 /// trop gros) : insister ne sert à rien. Pas quand la clé est refusée, qu'il

@@ -27,6 +27,7 @@ import '../../../util/game_artwork_cache.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/merged_game_library.dart';
 import '../../../util/games/romm.dart';
+import '../../../util/games/romm_service.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/grid_focus_node_mixin.dart';
 import '../../../util/platform_detection.dart';
@@ -708,7 +709,7 @@ class _GameSystemScreenState extends State<GameSystemScreen>
           children: [
             Text(
               isRommLibrary(widget.libraryId)
-                  ? 'RomM ne répond pas.'
+                  ? RommStore.failure
                   : 'Les jeux du serveur ne répondent pas.',
               style: TextStyle(
                 color: AppColorScheme.onSurface.withValues(alpha: 0.7),
