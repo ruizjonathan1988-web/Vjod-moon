@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../preference/seerr_preferences.dart';
 import '../repositories/seerr_repository.dart';
+import '../services/seerr/for_you_service.dart';
 import '../services/seerr/seerr_api_models.dart';
 import '../services/seerr/seerr_download_progress.dart';
 import '../services/seerr/seerr_models.dart';
@@ -235,28 +236,36 @@ class SeerrRequestsViewModel extends ChangeNotifier {
 
     try {
       final user = _state.currentUser!;
-      final offset = _state.requests.length;
-      final response = await _repo.getRequests(
-        filter: _state.filter.apiValue,
-        sort: _state.sort,
-        requestedBy: user.canViewAllRequests ? null : user.id,
-        limit: _pageSize,
-        offset: offset,
-      );
-      _reached = math.max(_reached, offset + response.results.length);
+      final shown = {for (final r in _state.requests) r.id};
+      final added = <SeerrRequest>[];
+      var hasMore = true;
+      // A whole page of old declined requests shows nothing: read on, or the
+      // list would seem to end there.
+      for (var page = 0; page < 5 && hasMore && added.isEmpty; page++) {
+        final response = await _repo.getRequests(
+          filter: _state.filter.apiValue,
+          sort: _state.sort,
+          requestedBy: user.canViewAllRequests ? null : user.id,
+          limit: _pageSize,
+          offset: _reached,
+        );
+        _reached += response.results.length;
+        added.addAll(
+          _visibleRequests(
+            response.results,
+            _state.filter,
+          ).where((r) => shown.add(r.id)),
+        );
+        hasMore =
+            response.results.isNotEmpty && _hasMorePages(response, _reached);
+      }
 
-      final merged = [
-        ..._state.requests,
-        ..._visibleRequests(response.results, _state.filter)
-            .where((r) => !_state.requests.any((e) => e.id == r.id)),
-      ];
       _state = _state.copyWith(
         isLoadingMore: false,
-        requests: merged,
-        hasMore: response.results.isNotEmpty &&
-            _hasMorePages(response, merged.length),
+        requests: [..._state.requests, ...added],
+        hasMore: hasMore,
       );
-      _hydrateSummaries(response.results);
+      _hydrateSummaries(added);
     } catch (_) {
       _state = _state.copyWith(isLoadingMore: false, hasMore: false);
     }
@@ -350,7 +359,23 @@ class SeerrRequestsViewModel extends ChangeNotifier {
       _runAction(requestId, () => _repo.approveRequest(requestId));
 
   Future<Object?> declineRequest(int requestId) =>
-      _runAction(requestId, () => _repo.declineRequest(requestId));
+      _runAction(requestId, () async {
+        await _repo.declineRequest(requestId);
+        final declined = _state.requests
+            .where((r) => r.id == requestId)
+            .firstOrNull;
+        final tmdbId = declined?.media?.tmdbId;
+        if (declined == null || tmdbId == null) return;
+        final stillAsked = _state.requests.any(
+          (r) =>
+              r.id != requestId &&
+              r.type == declined.type &&
+              r.media?.tmdbId == tmdbId &&
+              r.isUnderWay,
+        );
+        if (stillAsked) return;
+        ForYouService.instance.forgetRequested(declined.type, tmdbId);
+      });
 
   Future<Object?> retryRequest(int requestId) =>
       _runAction(requestId, () => _repo.retryRequest(requestId));

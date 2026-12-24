@@ -497,6 +497,8 @@ Future<void> configureDependencies() async {
     () => RecentSearchesStore(
       preferenceStore,
       () => getIt<SessionRepository>().activeUserId,
+      kidsMode: () =>
+          getIt<UserPreferences>().get(UserPreferences.kidsModeEnabled),
     ),
   );
 

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../repositories/seerr_repository.dart';
+import '../services/seerr/for_you_service.dart';
 import '../services/seerr/seerr_api_models.dart';
 import '../services/vjod/vjod_collection_service.dart';
 import '../services/vjod/vjod_collections.dart';
@@ -121,6 +122,9 @@ class SeerrBrowseState {
   final bool isLoading;
   final bool isLoadingMore;
   final Object? error;
+
+  /// Why the rest of the list couldn't be read, with titles on screen.
+  final Object? moreError;
   final List<SeerrDiscoverItem> items;
   final int currentPage;
   final int totalPages;
@@ -139,6 +143,7 @@ class SeerrBrowseState {
     this.isLoading = false,
     this.isLoadingMore = false,
     this.error,
+    this.moreError,
     this.items = const [],
     this.currentPage = 0,
     this.totalPages = 1,
@@ -169,6 +174,7 @@ class SeerrBrowseState {
     bool? isLoading,
     bool? isLoadingMore,
     Object? error,
+    Object? moreError,
     List<SeerrDiscoverItem>? items,
     int? currentPage,
     int? totalPages,
@@ -187,6 +193,7 @@ class SeerrBrowseState {
         isLoading: isLoading ?? this.isLoading,
         isLoadingMore: isLoadingMore ?? this.isLoadingMore,
         error: error,
+        moreError: moreError,
         items: items ?? this.items,
         currentPage: currentPage ?? this.currentPage,
         totalPages: totalPages ?? this.totalPages,
@@ -225,6 +232,10 @@ class SeerrBrowseViewModel extends ChangeNotifier {
   /// Whether the viewer picked a sort, rather than the one shown by default: a
   /// VJOD collection has its own until then.
   bool _sortPicked = false;
+
+  /// Whether the list is in the order [state] names. A VJOD collection starts
+  /// in its own.
+  bool get sortApplies => _sortPicked || filterType != vjodFilterType;
 
   Future<void>? _requestLookup;
   final Map<int, List<SeerrRequest>> _requestsByMediaId = {};
@@ -354,9 +365,11 @@ class SeerrBrowseViewModel extends ChangeNotifier {
     } catch (e) {
       if (ticket != _loads) return;
       // With titles on screen they stay; with none there is only this to say.
+      final bare = _state.items.isEmpty;
       _state = _state.copyWith(
         isLoadingMore: false,
-        error: _state.items.isEmpty ? e : null,
+        error: bare ? e : null,
+        moreError: bare ? null : e,
       );
     }
     notifyListeners();
@@ -366,7 +379,7 @@ class SeerrBrowseViewModel extends ChangeNotifier {
     // A VJOD collection keeps its own order until one is picked, even the one
     // shown by default.
     final sameAsShown = option.value == _state.sortBy.value;
-    if (sameAsShown && (_sortPicked || filterType != vjodFilterType)) return;
+    if (sameAsShown && sortApplies) return;
     _sortPicked = true;
     _state = _state.copyWith(sortBy: option);
     load();
@@ -682,7 +695,7 @@ class SeerrBrowseViewModel extends ChangeNotifier {
         SeerrBrowseFilter.available =>
           item.mediaInfo?.status == 4 || item.mediaInfo?.status == 5,
         SeerrBrowseFilter.requested =>
-          item.mediaInfo?.status == 2 || item.mediaInfo?.status == 3,
+          item.shownStatus == 2 || item.shownStatus == 3,
         SeerrBrowseFilter.all => true,
       };
 

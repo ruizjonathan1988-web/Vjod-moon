@@ -6,11 +6,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   String? user;
+  var kids = false;
+  setUp(() => kids = false);
   Future<RecentSearchesStore> open([Map<String, Object> saved = const {}]) async {
     SharedPreferences.setMockInitialValues(saved);
     final store = PreferenceStore();
     await store.init();
-    return RecentSearchesStore(store, () => user);
+    return RecentSearchesStore(store, () => user, kidsMode: () => kids);
   }
 
   test('un profil ne voit pas les recherches d’un autre', () async {
@@ -34,6 +36,20 @@ void main() {
     expect(searches.recent, isEmpty);
     user = 'parent';
     expect(searches.recent, ['dune']);
+  });
+
+  test('un profil enfant ne reçoit pas l’ancienne liste', () async {
+    final searches = await open({
+      'recent_searches_v1': ['x'],
+    });
+    user = 'enfant';
+    kids = true;
+    expect(searches.recent, isEmpty);
+    await searches.add('dessin');
+    expect(searches.recent, ['dessin']);
+    user = 'parent';
+    kids = false;
+    expect(searches.recent, ['x']);
   });
 
   test('personne de connecté : la liste de l’appareil sert comme avant', () async {

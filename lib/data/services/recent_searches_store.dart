@@ -12,20 +12,28 @@ class RecentSearchesStore {
   /// Who is using the app now, null when nobody is signed in.
   final String? Function() _userId;
 
-  RecentSearchesStore(this._store, this._userId);
+  /// Whether the profile in use is a child's.
+  final bool Function()? _kidsMode;
+
+  RecentSearchesStore(
+    this._store,
+    this._userId, {
+    bool Function()? kidsMode,
+  }) : _kidsMode = kidsMode;
 
   String get _storageKey {
     final user = _userId() ?? '';
     return user.isEmpty ? _sharedKey : '${_sharedKey}_$user';
   }
 
-  /// The shared list goes to the first person who opens the search, once.
+  /// The shared list goes to the first person who opens the search, once. A
+  /// child's profile never takes it: it may hold what the grown-ups looked for.
   List<String> _read() {
     final key = _storageKey;
     final own = _store.getStringList(key);
     if (key == _sharedKey) return own ?? const [];
     final shared = _store.getStringList(_sharedKey);
-    if (shared == null) return own ?? const [];
+    if (shared == null || (_kidsMode?.call() ?? false)) return own ?? const [];
     unawaited(_store.remove(_sharedKey));
     if (own != null) return own;
     unawaited(_store.setStringList(key, shared));

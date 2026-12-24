@@ -38,7 +38,11 @@ class ForYouService {
   /// requested soon enough, but until the next fetch they'd come back.
   final Set<String> _requested = {};
 
-  /// Counts the requests made this session, for the home screen to mark
+  /// Titles whose last request was cancelled or declined this session: a list
+  /// read before still calls them requested.
+  final Set<String> _unrequested = {};
+
+  /// Counts the requests made or dropped this session, for the home screen to mark
   /// the cards it already shows.
   final ValueNotifier<int> requestedChanges = ValueNotifier(0);
 
@@ -48,27 +52,35 @@ class ForYouService {
   /// Remembers a request so the title stays out of For You and shows as
   /// requested on the cards already drawn.
   void markRequested(String mediaType, int tmdbId) {
-    if (_requested.add(forYouKey(mediaType, tmdbId))) {
-      requestedChanges.value++;
-    }
+    final key = forYouKey(mediaType, tmdbId);
+    final dropped = _unrequested.remove(key);
+    if (_requested.add(key) || dropped) requestedChanges.value++;
   }
 
-  /// The request was cancelled and none is left on the title: it stops
+  /// The request was cancelled or declined and none is left on the title: it stops
   /// showing as requested and may come back in For You.
   void forgetRequested(String mediaType, int tmdbId) {
-    if (_requested.remove(forYouKey(mediaType, tmdbId))) {
-      requestedChanges.value++;
-    }
+    final key = forYouKey(mediaType, tmdbId);
+    final marked = _requested.remove(key);
+    if (_unrequested.add(key) || marked) requestedChanges.value++;
   }
 
   /// [status] as a card should show it: a title asked for since the list was
-  /// read is requested, whatever Seerr said then.
-  int? shownStatus(int? status, String mediaType, int tmdbId) =>
-      SeerrMediaStatus.hasDot(status) ||
-          status == SeerrMediaStatus.blocklisted ||
-          !_requested.contains(forYouKey(mediaType, tmdbId))
-      ? status
-      : SeerrMediaStatus.pending;
+  /// read is requested, one whose request was dropped since no longer is,
+  /// whatever Seerr said then.
+  int? shownStatus(int? status, String mediaType, int tmdbId) {
+    final key = forYouKey(mediaType, tmdbId);
+    if (_unrequested.contains(key) &&
+        (status == SeerrMediaStatus.pending ||
+            status == SeerrMediaStatus.processing)) {
+      return null;
+    }
+    return SeerrMediaStatus.hasDot(status) ||
+            status == SeerrMediaStatus.blocklisted ||
+            !_requested.contains(key)
+        ? status
+        : SeerrMediaStatus.pending;
+  }
 
   void clearCache() => _cache.clear();
 
@@ -83,6 +95,7 @@ class ForYouService {
     _cache.clear();
     _inflight.clear();
     _requested.clear();
+    _unrequested.clear();
   }
 
   Future<List<ForYouPick>> load({

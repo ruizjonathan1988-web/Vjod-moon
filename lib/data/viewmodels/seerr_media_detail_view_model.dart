@@ -750,18 +750,7 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
         ? SeerrCancelOutcome.cancelled
         : SeerrCancelOutcome.failed;
     if (gone.isNotEmpty) {
-      final stillAsked = all.any(
-        (r) =>
-            !gone.contains(r.id) &&
-            (r.status == SeerrRequest.statusPending ||
-                r.status == SeerrRequest.statusApproved),
-      );
-      if (!stillAsked) {
-        ForYouService.instance.forgetRequested(
-          _state.isTv ? 'tv' : 'movie',
-          _state.tmdbId,
-        );
-      }
+      _forgetIfNoneLeft(all, gone);
       // Seerr only deletes the request; Radarr / Sonarr would go on (VJOD 5.15
       // and before): Ma TV stops the download. Without it nothing more happens.
       final stop = SeerrCancelDownload.forCancel(
@@ -794,9 +783,20 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
   }
 
   Future<void> declineRequest(int requestId) async {
-    await _runRequestMutation(
-      () => _repo.declineRequest(requestId),
-      'Request declined',
+    await _runRequestMutation(() async {
+      final all = _state.mediaInfo?.requests ?? const <SeerrRequest>[];
+      await _repo.declineRequest(requestId);
+      _forgetIfNoneLeft(all, {requestId});
+    }, 'Request declined');
+  }
+
+  /// With [gone] cancelled or declined and no other request under way among
+  /// [all], the title stops showing as requested.
+  void _forgetIfNoneLeft(List<SeerrRequest> all, Set<int> gone) {
+    if (all.any((r) => !gone.contains(r.id) && r.isUnderWay)) return;
+    ForYouService.instance.forgetRequested(
+      _state.isTv ? 'tv' : 'movie',
+      _state.tmdbId,
     );
   }
 

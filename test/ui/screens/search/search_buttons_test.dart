@@ -195,44 +195,106 @@ void main() {
       await wait(tester);
     });
 
+    /// Ouvre la recherche au micro, qui est permis.
+    Future<void> listen(WidgetTester tester) async {
+      SpeechToTextPlatform.instance = speech;
+      const permissions = MethodChannel(
+        'flutter.baseflow.com/permissions/methods',
+      );
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(permissions, (_) async => 1);
+      addTearDown(() => messenger.setMockMethodCallHandler(permissions, null));
+      await open(tester, const SearchScreen(startVoice: true), tv: true);
+      expect(find.byIcon(Icons.mic), findsOneWidget);
+    }
+
+    Future<void> fail(
+      WidgetTester tester,
+      String code, {
+      List<String> order = const ['error', 'notListening'],
+    }) async {
+      for (final event in order) {
+        event == 'error'
+            ? speech.onError!('{"errorMsg":"$code","permanent":true}')
+            : speech.onStatus!(event);
+        await tester.pump();
+      }
+      await wait(tester, 5);
+    }
+
+    bool micHasFocus(WidgetTester tester) =>
+        Focus.of(tester.element(find.byIcon(Icons.mic_none))).hasFocus;
+    AppLocalizations words(WidgetTester tester) =>
+        AppLocalizations.of(tester.element(find.byIcon(Icons.mic_none)));
+    Future<void> finish(WidgetTester tester) async {
+      await tester.pump(const Duration(seconds: 6));
+      await wait(tester);
+    }
+
     for (final (moment, order) in [
       ('avant la fin', ['error', 'notListening']),
       ('après la fin', ['notListening', 'error']),
     ]) {
       testWidgets('rien entendu, dit $moment : le micro le dit et reprend la '
           'télécommande', (tester) async {
-        SpeechToTextPlatform.instance = speech;
-        // Le micro est permis.
-        const permissions = MethodChannel(
-          'flutter.baseflow.com/permissions/methods',
-        );
-        final messenger = tester.binding.defaultBinaryMessenger;
-        messenger.setMockMethodCallHandler(permissions, (_) async => 1);
-        addTearDown(
-          () => messenger.setMockMethodCallHandler(permissions, null),
-        );
-        await open(tester, const SearchScreen(startVoice: true), tv: true);
-        expect(find.byIcon(Icons.mic), findsOneWidget);
-        for (final event in order) {
-          event == 'error'
-              ? speech.onError!(
-                  '{"errorMsg":"error_speech_timeout","permanent":true}',
-                )
-              : speech.onStatus!(event);
-          await tester.pump();
-        }
-        await wait(tester, 5);
-        final l10n = AppLocalizations.of(
-          tester.element(find.byIcon(Icons.mic_none)),
-        );
-        expect(find.text(l10n.voiceSearchNoSpeechDetected), findsOneWidget);
+        await listen(tester);
+        await fail(tester, 'error_speech_timeout', order: order);
         expect(
-          Focus.of(tester.element(find.byIcon(Icons.mic_none))).hasFocus,
-          isTrue,
+          find.text(words(tester).voiceSearchNoSpeechDetected),
+          findsOneWidget,
         );
-        await tester.pump(const Duration(seconds: 6));
-        await wait(tester);
+        expect(micHasFocus(tester), isTrue);
+        await finish(tester);
       });
     }
+
+    for (final (code, message) in [
+      (
+        'error_permission',
+        (AppLocalizations l10n) => l10n.voiceSearchPermissionRequired,
+      ),
+      (
+        'error_server_disconnected',
+        (AppLocalizations l10n) => l10n.voiceSearchServiceBusy,
+      ),
+      (
+        'error_language_unavailable',
+        (AppLocalizations l10n) => l10n.voiceSearchUnavailable,
+      ),
+    ]) {
+      testWidgets('$code : une phrase, pas un code', (tester) async {
+        await listen(tester);
+        await fail(tester, code);
+        expect(find.text(message(words(tester))), findsOneWidget);
+        expect(find.text(code), findsNothing);
+        await finish(tester);
+      });
+    }
+
+    testWidgets('quelques mots entendus, puis plus rien : pas de message, et '
+        'le micro reprend la télécommande', (tester) async {
+      await listen(tester);
+      speech.onTextRecognition!(
+        '{"alternates":[{"recognizedWords":"intre","confidence":0.5}],'
+        '"resultType":0,"finalResult":false}',
+      );
+      await tester.pump();
+      await fail(tester, 'error_no_match');
+      expect(find.text(words(tester).voiceSearchNoMatch), findsNothing);
+      expect(micHasFocus(tester), isTrue);
+      await finish(tester);
+    });
+
+    testWidgets('clavier ouvert entre-temps : il garde la télécommande', (
+      tester,
+    ) async {
+      await listen(tester);
+      field(tester).openKeyboard();
+      await wait(tester, 5);
+      await fail(tester, 'error_speech_timeout');
+      expect(micHasFocus(tester), isFalse);
+      field(tester).closeKeyboard(submit: false);
+      await finish(tester);
+    });
   });
 }

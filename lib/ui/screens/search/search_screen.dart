@@ -515,13 +515,16 @@ class _SearchScreenState extends State<SearchScreen>
       return;
     }
     _voiceAwaited = false;
-    // What it heard is already being searched.
-    if (_voiceHeard &&
-        (code.contains('no_match') || code.contains('speech_timeout'))) {
-      return;
+    // What it heard is already being searched: nothing to say then.
+    if (!_voiceHeard ||
+        !(code.contains('no_match') || code.contains('speech_timeout'))) {
+      _showVoiceSearchError(_voiceErrorMessage(AppLocalizations.of(context)));
     }
-    _showVoiceSearchError(_voiceErrorMessage(AppLocalizations.of(context)));
-    if (PlatformDetection.isTV && _voiceFocus.context != null) {
+    // Unless the viewer went on to something else meanwhile.
+    if (PlatformDetection.isTV &&
+        _voiceFocus.context != null &&
+        (ModalRoute.of(context)?.isCurrent ?? true) &&
+        !CustomTVTextField.isKeyboardVisibleNotifier.value) {
       _voiceFocus.requestFocus();
     }
   }
@@ -941,7 +944,8 @@ class _SearchScreenState extends State<SearchScreen>
       return l10n.voiceSearchPermissionPermanentlyDenied;
     }
     if (_voiceController.permissionDenied ||
-        code.contains('permission_denied')) {
+        code.contains('permission_denied') ||
+        code.contains('error_permission')) {
       return l10n.voiceSearchPermissionRequired;
     }
     if (code.contains('error_no_match')) {
@@ -956,9 +960,14 @@ class _SearchScreenState extends State<SearchScreen>
     if (code.contains('error_network')) {
       return l10n.voiceSearchNeedsInternet;
     }
-    if (code.contains('error_busy') || code.contains('error_client')) {
+    if (code.contains('error_busy') ||
+        code.contains('error_client') ||
+        code.contains('error_server') ||
+        code.contains('error_too_many_requests')) {
       return l10n.voiceSearchServiceBusy;
     }
+    // The recognizer's own codes mean nothing to the viewer.
+    if (code.startsWith('error_')) return l10n.voiceSearchUnavailable;
     final message = _voiceController.lastErrorMessage?.trim();
     if (message != null && message.isNotEmpty) {
       return message;

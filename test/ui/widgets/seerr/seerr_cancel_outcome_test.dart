@@ -55,6 +55,9 @@ class _FakeSeerr extends Fake implements SeerrRepository {
   Future<SeerrMovieDetails> getMovieDetails(int tmdbId) async => _details;
 
   @override
+  Future<void> declineRequest(int requestId) async {}
+
+  @override
   Future<void> deleteRequest(int requestId) async {
     if (refusal case final refusal? when requestId >= refusedFrom) throw refusal;
   }
@@ -152,6 +155,37 @@ void main() {
     await vm.cancelRequests([7]);
     expect(service.requestedKeys, isEmpty);
     expect(service.requestedChanges.value, greaterThan(before));
+  });
+
+  test('demande annulée : une liste lue avant ne dit plus « Demandé »', () async {
+    final service = ForYouService.instance..reset();
+    addTearDown(service.reset);
+    final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
+    addTearDown(vm.dispose);
+    await vm.load('42', 'movie');
+    await vm.cancelRequests([7]);
+    expect(service.shownStatus(SeerrMediaStatus.pending, 'movie', 42), isNull);
+    // Déjà là : il le reste. Redemandé : il le redevient.
+    expect(
+      service.shownStatus(SeerrMediaStatus.available, 'movie', 42),
+      SeerrMediaStatus.available,
+    );
+    service.markRequested('movie', 42);
+    expect(
+      service.shownStatus(SeerrMediaStatus.pending, 'movie', 42),
+      SeerrMediaStatus.pending,
+    );
+  });
+
+  test('demande refusée depuis la fiche : plus « Demandé »', () async {
+    final service = ForYouService.instance..reset();
+    addTearDown(service.reset);
+    service.markRequested('movie', 42);
+    final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
+    addTearDown(vm.dispose);
+    await vm.load('42', 'movie');
+    await vm.declineRequest(7);
+    expect(service.shownStatus(null, 'movie', 42), isNull);
   });
 
   test('une demande sur deux annulée : le titre reste demandé', () async {

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
+import 'package:moonfin/data/services/seerr/for_you_service.dart';
 import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/data/services/seerr/seerr_error.dart';
 import 'package:moonfin/data/viewmodels/seerr_requests_view_model.dart';
@@ -19,6 +20,9 @@ class _Seerr extends Fake implements SeerrRepository {
   bool refuses = true;
   int comments = 0;
   int total = 1;
+
+  /// Les demandes refusées il y a longtemps, que « Toutes » cache.
+  Set<int> oldDeclined = {};
 
   Future<T> _answer<T>(T value) => refuses
       ? Future.error(
@@ -44,9 +48,12 @@ class _Seerr extends Fake implements SeerrRepository {
 
   SeerrRequest _request(int id) => SeerrRequest(
     id: id,
-    status: SeerrRequest.statusPending,
+    status: oldDeclined.contains(id)
+        ? SeerrRequest.statusDeclined
+        : SeerrRequest.statusPending,
+    updatedAt: '2020-01-01T00:00:00.000Z',
     type: 'movie',
-    media: SeerrMedia(id: id, title: 'Film $id', posterPath: '/a.jpg'),
+    media: SeerrMedia(id: id, tmdbId: id, title: 'Film $id', posterPath: '/a.jpg'),
   );
 
   @override
@@ -63,7 +70,7 @@ class _Seerr extends Fake implements SeerrRepository {
             ],
           ),
         );
-      case #approveRequest:
+      case #approveRequest || #declineRequest:
         return _answer<void>(null);
       case #getRequest:
         return Future.value(_request(1));
@@ -164,5 +171,39 @@ void main() {
     await vm.refresh();
     expect(vm.state.requests, hasLength(60));
     expect(vm.state.hasMore, isTrue);
+  });
+
+  test('de vieux refus cachés ne bloquent pas la suite de la liste', () async {
+    seerr
+      ..total = 75
+      ..oldDeclined = {for (var i = 5; i <= 50; i++) i};
+    final vm = SeerrRequestsViewModel(seerr);
+    addTearDown(vm.dispose);
+    await vm.load();
+    await vm.setFilter(SeerrRequestFilter.all);
+    while (vm.state.hasMore) {
+      final before = vm.state.requests.length;
+      await vm.loadMore();
+      if (vm.state.hasMore) {
+        expect(vm.state.requests.length, greaterThan(before));
+      }
+    }
+    expect(vm.state.requests, hasLength(75 - 46));
+  });
+
+  test('demande refusée par le gérant : plus « Demandé » nulle part', () async {
+    final service = ForYouService.instance..reset();
+    addTearDown(service.reset);
+    service.markRequested('movie', 1);
+    final vm = SeerrRequestsViewModel(seerr);
+    addTearDown(vm.dispose);
+    await vm.load();
+
+    expect(await vm.declineRequest(1), isNotNull);
+    expect(service.shownStatus(null, 'movie', 1), SeerrMediaStatus.pending);
+
+    seerr.refuses = false;
+    expect(await vm.declineRequest(1), isNull);
+    expect(service.shownStatus(null, 'movie', 1), isNull);
   });
 }
