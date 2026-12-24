@@ -750,18 +750,6 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
         ? SeerrCancelOutcome.cancelled
         : SeerrCancelOutcome.failed;
     if (gone.isNotEmpty) {
-      final stillAsked = all.any(
-        (r) =>
-            !gone.contains(r.id) &&
-            (r.status == SeerrRequest.statusPending ||
-                r.status == SeerrRequest.statusApproved),
-      );
-      if (!stillAsked) {
-        ForYouService.instance.unmarkRequested(
-          _state.isTv ? 'tv' : 'movie',
-          _state.tmdbId,
-        );
-      }
       // Seerr only deletes the request; Radarr / Sonarr would go on (VJOD 5.15
       // and before): Ma TV stops the download. Without it nothing more happens.
       final stop = SeerrCancelDownload.forCancel(

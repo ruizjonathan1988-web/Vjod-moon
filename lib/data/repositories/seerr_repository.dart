@@ -869,14 +869,19 @@ class SeerrRepository {
     );
     // Every card of this title, on Home and elsewhere, shows it as asked
     // for at once, whichever screen the request came from.
-    ForYouService.instance.markRequested(mediaType, mediaId);
+    ForYouService.instance.markRequested(
+      mediaType,
+      mediaId,
+      requestId: request.id,
+    );
     forgetDetails();
     return request;
   });
 
-  Future<void> deleteRequest(int requestId) {
+  Future<void> deleteRequest(int requestId) async {
     forgetDetails();
-    return _withClient((c) => c.deleteRequest(requestId));
+    await _withClient((c) => c.deleteRequest(requestId));
+    ForYouService.instance.forgetRequest(requestId);
   }
 
   Future<List<SeerrMedia>> getRecentlyAdded({int limit = 20}) =>
@@ -892,9 +897,10 @@ class SeerrRepository {
     return _withClient((c) => c.approveRequest(requestId));
   }
 
-  Future<void> declineRequest(int requestId) {
+  Future<void> declineRequest(int requestId) async {
     forgetDetails();
-    return _withClient((c) => c.declineRequest(requestId));
+    await _withClient((c) => c.declineRequest(requestId));
+    ForYouService.instance.forgetRequest(requestId);
   }
 
   Future<void> retryRequest(int requestId) {

@@ -352,7 +352,7 @@ class VjodShelfPoster extends StatelessWidget {
   final String? label;
   final Color? labelColor;
 
-  /// Remplace le détail (mode simple).
+  /// Remplace le détail, sous le titre (mode simple).
   final Widget? action;
   final double width;
   final double scale;
@@ -451,9 +451,15 @@ class VjodShelfPoster extends StatelessWidget {
               // La place du texte est toujours gardée : rien ne saute quand la
               // sélection arrive.
               SizedBox(height: (films ? 9 : 20) * s),
-              if (action != null)
-                action!
-              else
+              if (action != null) ...[
+                ExcludeSemantics(
+                  child: SizedBox(
+                    height: MediaQuery.textScalerOf(context).scale(26 * s),
+                    child: named ? _name(s) : null,
+                  ),
+                ),
+                action!,
+              ] else
                 ExcludeSemantics(
                   child: SizedBox(
                     height: MediaQuery.textScalerOf(context).scale(44 * s),
@@ -461,17 +467,7 @@ class VjodShelfPoster extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           if (named)
-                            Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: vjodInk,
-                                fontSize: 16 * s,
-                                height: 1.3,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
+                            _name(s),
                           if (label != null)
                             Row(
                               children: [
@@ -499,6 +495,18 @@ class VjodShelfPoster extends StatelessWidget {
       ),
     );
   }
+
+  Widget _name(double s) => Text(
+    title,
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: TextStyle(
+      color: vjodInk,
+      fontSize: 16 * s,
+      height: 1.3,
+      fontWeight: FontWeight.w600,
+    ),
+  );
 
   Widget _line(String text, double s, double alpha) => Text(
     text,

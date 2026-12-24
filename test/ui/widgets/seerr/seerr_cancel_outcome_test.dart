@@ -6,7 +6,6 @@ import 'package:get_it/get_it.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
-import 'package:moonfin/data/services/seerr/for_you_service.dart';
 import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/data/services/seerr/seerr_error.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
@@ -121,21 +120,6 @@ void main() {
     final vm = await cancel(tester);
     expect(find.textContaining('annulée'), findsNothing);
     await finish(tester, vm);
-  });
-
-  test('demande annulée : l’affiche redevient « à demander », sauf refus', () async {
-    ForYouService.instance.reset();
-    addTearDown(ForYouService.instance.reset);
-    ForYouService.instance.markRequested('movie', 42);
-    final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
-    addTearDown(vm.dispose);
-    await vm.load('42', 'movie');
-    seerr.refusal = Exception('coupure');
-    await vm.cancelRequests([7]);
-    expect(ForYouService.instance.requestedKeys, {'movie:42'});
-    seerr.refusal = null;
-    await vm.cancelRequests([7]);
-    expect(ForYouService.instance.requestedKeys, isEmpty);
   });
 
   test('« Annuler » du message après une demande reçoit le vrai résultat', () async {

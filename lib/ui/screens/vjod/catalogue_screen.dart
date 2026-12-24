@@ -145,12 +145,22 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
 
   void _regroup() {
     final held = [for (final n in _posters.values) if (n.hasFocus) n].firstOrNull;
+    final place = held?.rect.center;
     setState(() {});
-    if (held == null) return;
+    if (held == null || place == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final at = held.context;
-      if (!mounted || at == null || !at.mounted) return;
-      if (!held.hasFocus) held.requestFocus();
+      if (!mounted) return;
+      bool built(FocusNode n) => n.context?.mounted ?? false;
+      var kept = held;
+      if (!built(held)) {
+        // Partie trop loin pour exister : l'affiche qui a pris sa place.
+        final near = _posters.values.where(built).toList();
+        if (near.isEmpty) return;
+        double far(FocusNode n) => (n.rect.center - place).distanceSquared;
+        kept = near.reduce((a, b) => far(b) < far(a) ? b : a);
+      }
+      final at = kept.context!;
+      if (!kept.hasFocus) kept.requestFocus();
       for (final policy in const [
         ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
         ScrollPositionAlignmentPolicy.keepVisibleAtStart,
@@ -431,11 +441,10 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           added++;
         }
       }
-      setState(() {
-        _nextPage = from + pages;
-        _end = added == 0;
-        _loading = false;
-      });
+      _nextPage = from + pages;
+      _end = added == 0;
+      _loading = false;
+      _regroup();
     } catch (e) {
       debugPrint('[Catalogue] Failed to load: $e');
       if (mounted) {

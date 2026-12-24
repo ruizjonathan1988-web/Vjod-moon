@@ -38,6 +38,9 @@ class ForYouService {
   /// requested soon enough, but until the next fetch they'd come back.
   final Set<String> _requested = {};
 
+  /// Seerr's own number for each of those requests, and its title.
+  final Map<int, String> _requestIds = {};
+
   /// Counts the requests made this session, for the home screen to mark
   /// the cards it already shows.
   final ValueNotifier<int> requestedChanges = ValueNotifier(0);
@@ -50,17 +53,20 @@ class ForYouService {
 
   /// Remembers a request so the title stays out of For You and shows as
   /// requested on the cards already drawn.
-  void markRequested(String mediaType, int tmdbId) {
-    if (_requested.add(forYouKey(mediaType, tmdbId))) {
+  void markRequested(String mediaType, int tmdbId, {int? requestId}) {
+    final key = forYouKey(mediaType, tmdbId);
+    if (requestId != null) _requestIds[requestId] = key;
+    if (_requested.add(key)) {
       requestedChanges.value++;
     }
   }
 
-  /// The request was taken back: the title can be asked for again.
-  void unmarkRequested(String mediaType, int tmdbId) {
-    if (_requested.remove(forYouKey(mediaType, tmdbId))) {
-      requestedChanges.value++;
-    }
+  /// A request was cancelled or declined: its title can be asked for again,
+  /// unless another request made here still stands (HD and 4K, or seasons).
+  void forgetRequest(int requestId) {
+    final key = _requestIds.remove(requestId);
+    if (key == null || _requestIds.containsValue(key)) return;
+    if (_requested.remove(key)) requestedChanges.value++;
   }
 
   void clearCache() => _cache.clear();
@@ -76,6 +82,7 @@ class ForYouService {
     _cache.clear();
     _inflight.clear();
     _requested.clear();
+    _requestIds.clear();
   }
 
   Future<List<ForYouPick>> load({

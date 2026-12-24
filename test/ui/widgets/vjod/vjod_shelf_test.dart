@@ -229,6 +229,33 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
   });
 
+  testWidgets('mode simple : le titre reste écrit au-dessus du bouton', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: VjodShelfPoster(
+              kind: VjodShelfKind.films,
+              imageUrl: null,
+              title: 'Un titre',
+              width: 90,
+              scale: 0.8,
+              alwaysNamed: true,
+              action: const Text('Regarder'),
+              onTap: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    // Dessiné à la place de l'affiche absente, et sous elle.
+    expect(find.text('Un titre'), findsNWidgets(2));
+    expect(
+      tester.getTopLeft(find.text('Un titre').last).dy,
+      lessThan(tester.getTopLeft(find.text('Regarder')).dy),
+    );
+  });
+
   testWidgets('sans sélection, seul ce qui n’est pas prêt porte un mot', (tester) async {
     await pump(tester, VjodShelfKind.films);
     expect(find.text('À demander'), findsNWidgets(2));
