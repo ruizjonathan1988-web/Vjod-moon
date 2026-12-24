@@ -108,6 +108,22 @@ class IptvExoPolicy {
     }
   }
 
+  /// Coupures rattrapées toutes seules en [cutsWithin], avant le message.
+  static const maxCuts = 3;
+  static const cutsWithin = Duration(minutes: 10);
+
+  /// L'image jouait et le flux s'est arrêté. [cuts] : combien de fois déjà
+  /// depuis dix minutes. On rouvre au même endroit ; un défaut d'ExoPlayer qui
+  /// revient passe sur mpv.
+  static IptvStep onCut(ExoTrouble trouble, {required bool onExo, required int cuts}) {
+    if (cuts >= maxCuts) return IptvStep.giveUp;
+    if (onExo && trouble == ExoTrouble.exo && cuts >= 1) return IptvStep.toMpv;
+    return IptvStep.retryExo;
+  }
+
+  /// Le temps laissé au réseau avant de rouvrir.
+  static Duration cutWait(int cuts) => Duration(seconds: cuts <= 0 ? 0 : (cuts == 1 ? 3 : 8));
+
   /// Toujours pas d'image après [waited].
   /// [soundFor] : depuis combien de temps le lecteur joue (son qui avance)
   /// sans image ; [limit] : le temps laissé à la première image.
