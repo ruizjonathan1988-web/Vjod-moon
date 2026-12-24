@@ -28,6 +28,11 @@ class CastService {
   Timer? _remotePollTimer;
   static const _remotePollInterval = Duration(seconds: 5);
 
+  /// Polls in a row that found nobody. One can be a passing network hiccup, so
+  /// the receiver is only called gone after [_remoteGoneAfter] of them.
+  int _missedPolls = 0;
+  static const _remoteGoneAfter = 3;
+
   /// Latest receiver-side failure. A load request reports success as soon as
   /// it is issued, so a receiver that cant play the stream has no other way to
   /// say so. The mini player shows the message and clears it.
@@ -126,6 +131,7 @@ class CastService {
     _stopRemotePolling();
     final pollable = _pollableForKind(kind);
     if (pollable == null) return;
+    _missedPolls = 0;
     unawaited(_pollRemoteState(kind, pollable));
     _remotePollTimer = Timer.periodic(
       _remotePollInterval,
@@ -151,11 +157,29 @@ class CastService {
       final snapshot = await pollable.fetchRemoteSnapshot(kind);
       // The target can be dropped while the request is out, and writing then
       // would light the mini player back up for a session nobody is on.
-      if (snapshot == null || activeKindNotifier.value != kind) return;
+      if (activeKindNotifier.value != kind) return;
+      if (snapshot == null) {
+        _onRemotePollMissed(kind);
+        return;
+      }
+      _missedPolls = 0;
       remoteStateNotifier.value = snapshot.state;
       remotePositionNotifier.value = snapshot.positionTicks;
       remoteVolumeNotifier.value = snapshot.volume;
-    } catch (_) {}
+    } catch (_) {
+      if (activeKindNotifier.value == kind) _onRemotePollMissed(kind);
+    }
+  }
+
+  /// A receiver switched off sends no goodbye. Left alone, the bar would keep
+  /// saying it plays. Polling goes on, so it comes back by itself.
+  void _onRemotePollMissed(CastTargetKind kind) {
+    if (++_missedPolls != _remoteGoneAfter) return;
+    castDiag('receiver gone (${kind.name})', level: LogLevel.warning);
+    remoteStateNotifier.value = null;
+    // Cleared first: the same words a second time would not notify anyone.
+    remoteErrorNotifier.value = null;
+    remoteErrorNotifier.value = 'plus de nouvelles de l’appareil';
   }
 
   void _stopRemotePolling() {

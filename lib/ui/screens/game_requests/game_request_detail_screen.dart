@@ -7,6 +7,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 import '../../../data/services/game_requests/game_request_models.dart';
 import '../../../data/services/game_requests/seerrng_games_client.dart';
 import '../../../util/platform_detection.dart';
+import '../../../util/vjod_log.dart' show redactIptvSecrets;
 import '../../widgets/fullscreen_backdrop_switcher.dart';
 import '../../widgets/overlay_sheet.dart';
 import '../../widgets/seerr/seerr_status_dot.dart';
@@ -39,6 +40,13 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
   late CatalogGame _game = widget.game;
   GameRequest? _request;
   bool _sending = false;
+
+  /// La dernière lecture des demandes a raté : l'état affiché date.
+  bool _outOfDate = false;
+
+  /// Change à chaque demande ou retrait : une lecture partie avant ne compte
+  /// plus.
+  int _generation = 0;
   Timer? _poll;
 
   @override
@@ -63,32 +71,30 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
   }
 
   Future<void> _loadRequest() async {
+    final generation = _generation;
     try {
       final list = await widget.client.requests();
-      GameRequest? found;
-      for (final request in list) {
-        if ((request.status.isOpen ||
-                request.status == GameRequestStatus.available) &&
-            request.matches(_game, widget.system)) {
-          found = request;
-          break;
-        }
-      }
-      if (!mounted) return;
-      setState(() => _request = found);
-      _schedulePoll();
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _outOfDate = false;
+        _request = followedRequestFor(list, _game, widget.system);
+      });
     } on GameRequestsException {
       // Sans la liste, on propose « Demander » : un doublon est refusé
-      // proprement par SeerrNG. Une coupure ne fige pas le pourcentage.
-      if (mounted) _schedulePoll();
+      // proprement par SeerrNG. Un état déjà connu reste, et la lecture
+      // reprend toute seule.
+      if (!mounted || generation != _generation) return;
+      setState(() => _outOfDate = true);
     }
+    _schedulePoll();
   }
 
-  /// Tant que le jeu est en route, l'état se met à jour tout seul.
+  /// Tant que le jeu est en route, ou que SeerrNG n'a pas répondu, l'état se
+  /// met à jour tout seul.
   void _schedulePoll() {
     _poll?.cancel();
-    final status = _request?.status;
-    if (status == null || !status.isOpen) return;
+    if (!mounted) return;
+    if (!_outOfDate && !(_request?.status.isOpen ?? false)) return;
     _poll = Timer(const Duration(seconds: 15), () {
       // VJOD caché : un téléchargement dure des heures, on attend le retour.
       final life = WidgetsBinding.instance.lifecycleState;
@@ -106,6 +112,8 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
     String message;
     try {
       final created = await widget.client.request(_game, widget.system);
+      _generation++;
+      _outOfDate = false;
       if (mounted) setState(() => _request = created);
       _schedulePoll();
       message = created.status == GameRequestStatus.pending
@@ -164,6 +172,7 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
     String message;
     try {
       await widget.client.cancel(request);
+      _generation++;
       _poll?.cancel();
       if (mounted) setState(() => _request = null);
       message = request.canWithdraw
@@ -347,13 +356,28 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
   Widget _buildActions() {
     final request = _request;
     final theme = Theme.of(context);
-    if (request == null) {
-      return VjodRequestButton(
-        label: 'Demander',
-        icon: Icons.add,
-        primary: true,
-        autofocus: true,
-        onPressed: _sending ? null : _ask,
+    final noteStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: AppColorScheme.onSurface.withValues(alpha: 0.85),
+    );
+    if (request == null || request.status.isRefusal) {
+      return Wrap(
+        spacing: 16,
+        runSpacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          VjodRequestButton(
+            label: request == null ? 'Demander' : 'Redemander',
+            icon: Icons.add,
+            primary: true,
+            autofocus: true,
+            onPressed: _sending ? null : _ask,
+          ),
+          if (request != null)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 700),
+              child: Text(_refusalText(request), style: noteStyle),
+            ),
+        ],
       );
     }
     final note = switch (request.status) {
@@ -379,14 +403,24 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
             autofocus: true,
             onPressed: _sending ? null : _cancel,
           ),
-        Text(
-          note,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: AppColorScheme.onSurface.withValues(alpha: 0.85),
+        Text(note, style: noteStyle),
+        if (_outOfDate)
+          Text(
+            'SeerrNG ne répond pas : dernier état connu.',
+            style: noteStyle,
           ),
-        ),
       ],
     );
+  }
+
+  /// Pourquoi le jeu n'arrive pas, avec l'explication de SeerrNG s'il y en a
+  /// une.
+  static String _refusalText(GameRequest request) {
+    final what = request.status == GameRequestStatus.declined
+        ? 'La demande a été refusée.'
+        : 'La demande a échoué.';
+    final why = request.message;
+    return why == null ? what : '$what Explication de SeerrNG : ${redactIptvSecrets(why)}';
   }
 
   Widget _buildBody() {

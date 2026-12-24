@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show Icons;
 import 'package:get_it/get_it.dart';
 import 'package:logger/logger.dart';
 import 'package:playback_core/playback_core.dart';
@@ -10,9 +11,11 @@ import 'package:server_core/server_core.dart';
 import '../data/models/aggregated_item.dart';
 import '../data/services/media_server_client_factory.dart';
 import '../playback/media_kit_player_backend.dart';
+import '../playback/remote_queue.dart';
 import '../preference/user_preferences.dart';
 import '../ui/navigation/app_router.dart';
-import '../ui/navigation/destinations.dart';
+import '../ui/widgets/floating_notification.dart';
+import '../ui/navigation/player_route.dart';
 import '../ui/widgets/video_mini_player.dart';
 import 'sync_correction_policy.dart';
 import 'syncplay_state.dart';
@@ -224,7 +227,35 @@ class SyncPlayManager extends ChangeNotifier {
 
   void _setError(String? message) {
     _errorMessage = message;
+    if (message != null) _showError(message);
     notifyListeners();
+  }
+
+  String? _shownError;
+  DateTime? _shownErrorAt;
+
+  /// Only the group screen has a banner for [errorMessage], and most errors
+  /// happen in the player or on the home screen: the message comes up over
+  /// whatever is showing.
+  void _showError(String message) {
+    final now = DateTime.now();
+    final shownAt = _shownErrorAt;
+    if (message == _shownError &&
+        shownAt != null &&
+        now.difference(shownAt) < const Duration(seconds: 3)) {
+      return;
+    }
+    final context = appRouter.routerDelegate.navigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
+    _shownError = message;
+    _shownErrorAt = now;
+    FloatingNotification.show(
+      context,
+      'Regarder ensemble',
+      message,
+      null,
+      icon: Icons.groups_rounded,
+    );
   }
 
   /// One line per SyncPlay event, at debug level, so a stuck handshake can be
@@ -255,7 +286,7 @@ class SyncPlayManager extends ChangeNotifier {
     try {
       _availableGroups = await api.getGroups();
     } catch (e) {
-      _errorMessage = 'Failed to load groups';
+      _setError('Impossible de charger les groupes.');
       _logger.w('SyncPlay fetchGroups failed', error: e);
     }
     _setLoading(false);
@@ -266,7 +297,7 @@ class SyncPlayManager extends ChangeNotifier {
     bool withCurrentQueueSnapshot = true,
   }) async {
     if (!syncPlayEnabled) {
-      _setError('SyncPlay is currently unavailable');
+      _setError('Regarder ensemble n’est pas disponible pour le moment.');
       return;
     }
     final api = _api;
@@ -283,7 +314,7 @@ class SyncPlayManager extends ChangeNotifier {
         await syncCurrentPlaybackQueueToGroup();
       }
     } catch (e) {
-      _errorMessage = 'Failed to create group';
+      _setError('Impossible de créer le groupe.');
       _logger.w('SyncPlay createGroup failed', error: e);
     }
     _setLoading(false);
@@ -294,7 +325,7 @@ class SyncPlayManager extends ChangeNotifier {
     bool withCurrentQueueSnapshot = false,
   }) async {
     if (!syncPlayEnabled) {
-      _setError('SyncPlay is currently unavailable');
+      _setError('Regarder ensemble n’est pas disponible pour le moment.');
       return;
     }
     final api = _api;
@@ -311,7 +342,7 @@ class SyncPlayManager extends ChangeNotifier {
         await syncCurrentPlaybackQueueToGroup();
       }
     } catch (e) {
-      _errorMessage = 'Failed to join group';
+      _setError('Impossible de rejoindre le groupe.');
       _logger.w('SyncPlay joinGroup failed', error: e);
     }
     _setLoading(false);
@@ -329,6 +360,8 @@ class SyncPlayManager extends ChangeNotifier {
 
   void _resetState() {
     _state = SyncPlayState();
+    // Told to the server for one group only: the next one starts without it.
+    _ignoreWaitEnabled = false;
     _stopTimeSync();
     _stopPingLoop();
     _stopPlaybackObservers();
@@ -405,7 +438,8 @@ class SyncPlayManager extends ChangeNotifier {
   }
 
   void handleRealtimeSessionInterrupted(String message) {
-    _errorMessage = message;
+    if (!_state.enabled) return;
+    _setError(message);
     _resetState();
   }
 
@@ -440,8 +474,7 @@ class SyncPlayManager extends ChangeNotifier {
         _reconcileLocalPlayback();
         notifyListeners();
       } catch (_) {
-        _errorMessage = 'Failed to recover SyncPlay state';
-        notifyListeners();
+        _setError('Impossible de retrouver l’état du groupe.');
       }
     }
   }
@@ -539,16 +572,17 @@ class SyncPlayManager extends ChangeNotifier {
         _resetState();
         break;
       case SyncPlayGroupUpdateType.notInGroup:
-        _errorMessage = 'You are no longer in a SyncPlay group';
+        _setError('Tu n’es plus dans le groupe.');
         _resetState();
         break;
       case SyncPlayGroupUpdateType.groupDoesNotExist:
-        _errorMessage = 'That SyncPlay group no longer exists';
+        _setError('Ce groupe n’existe plus.');
         _resetState();
         break;
       case SyncPlayGroupUpdateType.libraryAccessDenied:
+        // The dialog below says it to the viewer.
         _errorMessage =
-            'You do not have access to one or more items in this group';
+            'Tu n’as pas accès à un ou plusieurs titres de ce groupe.';
         _uiEventsController
             .add(const SyncPlayUiEvent.libraryAccessDenied());
         _resetState();
@@ -620,6 +654,7 @@ class SyncPlayManager extends ChangeNotifier {
         reason == SyncPlayQueueUpdateReason.previousItem ||
         previousPlaylistItemId != _state.currentPlaylistItemId;
     if (!isItemSwitch) return;
+    _cancelScheduledStart();
 
     // Seek latency and convergence are per-stream, and a give-up must not
     // outlive the item that caused it.
@@ -692,27 +727,31 @@ class SyncPlayManager extends ChangeNotifier {
     if (serverId == null) return;
 
     final loaded = await Future.wait(update.playlist.map((entry) async {
-      try {
-        final raw = await client.itemsApi.getItem(entry.itemId);
-        return AggregatedItem(
-          id: entry.itemId,
-          serverId: serverId,
-          rawData: raw,
-        );
-      } catch (_) {
-        return null;
+      // Asked twice: one lost answer must not cost the viewer the group.
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          final raw = await client.itemsApi.getItem(entry.itemId);
+          return AggregatedItem(
+            id: entry.itemId,
+            serverId: serverId,
+            rawData: raw,
+          );
+        } catch (_) {}
       }
+      return null;
     }));
-    final items = loaded.whereType<AggregatedItem>().toList(growable: false);
-    if (items.isEmpty) return;
     if (!_state.enabled) return;
     if (_state.currentPlaylistItemId != targetPlaylistItemId) return;
 
-    final startIndex = update.playingItemIndex < 0
-        ? 0
-        : (update.playingItemIndex >= items.length
-            ? items.length - 1
-            : update.playingItemIndex);
+    final queue = alignLoadedQueue(loaded, update.playingItemIndex);
+    if (queue == null) {
+      // The group waits for a Ready this device can't give, so it steps out
+      // rather than hold everyone on a title it doesn't have.
+      _setError('Ce titre n’a pas pu être chargé ici : tu as quitté le groupe.');
+      await leaveGroup();
+      return;
+    }
+    final (:items, :startIndex) = queue;
 
     _applyingRemoteCommand = true;
     try {
@@ -730,9 +769,13 @@ class SyncPlayManager extends ChangeNotifier {
       if (!shouldAutoPlay && _playbackManager.state.isPlaying) {
         await _playbackManager.pause();
       }
-      _ensurePlayerRouteForItem(items[startIndex]);
+      // The group may have stopped, or moved on, while this was opening.
+      if (identical(_playbackManager.queueService.currentItem, items[startIndex])) {
+        _ensurePlayerRouteForItem(items[startIndex]);
+      }
     } catch (e) {
       _logger.w('SyncPlay failed to load remote queue', error: e);
+      _setError('Le titre du groupe n’a pas pu être lancé ici.');
     } finally {
       _applyingRemoteCommand = false;
     }
@@ -740,28 +783,15 @@ class SyncPlayManager extends ChangeNotifier {
   }
 
   void _ensurePlayerRouteForItem(AggregatedItem item) {
-    final currentPath =
-        appRouter.routerDelegate.currentConfiguration.uri.path;
-    if (currentPath == Destinations.videoPlayer ||
-        currentPath == Destinations.audioPlayer) {
-      return;
-    }
-    final mediaType = item.rawData['MediaType'] as String?;
-    final isAudio = item.type == 'Audio' ||
-        item.type == 'MusicAlbum' ||
-        item.type == 'AudioBook' ||
-        mediaType == 'Audio';
     // A viewer who minimized the video keeps watching in the mini player,
     // which follows the group's item on its own; reopening the full player on
     // every group item change would undo the minimize.
-    if (!isAudio &&
+    if (!playsOnAudioScreen(item) &&
         VideoMiniPlayerController.isSupported &&
         VideoMiniPlayerController.instance.isMinimized) {
       return;
     }
-    appRouter.push(
-      isAudio ? Destinations.audioPlayer : Destinations.videoPlayer,
-    );
+    showPlayerFor(appRouter, item);
   }
 
   String? _resolveActiveServerId(MediaServerClient client) {
@@ -828,6 +858,7 @@ class SyncPlayManager extends ChangeNotifier {
 
   void _handlePause(SyncPlayCommand command) {
     _stopReadyHandshake();
+    _cancelScheduledStart();
     final positionMs =
         _clampedPositionMs(SyncPlayUtils.ticksToMs(command.positionTicks));
     _performPause(positionMs);
@@ -836,6 +867,7 @@ class SyncPlayManager extends ChangeNotifier {
   }
 
   void _handleSeek(SyncPlayCommand command) {
+    _cancelScheduledStart();
     final serverNow = _timeSync?.getServerTimeNow() ?? 0;
     final lateness = serverNow - command.whenUtcMs;
     final raw = SyncPlayUtils.ticksToMs(command.positionTicks);
@@ -1062,6 +1094,14 @@ class SyncPlayManager extends ChangeNotifier {
     _stopSyncWait();
   }
 
+  /// An Unpause is applied at a moment the server picks, a little ahead. What
+  /// the group decides meanwhile replaces it: left to fire, it would start the
+  /// player again behind a pause.
+  void _cancelScheduledStart() {
+    _scheduledTimer?.cancel();
+    _scheduledTimer = null;
+  }
+
   void _scheduleAction(int delayMs, void Function() action) {
     _scheduledTimer?.cancel();
     _scheduledTimer = Timer(Duration(milliseconds: delayMs < 0 ? 0 : delayMs), action);
@@ -1216,17 +1256,36 @@ class SyncPlayManager extends ChangeNotifier {
     _playbackManager.setTransportInterceptor(null);
   }
 
+  int _transportPress = 0;
+
   Future<bool> _interceptTransport(
     TransportAction action, {
     Duration? position,
   }) async {
     if (!_state.enabled || !syncPlayEnabled) return false;
     if (_applyingRemoteCommand) return false;
+    // A seek or a title change says nothing about playing or being paused.
+    const settling = {
+      TransportAction.resume,
+      TransportAction.pause,
+      TransportAction.stop,
+    };
+    if (settling.contains(action)) _transportPress++;
+    final press = _transportPress;
+    final item = _playbackManager.queueService.currentItem;
+    // The answer can take seconds. By then the viewer may have pressed
+    // something else or opened another title, and falling back on this press
+    // would undo it.
+    bool superseded() =>
+        press != _transportPress ||
+        !identical(_playbackManager.queueService.currentItem, item);
     _trace(() => 'local ${action.name} intercepted');
+    // Play, pause and stop fall back to this device when the group can't be
+    // reached: the button has to do what it says. The others would take this
+    // player somewhere the group is not, so they are only reported.
     switch (action) {
       case TransportAction.resume:
-        await requestUnpause();
-        return true;
+        return await requestUnpause() || superseded();
       case TransportAction.pause:
         // Handing the press to the group swallows the local pause, and a
         // waiting group has no Pause command to send back, so the press would
@@ -1235,8 +1294,7 @@ class SyncPlayManager extends ChangeNotifier {
         if (_state.groupState == SyncPlayGroupState.waiting) {
           _applyLocalPause();
         }
-        await requestPause();
-        return true;
+        return await requestPause() || superseded();
       case TransportAction.seek:
         final target = position ?? _playbackManager.state.position;
         // Swallowed either way: under SyncPlay the player only moves on the
@@ -1244,8 +1302,7 @@ class SyncPlayManager extends ChangeNotifier {
         if (!_isEchoOfGroupSeek(target)) _scheduleSeekRequest(target);
         return true;
       case TransportAction.stop:
-        await requestStop();
-        return true;
+        return await requestStop() || superseded();
       case TransportAction.next:
         await requestNext();
         return true;
@@ -1530,59 +1587,77 @@ class SyncPlayManager extends ChangeNotifier {
     }
   }
 
-  Future<void> requestPause() async {
-    if (!_state.enabled || !syncPlayEnabled) return;
+  /// How long a transport press waits for the server. Past that the viewer is
+  /// left with a button that does nothing.
+  static const _transportTimeout = Duration(seconds: 4);
+
+  /// Hands a transport press to the group. False when the server didn't take
+  /// it, once the viewer has been told.
+  Future<bool> _askGroup(
+    String failure,
+    Future<void> Function(SyncPlayApi api) send,
+  ) async {
+    if (!_state.enabled || !syncPlayEnabled) return false;
+    final api = _api;
     try {
-      _trace(() => 'requesting Pause');
-      await _api?.sendPause();
-    } catch (_) {}
+      if (api == null) throw StateError('no server');
+      await send(api).timeout(_transportTimeout);
+      return true;
+    } catch (e) {
+      _logger.w('SyncPlay: transport request failed', error: e);
+      _setError(failure);
+      return false;
+    }
   }
 
-  Future<void> requestUnpause() async {
-    if (!_state.enabled || !syncPlayEnabled) return;
-    try {
-      _trace(() => 'requesting Unpause');
-      await _api?.sendUnpause();
-    } catch (_) {}
+  Future<bool> requestPause() {
+    _trace(() => 'requesting Pause');
+    return _askGroup(
+      'Le groupe ne répond pas : pause sur cet appareil.',
+      (api) => api.sendPause(),
+    );
   }
 
-  Future<void> requestSeek(Duration position) async {
-    if (!_state.enabled || !syncPlayEnabled) return;
+  Future<bool> requestUnpause() {
+    _trace(() => 'requesting Unpause');
+    return _askGroup(
+      'Le groupe ne répond pas : lecture sur cet appareil.',
+      (api) => api.sendUnpause(),
+    );
+  }
+
+  Future<bool> requestSeek(Duration position) {
     _trace(() => 'requesting Seek to ${position.inMilliseconds}ms');
-    try {
-      await _api?.sendSeek(SyncPlayUtils.msToTicks(position.inMilliseconds));
-    } catch (_) {}
+    return _askGroup(
+      'Le groupe tarde à répondre. Réessaie si rien ne bouge.',
+      (api) => api.sendSeek(SyncPlayUtils.msToTicks(position.inMilliseconds)),
+    );
   }
 
-  Future<void> requestStop() async {
-    if (!_state.enabled || !syncPlayEnabled) return;
-    try {
-      await _api?.sendStop();
-    } catch (_) {}
-  }
+  Future<bool> requestStop() => _askGroup(
+    'Le groupe ne répond pas : arrêt sur cet appareil.',
+    (api) => api.sendStop(),
+  );
 
-  Future<void> requestNext() async {
-    final id = _currentPlaylistItemId();
-    if (!_state.enabled || !syncPlayEnabled || id == null) return;
-    try {
-      await _api?.nextItem(id);
-    } catch (_) {}
-  }
+  Future<bool> requestNext() => _askGroup(
+    'Le groupe tarde à passer au titre suivant. Réessaie si rien ne bouge.',
+    (api) => api.nextItem(_requirePlaylistItemId()),
+  );
 
-  Future<void> requestPrevious() async {
-    final id = _currentPlaylistItemId();
-    if (!_state.enabled || !syncPlayEnabled || id == null) return;
-    try {
-      await _api?.previousItem(id);
-    } catch (_) {}
-  }
+  Future<bool> requestPrevious() => _askGroup(
+    'Le groupe tarde à revenir au titre précédent. Réessaie si rien ne bouge.',
+    (api) => api.previousItem(_requirePlaylistItemId()),
+  );
+
+  String _requirePlaylistItemId() =>
+      _currentPlaylistItemId() ?? (throw StateError('no current group item'));
 
   Future<void> requestSetCurrentItem(String playlistItemId) async {
     if (!_state.enabled || !syncPlayEnabled) return;
     try {
       await _api?.setPlaylistItem(playlistItemId);
     } catch (_) {
-      _setError('Failed to set current item');
+      _setError('Le groupe n’a pas pu changer de titre.');
     }
   }
 
@@ -1591,7 +1666,7 @@ class SyncPlayManager extends ChangeNotifier {
     try {
       await _api?.removeFromPlaylist([playlistItemId]);
     } catch (_) {
-      _setError('Failed to remove from queue');
+      _setError('Le titre n’a pas pu être retiré de la file du groupe.');
     }
   }
 
@@ -1604,7 +1679,7 @@ class SyncPlayManager extends ChangeNotifier {
         clearPlayingItem: clearPlayingItem,
       );
     } catch (_) {
-      _setError('Failed to clear queue');
+      _setError('La file du groupe n’a pas pu être vidée.');
     }
   }
 
@@ -1616,7 +1691,7 @@ class SyncPlayManager extends ChangeNotifier {
         newIndex: newIndex < 0 ? 0 : newIndex,
       );
     } catch (_) {
-      _setError('Failed to move queue item');
+      _setError('Le titre n’a pas pu être déplacé dans la file du groupe.');
     }
   }
 
@@ -1628,7 +1703,7 @@ class SyncPlayManager extends ChangeNotifier {
     try {
       await _api?.queue(itemIds: itemIds, mode: mode);
     } catch (_) {
-      _setError('Failed to queue items');
+      _setError('Les titres n’ont pas pu être ajoutés à la file du groupe.');
     }
   }
 
@@ -1641,7 +1716,7 @@ class SyncPlayManager extends ChangeNotifier {
       await _api?.setRepeatMode(mode);
     } catch (_) {
       _state.repeatMode = previous;
-      _setError('Failed to set repeat mode');
+      _setError('La répétition n’a pas pu être changée.');
     }
   }
 
@@ -1654,7 +1729,7 @@ class SyncPlayManager extends ChangeNotifier {
       await _api?.setShuffleMode(mode);
     } catch (_) {
       _state.shuffleMode = previous;
-      _setError('Failed to set shuffle mode');
+      _setError('L’ordre de lecture n’a pas pu être changé.');
     }
   }
 
@@ -1667,7 +1742,7 @@ class SyncPlayManager extends ChangeNotifier {
       await _api?.setIgnoreWait(enabled);
     } catch (_) {
       _ignoreWaitEnabled = previous;
-      _setError('Failed to update ignore-wait');
+      _setError('« Ignorer l’attente » n’a pas pu être changé.');
     }
   }
 
@@ -1713,7 +1788,7 @@ class SyncPlayManager extends ChangeNotifier {
         startPositionTicks: positionTicks,
       );
     } catch (_) {
-      _setError('Failed to sync current playback queue');
+      _setError('Ta lecture n’a pas pu être envoyée au groupe.');
     }
   }
 

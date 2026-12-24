@@ -65,18 +65,52 @@ class NewEpisodeAlert {
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
-/// Les épisodes arrivés sur le serveur après [since], pas encore vus, des
+/// La date « d'ajout » de Jellyfin est celle du fichier, donc souvent le début
+/// du téléchargement : l'épisode peut apparaître bien après cette date.
+const _late = Duration(days: 3);
+
+/// De quoi reconnaître un épisode : son numéro (une meilleure version du même
+/// a un autre identifiant), et son identifiant tant qu'il n'a pas de numéro.
+List<String> episodeKeys(Map e) {
+  final s = e['ParentIndexNumber'], n = e['IndexNumber'];
+  final id = e['Id']?.toString() ?? '';
+  return [
+    if (id.isNotEmpty) id,
+    if (s is num && n is num) '${e['SeriesId']}:${s.toInt()}x${n.toInt()}',
+  ];
+}
+
+/// Les épisodes déjà vus passer : [known], puis ceux de [episodes], les plus
+/// récents à la fin, sans que la liste grossisse sans fin.
+List<String> rememberEpisodes(List<String> known, Iterable<dynamic> episodes) {
+  final now = {for (final e in episodes) if (e is Map) ...episodeKeys(e)};
+  final all = [...known.where((k) => !now.contains(k)), ...now];
+  return all.length > 400 ? all.sublist(all.length - 400) : all;
+}
+
+/// Les alertes à montrer : au plus [max], et une dernière qui nomme les autres
+/// séries au lieu de les taire.
+({List<NewEpisodeAlert> shown, String? others}) splitEpisodeAlerts(List<NewEpisodeAlert> alerts, {int max = 5}) =>
+    alerts.length <= max
+    ? (shown: alerts, others: null)
+    : (shown: alerts.take(max).toList(), others: alertList([for (final a in alerts.skip(max)) a.seriesName]));
+
+const String otherEpisodesTitle = 'D’autres nouveaux épisodes';
+
+/// Les épisodes arrivés sur le serveur depuis [since], pas encore vus, des
 /// séries que la personne suit ([followed] : ses favoris et les séries
-/// qu'elle regarde). [episodes] : éléments Jellyfin (Id, SeriesId, SeriesName,
+/// qu'elle regarde), sauf ceux déjà passés ([known]). [episodes] : éléments Jellyfin (Id, SeriesId, SeriesName,
 /// ParentIndexNumber, IndexNumber, Name, DateCreated, UserData).
-List<NewEpisodeAlert> newEpisodeAlerts(Iterable<dynamic> episodes, Set<String> followed, DateTime since) {
+List<NewEpisodeAlert> newEpisodeAlerts(Iterable<dynamic> episodes, Set<String> followed, DateTime since, {Set<String> known = const {}}) {
+  final from = since.subtract(_late);
   final bySeries = <String, List<Map>>{};
   for (final e in episodes) {
     if (e is! Map) continue;
     final sid = e['SeriesId']?.toString() ?? '';
     if (sid.isEmpty || !followed.contains(sid)) continue;
     final created = DateTime.tryParse(e['DateCreated']?.toString() ?? '');
-    if (created == null || !created.isAfter(since)) continue;
+    if (created == null || !created.isAfter(from)) continue;
+    if (episodeKeys(e).any(known.contains)) continue;
     final user = e['UserData'];
     if (user is Map && user['Played'] == true) continue;
     bySeries.putIfAbsent(sid, () => []).add(e);
