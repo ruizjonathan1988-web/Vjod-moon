@@ -87,10 +87,21 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   List<MaTvChannel> _tvNext = const [];
   List<ReplayItem>? _tvReplay;
   Map<String, String> _tvReplayNames = const {};
+  bool _tvBusy = false;
+
+  /// [_tvBusy], and the page says so.
   bool _tvLoading = false;
 
   /// Ma TV left something unanswered, asked again as the filter is picked.
   bool _tvFailed = false;
+
+  /// This device has no address for Ma TV: none in this house, or not known
+  /// yet, right after a sign-in.
+  bool _tvUnset = false;
+
+  /// A quiet reading would have moved « Tout »: left out until a filter is
+  /// picked.
+  bool _tvHeld = false;
 
   // « Bientôt »: what comes out, the Bientôt tab's calendar for this kind.
   List<SeerrDiscoverItem>? _upcoming;
@@ -135,21 +146,42 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     _whileSeen.follow(context);
   }
 
-  void _refreshTv() => unawaited(_loadTv(again: true));
+  void _refreshTv() {
+    if (vjodSimpleMode() || (_tvUnset && !MaTvClient().isConfigured)) return;
+    if (_onCard<VjodRetry>()) return;
+    if (_filter == 0 || _filter == _tvFilter) unawaited(_loadTv(again: true));
+  }
+
+  /// The remote is on a [T] of this page: a « Télé et replay » card, or a
+  /// « Réessayer ».
+  bool _onCard<T extends Widget>() {
+    final place = FocusManager.instance.primaryFocus?.context;
+    return place != null &&
+        place.findAncestorWidgetOfExactType<T>() != null &&
+        place.findAncestorStateOfType<_CatalogueScreenState>() == this;
+  }
 
   // VJOD 5.40 : un vrai tri film / série / sport, pas seulement le genre
   // du serveur (les matchs longs passaient pour des films).
   DirectKind get _kind => widget.isTv ? DirectKind.series : DirectKind.film;
 
-  /// [again] reads anew what is already there, without a word on screen.
+  /// [again] reads anew what is already there, without a word on screen and
+  /// without moving a thing under the remote.
   Future<void> _loadTv({bool again = false}) async {
-    if (_tvLoading || (!again && _tvReplay != null && !_tvFailed)) return;
+    if (!again && _tvReplay != null && !_tvFailed && !_tvHeld) return;
+    if (!again) {
+      _tvLoading = true;
+      if (_tvFailed) setState(() => _tvFailed = _tvUnset = false);
+    }
+    if (_tvBusy) return;
+    _tvBusy = true;
     final client = MaTvClient();
-    _tvLoading = true;
-    if (!again && _tvFailed) setState(() => _tvFailed = false);
     try {
-      // Right after a sign-in its address is still on its way.
-      if (!await ensureMaTvConfigured()) throw StateError('Ma TV sans adresse');
+      if (!await ensureMaTvConfigured()) {
+        if (mounted) setState(() => _tvFailed = _tvUnset = true);
+        return;
+      }
+      _tvUnset = false;
       final kids = GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled);
       final page = await MaTvReplay().page(kids: kids);
       final seen = <String>{};
@@ -171,9 +203,24 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           if (directLiveKind(c.next!, c.name) == _kind) c,
       ];
       if (!mounted) return;
+      final had = _tvNow.isNotEmpty || _tvNext.isNotEmpty || (_tvReplay ?? const []).isNotEmpty;
+      final has = live.isNotEmpty || next.isNotEmpty || replay.isNotEmpty;
+      // « Tout » : the row neither comes nor goes above the poster being
+      // looked at.
+      _tvHeld = again && !_tvLoading && _filter == 0 && had != has;
+      if (_tvHeld) return;
+      final inUse = again && _onCard<VjodWideCard>();
+      // Null is Ma TV not answering, not an evening with nothing on.
+      final failed = page == null || cats == null || (themes.isNotEmpty && chans == null);
       setState(() {
-        // Null is Ma TV not answering, not an evening with nothing on.
-        _tvFailed = page == null || cats == null || (themes.isNotEmpty && chans == null);
+        // A quiet reading that fails takes nothing away: nothing to say.
+        if (_tvLoading || !failed) _tvFailed = failed;
+        if (inUse) {
+          final fresh = {for (final c in chans ?? const <MaTvChannel>[]) c.id: c};
+          _tvNow = [for (final c in _tvNow) fresh[c.id] ?? c];
+          _tvNext = [for (final c in _tvNext) fresh[c.id] ?? c];
+          return;
+        }
         if (page != null) {
           _tvReplay = replay.take(30).toList();
           _tvReplayNames = {for (final c in page.channels) c.chan: c.name};
@@ -185,9 +232,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       });
     } catch (e) {
       debugPrint('[Catalogue] Télé et replay : $e');
-      if (mounted) setState(() => _tvFailed = true);
+      if (mounted && _tvLoading) setState(() => _tvFailed = true);
     } finally {
-      _tvLoading = false;
+      _tvBusy = _tvLoading = false;
     }
   }
 
@@ -244,38 +291,37 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   List<Widget> _tvCards(double s, double w) {
     final now = DateTime.now();
     final hm = DateFormat.Hm();
-    // Two hours later, back from a film, what was on is over.
-    final onNow = [for (final c in _tvNow) if (c.now!.isOnAt(now)) c];
-    final next = [for (final c in _tvNext) if (c.next!.start.isAfter(now)) c];
+    // Two hours later, back from a film, what was on is over: the card then
+    // says what follows, or only which channel it opens.
+    Widget channel(List<MaTvChannel> list, int i, {bool upNext = false}) {
+      final c = list[i];
+      final soon = upNext && (c.next?.start.isAfter(now) ?? false) ? c.next : null;
+      final on = soon == null ? c.programAt(now) : null;
+      final p = soon ?? on;
+      final image = p?.image ?? '';
+      return VjodWideCard(
+        width: w,
+        scale: s,
+        image: image.isNotEmpty ? image : null,
+        logo: c.logo,
+        fallback: p?.title ?? c.name,
+        corner: '${c.number} · ${c.name}',
+        live: on != null,
+        progress: on == null ? null : directProgress(on, now),
+        status: soon != null
+            ? 'À ${hm.format(soon.start)} sur ${c.name}'
+            : on != null
+            ? 'En ce moment sur ${c.name}'
+            : 'En direct sur ${c.name}',
+        statusColor: soon != null ? AppColorScheme.statusRequested : const Color(0xFFFF5A5F),
+        title: p?.title ?? c.name,
+        onTap: () => unawaited(_playChannel(list, i)),
+      );
+    }
+
     return [
-      for (final (i, c) in onNow.indexed)
-        VjodWideCard(
-          width: w,
-          scale: s,
-          image: c.now!.image.isNotEmpty ? c.now!.image : null,
-          logo: c.logo,
-          fallback: c.now!.title,
-          corner: '${c.number} · ${c.name}',
-          live: true,
-          progress: directProgress(c.now!, now),
-          status: 'En ce moment sur ${c.name}',
-          statusColor: const Color(0xFFFF5A5F),
-          title: c.now!.title,
-          onTap: () => unawaited(_playChannel(onNow, i)),
-        ),
-      for (final (i, c) in next.indexed)
-        VjodWideCard(
-          width: w,
-          scale: s,
-          image: c.next!.image.isNotEmpty ? c.next!.image : null,
-          logo: c.logo,
-          fallback: c.next!.title,
-          corner: '${c.number} · ${c.name}',
-          status: 'À ${hm.format(c.next!.start)} sur ${c.name}',
-          statusColor: AppColorScheme.statusRequested,
-          title: c.next!.title,
-          onTap: () => unawaited(_playChannel(next, i)),
-        ),
+      for (var i = 0; i < _tvNow.length; i++) channel(_tvNow, i),
+      for (var i = 0; i < _tvNext.length; i++) channel(_tvNext, i, upNext: true),
       for (final e in _tvReplay ?? const <ReplayItem>[])
         VjodWideCard(
           width: w,
@@ -562,13 +608,21 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         final cards = _tvCards(s, tvW);
         if (cards.isEmpty && _tvFailed) {
           children.add(note(VjodRetry(
-            message: vjodText(
-              context,
-              fr: 'Ma TV ne répond pas pour le moment.',
-              en: 'Ma TV can\'t be reached right now.',
-              ru: 'Ma TV сейчас недоступен.',
-              zh: '暂时无法连接 Ma TV。',
-            ),
+            message: _tvUnset
+                ? vjodText(
+                    context,
+                    fr: 'Ma TV n\'est pas configurée sur cet appareil pour le moment.',
+                    en: 'Ma TV isn\'t set up on this device right now.',
+                    ru: 'Ma TV пока не настроен на этом устройстве.',
+                    zh: '此设备暂未配置 Ma TV。',
+                  )
+                : vjodText(
+                    context,
+                    fr: 'Ma TV ne répond pas pour le moment.',
+                    en: 'Ma TV can\'t be reached right now.',
+                    ru: 'Ma TV сейчас недоступен.',
+                    zh: '暂时无法连接 Ma TV。',
+                  ),
             onRetry: () => unawaited(_loadTv()),
             scale: s,
             alignment: CrossAxisAlignment.start,
