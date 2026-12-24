@@ -47,7 +47,7 @@ class _FauxRomm implements HttpClientAdapter {
   /// Un envoi met ce temps à arriver.
   Duration envoiLent = Duration.zero;
 
-  /// L'envoi n'est rangé qu'une fois ceci terminé.
+  /// Un envoi commencé maintenant n'est rangé qu'une fois ceci terminé.
   Future<void>? barriere;
 
   /// La prochaine liste, ou le prochain contenu, n'arrive qu'une fois ceci
@@ -93,6 +93,7 @@ class _FauxRomm implements HttpClientAdapter {
       return ResponseBody.fromString('{"detail":"Not found"}', 404);
     }
     if (options.method == 'POST') {
+      final retenu = barriere;
       final brut = <int>[];
       await for (final bloc in requestStream!) {
         brut.addAll(bloc);
@@ -103,7 +104,7 @@ class _FauxRomm implements HttpClientAdapter {
       final debut = texte.indexOf('\r\n\r\n') + 4;
       final fin = texte.lastIndexOf('\r\n--');
       if (envoiLent > Duration.zero) await Future<void>.delayed(envoiLent);
-      await barriere;
+      await retenu;
       ranger(nom, brut.sublist(debut, fin), DateTime.now().toUtc());
       envois.add((nom, parties[nom]!.contenu));
       if (reponsePerdue) {
@@ -302,6 +303,53 @@ void main() {
       await ouvrir().sendPendingSaves();
       expect(romm.parties[nom]!.contenu, [3]);
       expect(romm.parties[autre]!.contenu, [2]);
+    });
+
+    group('le renvoi tardif croise la reprise du jeu', () {
+      /// On reprend la partie de l'autre appareil, on joue, on sauvegarde.
+      Future<void> rejouer(List<int>? reprise) async {
+        expect(reprise, [3]);
+        expect(RommGamesApi.takeResumeNotice('42'), rommAsideOursMessage);
+        await ouvrir().putSave(cle, [4]);
+        expect(romm.parties[nom]!.contenu, [4]);
+        expect(romm.parties[autre]!.contenu, [2]);
+        // Et ce n'est dit qu'une fois.
+        expect(await ouvrir().getSave(cle), [4]);
+        expect(RommGamesApi.takeResumeNotice('42'), isNull);
+      }
+
+      setUp(() async {
+        await jouerPuisQuitterSansRomm();
+        romm.ranger(
+          nom,
+          [3],
+          DateTime.now().toUtc().add(const Duration(hours: 1)),
+        );
+        romm.appels.clear();
+      });
+
+      test('fini avant elle : la nôtre reste à côté, et c\'est dit', () async {
+        final lecture = Completer<void>();
+        romm.listeEnRetard = lecture.future;
+        final reprise = ouvrir().getSave(cle);
+        await attendre(() => romm.appels.isNotEmpty);
+        await ouvrir().sendPendingSaves();
+        expect(romm.parties[autre]!.contenu, [2]);
+        lecture.complete();
+        await rejouer(await reprise);
+      });
+
+      test('fini après elle : la nôtre reste à côté, et c\'est dit', () async {
+        final envoi = Completer<void>();
+        romm.barriere = envoi.future;
+        final renvoi = ouvrir().sendPendingSaves();
+        await attendre(() => romm.appels.any((a) => a.startsWith('POST')));
+        romm.barriere = null;
+        final reprise = await ouvrir().getSave(cle);
+        envoi.complete();
+        await renvoi;
+        await rejouer(reprise);
+      });
     });
   });
 
