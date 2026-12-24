@@ -22,10 +22,8 @@ adb shell cmd locale set-app-locales "$appli" --locales fr-FR
 adb logcat -c
 "$(type -P adb)" logcat > "$ESSAI_SORTIE/appareil.log" 2>&1 &
 suivi=$!
-# Sans Impeller : le téléphone simulé n'a pas de vraie carte graphique et s'y
-# fige avant la première image.
 # L'autre icône, « VJOD TV », ouvrirait le direct au lieu de l'Accueil.
-adb shell am start -n "$appli/org.moonfin.androidtv.MainActivity" --ez enable-impeller false
+adb shell am start -n "$appli/org.moonfin.androidtv.MainActivity"
 # L'appli rend son verdict au faux serveur, qui l'écrit dans rapport.txt.
 vues=0; fige=0; morte=0
 for _ in $(seq 300); do
