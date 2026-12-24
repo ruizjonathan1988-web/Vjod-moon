@@ -26,6 +26,7 @@ import 'package:moonfin/util/core_input_descriptors.dart';
 import 'package:moonfin/util/focus/gamepad/gamepad_suppressor.dart';
 import 'package:moonfin/util/game_cores.dart';
 import 'package:moonfin/util/game_storage.dart';
+import 'package:moonfin/util/games/game_exit_notice.dart';
 import 'package:moonfin/util/games/romm.dart';
 import 'package:moonfin/util/games/romm_service.dart';
 import 'package:moonfin/util/native_controller_mapping.dart';
@@ -1252,6 +1253,72 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
       expect(find.text('home'), findsOneWidget);
+      // Aucun réglage changé : rien à dire.
+      expect(GameExitNotice.take('game1'), isNull);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('serveur figé : un réglage changé juste avant de quitter n\'est pas '
+      'perdu en silence', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      player.options = const [
+        GameCoreOption(
+          id: 'option',
+          label: 'Option',
+          current: 'Default',
+          choices: ['Default', 'Alternate'],
+        ),
+      ];
+      player.currentOptions = const {'option': 'Alternate'};
+      gamesApi.settingsStall = true;
+      await openGame(tester);
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Réglages de l\'émulateur'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Réglages de l\'émulateur'));
+      await tester.pumpAndSettle();
+      player.emitButton(7, true); // Droite : la valeur suivante.
+      await tester.pump();
+      expect(find.textContaining('Alternate'), findsOneWidget);
+      // Retour deux fois : le menu, puis le jeu.
+      player.emitButton(8, true);
+      await tester.pumpAndSettle();
+      player.emitButton(8, true);
+      await tester.pumpAndSettle();
+      await openExitChoices(tester);
+      await tester.tap(find.text('Quitter sans sauvegarder'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.text('home'), findsOneWidget);
+      expect(
+        GameExitNotice.take('game1'),
+        contains('n\'a pas été enregistré : le serveur ne répond pas'),
+      );
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('rejoindre un ami sans Ma TV : la phrase n\'accuse pas que le code', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      await openGame(tester, netplay: const NetplaySetup.joinViaMaTv('1234'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        find.textContaining('ou Ma TV ne répond pas. Tu joues seul.'),
+        findsWidgets,
+      );
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

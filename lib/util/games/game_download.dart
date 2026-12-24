@@ -222,3 +222,20 @@ class GameDownload {
     }
   }
 }
+
+/// Le BIOS [bios] d'un jeu du serveur dans [file], téléchargé s'il manque ou
+/// s'il est plus petit qu'annoncé (box éteinte en plein téléchargement, avec
+/// une version d'avant) : un BIOS coupé empêchait tous les jeux de la console de
+/// démarrer, sans jamais être repris.
+Future<void> fetchGameBios(
+  GamesApi games, {
+  required String libraryId,
+  required GameBios bios,
+  required File file,
+}) async {
+  if (await file.exists() && await file.length() >= bios.sizeBytes) return;
+  final part = File('${file.path}.part');
+  await games.downloadBios(libraryId, bios.id, part.path);
+  // Une source sans BIOS (RomM) ne donne rien : ceux de l'appareil servent.
+  if (await part.exists()) await part.rename(file.path);
+}

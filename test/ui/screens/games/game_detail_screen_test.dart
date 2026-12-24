@@ -19,6 +19,7 @@ import 'package:moonfin/ui/navigation/route_lifecycle_observer.dart';
 import 'package:moonfin/ui/screens/games/game_detail_screen.dart';
 import 'package:moonfin/ui/widgets/game/retro_artwork_image.dart';
 import 'package:moonfin/util/game_cores.dart';
+import 'package:moonfin/util/games/game_exit_notice.dart';
 import 'package:moonfin/util/games/romm.dart';
 import 'package:moonfin/util/games/romm_service.dart';
 import 'package:server_core/server_core.dart';
@@ -564,10 +565,15 @@ void main() {
     stored = const [1, 2, 3];
     RommGamesApi.lastSaveKeptHere = true;
     addTearDown(() => RommGamesApi.lastSaveKeptHere = false);
+    // Et un réglage changé en quittant n'est pas parti non plus.
+    GameExitNotice.keep('game', 'Réglage pas enregistré.');
     router.pop();
     await settle();
     expect(find.widgetWithText(FilledButton, 'Continuer'), findsOneWidget);
     expect(find.text(rommSaveKeptMessage), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    await settle();
+    expect(find.text('Réglage pas enregistré.'), findsOneWidget);
     await tester.pump(const Duration(seconds: 10));
     await settle();
   });

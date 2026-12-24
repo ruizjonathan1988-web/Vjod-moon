@@ -37,6 +37,7 @@ import '../../../util/game_cores.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/game_cleanup.dart';
 import '../../../util/games/game_download.dart';
+import '../../../util/games/game_exit_notice.dart';
 import '../../../util/games/game_keep.dart';
 import '../../../util/games/romm.dart' show isRommLibrary;
 import '../../../util/games/romm_service.dart';
@@ -1643,10 +1644,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           );
           return;
         }
-        final biosFile = File(p.join(systemDir.path, biosFileName));
-        if (!await biosFile.exists()) {
-          await games.downloadBios(widget.libraryId, bios.id, biosFile.path);
-        }
+        await fetchGameBios(
+          games,
+          libraryId: widget.libraryId,
+          bios: bios,
+          file: File(p.join(systemDir.path, biosFileName)),
+        );
       }
       if (!mounted) return;
 
@@ -1996,7 +1999,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _showTransientMessage(
           setup.isHost
               ? 'Ma TV ne répond pas : impossible d\'ouvrir la partie à deux, tu joues seul.'
-              : 'Partie introuvable (code faux ou partie terminée) : tu joues seul.',
+              : 'Impossible de rejoindre : code faux, partie finie, ou Ma TV ne '
+                    'répond pas. Tu joues seul.',
+          duration: const Duration(seconds: 6),
         );
         await _playOwnGame();
         return;
@@ -2904,7 +2909,17 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     });
   }
 
+  /// Les réglages changés dans ce jeu, et jusqu'où le joueur est tranquille :
+  /// enregistrés, ou il sait que non.
+  int _optionChanges = 0;
+  int _optionChangesSettled = 0;
+
+  void _settleOptions(int upTo) {
+    if (upTo > _optionChangesSettled) _optionChangesSettled = upTo;
+  }
+
   void _applyOption(int optionIndex, String value) {
+    _optionChanges++;
     final opt = _options[optionIndex];
     _player.setOption(opt.id, value);
     setState(() {
@@ -2997,7 +3012,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     final games = _gamesApi;
     final coreId = libretroCoreId(widget.core);
     if (games == null || coreId == null || _options.isEmpty) return;
+    final upTo = _optionChanges;
     if (!_coreOptionsReadable) {
+      _settleOptions(upTo);
       _showTransientMessage(
         'Impossible de lire les réglages enregistrés : ils ne sont pas remplacés.',
       );
@@ -3009,7 +3026,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         coreId,
         _options.map((o) => MapEntry(o.id, o.current)),
       );
+      _settleOptions(upTo);
     } catch (_) {
+      // En train de partir : [_exit] réessaie, et la fiche le dira.
+      if (!mounted || _exiting) return;
+      _settleOptions(upTo);
       // The option is live in the core either way, but it will be back to its
       // old value next launch, and only the user can decide to redo it.
       _showTransientMessage('Réglage appliqué pour cette partie, mais pas enregistré.');
@@ -3169,6 +3190,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         await _player.setOption(option.id, option.choices.first);
       }
       if (!mounted) return;
+      _optionChanges++;
       setState(() {
         _options = options
             .map(
@@ -3874,7 +3896,18 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         }
       }
     } catch (_) {
-      // Exit must not be blocked by sync failures.
+      // Exit must not be blocked by sync failures. A setting changed just
+      // before leaving would come back to its old value without a word.
+      if (_optionChangesSettled < _optionChanges) {
+        final onDevice = games is LocalDeviceGamesApi || games is RommGamesApi;
+        GameExitNotice.keep(
+          widget.gameId,
+          onDevice
+              ? 'Le réglage de l\'émulateur n\'a pas été enregistré.'
+              : 'Le réglage de l\'émulateur n\'a pas été enregistré : le '
+                    'serveur ne répond pas.',
+        );
+      }
     }
     if (!_sessionStopped) {
       _sessionStopped = true;

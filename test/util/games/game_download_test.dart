@@ -86,6 +86,23 @@ class _FauxJeux extends LocalDeviceGamesApi {
     onProgress?.call(contenu.length, 4);
   }
 
+  /// Un BIOS arrive en deux morceaux ; [coupeBios] : la box s'éteint entre les
+  /// deux, rien n'est nettoyé.
+  bool coupeBios = false;
+  final List<String> envoisBios = [];
+
+  @override
+  Future<void> downloadBios(
+    String libraryId,
+    String biosId,
+    String destPath,
+  ) async {
+    envoisBios.add(destPath);
+    await File(destPath).writeAsBytes([1]);
+    if (coupeBios) throw StateError('éteinte');
+    await File(destPath).writeAsBytes([1, 2, 3, 4]);
+  }
+
   @override
   void cancelRomDownload(String destPath) {
     arretes.add(destPath);
@@ -144,6 +161,43 @@ void main() {
           null,
         );
     await racine.delete(recursive: true);
+  });
+
+  group('un BIOS coupé ne passe jamais pour le BIOS', () {
+    const bios = GameBios(id: 'b', fileName: 'bios.bin', sizeBytes: 4);
+    late File fichier;
+    Future<void> prendre([GameBios b = bios]) =>
+        fetchGameBios(jeux, libraryId: 'bib', bios: b, file: fichier);
+
+    setUp(() => fichier = File(p.join(dossier.path, 'bios.bin')));
+
+    test('éteinte en plein envoi : il est repris au lancement suivant',
+        () async {
+      jeux.coupeBios = true;
+      await expectLater(prendre(), throwsStateError);
+      expect(await fichier.exists(), isFalse);
+      jeux.coupeBios = false;
+      await prendre();
+      expect(await fichier.readAsBytes(), [1, 2, 3, 4]);
+      expect(restes(), isEmpty);
+      // Complet : il n'est plus redemandé.
+      await prendre();
+      expect(jeux.envoisBios, hasLength(2));
+    });
+
+    test('laissé coupé par une version d\'avant : repris', () async {
+      await fichier.writeAsBytes([1]);
+      await prendre();
+      expect(await fichier.readAsBytes(), [1, 2, 3, 4]);
+    });
+
+    test('taille inconnue : celui qui est là sert', () async {
+      await fichier.writeAsBytes([1]);
+      await prendre(
+        const GameBios(id: 'b', fileName: 'bios.bin', sizeBytes: 0),
+      );
+      expect(jeux.envoisBios, isEmpty);
+    });
   });
 
   group('un fichier coupé ne passe jamais pour le jeu', () {

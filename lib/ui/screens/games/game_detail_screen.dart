@@ -37,6 +37,7 @@ import '../../../util/games/romm.dart';
 import '../../../util/game_cores.dart';
 import '../../../util/device_performance.dart';
 import '../../../util/game_library.dart';
+import '../../../util/games/game_exit_notice.dart';
 import '../../../util/games/game_weight.dart';
 import '../../../util/games/external_emulators.dart';
 import '../../../util/games/emulator_install.dart';
@@ -173,6 +174,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
   void _backFromGame() {
     if (!mounted) return;
     _say(RommGamesApi.takeKeptNotice());
+    _say(GameExitNotice.take(widget.gameId));
     final games = gamesApiForLibrary(widget.libraryId);
     final game = _game;
     if (games != null && game != null) {
