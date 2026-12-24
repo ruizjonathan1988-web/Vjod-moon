@@ -1891,7 +1891,9 @@ class _ContentRowsState extends State<_ContentRows>
     final desktopScale = _desktopUiScaleFactor();
     final infoAreaHeight = InfoArea.fixedHeight(isMobile: PlatformDetection.useMobileUi, desktopScale: desktopScale);
     final infoBottomPadding = includeMediaBar ? 20.0 : 8.0;
-    final infoOverlayPlaceholder = showInfoOverlay ? infoTopPadding + infoAreaHeight + infoBottomPadding : 0.0;
+    final infoOverlayPlaceholder = showInfoOverlay && _keepsInfoRoom()
+        ? infoTopPadding + infoAreaHeight + infoBottomPadding
+        : 0.0;
 
     final overlayBottom = _isHomeRowsStyleV2()
         ? (fullScreenRows ? (navbarHeight > 48.0 ? navbarHeight : 48.0) : navbarHeight)
@@ -2975,12 +2977,24 @@ class _ContentRowsState extends State<_ContentRows>
     return mode == UserPreferences.mediaBarModeAya;
   }
 
-  double _pinnedInfoCollapseOffset() {
-    return (_mediaBarHeight() - (_pinTransitionDistance / 2)).clamp(
-      0.0,
-      double.infinity,
-    );
-  }
+  double _pinnedInfoCollapseOffset() => homeInfoCollapseOffset(
+    barHeight: _mediaBarHeight(),
+    bandBottom: _overlayBottom,
+    keepsRoom: _keepsInfoRoom(),
+    transition: _pinTransitionDistance,
+  );
+
+  /// Whether the rows leave the pinned info band its own room, see
+  /// [homeKeepsInfoRoom].
+  bool _keepsInfoRoom() => homeKeepsInfoRoom(
+    underVjodBar:
+        _isMediaBarIncluded() &&
+        UserPreferences.normalizeMediaBarMode(
+              widget.prefs.get(UserPreferences.mediaBarMode),
+            ) ==
+            UserPreferences.mediaBarModeVjod,
+    remote: PlatformDetection.isTV,
+  );
 
   Future<void> _revealAndScrollToPinnedInfo({
     bool ignoreScrollCooldown = false,
@@ -4963,7 +4977,7 @@ class _ContentRowsState extends State<_ContentRows>
     final infoBottomPadding = includeMediaBar ? 20.0 : 8.0;
     // Reserve the info band height up-front so revealing/hiding the InfoArea
     // overlay (a Stack child) does not shift row positions in the ListView.
-    final infoOverlayPlaceholder = showInfoOverlay
+    final infoOverlayPlaceholder = showInfoOverlay && _keepsInfoRoom()
         ? infoTopPadding + infoAreaHeight + infoBottomPadding
         : 0.0;
 
@@ -5065,9 +5079,19 @@ class _ContentRowsState extends State<_ContentRows>
                   scrollCacheExtent: const ScrollCacheExtent.pixels(600.0),
                   itemBuilder: (context, index) {
                     if (includeMediaBar && index == 0) {
-                      return ValueListenableBuilder<bool>(
-                        valueListenable: _mediaBarVisibleNotifier,
-                        builder: (context, mediaBarVisible, _) {
+                      return ListenableBuilder(
+                        listenable: Listenable.merge([
+                          _mediaBarVisibleNotifier,
+                          _infoRevealedNotifier,
+                        ]),
+                        builder: (context, _) {
+                          // Without room of its own, the info band is drawn
+                          // over the foot of the bar, which makes way.
+                          final mediaBarVisible =
+                              _mediaBarVisible &&
+                              (!_infoRevealed ||
+                                  !showInfoOverlay ||
+                                  _keepsInfoRoom());
                           return AnimatedOpacity(
                             duration: _mediaBarFadeDuration,
                             curve: Curves.easeInOutCubic,

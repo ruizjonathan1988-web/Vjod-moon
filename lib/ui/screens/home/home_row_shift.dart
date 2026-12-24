@@ -167,3 +167,27 @@ double? homeOffsetKeepingRow({
   final target = offset + moved;
   return target < 0.0 ? 0.0 : target;
 }
+
+/// Whether the rows leave the pinned info band an empty room above them.
+///
+/// Under VJOD's banner that room was a hole in the middle of Home, as the
+/// banner ends well above the foot of a tall window. The band is drawn over
+/// the foot of the banner instead. With a [remote] the banner fills the
+/// screen: the hole is never seen, and the room keeps the first row clear of
+/// the banner.
+bool homeKeepsInfoRoom({required bool underVjodBar, required bool remote}) =>
+    !underVjodBar || remote;
+
+/// Scrolled up past this, the info band makes way for the banner again.
+///
+/// Without room of its own, the band already shows once the first row is
+/// right under it, before the banner has left the screen.
+double homeInfoCollapseOffset({
+  required double barHeight,
+  required double bandBottom,
+  required bool keepsRoom,
+  required double transition,
+}) => (barHeight - (keepsRoom ? 0.0 : bandBottom) - transition / 2).clamp(
+  0.0,
+  double.infinity,
+);
