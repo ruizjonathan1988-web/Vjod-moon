@@ -169,6 +169,7 @@ class NativeGamePlayerScreen extends StatefulWidget {
     this.netplay,
     this.arena,
     @visibleForTesting this.player,
+    @visibleForTesting this.onPhonePads,
   }) : localGame = null;
 
   /// Plays [localGame], a game file on this device, with no server at all:
@@ -183,6 +184,7 @@ class NativeGamePlayerScreen extends StatefulWidget {
     this.hardwareRenderingEnabled = true,
     this.netplay,
     @visibleForTesting this.player,
+    @visibleForTesting this.onPhonePads,
   }) : libraryId = localGameLibraryId,
        gameId = localGameSaveId(localGame),
        core = localGame.system,
@@ -214,6 +216,11 @@ class NativeGamePlayerScreen extends StatefulWidget {
   /// production, where [NativeGamePlayer.create] picks the platform bridge.
   @visibleForTesting
   final NativeGamePlayer? player;
+
+  /// Test-only seam: hands over the phone pad server once created, so a widget
+  /// test can press a phone's buttons without a real phone on the Wi-Fi.
+  @visibleForTesting
+  final void Function(PhonePadServer server)? onPhonePads;
 
   @override
   State<NativeGamePlayerScreen> createState() => _NativeGamePlayerScreenState();
@@ -813,7 +820,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           _onStartButton(pressed);
         } else if (_overlayOpen) {
           // The mapping screen is unmounted while confirming; fall through to _nav.
-          if (_controllerMappingOpen && !_confirmingControllerMappingExit) {
+          if (_mappingTakesButtons) {
             // Both edges: Controller Test needs the release to cancel its
             // exit hold. handleButton drops the releases it does not want.
             _controllerMappingKey.currentState?.handleButton(index, pressed);
@@ -1022,6 +1029,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       },
     );
     _phonePads = server;
+    widget.onPhonePads?.call(server);
     setState(() {
       _phonePadCardVisible = true;
       _phonePadLink = null;
@@ -1092,14 +1100,30 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
   }
 
+  /// L'écran des touches cache le menu : les boutons sont pour lui, sinon ils
+  /// feraient bouger et valideraient le menu qu'on ne voit plus. Sa question de
+  /// sortie, elle, se répond comme le menu.
+  bool get _mappingTakesButtons =>
+      _controllerMappingOpen && !_confirmingControllerMappingExit;
+
   void _onPhonePadState(int port, PhonePadState state) {
     if (!mounted) return;
     final previous = _phonePadRaw[port] ?? 0;
     _phonePadRaw[port] = state.mask;
     if (_overlayOpen) {
       // Jeu en pause : le téléphone pilote le menu, rien ne part au jeu.
-      for (final action in phonePadMenuActions(previous, state.mask)) {
-        _nav(action);
+      if (_mappingTakesButtons) {
+        // Dans les deux sens : l'essai de la manette attend le relâchement.
+        for (final index in const [4, 5, 6, 7, 0, 8]) {
+          final bit = 1 << index;
+          final pressed = state.mask & bit != 0;
+          if (pressed == (previous & bit != 0)) continue;
+          _controllerMappingKey.currentState?.handleButton(index, pressed);
+        }
+      } else {
+        for (final action in phonePadMenuActions(previous, state.mask)) {
+          _nav(action);
+        }
       }
       _applyPhonePad(port, const PhonePadState(0));
       return;
@@ -1149,7 +1173,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         // which is what keeps the button the user is binding from also
         // activating the row they are binding it to.
         // Same gate as the 'button' handler above.
-        if (_controllerMappingOpen && !_confirmingControllerMappingExit) {
+        if (_mappingTakesButtons) {
           // Both edges, for the same reason as the native route.
           final index = _retroPadIndexForGamepad(button);
           if (index != null) {
@@ -1382,6 +1406,19 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       return KeyEventResult.handled;
     }
     if (_overlayOpen && event is KeyDownEvent) {
+      if (_mappingTakesButtons) {
+        final index = switch (event.logicalKey) {
+          LogicalKeyboardKey.arrowUp => 4,
+          LogicalKeyboardKey.arrowDown => 5,
+          LogicalKeyboardKey.arrowLeft => 6,
+          LogicalKeyboardKey.arrowRight => 7,
+          LogicalKeyboardKey.enter || LogicalKeyboardKey.space => 0,
+          _ => null,
+        };
+        if (index == null) return KeyEventResult.ignored;
+        _controllerMappingKey.currentState?.handleButton(index, true);
+        return KeyEventResult.handled;
+      }
       switch (event.logicalKey) {
         case LogicalKeyboardKey.arrowUp:
           _moveSelection(-1);
@@ -4478,7 +4515,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   Widget _buildOverlayBody(AppLocalizations l10n) {
-    if (_controllerMappingOpen && !_confirmingControllerMappingExit) {
+    if (_mappingTakesButtons) {
       return NativeControllerMappingScreen(
         key: _controllerMappingKey,
         devices: _controllerDevices,

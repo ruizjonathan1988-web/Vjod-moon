@@ -20,6 +20,8 @@ import 'package:moonfin/playback/game_failure.dart';
 import 'package:moonfin/playback/game_netplay.dart';
 import 'package:moonfin/playback/game_pile_mark.dart';
 import 'package:moonfin/playback/native_game_player.dart';
+import 'package:moonfin/playback/phone_pad/phone_pad_hub.dart';
+import 'package:moonfin/playback/phone_pad/phone_pad_server.dart';
 import 'package:moonfin/ui/screens/playback/native_controller_mapping_screen.dart';
 import 'package:moonfin/ui/screens/playback/native_game_player_screen.dart';
 import 'package:moonfin/util/core_input_descriptors.dart';
@@ -344,8 +346,13 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
     resumeCount++;
   }
 
+  int restartCount = 0;
+
   @override
-  Future<void> restart() async {}
+  Future<void> restart() async {
+    restartCount++;
+  }
+
   @override
   Future<void> stop() async {
     calls.add('stop');
@@ -512,6 +519,8 @@ void main() {
     WidgetTester tester, {
     NetplaySetup? netplay,
     bool startFresh = false,
+    String core = 'snes',
+    void Function(PhonePadServer server)? onPhonePads,
     Finder? until,
   }) async {
     final router = GoRouter(
@@ -526,10 +535,11 @@ void main() {
           builder: (context, state) => NativeGamePlayerScreen(
             libraryId: 'lib1',
             gameId: 'game1',
-            core: 'snes',
+            core: core,
             startFresh: startFresh,
             netplay: netplay,
             player: player,
+            onPhonePads: onPhonePads,
           ),
         ),
       ],
@@ -589,6 +599,20 @@ void main() {
     await tester.tap(find.text('Quitter'));
     await tester.pumpAndSettle();
   }
+
+  /// Android et Linux jouent avec un moteur téléchargé : le voilà installé.
+  Future<void> installSnesCore(WidgetTester tester) => tester.runAsync(() async {
+    final coreId = libretroCoreId('snes')!;
+    final dir = await coresDirectory();
+    await dir.create(recursive: true);
+    await File('${dir.path}/${coreFileName(coreId)}').writeAsBytes([0]);
+    SharedPreferences.setMockInitialValues({
+      installedCoresPreferenceKey: [coreId],
+    });
+    final store = PreferenceStore();
+    await store.init();
+    GetIt.instance.registerSingleton<PreferenceStore>(store);
+  });
 
   setUp(() async {
     tempRoot = await Directory.systemTemp.createTemp('native_game_player_test');
@@ -2496,6 +2520,117 @@ void main() {
       }
     },
   );
+
+  /// Menu › Touches de la manette, ouvert.
+  Future<void> openMapping(WidgetTester tester, {double delta = 100}) async {
+    final row = find.text('Touches de la manette');
+    await tester.scrollUntilVisible(
+      row,
+      delta,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(row);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(NativeControllerMappingScreen), findsOneWidget);
+  }
+
+  testWidgets('écran des touches : un téléphone-manette le pilote, sans toucher '
+      'au menu caché derrière', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    const gamepadChannel = MethodChannel('org.moonfin.androidtv/gamepad');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          gamepadChannel,
+          (call) async => call.method == 'getNativeGamepadDevices'
+              ? [
+                  {'id': 'pad-1', 'name': 'Pad', 'port': 0},
+                ]
+              : null,
+        );
+    try {
+      await installSnesCore(tester);
+      late PhonePadServer pads;
+      await openGame(
+        tester,
+        startFresh: true,
+        onPhonePads: (server) => pads = server,
+      );
+      player.emitMenuPressed();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      final phones = find.text('Manettes téléphones');
+      await tester.scrollUntilVisible(
+        phones,
+        100,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(phones);
+      await letDiskWork(tester);
+      await openMapping(tester, delta: -100);
+
+      Future<void> press(int index) async {
+        pads.onState(0, PhonePadState(1 << index));
+        pads.onState(0, const PhonePadState(0));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      // Haut, depuis la première ligne : la dernière. OK l'ouvre. Dans le menu
+      // caché, c'était « Recommencer ».
+      await press(4);
+      await press(0);
+      expect(player.restartCount, 0);
+      expect(
+        find.text('Reset buttons', skipOffstage: false),
+        findsOneWidget,
+      );
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(gamepadChannel, null);
+    }
+  });
+
+  testWidgets('écran des touches : le clavier de l\'ordinateur le pilote aussi', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    const gamepadsChannel = MethodChannel('xyz.luan/gamepads');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          gamepadsChannel,
+          (call) async => call.method == 'listGamepads'
+              ? [
+                  {'id': 'pad-1', 'name': 'Pad'},
+                ]
+              : null,
+        );
+    try {
+      await installSnesCore(tester);
+      await openGame(tester, startFresh: true);
+      player.emitMenuPressed();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await openMapping(tester);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(player.restartCount, 0);
+      expect(
+        find.text('Reset buttons', skipOffstage: false),
+        findsOneWidget,
+      );
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(gamepadsChannel, null);
+    }
+  });
 
   testWidgets('a press while confirming the controller-mapping exit drives the '
       'confirmation instead of vanishing into the unmounted mapping screen', (
