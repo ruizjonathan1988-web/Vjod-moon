@@ -263,8 +263,11 @@ class WatchNextService {
     return null;
   }
 
+  /// What Android hands over that isn't a plain link: the Assistant's « mets
+  /// Coco sur VJOD », the « VJOD TV » icon, a shared playlist, a launcher card.
+  /// Only the cards belong to the television; the rest reaches phones too.
   void startDeepLinkListener(void Function(String route) onRoute) {
-    if (!_enabled) return;
+    if (!PlatformDetection.isAndroid) return;
 
     void dispatch(String? url) {
       if (url == null) return;

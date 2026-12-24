@@ -131,9 +131,7 @@ class _MoonfinAppState extends State<MoonfinApp> {
       _prefs.addListener(_syncSiriRemoteFromPrefs);
       SiriRemoteGlide.instance.attach();
     }
-    if (PlatformDetection.isAndroid && PlatformDetection.isTV) {
-      WatchNextService().startDeepLinkListener(navigateWhenReady);
-    }
+    WatchNextService().startDeepLinkListener(navigateWhenReady);
     // OS-registered moonfin:// links. The service no-ops on platforms without
     // an app_links backend.
     _deepLinks.startListener(navigateWhenReady);
