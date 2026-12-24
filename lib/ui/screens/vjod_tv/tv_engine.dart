@@ -230,14 +230,14 @@ class MpvTvEngine implements TvEngine {
 // ---------------------------------------------------------------- ExoPlayer
 class ExoTvEngine implements TvEngine {
   ExoTvEngine() : _backend = GetIt.instance<Media3PlayerBackend>() {
-    _subs.add(_backend.firstFrameStream.listen((_) {
+    _subs.add(_backend.firstFrameStream.where(_mine).listen((_) {
       _first.add(null);
       if (_cushionDue) {
         _cushionDue = false;
         unawaited(_fillCushion());
       }
     }));
-    _subs.add(_backend.errorStream.listen((e) {
+    _subs.add(_backend.errorStream.where(_mine).listen((e) {
       final msg = (e['message'] ?? e['error'] ?? e['code'] ?? _tn('erreur ExoPlayer', 'ExoPlayer error', 'ошибка ExoPlayer', 'ExoPlayer 错误')).toString();
       // Un échec arrive en deux temps (« playerError » qui dit le genre, puis
       // « error ») : le genre trouvé au premier est gardé.
@@ -298,28 +298,40 @@ class ExoTvEngine implements TvEngine {
 
   static SharedPlayerOwner get _owner => SharedPlayerOwner.exo;
 
+  /// Le lecteur est commun à tous les écrans : ce qu'il raconte n'est écouté
+  /// que tant que c'est celui-ci qui l'a.
+  bool _mine(Object? _) => _owner.isOwner(this);
+  int _opening = 0;
+
   @override
   String get name => 'ExoPlayer';
   @override
   Stream<void> get firstFrame => _first.stream;
   @override
-  Stream<bool> get buffering => _backend.bufferingStream;
+  Stream<bool> get buffering => _backend.bufferingStream.where(_mine);
   @override
   Stream<String> get errors => _errors.stream;
   @override
-  Stream<bool> get completed => _backend.completedStream;
+  Stream<bool> get completed => _backend.completedStream.where(_mine);
   @override
   Duration get position => _backend.position;
 
   @override
   Future<void> open(String url, {bool live = true}) async {
     _owner.claim(this);
+    final opening = ++_opening;
     // The surface has to exist before the source is set.
     final ready = _viewReady;
     if (ready != null && !ready.isCompleted) {
       await ready.future.timeout(const Duration(seconds: 3), onTimeout: () {});
     }
-    if (!_owner.isOwner(this)) return;
+    // Android a pu reprendre le lecteur pendant une mise en veille : il est
+    // reconstruit s'il le faut (sans effet sinon).
+    await _backend.appResumed();
+    // Fermé, arrêté ou repris par un autre écran, pendant l'attente.
+    if (!_owner.isOwner(this) || opening != _opening) return;
+    // La vitesse d'un rattrapage ne suit pas la chaîne d'après.
+    if (_backend.playbackSpeed != 1) await _backend.setPlaybackSpeed(1);
     _dropCushion();
     _cushionDue = live;
     await _backend.play({
@@ -356,6 +368,7 @@ class ExoTvEngine implements TvEngine {
   Future<void> seek(Duration position) => _backend.seekTo(position);
   @override
   Future<void> stop() {
+    ++_opening;
     _dropCushion();
     return _backend.stop();
   }

@@ -88,6 +88,51 @@ void main() {
     expect(calls, contains('stop'));
   });
 
+  test('la vitesse d\'un rattrapage ne suit pas la chaîne d\'après', () async {
+    final backend = GetIt.instance<Media3PlayerBackend>();
+    final channel = ExoTvEngine();
+    await channel.open('https://exemple.test/match.ts', live: false);
+    await channel.setSpeed(1.5);
+    expect(backend.playbackSpeed, 1.5);
+    await channel.open('https://exemple.test/chaine.ts');
+    expect(backend.playbackSpeed, 1);
+    await channel.dispose();
+  });
+
+  test('une chaîne arrêtée pendant son ouverture ne démarre pas', () async {
+    final channel = ExoTvEngine();
+    final opening = channel.open('https://exemple.test/chaine.ts');
+    await channel.stop();
+    calls.clear();
+    await opening;
+    expect(calls, isNot(contains('setSource')));
+    expect(calls, isNot(contains('play')));
+    await channel.dispose();
+  });
+
+  test('une chaîne derrière un film n\'entend pas ses coupures', () async {
+    final channel = ExoTvEngine();
+    unawaited(channel.open('https://exemple.test/chaine.ts'));
+    final heard = <Object>[];
+    final subs = [channel.errors.listen(heard.add), channel.buffering.listen(heard.add)];
+    final film = ExoVodEngine();
+    unawaited(film.open('https://exemple.test/film.mkv', const {}));
+    await pumpEventQueue();
+    heard.clear();
+    await messenger.handlePlatformMessage(
+      _events.name,
+      const StandardMethodCodec().encodeSuccessEnvelope({'event': 'error', 'message': 'coupé'}),
+      (_) {},
+    );
+    await tick(1000);
+    expect(heard, isEmpty);
+    for (final s in subs) {
+      await s.cancel();
+    }
+    await film.dispose();
+    await channel.dispose();
+  });
+
   test('l\'écran de veille attend le dernier lecteur ouvert', () {
     final saver = ScreensaverController(prefs, PlaybackManager());
     final first = Object(), second = Object();

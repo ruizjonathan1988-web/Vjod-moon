@@ -33,6 +33,10 @@ class VjodPlaybackService : Service() {
         private const val CHANNEL_ID = "vjod_playback"
         private const val NOTIFICATION_ID = 7417
 
+        /// At the end of the text: paused, but the phone stays awake (see
+        /// background_playback.dart).
+        private const val AWAKE = "\u200B"
+
         /// The notification's buttons, handed to the open player.
         @Volatile
         var onCommand: ((String) -> Unit)? = null
@@ -102,7 +106,7 @@ class VjodPlaybackService : Service() {
         this.text = text
         this.playing = playing
         show()
-        if (playing) hold() else release()
+        if (playing || text.endsWith(AWAKE)) hold() else release()
     }
 
     @Suppress("DEPRECATION")
