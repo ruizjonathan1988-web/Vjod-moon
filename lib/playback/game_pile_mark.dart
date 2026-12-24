@@ -31,7 +31,8 @@ class GamePilePlace {
 
   /// Chaque profil ([owner]) a sa pile, comme il a sa sauvegarde VJOD : sinon
   /// reprendre celle de l'un efface la partie de l'autre. Celle d'avant, commune
-  /// à tous, est copiée la première fois : personne ne perd la sienne.
+  /// à tous, est copiée la première fois, avec ce que VJOD en avait retenu :
+  /// personne ne perd la sienne, ni ne répond deux fois à la même question.
   static Future<GamePilePlace> prepare({
     required String saveDir,
     required String gameId,
@@ -56,14 +57,20 @@ class GamePilePlace {
     }
     final id = '$gameId--$owner';
     if (!own) {
-      await _adopt(
-        File(p.join(saveDir, '$gameId.srm')),
-        File(p.join(saveDir, '$id.srm')),
-      );
+      // La pile en dernier : tant qu'elle manque, tout se recopie.
+      if (!await File(p.join(saveDir, '$id.srm')).exists()) {
+        for (final end in ['.srm.vu', '.srm.non', '.srm']) {
+          await _adopt(
+            File(p.join(saveDir, '$gameId$end')),
+            File(p.join(saveDir, '$id$end')),
+          );
+        }
+      }
       return GamePilePlace._(saveDir, id, GamePileMark(saveDir, id));
     }
-    // Le nom ne se choisit pas : un dossier par jeu et par profil.
-    final dir = p.join(saveDir, id);
+    // Le nom ne se choisit pas : un dossier par profil. Pas par jeu : la pile
+    // suivrait son numéro, qui change quand le jeu est rajouté au serveur.
+    final dir = p.join(saveDir, 'piles--$owner');
     await Directory(dir).create(recursive: true);
     final pile = File(p.join(dir, ownName));
     await _adopt(File(p.join(saveDir, ownName)), pile);
@@ -76,7 +83,8 @@ class GamePilePlace {
     if (await mine.exists() || !await shared.exists()) return;
     final tmp = File('${mine.path}.tmp');
     try {
-      await shared.copy(tmp.path);
+      // Vraiment sur le disque avant de compter pour la sienne.
+      await tmp.writeAsBytes(await shared.readAsBytes(), flush: true);
       await tmp.rename(mine.path);
     } catch (_) {
       try {
@@ -139,6 +147,15 @@ class GamePileMark {
       if (await _refusal.exists()) await _refusal.delete();
     } catch (_) {
       // Au pire, la question est posée pour rien au prochain lancement.
+    }
+  }
+
+  /// Quand la pile a été écrite. Null sans pile, ou si on ne peut pas le savoir.
+  Future<DateTime?> writtenAt() async {
+    try {
+      return await _pile.exists() ? await _pile.lastModified() : null;
+    } catch (_) {
+      return null;
     }
   }
 

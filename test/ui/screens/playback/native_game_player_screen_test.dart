@@ -1613,6 +1613,79 @@ void main() {
       await letDiskWork(tester);
       expect(find.text('Celle du jeu'), findsNothing);
       expect(player.loadedStates, hasLength(2));
+
+      // Une sauvegarde faite à l'instant n'est pas encore sur le disque : le
+      // menu prévient toujours.
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Charger la sauvegarde'));
+      await letDiskWork(tester);
+      expect(find.text('Garder ma partie'), findsOneWidget);
+      expect(player.loadedStates, hasLength(2));
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('DS : partir avant que l\'émulateur ait rangé la pile ne fait pas '
+      'oublier la question', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      playAs('Alice-1');
+      gamesApi.saves[gameStateKey('game1', 'nds')] = [9, 9, 9];
+      await tester.runAsync(() async {
+        final dir = (await GameStorage.saveDir()).path;
+        await File('$dir/game.sav').writeAsBytes([4, 5, 6]);
+      });
+      await openGame(tester, core: 'nds');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Celle de VJOD'));
+      await letDiskWork(tester);
+      expect(player.loadedStates, hasLength(1));
+      await quitWithoutSaving(tester);
+
+      await openGame(tester, core: 'nds');
+      await tester.pumpAndSettle();
+      expect(find.text('Celle du jeu'), findsOneWidget);
+      expect(player.loadedStates, hasLength(1));
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('RomM : la partie laissée pour « Celle du jeu » n\'est pas comptée '
+      'comme vue', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final romm = _SilentRomm()..back = [9, 9, 9];
+      when(() => client.gamesApi).thenReturn(romm);
+      await seedPile(tester, changed: true);
+
+      await openGame(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Celle du jeu'));
+      await letDiskWork(tester);
+      expect(romm.untaken, [(unread: false)]);
+      await quitWithoutSaving(tester);
+
+      // La réponse est retenue : pas de question, mais pas vue non plus.
+      await openGame(tester);
+      await letDiskWork(tester);
+      expect(find.text('Celle du jeu'), findsNothing);
+      expect(romm.untaken, hasLength(2));
+      expect(player.loadedStates, isEmpty);
+      await quitWithoutSaving(tester);
+
+      // Celle de VJOD, elle, est bien prise.
+      romm.back = [5, 5, 5];
+      await openGame(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Celle de VJOD'));
+      await letDiskWork(tester);
+      expect(player.loadedStates, [
+        [5, 5, 5],
+      ]);
+      expect(romm.untaken, hasLength(2));
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

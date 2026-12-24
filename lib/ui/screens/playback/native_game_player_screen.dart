@@ -382,7 +382,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       // Il a déjà choisi celle du jeu, et rien n'a été sauvegardé dans VJOD
       // depuis : la question ne revient pas à chaque lancement.
       final answered = await _pileMark?.hasRefused(save) ?? false;
-      if (!answered && mounted && !_exiting) _askWhichSave();
+      if (!answered && mounted && !_exiting) {
+        _askWhichSave();
+      } else {
+        _notTaken();
+      }
       return;
     }
     final before = await _pileBeforeLoad();
@@ -410,22 +414,32 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// La sauvegarde du jeu et celle de VJOD vont ensemble. Elle est sur le
   /// disque : le moteur la range à la pause et après chaque reprise. [before] :
   /// voir [_pileBeforeLoad].
-  void _rememberPile({String? before}) {
+  void _rememberPile({DateTime? before}) {
     final pile = _pileMark;
     if (pile == null) return;
-    unawaited(pile.remember());
     _latePileTimer?.cancel();
-    if (!_writesOwnPile) return;
+    if (!_writesOwnPile) {
+      unawaited(pile.remember());
+      return;
+    }
     // La pile reprise arrive sur le disque quelques secondes plus tard : ce
-    // n'est pas le joueur qui a sauvegardé. Le jeu en pause ne la range pas.
-    var left = 5;
+    // n'est pas le joueur qui a sauvegardé. Le jeu en pause ne la range pas. S'il
+    // part avant, rien n'est retenu : l'ancienne pile est toujours là, et la
+    // question avec.
+    DateTime? last = before;
+    var left = 10;
     _latePileTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
       if (_overlayOpen || _inBackground) return;
       if (left-- <= 0) return timer.cancel();
-      final now = await pile.current();
-      if (now == null || now == before || !timer.isActive) return;
+      final written = await pile.writtenAt();
+      if (!timer.isActive || written == null || written == before) return;
+      // Peut-être encore en train de s'écrire : au tour suivant.
+      if (written != last) {
+        last = written;
+        return;
+      }
       timer.cancel();
-      await pile.remember(seen: now);
+      await pile.remember();
     });
   }
 
@@ -435,8 +449,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   /// La pile avant une reprise, quand l'émulateur ne la remplace qu'après.
-  Future<String?> _pileBeforeLoad() async =>
-      _writesOwnPile ? await _pileMark?.current() : null;
+  Future<DateTime?> _pileBeforeLoad() async =>
+      _writesOwnPile ? await _pileMark?.writtenAt() : null;
 
   /// « Celle du jeu », choisie exprès. Retour garde aussi celle du jeu, mais
   /// n'est pas une réponse : la question reviendra.
@@ -452,6 +466,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   void _askWhichSave() {
     if (widget.netplay?.isHost ?? false) {
       // L'ami attend cette partie : pas de menu en travers.
+      _notTaken();
       _showTransientMessage(
         'Ce jeu a sa propre sauvegarde, peut-être plus récente que celle de '
         'VJOD : rien n\'est remplacé. « Charger la sauvegarde », dans le menu, '
@@ -2758,7 +2773,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _OverlayAction('Celle du jeu', _keepGamePile),
         _OverlayAction(
           'Celle de VJOD',
-          () => unawaited(_loadFrom(() async => _storedSave, confirmed: true)),
+          () {
+            setState(() => _choosingSave = false);
+            unawaited(
+              _loadFrom(() async => _storedSave, stored: true, confirmed: true),
+            );
+          },
         ),
       ];
     }
@@ -2950,6 +2970,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   void _leaveOverlay() {
     _menuTurn++;
     if (_loadToConfirm?.stored ?? false) _leaveStoredSave();
+    // « Celle du jeu », ou Retour.
+    if (_choosingSave) _notTaken();
     _loadToConfirm = null;
     _overlayOpen = false;
     _settingsOpen = false;
@@ -3397,7 +3419,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           !confirmed &&
           save != null &&
           save.isNotEmpty &&
-          (await _pileMark?.news() ?? GamePileNews.none) != GamePileNews.none;
+          // L'émulateur DS range la pile un peu après : en pause, une sauvegarde
+          // toute fraîche n'est pas encore sur le disque.
+          (_writesOwnPile ||
+              (await _pileMark?.news() ?? GamePileNews.none) !=
+                  GamePileNews.none);
       final before = await _pileBeforeLoad();
       if (save == null || save.isEmpty) {
         if (stored) _unreadSave.settled();

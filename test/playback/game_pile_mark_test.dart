@@ -180,4 +180,24 @@ void main() {
     await expectLater(place(), throwsA(isA<FileSystemException>()));
     expect(await File(p.join(dir.path, 'jeu--alice.srm')).exists(), isFalse);
   });
+
+  test(
+    'ce que VJOD avait retenu suit la pile : pas de question en trop',
+    () async {
+      final save = Uint8List.fromList([9, 9]);
+      await pile().writeAsBytes([1, 2]);
+      await mark.remember();
+      expect(await (await place()).mark.news(), GamePileNews.none);
+
+      await mark.refuse(save);
+      expect(await (await place(owner: 'bob')).mark.hasRefused(save), isTrue);
+    },
+  );
+
+  test('DS : la pile ne dépend pas du numéro du jeu', () async {
+    final first = await place(coreId: 'melonds');
+    final again = await place(coreId: 'melonds', gameId: 'autre-numero');
+    expect(again.saveDir, first.saveDir);
+    expect(again.saveId, isNot(first.saveId));
+  });
 }
