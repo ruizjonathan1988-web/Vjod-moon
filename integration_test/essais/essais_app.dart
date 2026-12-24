@@ -173,6 +173,12 @@ Future<void> _parcours() async {
     await photo('${formes.first.nom}-00-connexion');
     _faut(trouve, 'la page de connexion ne montre pas le compte');
     await tester.tap(alex.first, warnIfMissed: false);
+    // Un compte neuf passe par l'accueil de VJOD : on le saute.
+    final passer = find.byWidgetPredicate((w) => w is Text && const ['Ignorer la configuration', 'Skip setup'].contains(w.data));
+    if (await guette(passer, 20)) {
+      await photo('${formes.first.nom}-00-bienvenue');
+      await tester.tap(passer.first, warnIfMissed: false);
+    }
     String adresse() => appRouter.routerDelegate.currentConfiguration.uri.path;
     for (var i = 0; i < 60 && adresse() != Destinations.home; i++) {
       await attends(1000);
