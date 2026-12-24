@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -30,6 +31,9 @@ class _Plugin implements HttpClientAdapter {
   Map<String, dynamic> profile = {};
   int? profileStatus;
 
+  /// Ce qu'il répond aux réglages envoyés quand il les refuse.
+  int? sendStatus;
+
   /// Les profils envoyés par l'appareil.
   final sentProfiles = <Map<String, dynamic>>[];
   final requests = <String>[];
@@ -51,6 +55,8 @@ class _Plugin implements HttpClientAdapter {
       return ResponseBody.fromString('', profileStatus!);
     }
     if (options.method == 'POST' && path.contains('/Settings/Profile/')) {
+      final refused = sendStatus;
+      if (refused != null) return ResponseBody.fromString('', refused);
       final sent = jsonDecode(jsonEncode(options.data)) as Map<String, dynamic>;
       sentProfiles.add(sent['profile'] as Map<String, dynamic>);
     }
@@ -81,6 +87,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late _Plugin plugin;
+  late PreferenceStore store;
   late UserPreferences prefs;
   late PluginSyncService service;
   late _MockClient client;
@@ -92,9 +99,28 @@ void main() {
     (r) => r.startsWith('POST') && r.contains('/Settings/Profile/'),
   );
 
+  PluginSyncService newService() =>
+      PluginSyncService(prefs, store, dio: Dio()..httpClientAdapter = plugin);
+
+  /// VJOD fermé puis rouvert, sur le même appareil.
+  Future<void> restart() async {
+    service.dispose();
+    service = newService();
+    plugin.sentProfiles.clear();
+    await service.syncOnLogin(client, serverId: 'srv1');
+    await pumpEventQueue();
+  }
+
+  /// Le temps qu'un changement soit pris en compte (une seconde).
+  Future<void> settle() =>
+      Future<void>.delayed(const Duration(milliseconds: 1400));
+
   setUp(() async {
-    SharedPreferences.setMockInitialValues({'pref_last_server_id': 'srv1'});
-    final store = PreferenceStore();
+    SharedPreferences.setMockInitialValues({
+      'pref_last_server_id': 'srv1',
+      'pref_last_user_id': 'user1',
+    });
+    store = PreferenceStore();
     await store.init();
     prefs = UserPreferences(store);
 
@@ -138,11 +164,7 @@ void main() {
 
     // Un appareil déjà réglé, qui s'allume avant que le module réponde.
     plugin = _Plugin()..status = 503;
-    service = PluginSyncService(
-      prefs,
-      store,
-      dio: Dio()..httpClientAdapter = plugin,
-    );
+    service = newService();
     await prefs.set(UserPreferences.pluginSyncEnabled, true);
     await prefs.set(
       UserPreferences.pluginSyncInitializedForServer('srv1'),
@@ -217,6 +239,111 @@ void main() {
     expect(prefs.get(UserPreferences.cardFocusExpansion), isFalse);
   });
 
+  group('un réglage jamais envoyé, appli fermée entre-temps', () {
+    test('module muet : il reste, puis il part, et le reste vient du serveur', () async {
+      await prefs.set(UserPreferences.fullScreenRows, true);
+      await settle();
+      await restart();
+      expect(service.answeredAt, isNull, reason: 'toujours muet');
+
+      // Un autre appareil a changé la mise au point des cartes.
+      plugin
+        ..status = null
+        ..profile = {'fullScreenRows': false, 'cardFocusExpansion': false};
+      await restart();
+
+      expect(prefs.get(UserPreferences.fullScreenRows), isTrue);
+      expect(prefs.get(UserPreferences.cardFocusExpansion), isFalse);
+      expect(plugin.sentProfiles.single['fullScreenRows'], isTrue);
+      expect(plugin.sentProfiles.single['cardFocusExpansion'], isFalse);
+
+      // Envoyé : un changement fait ailleurs depuis s'applique ici.
+      plugin.profile = {'fullScreenRows': false, 'cardFocusExpansion': false};
+      await restart();
+      expect(prefs.get(UserPreferences.fullScreenRows), isFalse);
+      expect(plugin.sentProfiles, isEmpty);
+    });
+
+    test('envoi raté : pareil', () async {
+      plugin.status = null;
+      await service.askAgain(client);
+      await pumpEventQueue();
+      plugin.sendStatus = 500;
+      await prefs.set(UserPreferences.fullScreenRows, true);
+      await settle();
+
+      plugin
+        ..sendStatus = null
+        ..profile = {'fullScreenRows': false, 'cardFocusExpansion': false};
+      await restart();
+      expect(prefs.get(UserPreferences.fullScreenRows), isTrue);
+      expect(prefs.get(UserPreferences.cardFocusExpansion), isFalse);
+      expect(plugin.sentProfiles.single['fullScreenRows'], isTrue);
+      expect(plugin.sentProfiles.single['cardFocusExpansion'], isFalse);
+    });
+
+    test('plus de trente jours après, le serveur a raison', () async {
+      await prefs.set(UserPreferences.fullScreenRows, true);
+      await settle();
+
+      plugin
+        ..status = null
+        ..profile = {'fullScreenRows': false};
+      await withClock(
+        Clock.fixed(DateTime.now().add(const Duration(days: 31))),
+        restart,
+      );
+      expect(prefs.get(UserPreferences.fullScreenRows), isFalse);
+      expect(plugin.sentProfiles, isEmpty);
+    });
+
+    test('une autre personne n\'en hérite pas, la première le retrouve', () async {
+      Future<void> signIn(String user) async {
+        await prefs.set(UserPreferences.lastUserId, user);
+        when(() => client.accessToken).thenReturn('token-$user');
+        await prefs.set(UserPreferences.pluginSyncEnabled, true);
+        await restart();
+      }
+
+      await prefs.set(UserPreferences.fullScreenRows, true);
+      await settle();
+
+      plugin
+        ..status = null
+        ..profile = {'fullScreenRows': true};
+      await signIn('user2');
+      expect(prefs.get(UserPreferences.fullScreenRows), isTrue);
+      expect(plugin.sentProfiles, isEmpty);
+
+      plugin.profile = {'fullScreenRows': false};
+      await signIn('user1');
+      expect(prefs.get(UserPreferences.fullScreenRows), isTrue);
+      expect(plugin.sentProfiles.single['fullScreenRows'], isTrue);
+    });
+  });
+
+  test('après un envoi raté, le suivant relit d’abord le serveur', () async {
+    plugin.status = null;
+    await service.askAgain(client);
+    await pumpEventQueue();
+    plugin.sendStatus = 500;
+    await prefs.set(UserPreferences.fullScreenRows, true);
+    await settle();
+
+    plugin
+      ..sendStatus = null
+      ..profile = {'fullScreenRows': false, 'cardFocusExpansion': false}
+      ..sentProfiles.clear();
+    final trailers = !prefs.get(UserPreferences.detailTrailersExternal);
+    await prefs.set(UserPreferences.detailTrailersExternal, trailers);
+    await settle();
+
+    final sent = plugin.sentProfiles.single;
+    expect(sent['fullScreenRows'], isTrue);
+    expect(sent['detailTrailersExternal'], trailers);
+    expect(sent['cardFocusExpansion'], isFalse);
+  });
+
   test('un profil illisible part dans les signalements, une fois', () async {
     plugin
       ..status = null
@@ -235,6 +362,24 @@ void main() {
     }
     expect((await reports()).single.message, contains('illisibles : 500'));
     expect(sent(), -1, reason: 'rien ne part avant d’avoir lu');
+  });
+
+  test('un profil qui ne s’applique pas dit sa vraie raison', () async {
+    plugin
+      ..status = null
+      ..profile = {
+        'mdblistRatingSources': [1],
+      };
+    for (var ask = 0; ask < 8; ask++) {
+      await service.askAgain(client);
+    }
+    await pumpEventQueue();
+    expect(service.pluginAvailable, isTrue, reason: 'il a répondu');
+    expect(
+      (await MaTvReports.instance.pending()).single.message,
+      contains('ne s’appliquent pas'),
+    );
+    expect(sent(), -1);
   });
 
   test('un serveur qui n’a jamais eu le module n’est pas signalé', () async {

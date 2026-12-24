@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -137,11 +138,27 @@ class PluginSyncService extends ChangeNotifier {
   /// it.
   bool _profileUnread = false;
 
-  /// What this device shared when it last agreed with the server, and for
-  /// whom. Whatever differs once the profile is read again was changed here
-  /// in the meantime, and stays.
+  /// What this device shared when it last agreed with the server, for whom,
+  /// and in which person's settings it was read. Whatever differs once the
+  /// profile is read again was changed here in the meantime, and stays.
   Map<String, dynamic>? _sharedBefore;
   String? _sharedBeforeFor;
+  String? _sharedScope;
+
+  /// The settings changed here since [_sharedBefore], with the value each one
+  /// took and when; and those already waiting to be sent before it, an earlier
+  /// launch included. Their names are kept on the device until they are sent:
+  /// the app may well close before the server answers again.
+  Map<String, ({int at, String value})> _changes = {};
+  Map<String, int> _leftOver = {};
+  Timer? _unsentTimer;
+
+  /// Past this, a change that was never sent gives way to the server's.
+  static const _unsentLifetime = Duration(days: 30);
+
+  /// Whether the last push failed. Another device may have changed the profile
+  /// since: the next one reads it again first.
+  bool _sendFailed = false;
 
   /// What the last sign-in was given, for [askAgain].
   String? _signInServerId;
@@ -253,6 +270,8 @@ class PluginSyncService extends ChangeNotifier {
 
   void resetState({bool notify = true, bool stopStream = true}) {
     _syncRetryTimer?.cancel();
+    // Before another person's settings come in.
+    if (notify && (_unsentTimer?.isActive ?? false)) _noteUnsent();
     if (stopStream) {
       _stopSettingsStream();
     }
@@ -540,6 +559,9 @@ class PluginSyncService extends ChangeNotifier {
       // Reads the cache first, so messages are there even with no connection.
       await _messages?.refresh(client, serverId: serverId);
 
+      // Someone else signed in meanwhile: nothing here is for them.
+      if (!_tracks(client)) return;
+
       final syncInitializedPref =
           UserPreferences.pluginSyncInitializedForServer(
             _serverSyncKey(client, serverId: serverId),
@@ -551,6 +573,7 @@ class PluginSyncService extends ChangeNotifier {
 
           final profile = syncProfile;
           final resolved = await _fetchResolvedProfile(client, profile);
+          if (!_tracks(client)) return;
           if (resolved != null) {
             await _applyServerSettings(
               client,
@@ -581,6 +604,8 @@ class PluginSyncService extends ChangeNotifier {
         _profileUnread = false;
         await _prefs.set(syncInitializedPref, true);
         await _applyFallbackHomeRows();
+        // The app chose these rows, the viewer didn't.
+        _forgetChanges(client);
         return;
       }
 
@@ -588,7 +613,7 @@ class PluginSyncService extends ChangeNotifier {
 
       final profile = syncProfile;
       final resolved = await _fetchResolvedProfile(client, profile);
-      if (resolved == null) {
+      if (resolved == null || !_tracks(client)) {
         return;
       }
 
@@ -597,8 +622,16 @@ class PluginSyncService extends ChangeNotifier {
       await _applyServerSettings(client, profile, resolved);
       await _prefs.set(syncInitializedPref, true);
       unawaited(_startSettingsStream(client));
-    } catch (_) {
-      resetState();
+    } catch (e) {
+      if (_pluginAvailable) {
+        // The server answered. What it holds is what doesn't go through, and
+        // the profile stays unread. Another error than a type one could quote
+        // the settings themselves.
+        _profileFailure =
+            'ils ne s’appliquent pas (${e is TypeError ? e : e.runtimeType})';
+      } else {
+        resetState();
+      }
     } finally {
       _readingProfileOnSignIn = false;
     }
@@ -738,7 +771,15 @@ class PluginSyncService extends ChangeNotifier {
       return;
     }
 
-    await _applyServerSettings(client, profile, resolved, keepChanges: true);
+    await _applyServerSettings(
+      client,
+      profile,
+      resolved,
+      keepChanges: true,
+      // A push that lands but whose answer gets lost brings this event back:
+      // sending again from here would never end.
+      send: !_sendFailed,
+    );
     notifyListeners();
   }
 
@@ -913,13 +954,30 @@ class PluginSyncService extends ChangeNotifier {
     required String profile,
     bool force = false,
   }) async {
-    if (!_pluginAvailable) return;
     if (!_prefs.get(UserPreferences.pluginSyncEnabled)) return;
-    if (_profileUnread && !force) return;
+    if (!_pluginAvailable || (_profileUnread && !force)) {
+      _noteUnsentSoon();
+      return;
+    }
 
     if (!supportedProfiles.contains(profile)) return;
 
+    final tracked = profile == syncProfile && _tracks(client);
     try {
+      if (tracked && _sendFailed && !force) {
+        _noteUnsent();
+        final resolved = await _fetchResolvedProfile(client, profile);
+        if (resolved == null || !_tracks(client)) return;
+        // Sends what was changed here once the rest is in.
+        await _applyServerSettings(
+          client,
+          profile,
+          resolved,
+          keepChanges: true,
+        );
+        return;
+      }
+
       final payloadProfile = _buildProfileFromLocal();
       final headers = _authHeaders(client);
       if (headers == null) return;
@@ -933,6 +991,8 @@ class PluginSyncService extends ChangeNotifier {
         return;
       }
 
+      // The app can close before the answer.
+      if (tracked) _noteUnsent();
       await _dio.post(
         '${client.baseUrl}/Moonfin/Settings/Profile/$profile',
         data: {'profile': payloadProfile, 'clientId': 'moonfin-flutter'},
@@ -944,7 +1004,21 @@ class PluginSyncService extends ChangeNotifier {
       _lastSyncedProfileJson[snapshotKey] = payloadJson;
       // Sent on purpose, it is now what the server holds.
       if (profile == syncProfile) _profileUnread = false;
-    } catch (_) {}
+      if (tracked && _tracks(client)) {
+        _sendFailed = false;
+        _leftOver = {};
+        _changes = {};
+        _sharedBefore = jsonDecode(payloadJson) as Map<String, dynamic>;
+        // What changed while it was on its way still has to go.
+        _noteUnsent();
+      }
+    } catch (_) {
+      // Kept on the device, for the next change or the next launch.
+      if (tracked && _tracks(client)) {
+        _noteUnsent();
+        _sendFailed = _unsent().isNotEmpty;
+      }
+    }
   }
 
   Future<void> pushNotificationPrefs(MediaServerClient client) async {
@@ -1141,6 +1215,7 @@ class PluginSyncService extends ChangeNotifier {
     }
 
     await _restoreLocalDefaults();
+    _forgetChanges(client);
 
     // Admin defaults, plus the global profile when this was a device one, are
     // what the profile resolves to from here on.
@@ -1524,39 +1599,138 @@ class PluginSyncService extends ChangeNotifier {
     }
   }
 
-  /// Before a sign-in that starts from settings the server and this device
-  /// agree on. The tries that follow a silent one keep the first copy.
+  String _who(MediaServerClient client) =>
+      '${client.baseUrl}|${client.accessToken}';
+
+  /// Whether what is known of the changes made here is about the person
+  /// [client] is signed in as.
+  bool _tracks(MediaServerClient client) =>
+      _sharedBeforeFor == _who(client) && _sharedScope == _settingsScope();
+
+  /// The server and the person the settings read right now belong to. Null
+  /// before anyone signed in.
+  String? _settingsScope() {
+    final server = (_store.getString('pref_last_server_id') ?? '').trim();
+    final user = (_store.getString('pref_last_user_id') ?? '').trim();
+    return server.isEmpty || user.isEmpty ? null : '${server}_$user';
+  }
+
+  static String _unsentKey(String scope) => 'vjod_settings_unsent_$scope';
+
+  Map<String, dynamic> _sharedNow() =>
+      jsonDecode(jsonEncode(_buildProfileFromLocal())) as Map<String, dynamic>;
+
+  /// Before the first sign-in of a launch, or someone else's: what is on the
+  /// device is what was last agreed on, but for the changes that never went.
+  /// The tries that follow keep the first copy.
   void _rememberShared(MediaServerClient client) {
-    final who = '${client.baseUrl}|${client.accessToken}';
-    final same = _sharedBeforeFor == who;
-    if (same && _profileUnread) return;
-    _sharedBeforeFor = who;
+    final scope = _settingsScope();
+    if (_sharedBeforeFor == _who(client) && _sharedScope == scope) return;
+    _unsentTimer?.cancel();
+    _sharedBeforeFor = _who(client);
+    _sharedScope = scope;
+    _sendFailed = false;
+    _leftOver = {};
+    try {
+      final kept = scope == null ? null : _store.getString(_unsentKey(scope));
+      if (kept != null) {
+        _leftOver = Map<String, int>.from(jsonDecode(kept) as Map);
+      }
+    } catch (_) {}
+    _agreeOnLocal();
+  }
+
+  void _agreeOnLocal() {
+    _changes = {};
     _sharedBefore = null;
     try {
-      final agreed = same
-          ? _lastSyncedProfileJson[_snapshotKey(client, syncProfile)]
-          : null;
-      _sharedBefore =
-          jsonDecode(agreed ?? jsonEncode(_buildProfileFromLocal()))
-              as Map<String, dynamic>;
+      _sharedBefore = _sharedNow();
     } catch (_) {}
   }
 
-  /// The shared settings changed on this device since [_rememberShared].
-  Map<String, dynamic> _changedHere() {
+  /// What is on the device wasn't chosen by the viewer: none of it is theirs
+  /// to keep over the server's.
+  void _forgetChanges(MediaServerClient client) {
+    if (!_tracks(client)) return;
+    _leftOver = {};
+    _agreeOnLocal();
+    _keepUnsent();
+  }
+
+  /// The settings waiting to be sent, and since when.
+  Map<String, int> _unsent() {
+    final oldest = clock.now().subtract(_unsentLifetime).millisecondsSinceEpoch;
+    return {
+      for (final entry in _leftOver.entries)
+        if (entry.value >= oldest) entry.key: entry.value,
+      for (final entry in _changes.entries)
+        if (entry.value.at >= oldest) entry.key: entry.value.at,
+    };
+  }
+
+  /// Not at every write: a page of settings makes several in a row.
+  void _noteUnsentSoon() {
+    if (_sharedBefore == null) return;
+    _unsentTimer?.cancel();
+    _unsentTimer = Timer(_pushDebounce, _noteUnsent);
+  }
+
+  /// Finds what was changed here since [_sharedBefore], and keeps it on the
+  /// device.
+  void _noteUnsent() {
+    _unsentTimer?.cancel();
     final before = _sharedBefore;
-    if (before == null) return const {};
+    if (before == null || _sharedScope != _settingsScope()) return;
     try {
-      final now =
-          jsonDecode(jsonEncode(_buildProfileFromLocal()))
-              as Map<String, dynamic>;
+      final at = clock.now().millisecondsSinceEpoch;
+      final changes = <String, ({int at, String value})>{};
+      for (final entry in _sharedNow().entries) {
+        // The app turns Seerr on and off by itself with each answer.
+        if (entry.key == 'seerrEnabled' ||
+            _localAmbianceKeys.contains(entry.key)) {
+          continue;
+        }
+        final value = jsonEncode(entry.value);
+        if (value == jsonEncode(before[entry.key])) continue;
+        final known = _changes[entry.key];
+        changes[entry.key] = known != null && known.value == value
+            ? known
+            : (at: at, value: value);
+      }
+      _changes = changes;
+      _keepUnsent();
+    } catch (_) {}
+  }
+
+  /// Only the names: the values are the device's own settings, which nothing
+  /// replaces until the server's profile is read.
+  void _keepUnsent() {
+    final scope = _sharedScope;
+    if (scope == null) return;
+    final key = _unsentKey(scope);
+    final unsent = _unsent();
+    if (unsent.isEmpty) {
+      if (_store.containsKey(key)) unawaited(_store.remove(key));
+      return;
+    }
+    final json = jsonEncode(unsent);
+    if (_store.getString(key) != json) unawaited(_store.setString(key, json));
+  }
+
+  /// The shared settings changed on this device that the server doesn't have
+  /// yet.
+  Map<String, dynamic> _changedHere(Map<String, dynamic> resolved) {
+    if (_sharedBefore == null || _sharedScope != _settingsScope()) {
+      return const {};
+    }
+    _noteUnsent();
+    try {
+      final now = _sharedNow();
       return {
-        for (final entry in now.entries)
-          // The app turns Seerr on and off by itself with each answer.
-          if (entry.key != 'seerrEnabled' &&
-              !_localAmbianceKeys.contains(entry.key) &&
-              jsonEncode(entry.value) != jsonEncode(before[entry.key]))
-            entry.key: entry.value,
+        for (final key in _unsent().keys)
+          if (now.containsKey(key) &&
+              jsonEncode(now[key]) != jsonEncode(resolved[key]))
+            key: now[key],
       };
     } catch (_) {
       return const {};
@@ -1564,16 +1738,19 @@ class PluginSyncService extends ChangeNotifier {
   }
 
   /// [keepChanges] leaves what was changed here while the server's profile
-  /// couldn't be read, takes the rest from it, then sends the whole.
+  /// couldn't be read, or since a push failed, takes the rest from it, then
+  /// sends the whole unless told not to.
   Future<void> _applyServerSettings(
     MediaServerClient client,
     String profile,
     Map<String, dynamic> resolved, {
     bool keepChanges = false,
+    bool send = true,
   }) async {
-    final mine = keepChanges && _profileUnread
-        ? _changedHere()
+    final mine = keepChanges && (_profileUnread || _sendFailed)
+        ? _changedHere(resolved)
         : const <String, dynamic>{};
+    final since = _unsent();
     if (mine.isNotEmpty) resolved = {...resolved, ...mine};
 
     // Batched so the dozens of pref writes below collapse into one listener
@@ -1591,9 +1768,17 @@ class PluginSyncService extends ChangeNotifier {
       );
     } finally {
       _isSyncingFromServer = false;
+      // Even when a setting didn't apply: the ones before it came from the
+      // server, nobody changed them here.
+      if (_tracks(client)) {
+        _leftOver = {for (final key in mine.keys) key: ?since[key]};
+        _agreeOnLocal();
+        _keepUnsent();
+      }
     }
 
     _profileUnread = false;
+    _sendFailed = !send && mine.isNotEmpty;
 
     // Local now matches the server for every synced field, so a later push of
     // this same payload is the echo of this apply and gets skipped.
@@ -1605,7 +1790,7 @@ class PluginSyncService extends ChangeNotifier {
 
     if (mine.isNotEmpty) {
       _lastSyncedProfileJson.remove(_snapshotKey(client, profile));
-      unawaited(pushSettingsForProfile(client, profile: profile));
+      if (send) unawaited(pushSettingsForProfile(client, profile: profile));
     }
   }
 
@@ -2332,9 +2517,9 @@ class PluginSyncService extends ChangeNotifier {
 
   void _onPrefsChanged() {
     if (_isSyncingFromServer) return;
-    if (!_pluginAvailable || !_prefs.get(UserPreferences.pluginSyncEnabled)) {
-      return;
-    }
+    if (!_prefs.get(UserPreferences.pluginSyncEnabled)) return;
+    if (!_pluginAvailable || _profileUnread) _noteUnsentSoon();
+    if (!_pluginAvailable) return;
     _pushDebounceTimer?.cancel();
     _pushDebounceTimer = Timer(_pushDebounce, _pushWhenProfileRead);
   }
@@ -2407,6 +2592,7 @@ class PluginSyncService extends ChangeNotifier {
   void dispose() {
     _prefs.removeListener(_onPrefsChanged);
     _pushDebounceTimer?.cancel();
+    _unsentTimer?.cancel();
     _syncRetryTimer?.cancel();
     _stopSettingsStream();
     unawaited(_seerrNotifications.close());
