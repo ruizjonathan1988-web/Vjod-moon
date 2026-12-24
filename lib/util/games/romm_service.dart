@@ -732,7 +732,7 @@ class RommGamesApi extends GamesApi {
           !note.copyBehind &&
           !note.isNews(state)) {
         if (aside.isNotEmpty) {
-          await _writeNote(
+          await _keepNote(
             device,
             local,
             RommSaveNote(key: gameId, owner: owner, seen: note.seen),
@@ -847,7 +847,7 @@ class RommGamesApi extends GamesApi {
         final now = await _readNote(device, local);
         if (now.pendingSince == since) {
           final sent = now.seen != before.seen;
-          await _writeNote(
+          await _keepNote(
             device,
             local,
             RommSaveNote(
@@ -923,11 +923,18 @@ class RommGamesApi extends GamesApi {
       if (!await folder.exists()) return;
       for (final file in await folder.list().toList()) {
         if (file is! File || !file.path.endsWith('.bin')) continue;
-        final note = RommSaveNote.decode(
+        var note = RommSaveNote.decode(
           utf8.decode(await file.readAsBytes(), allowMalformed: true),
         );
+        final local = _deviceKey(note.key, note.owner);
+        final unwritten = _unwrittenNotes[local];
+        // Cette note-là a pu ne pas s'écrire : elle dit que la partie est partie.
+        if (unwritten != null) {
+          await _keepNote(device, local, unwritten);
+          note = unwritten;
+        }
         if (!note.pending || note.copyBehind) continue;
-        final copy = await device.getSave(_deviceKey(note.key, note.owner));
+        final copy = await device.getSave(local);
         if (copy == null || copy.isEmpty) continue;
         try {
           await _deliver(note.key, note.owner, copy, note.pendingSince);
@@ -1039,14 +1046,24 @@ class RommGamesApi extends GamesApi {
       _unsure.remove(local);
     }
     lastSaveKeptHere = false;
+    // RomM a la partie : à partir d'ici, plus rien ne doit faire croire le
+    // contraire.
+    final RommSaveNote now;
+    try {
+      now = await _readNote(device, local);
+    } catch (e) {
+      // Au prochain renvoi, RomM montrera qu'il a déjà cette partie.
+      savesWaiting = true;
+      debugPrint('[RomM] Note illisible après l\'envoi : $e');
+      return;
+    }
     // Une sauvegarde faite pendant l'envoi attend toujours son tour. Celle que
     // [data] remplace a pu partir avant : plus rien n'attend.
-    final now = await _readNote(device, local);
     final done =
         !now.pending ||
         now.pendingSince == since ||
         now.pendingSince == replaces;
-    await _writeNote(
+    await _keepNote(
       device,
       local,
       RommSaveNote(
@@ -1066,11 +1083,17 @@ class RommGamesApi extends GamesApi {
   /// Sans dossier (web), les notes ne durent que la session.
   static final Map<String, RommSaveNote> _sessionNotes = {};
 
+  /// Les notes que l'appareil, plein, n'a pas pu écrire : plus à jour que
+  /// celles du disque, elles y vont dès qu'il y a de la place.
+  static final Map<String, RommSaveNote> _unwrittenNotes = {};
+
   Future<RommSaveNote> _readNote(
     LocalDeviceGamesApi? device,
     String local,
   ) async {
     if (device == null) return _sessionNotes[local] ?? const RommSaveNote();
+    final unwritten = _unwrittenNotes[local];
+    if (unwritten != null) return unwritten;
     final raw = await device.getSave(local, kind: _noteKind);
     return raw == null
         ? const RommSaveNote()
@@ -1087,6 +1110,23 @@ class RommGamesApi extends GamesApi {
       return;
     }
     await device.putSave(local, utf8.encode(note.encode()), kind: _noteKind);
+    _unwrittenNotes.remove(local);
+  }
+
+  /// Comme [_writeNote], mais un appareil plein n'est pas une erreur : la note
+  /// est retenue ici, et [sendPendingSaves] l'écrira.
+  Future<void> _keepNote(
+    LocalDeviceGamesApi? device,
+    String local,
+    RommSaveNote note,
+  ) async {
+    try {
+      await _writeNote(device, local, note);
+    } catch (e) {
+      _unwrittenNotes[local] = note;
+      savesWaiting = true;
+      debugPrint('[RomM] Note pas encore écrite : $e');
+    }
   }
 
   Future<List<RommState>> _states(int romId) async {

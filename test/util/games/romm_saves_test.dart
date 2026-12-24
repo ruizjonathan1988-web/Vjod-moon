@@ -599,6 +599,77 @@ void main() {
     }
   });
 
+  group('appareil plein : la note ne s\'écrit plus, mais RomM a la partie', () {
+    /// La partie ([kind] « state ») ou sa note (« romm ») sur l'appareil.
+    Future<File> fichier(String kind) async => File(
+      localGameSaveFilePath(
+        (await RommGamesApi.deviceSaves())!.saveDirPath,
+        '$cle--jon1',
+        kind: kind,
+      ),
+    );
+
+    // Un dossier à la place du fichier provisoire : il ne s'écrit plus.
+    Future<Directory> boucher(String kind) async =>
+        Directory('${(await fichier(kind)).path}.tmp').create();
+
+    Future<RommSaveNote> noteEcrite() async =>
+        RommSaveNote.decode(await (await fichier('romm')).readAsString());
+
+    test('plein pendant l\'envoi : ni fausse alerte, ni partie « à envoyer » '
+        'pour toujours', () async {
+      final api = ouvrir();
+      await api.putSave(cle, [1]);
+      romm.appels.clear();
+      final arrivee = Completer<void>();
+      romm.barriere = arrivee.future;
+      final envoi = api.putSave(cle, [2]);
+      await attendre(() => romm.appels.any((a) => a.startsWith('POST')));
+      final bouchon = await boucher('romm');
+      arrivee.complete();
+      await envoi;
+      expect(romm.parties[nom]!.contenu, [2]);
+      expect(RommGamesApi.lastSaveKeptHere, isFalse);
+      expect(RommGamesApi.takeKeptNotice(), isNull);
+      expect((await noteEcrite()).pending, isTrue);
+
+      // Toujours plein : rien n'est renvoyé pour autant.
+      romm.appels.clear();
+      await ouvrir().sendPendingSaves();
+      expect(romm.appels, isEmpty);
+      expect(RommGamesApi.savesWaiting, isTrue);
+
+      // De la place : la note se met à jour, sans rien renvoyer.
+      await bouchon.delete();
+      await ouvrir().sendPendingSaves();
+      expect(romm.appels, isEmpty);
+      expect(RommGamesApi.savesWaiting, isFalse);
+      expect((await noteEcrite()).pending, isFalse);
+      expect(await ouvrir().getSave(cle), [2]);
+      expect(romm.parties.containsKey(autre), isFalse);
+    });
+
+    test('plein dès le départ : la partie partie dans RomM n\'est pas dite '
+        'perdue, et c\'est elle qui reprend', () async {
+      final api = ouvrir();
+      await api.putSave(cle, [1]);
+      final bouchons = [await boucher('romm'), await boucher('state')];
+      await api.putSave(cle, [2]);
+      expect(romm.parties[nom]!.contenu, [2]);
+      expect(await ouvrir().getSave(cle), [2]);
+
+      for (final bouchon in bouchons) {
+        await bouchon.delete();
+      }
+      await ouvrir().sendPendingSaves();
+      expect((await noteEcrite()).copyBehind, isTrue);
+      expect(await ouvrir().getSave(cle), [2]);
+      expect(await (await fichier('state')).readAsBytes(), [2]);
+      expect(romm.parties[nom]!.contenu, [2]);
+      expect(romm.parties.containsKey(autre), isFalse);
+    });
+  });
+
   test('une liste coupée en route n\'est pas « aucune partie »', () async {
     romm.pageDErreur = '[{"id": 1, "file_name": "lr-sn';
     await expectLater(ouvrir().getSave(cle), throwsA(isA<RommException>()));
