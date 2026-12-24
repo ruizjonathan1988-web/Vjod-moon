@@ -1770,13 +1770,17 @@ class _ContentRowsState extends State<_ContentRows>
 
   void _onViewModelChanged() {
     final held = _activeFocusedRowIndex;
-    final heldId = held != null && held >= 0 && held < _rowOffsetIds.length
-        ? _rowOffsetIds[held]
-        : null;
-    final heldTop = heldId == null ? 0.0 : _rowTopOffsets[held!];
+    final before = _rowOffsetIds;
+    final topsBefore = _rowTopOffsets;
     _invalidateStaticRowHeightCache();
     _updateOffsets();
-    if (heldId != null) _followRow(heldId, heldTop);
+    final index = homeRowInUse(
+      before: before,
+      after: _rowOffsetIds,
+      inUse: held,
+      opened: _openingIdeas,
+    );
+    if (index != null) _followRow(index, topsBefore[held!]);
     _clearSelectionOnceEmpty();
     if (mounted) setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1797,12 +1801,10 @@ class _ContentRowsState extends State<_ContentRows>
 
   /// Rows land one after another, and one landing or leaving above the row in
   /// use slid it away with the remote's focus still on it. Its index and the
-  /// view follow, so nothing moves under the viewer. [topBefore] is where the
-  /// row stood in the list until now.
-  void _followRow(String rowId, double topBefore) {
+  /// view follow, so nothing moves under the viewer. The row is at [index]
+  /// now; [topBefore] is where it stood in the list until then.
+  void _followRow(int index, double topBefore) {
     if (!mounted) return;
-    final index = _rowOffsetIds.indexOf(rowId);
-    if (index < 0) return;
     // Its fade, its spacing and the next step all go by this index.
     _activeFocusedRowIndex = index;
     if (PlatformDetection.useMobileUi || !_isHomeRouteActive()) return;
@@ -5511,6 +5513,25 @@ class _ContentRowsState extends State<_ContentRows>
     );
   }
 
+  /// « Plus d'idées » vient d'être ouvert, voir [homeRowInUse].
+  bool _openingIdeas = false;
+
+  /// Déplie l'Accueil sans bouger la page : la première rangée dépliée prend
+  /// la place du bouton, et la télécommande avec.
+  void _openAllIdeas(int rowIndex) {
+    final remote = _rowStateOf(rowIndex)?.hasFocusedItem ?? false;
+    _openingIdeas = true;
+    widget.viewModel.showAllIdeas();
+    _openingIdeas = false;
+    if (!remote) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        _focusAdjacentRowItem(widget.viewModel.homeRows, rowIndex - 1, 1),
+      );
+    });
+  }
+
   /// La dernière rangée : « Plus d'idées » (déplie le reste de l'Accueil) et
   /// « Ranger l'Accueil » (masquer ou monter une rangée).
   Widget _buildMoreRow(
@@ -5526,7 +5547,7 @@ class _ContentRowsState extends State<_ContentRows>
     final rowHeight = tileHeight + 22 * scale;
     void open(AggregatedItem item) {
       if (item.id == homeMoreIdeas) {
-        widget.viewModel.showAllIdeas();
+        _openAllIdeas(rowIndex);
       } else {
         unawaited(_openArrangeSheet());
       }
