@@ -1,10 +1,15 @@
-param(
+﻿param(
   # Target architecture. 'x64' keeps the original behavior byte-identical;
   # 'arm64' builds the native ARM64 installer on a windows-11-arm runner.
   [ValidateSet('x64', 'arm64')]
   [string]$Architecture = 'x64',
 
-  [switch]$Store
+  [switch]$Store,
+
+  # VJOD (windows-vjod.yml): the installer's name and extra --dart-define
+  # flags. VJOD installs for the current user, next to a Moonfin if any.
+  [string]$AppName = 'Moonfin',
+  [string[]]$DartDefines = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -217,7 +222,7 @@ function Copy-VcRuntimeDlls {
     [string]$Architecture = 'x64'
   )
 
-  # moonfin.exe and the plugin DLLs link the Visual C++ runtime dynamically.
+  # vjod.exe and the plugin DLLs link the Visual C++ runtime dynamically.
   # Shipping it next to the exe means a machine with a missing or outdated
   # redistributable still loads the version these binaries were built against.
   $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -286,8 +291,23 @@ function New-InnoScript {
     [string]$IconPath,
     [string]$ReleaseDir,
     [string]$IssPath,
-    [string]$Architecture = 'x64'
+    [string]$Architecture = 'x64',
+    [string]$AppName = 'Moonfin'
   )
+
+  if ($AppName -eq 'VJOD') {
+    $appId = '9E0F6C1D-5B7A-4C38-8A52-3D1F7B64E0A9'
+    $privileges = 'lowest'
+    $language = 'Name: "french"; MessagesFile: "compiler:Languages\French.isl"'
+    $desktopIcon = 'Description: "Créer une icône sur le bureau"; GroupDescription: "Raccourcis :"'
+    $launch = 'Lancer VJOD'
+  } else {
+    $appId = '2B684544-2B56-47BE-B52F-6F7A94BCA4E1'
+    $privileges = 'admin'
+    $language = 'Name: "english"; MessagesFile: "compiler:Default.isl"'
+    $desktopIcon = 'Description: "Create a desktop icon"; GroupDescription: "Additional icons:"; Flags: unchecked'
+    $launch = "Launch $AppName"
+  }
 
   # Inno Setup 6.3+ architecture identifiers. 'arm64' produces a native ARM64
   # installer; 'x64compatible' keeps the original x64 behavior (also runnable on
@@ -301,17 +321,17 @@ function New-InnoScript {
   }
 
   $iss = @"
-#define MyAppName "Moonfin"
+#define MyAppName "$AppName"
 #define MyAppVersion "$AppVersion"
-#define MyAppPublisher "Moonfin"
-#define MyAppExeName "moonfin.exe"
+#define MyAppPublisher "$AppName"
+#define MyAppExeName "vjod.exe"
 
 [Setup]
-AppId={{2B684544-2B56-47BE-B52F-6F7A94BCA4E1}
+AppId={{$appId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\Moonfin
+DefaultDirName={autopf}\$AppName
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=$OutputDir
@@ -320,17 +340,17 @@ SetupIconFile=$IconPath
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-PrivilegesRequired=admin
+PrivilegesRequired=$privileges
 PrivilegesRequiredOverridesAllowed=dialog
 UsePreviousPrivileges=yes
 ArchitecturesAllowed=$archesAllowed
 ArchitecturesInstallIn64BitMode=$archesInstallIn64Bit
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
+$language
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop icon"; GroupDescription: "Additional icons:"; Flags: unchecked
+Name: "desktopicon"; $desktopIcon
 
 [Files]
 Source: "$ReleaseDir\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -343,10 +363,11 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Root: HKCU; Subkey: "Software\Classes\moonfin"; Flags: dontcreatekey uninsdeletekey
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "$launch"; Flags: nowait postinstall skipifsilent
 "@
 
-  Set-Content -Path $IssPath -Value $iss -Encoding UTF8
+  # With a BOM whichever PowerShell runs this, so Inno reads the accents.
+  [IO.File]::WriteAllText($IssPath, $iss, (New-Object Text.UTF8Encoding $true))
 }
 
 $flutterExe = Get-FlutterCommand
@@ -359,9 +380,9 @@ $appVersion = Get-AppVersion
 # x64 keeps the original "Moonfin_Windows_v<version>" name; arm64 follows the same
 # scheme with a "WindowsARM64" platform token.
 if ($Architecture -eq 'arm64') {
-  $installerBaseName = "Moonfin_WindowsARM64_v$appVersion"
+  $installerBaseName = "${AppName}_WindowsARM64_v$appVersion"
 } else {
-  $installerBaseName = "Moonfin_Windows_v$appVersion"
+  $installerBaseName = "${AppName}_Windows_v$appVersion"
 }
 # Named outside Moonfin_* so the release job doesn't attach it, since an
 # unsigned MSIX only installs through the Store.
@@ -370,7 +391,7 @@ $distributionChannel = if ($Store) { 'msstore' } else { 'windows' }
 
 Push-Location $repoRoot
 try {
-  Write-Host "Moonfin version: $appVersion (target: $Architecture)"
+  Write-Host "$AppName version: $appVersion (target: $Architecture)"
 
   Assert-ToolchainVersions -FlutterExe $flutterExe
 
@@ -383,10 +404,10 @@ try {
   Invoke-CheckedCommand -Name "flutter pub get" -FilePath $flutterExe -Arguments @("pub", "get")
 
   Write-Host "Building Windows $Architecture release..."
-  Invoke-CheckedCommand -Name "flutter build windows" -FilePath $flutterExe -Arguments @("build", "windows", "--release", "--dart-define=DISTRIBUTION_CHANNEL=$distributionChannel")
+  Invoke-CheckedCommand -Name "flutter build windows" -FilePath $flutterExe -Arguments (@("build", "windows", "--release", "--dart-define=DISTRIBUTION_CHANNEL=$distributionChannel") + $DartDefines)
 
   $releaseDir = Join-Path $repoRoot "build\windows\$Architecture\runner\Release"
-  $releaseExe = Join-Path $releaseDir "moonfin.exe"
+  $releaseExe = Join-Path $releaseDir "vjod.exe"
   if (-not (Test-Path $releaseExe)) {
     throw "Missing release binary: $releaseExe"
   }
@@ -429,7 +450,7 @@ try {
     throw "Missing app icon: $iconPath"
   }
 
-  New-InnoScript -AppVersion $appVersion -InstallerBaseName $installerBaseName -OutputDir $outputDir -IconPath $iconPath -ReleaseDir $releaseDir -IssPath $issPath -Architecture $Architecture
+  New-InnoScript -AppVersion $appVersion -InstallerBaseName $installerBaseName -OutputDir $outputDir -IconPath $iconPath -ReleaseDir $releaseDir -IssPath $issPath -Architecture $Architecture -AppName $AppName
 
   Write-Host "Building installer EXE..."
   Invoke-CheckedCommand -Name "ISCC" -FilePath $isccExe -Arguments @($issPath)

@@ -305,3 +305,11 @@ jobs:
           gh release create ipad-latest --repo "$GITHUB_REPOSITORY" --title "VJOD iPad" --notes "VJOD pour iPad, à installer avec AltStore." --prerelease || true
           gh release upload ipad-latest vjod-ipad.ipa altstore.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit ipad-latest --repo "$GITHUB_REPOSITORY" --title "VJOD $(head -1 notes.txt) (iPad)" --notes "Source AltStore : https://github.com/${GITHUB_REPOSITORY}/releases/download/ipad-latest/altstore.json" || true
+
+  # VJOD for Windows, on its own release (win-latest). A failure here never
+  # touches the APKs.
+  windows:
+    uses: ./.github/workflows/windows-vjod.yml
+    with:
+      release: win-latest
+    secrets: inherit

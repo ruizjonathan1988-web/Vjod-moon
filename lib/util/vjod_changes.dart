@@ -15,6 +15,9 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.97', [
+    'VJOD arrive sur les ordinateurs Windows, avec son propre installateur. Il se met à jour depuis l’appli, comme sur Mac.',
+  ]),
   VjodRelease('5.96', [
     'Joyeux Noël ! Jusqu’au 27 décembre, un accueil de fête s’ouvre une fois par jour : lance un film de Noël, sa bande-annonce, ou parcours ta liste de Noël. Retour pour le quitter.',
     'Jeux : tes parties ne se perdent plus. VJOD te prévient avant de remplacer une sauvegarde qu’il n’a pas pu reprendre, et garde celle d’avant. « Quitter sans sauvegarder » ne sauvegarde vraiment plus.',

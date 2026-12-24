@@ -111,7 +111,7 @@ class _AboutCategoryScreen extends StatelessWidget {
                 const _CheckForUpdatesTile(),
               // The admin's own devices take each new version first.
               if (AppDistribution.supportsInAppUpdates &&
-                  AppUpdateService.isPersoBuild &&
+                  AppUpdateService.hasTrialChannel &&
                   (GetIt.instance<UserRepository>().currentUser?.isAdministrator ?? false))
                 const _TrialChannelTile(),
               const _ReportProblemTile(),
