@@ -92,6 +92,8 @@ class _MockImageApi extends Mock implements ImageApi {}
 class _FakeItemsApi extends Fake implements ItemsApi {
   // Made on the first search so it completes inside the test's fake clock.
   Completer<Map<String, dynamic>>? people;
+  bool empty = false;
+  bool down = false;
 
   @override
   Future<Map<String, dynamic>> getPersons({
@@ -102,17 +104,24 @@ class _FakeItemsApi extends Fake implements ItemsApi {
   }) => (people ??= Completer()).future;
 
   @override
-  dynamic noSuchMethod(Invocation invocation) => Future.value(const {
-    'Items': [
-      {'Id': 'm1', 'Name': 'Movie One', 'Type': 'Movie'},
-      {'Id': 'f1', 'Name': 'Folder One', 'Type': 'Folder'},
-    ],
-  });
+  dynamic noSuchMethod(Invocation invocation) => down
+      ? Future<Map<String, dynamic>>.error(StateError('coupure'))
+      : Future<Map<String, dynamic>>.value({
+          'Items': [
+            if (!empty) ...const [
+              {'Id': 'm1', 'Name': 'Movie One', 'Type': 'Movie'},
+              {'Id': 'f1', 'Name': 'Folder One', 'Type': 'Folder'},
+            ],
+          ],
+        });
 }
 
 /// Trouve toujours un titre que le serveur n'a pas.
 class _FakeSeerr extends Fake implements SeerrRepository {
   int asked = 0;
+
+  /// Retient la réponse.
+  Completer<SeerrDiscoverPage>? answer;
 
   @override
   bool get isAvailable => true;
@@ -128,6 +137,8 @@ class _FakeSeerr extends Fake implements SeerrRepository {
     int offset = 0,
   }) async {
     asked++;
+    final held = answer;
+    if (held != null) return held.future;
     return const SeerrDiscoverPage(
       results: [
         SeerrDiscoverItem(id: 603, mediaType: 'movie', title: 'One à demander'),
@@ -175,7 +186,10 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<void> searchWithPeoplePending(WidgetTester tester) async {
+  Future<void> searchWithPeoplePending(
+    WidgetTester tester, {
+    bool settle = true,
+  }) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -187,7 +201,7 @@ void main() {
       ),
     );
     await tester.pump(const Duration(seconds: 1));
-    await tester.pumpAndSettle();
+    if (settle) await tester.pumpAndSettle();
   }
 
   Future<void> peopleAnswer(WidgetTester tester) async {
@@ -252,9 +266,44 @@ void main() {
 
     testWidgets('sont parmi les résultats', (tester) async {
       await searchWithPeoplePending(tester);
-      await peopleAnswer(tester);
-
       expect(find.text('One à demander'), findsOneWidget);
+
+      // Les personnes arrivées, la rangée descend sous le bas de l'écran.
+      await peopleAnswer(tester);
+      expect(seerr.asked, 1);
+    });
+
+    testWidgets('en retard ou en panne, ne passent pas pour « Aucun résultat »', (
+      tester,
+    ) async {
+      itemsApi.empty = true;
+      seerr.answer = Completer();
+      await searchWithPeoplePending(tester, settle: false);
+      await tester.pump(const Duration(seconds: 1));
+      itemsApi.people!.complete({'Items': <Object>[]});
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining('No results for'), findsNothing);
+
+      seerr.answer!.completeError(StateError('coupure'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        find.text(
+          'Nothing found, but Seerr isn\'t answering. Try again in a moment.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('le serveur en panne, une ligne dit qu’il manque', (
+      tester,
+    ) async {
+      itemsApi.down = true;
+      await searchWithPeoplePending(tester);
+      expect(find.text('One à demander'), findsOneWidget);
+      expect(
+        find.text('Your server isn\'t answering: its titles are missing.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('ne paraissent pas en mode enfant', (tester) async {

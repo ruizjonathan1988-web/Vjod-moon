@@ -12,6 +12,7 @@ class VjodRetry extends StatelessWidget {
     this.scale = 1,
     this.autofocus = false,
     this.alignment = CrossAxisAlignment.center,
+    this.focusNode,
   });
 
   final String message;
@@ -19,6 +20,7 @@ class VjodRetry extends StatelessWidget {
   final double scale;
   final bool autofocus;
   final CrossAxisAlignment alignment;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -34,6 +36,7 @@ class VjodRetry extends StatelessWidget {
       ),
       SizedBox(height: 14 * scale),
       VjodFocusable(
+        focusNode: focusNode,
         autofocus: autofocus,
         onTap: onRetry,
         builder: (context, focused) => VjodButton(

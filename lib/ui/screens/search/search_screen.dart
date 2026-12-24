@@ -20,6 +20,7 @@ import '../vjod_tv/ma_tv_replay_screen.dart' show showReplaySheet;
 import '../../../data/services/vjod/ma_tv_replay.dart' show MaTvReplay, ReplayItem;
 import '../../../util/accent_folding.dart' show foldForSearch;
 import '../../../data/services/vjod/direct_hub.dart' show DirectKind, directReplayKind;
+import '../../../data/services/plugin_sync_service.dart';
 import '../../../data/services/recent_searches_store.dart';
 import '../../../data/services/remote_search_session.dart';
 import '../../../data/services/voice_search_controller.dart';
@@ -159,7 +160,8 @@ class _SearchScreenState extends State<SearchScreen>
     _vm.addListener(_onViewModelChanged);
     _vm.warmUpProvider();
     _vm.warmUpChannels();
-    _initSeerr();
+    _vm.connectSeerr = _connectSeerr;
+    _vm.warmUpSeerr();
     unawaited(_loadTvChannels());
 
     if (widget.startVoice) {
@@ -210,19 +212,21 @@ class _SearchScreenState extends State<SearchScreen>
   @override
   void didPushNext() => widget.remoteSearch?.close();
 
-  Future<void> _initSeerr() async {
+  Future<SeerrRepository?> _connectSeerr() async {
     // Kids Mode: nothing says the age of what Seerr finds, so it isn't asked.
-    if (_userPreferences.get(UserPreferences.kidsModeEnabled)) return;
-    try {
-      final repo = await GetIt.instance.getAsync<SeerrRepository>();
-      await repo.ensureInitialized();
-      if (repo.isAvailable && mounted) {
-        _vm.setSeerrRepository(repo);
-        if (_vm.query.isNotEmpty) {
-          _vm.searchImmediate(_vm.query);
-        }
-      }
-    } catch (_) {}
+    if (_userPreferences.get(UserPreferences.kidsModeEnabled)) return null;
+    final getIt = GetIt.instance;
+    if (!getIt.isRegistered<SeerrRepository>()) return null;
+    final repo = await getIt.getAsync<SeerrRepository>();
+    await repo.ensureInitialized();
+    if (repo.isAvailable) return repo;
+    // A server without Seerr, or a profile not signed in to it, isn't Seerr
+    // failing to answer.
+    if (repo.serverReportsEnabled ||
+        !getIt<PluginSyncService>().seerrAvailable) {
+      return null;
+    }
+    throw StateError('Seerr unavailable');
   }
 
   /// Demande à lancer dès que ses sources répondent (« mets Coco »,
@@ -1309,34 +1313,56 @@ class _SearchScreenState extends State<SearchScreen>
     return RequestInitialFocus(targetNode: _fieldNode, child: scaffold);
   }
 
+  /// The sources that didn't answer this search, by the name people know.
+  List<String> get _silentSources => [
+    if (_vm.failedSources.contains(SearchSource.seerr)) 'Seerr',
+    if (_vm.failedSources.contains(SearchSource.maTv)) 'Ma TV',
+  ];
+
   Widget _buildBody() {
+    final nothing =
+        _vm.results.isEmpty &&
+        !_hasSeerr &&
+        !_hasGames &&
+        !_hasProvider &&
+        !_hasChannels;
     switch (_vm.state) {
       case SearchState.idle:
         return _buildIdeas();
-      case SearchState.loading:
-        if (_vm.results.isEmpty) {
-          return const SkeletonLibraryGrid(
-            aspectRatio: 2 / 3,
-            itemCount: 18,
-          );
-        }
-        return _buildResults();
-      case SearchState.ready
-          when _vm.results.isEmpty &&
-              !_hasSeerr &&
-              _vm.gameResults.isEmpty &&
-              _vm.providerResults.isEmpty &&
-              !_hasChannels:
+      case SearchState.loading || SearchState.ready
+          when nothing &&
+              (_vm.state == SearchState.loading || _vm.waiting):
+        return const SkeletonLibraryGrid(
+          aspectRatio: 2 / 3,
+          itemCount: 18,
+        );
+      case SearchState.ready when nothing:
+        final names = _silentSources;
+        final several = names.length > 1;
+        final silent = names.join(
+          vjodText(context, fr: ' et ', en: ' and ', ru: ' и ', zh: '和'),
+        );
         return Center(
           child: Text(
-            AppLocalizations.of(context).noResultsForQuery(_vm.query),
+            names.isEmpty
+                ? AppLocalizations.of(context).noResultsForQuery(_vm.query)
+                : vjodText(
+                    context,
+                    fr: 'Rien trouvé, mais $silent ne répond${several ? 'ent' : ''} pas. Réessaie dans un instant.',
+                    en: 'Nothing found, but $silent ${several ? 'aren\'t' : 'isn\'t'} answering. Try again in a moment.',
+                    ru: 'Ничего не найдено, но $silent не отвечает. Попробуй чуть позже.',
+                    zh: '没有找到，但 $silent 没有响应。请稍后再试。',
+                  ),
+            textAlign: TextAlign.center,
             style: TextStyle(
               color: AppColorScheme.onSurface.withAlpha(179),
               fontSize: 16,
             ),
           ),
         );
-      case SearchState.ready:
+      case SearchState.loading || SearchState.ready:
+        return _buildResults();
+      case SearchState.error when !nothing:
         return _buildResults();
       case SearchState.error:
         final l10n = AppLocalizations.of(context);
@@ -1457,6 +1483,28 @@ class _SearchScreenState extends State<SearchScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_vm.failedSources.contains(SearchSource.server))
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              12,
+              horizontalPadding,
+              0,
+            ),
+            child: Text(
+              vjodText(
+                context,
+                fr: 'Ton serveur ne répond pas : ses titres manquent.',
+                en: 'Your server isn\'t answering: its titles are missing.',
+                ru: 'Твой сервер не отвечает: его фильмов нет в списке.',
+                zh: '你的服务器没有响应：缺少它的作品。',
+              ),
+              style: TextStyle(
+                color: AppColorScheme.onSurface.withAlpha(179),
+                fontSize: 14,
+              ),
+            ),
+          ),
         Padding(
           padding: EdgeInsets.fromLTRB(
             horizontalPadding,
