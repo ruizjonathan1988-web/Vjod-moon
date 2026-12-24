@@ -763,7 +763,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     }
     // Back from the mini player: take the HDR session it held, before the
     // presenter claim below, so the window is never torn down in between.
-    VideoMiniPlayerController.instance.playerScreenOpened(this);
+    final miniPlayer = VideoMiniPlayerController.instance;
+    // « Fin de l'épisode », choisi avant de réduire le lecteur, tient toujours.
+    if (miniPlayer.holdsSession &&
+        !_manager.autoAdvanceEnabled &&
+        _prefs.get(UserPreferences.autoplayNextEpisode)) {
+      _sleepStep = -1;
+    }
+    miniPlayer.playerScreenOpened(this);
     final hdrBackend = _hdrBackend;
     if (hdrBackend != null) {
       // Engagement finishes at the tail of play(), after the last build, and

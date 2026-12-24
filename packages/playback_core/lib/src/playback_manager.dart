@@ -1401,6 +1401,16 @@ class PlaybackManager implements AudioOwnable {
     return Duration.zero;
   }
 
+  /// The player stopped well before the end of what it says it has itself.
+  bool get _playerRanDry {
+    final length = _backend?.duration ?? Duration.zero;
+    return [
+      _backend?.position ?? Duration.zero,
+      state.position,
+      _lastKnownPosition,
+    ].every((at) => length - at > const Duration(seconds: 30));
+  }
+
   void _onTrackCompleted(bool completed) {
     if (!completed) return;
 
@@ -1428,7 +1438,11 @@ class PlaybackManager implements AudioOwnable {
       _logCompletion('suppressed');
       return;
     }
-    if (!autoAdvanceEnabled && !_isPreroll(queueService.currentItem)) {
+    // Nothing follows this item, but only its real end may close it: a stream
+    // that ran dry half way still gets its recovery below.
+    if (!autoAdvanceEnabled &&
+        !_isPreroll(queueService.currentItem) &&
+        !_playerRanDry) {
       _logCompletion('stop');
       _isAutoNexting = true;
       _mediaSourceId = null;
@@ -3408,8 +3422,11 @@ class PlaybackManager implements AudioOwnable {
   Future<void> stopFromAfar() async {
     final stopping = stop(userInitiated: false);
     final intent = _viewerIntentGeneration;
-    await stopping;
-    if (intent == _viewerIntentGeneration) _notifySessionEnded();
+    try {
+      await stopping;
+    } finally {
+      if (intent == _viewerIntentGeneration) _notifySessionEnded();
+    }
   }
 
   /// Ends the server/backend ownership of a backgrounded video while keeping

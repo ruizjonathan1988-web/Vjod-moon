@@ -78,6 +78,9 @@ class VideoMiniPlayerController {
 
   bool get isMinimized => _minimized;
 
+  /// Whether a player screen opening now takes over a video left in the bar.
+  bool get holdsSession => _holdsSession;
+
   /// Whether the bar shows: minimized, with no player route on screen.
   final ValueNotifier<bool> visible = ValueNotifier<bool>(false);
 

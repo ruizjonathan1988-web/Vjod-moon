@@ -381,6 +381,22 @@ void main() {
     });
   });
 
+  test('a stream that runs dry is recovered even when nothing follows', () async {
+    resolver.playMethod = StreamPlayMethod.transcode;
+    manager.autoAdvanceEnabled = false;
+    var ended = 0;
+    final sub = manager.sessionEndedStream.listen((_) => ended++);
+    await manager.playItems([_Item('film', runtime: const Duration(minutes: 30))]);
+    reachEnd(const Duration(minutes: 12));
+    await _settle();
+
+    expect(ended, 0);
+    reachEnd(const Duration(minutes: 30));
+    await _settle();
+    expect(ended, 1, reason: 'the real end still closes the player');
+    await sub.cancel();
+  });
+
   group('a file shorter than the library says', () {
     test('goes on to the next item at its own end', () async {
       await manager.playItems([

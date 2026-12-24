@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
+import 'package:moonfin/ui/widgets/video_mini_player.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -451,6 +452,17 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byType(NextUpOverlay), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('« fin de l’épisode » tient après le mini-lecteur', (
+      tester,
+    ) async {
+      manager.autoAdvanceEnabled = false;
+      VideoMiniPlayerController.instance.minimize();
+      await open(tester, episodes: 2);
+
+      expect(manager.autoAdvanceEnabled, isFalse);
       await close(tester);
     });
 
