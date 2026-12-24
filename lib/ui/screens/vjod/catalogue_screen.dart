@@ -4,8 +4,10 @@
 // server, at once from the IPTV provider, or to ask for), with a filter on
 // top. The server's full library, with its sorting, stays one press away.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -27,8 +29,10 @@ import '../../../util/platform_detection.dart';
 import '../../../util/vjod_text.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
-import '../../widgets/offline_aware_image.dart';
 import '../../widgets/vjod/provider_play.dart';
+import '../../widgets/vjod/vjod_action_sheet.dart';
+import '../../widgets/vjod/vjod_shelf.dart';
+import '../../widgets/vjod/vjod_sources_panel.dart' show VjodFicheGlow;
 import '../../widgets/vjod/vjod_wide_card.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../vjod_tv/ma_tv_player_screen.dart';
@@ -38,6 +42,10 @@ import '../../navigation/tab_scroll_memory.dart';
 import '../../widgets/vjod/vjod_source_color.dart';
 
 const _tmdbPoster = 'https://image.tmdb.org/t/p/w342';
+
+/// Les filtres en vue : Tout, Sur le serveur, IPTV, et celui choisi dans
+/// « Plus ».
+List<int> cataloguePills(int selected) => [0, 1, 2, if (selected > 2) selected];
 
 class CatalogueScreen extends StatefulWidget {
   final bool isTv;
@@ -65,6 +73,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   /// Shown: Tout, Sur le serveur, IPTV, Télé et replay, Bientôt, À demander.
   static const _tvFilter = 3;
   static const _soonFilter = 4;
+  static const _askFilter = 5;
 
   /// What [catalogueFilterKeeps] understands (0 all, 1 server, 2 IPTV,
   /// 3 to ask for); the two new filters draw their own content.
@@ -318,6 +327,45 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     _open(item);
   }
 
+  /// « Plus » : les filtres qu'on ne voit pas et la bibliothèque entière.
+  Future<void> _more(List<String> names, String wholeLibrary) async {
+    final library = widget.libraryRoute;
+    final picked = await showVjodActionSheet(
+      context,
+      title: AppLocalizations.of(context).more,
+      actions: [
+        VjodSheetAction('$_tvFilter', Icons.live_tv_rounded, names[_tvFilter]),
+        VjodSheetAction('$_soonFilter', Icons.calendar_month_outlined, names[_soonFilter]),
+        VjodSheetAction('$_askFilter', Icons.add_rounded, names[_askFilter]),
+        if (library != null) VjodSheetAction('library', Icons.video_library_outlined, wholeLibrary),
+      ],
+    );
+    if (!mounted || picked == null) return;
+    if (picked == 'library' && library != null) {
+      unawaited(context.push(library));
+      return;
+    }
+    final filter = int.tryParse(picked);
+    if (filter != null) _pickFilter(filter);
+  }
+
+  /// D'où vient un titre, quand la liste mélange tout (« Bientôt »).
+  (String, Color) _labelOf(AppLocalizations l10n, String onServer, CatalogueAvailability a) => switch (a) {
+    CatalogueAvailability.server => (onServer, AppColorScheme.statusAvailable),
+    CatalogueAvailability.iptv => ('IPTV', vjodIptvColor),
+    CatalogueAvailability.requested => (l10n.seerrTagRequested, AppColorScheme.statusRequested),
+    CatalogueAvailability.toRequest => (l10n.vjodToRequest, AppColorScheme.accent),
+  };
+
+  String _detailOf(SeerrDiscoverItem item, String locale) {
+    final note = item.voteAverage ?? 0;
+    final date = item.releaseDate ?? item.firstAirDate ?? '';
+    return [
+      if (note > 0) '★ ${note.toStringAsFixed(1).replaceAll('.', locale.startsWith('fr') ? ',' : '.')}',
+      if (date.length >= 4) date.substring(0, 4),
+    ].join(' · ');
+  }
+
   void _open(SeerrDiscoverItem item) {
     context.push(
       Destinations.seerrMedia(
@@ -334,7 +382,13 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       backgroundColor: AppColorScheme.background,
       body: NavigationLayout(
         activeRoute: Destinations.catalogue,
-        child: Builder(builder: _buildBody),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            VjodFicheGlow(series: widget.isTv),
+            Builder(builder: _buildBody),
+          ],
+        ),
       ),
     );
   }
@@ -353,10 +407,28 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     final top = MediaQuery.paddingOf(context).top + navbarHeight + 12;
 
     final onServer = vjodText(context, fr: 'Sur le serveur', en: 'On the server', ru: 'На сервере', zh: '服务器上');
-    final iptv = vjodText(context, fr: 'À regarder (IPTV)', en: 'Watch now (IPTV)', ru: 'Смотреть (IPTV)', zh: '立即观看（IPTV）');
     final library = widget.libraryRoute;
     // Simple mode: no filter, posters say Regarder or Demander.
     final simple = vjodSimpleMode();
+
+    final wholeLibrary = vjodText(
+      context,
+      fr: 'Toute ma bibliothèque',
+      en: 'My whole library',
+      ru: 'Вся моя библиотека',
+      zh: '我的全部片库',
+    );
+    // Tous les filtres, dans l'ordre de [_filter]. Trois restent en vue, les
+    // autres sont dans « Plus » ; celui qu'on y choisit s'ajoute à la suite.
+    final names = [
+      l10n.all,
+      onServer,
+      'IPTV',
+      vjodText(context, fr: 'Télé et replay', en: 'TV and replay', ru: 'ТВ и повтор', zh: '电视与回看'),
+      l10n.vjodTabSoon,
+      l10n.vjodToRequest,
+    ];
+    final pills = cataloguePills(_filter);
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(left, top, left, 16 * s),
@@ -369,34 +441,34 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             (widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toUpperCase(),
             style: vjodDisplay(48 * s),
           ),
-          // Largeur bornée : sur un écran étroit les filtres passent à la
-          // ligne au lieu de sortir de l'écran.
-          if (!simple) ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: width - 2 * left),
-            child: VjodSegmented(
-            scale: s,
-            options: [
-              l10n.all,
-              onServer,
-              iptv,
-              vjodText(context, fr: 'Télé et replay', en: 'TV and replay', ru: 'ТВ и повтор', zh: '电视与回看'),
-              l10n.vjodTabSoon,
-              l10n.vjodToRequest,
-            ],
-            selected: _filter,
-            onSelect: _pickFilter,
-          )),
-          if (library != null)
+          if (!simple) ...[
+            // Largeur bornée : sur un écran étroit les filtres passent à la
+            // ligne au lieu de sortir de l'écran.
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: width - 2 * left),
+              child: VjodSegmented(
+                scale: s,
+                options: [for (final f in pills) names[f]],
+                selected: pills.indexOf(_filter),
+                onSelect: (i) => _pickFilter(pills[i]),
+              ),
+            ),
+            VjodFocusable(
+              onTap: () => unawaited(_more(names, wholeLibrary)),
+              builder: (context, focused) => VjodButton(
+                label: l10n.more,
+                icon: Icons.more_horiz_rounded,
+                compact: true,
+                ringed: focused,
+                scale: s,
+                onTap: () => unawaited(_more(names, wholeLibrary)),
+              ),
+            ),
+          ] else if (library != null)
             VjodFocusable(
               onTap: () => context.push(library),
               builder: (context, focused) => VjodButton(
-                label: vjodText(
-                  context,
-                  fr: 'Toute ma bibliothèque',
-                  en: 'My whole library',
-                  ru: 'Вся моя библиотека',
-                  zh: '我的全部片库',
-                ),
+                label: wholeLibrary,
                 icon: Icons.video_library_outlined,
                 compact: true,
                 ringed: focused,
@@ -404,24 +476,6 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
                 onTap: () => context.push(library),
               ),
             ),
-          if (!simple) Text(
-            vjodText(
-              context,
-              // VJOD 5.41 : la phrase suit le filtre choisi.
-              fr: const [
-                'Tout le catalogue : ce qu\'on a, ce qu\'on regarde tout de suite, ce qu\'on peut demander.',
-                'Ce qui est déjà sur le serveur, prêt à lire.',
-                'À regarder tout de suite avec l\'IPTV.',
-                'Ce qui passe à la télé maintenant, juste après, et le replay.',
-                'Ce qui sort bientôt.',
-                'Ce qu\'on peut demander : il arrivera sur le serveur.',
-              ][_filter.clamp(0, 5)],
-              en: 'The whole catalogue: what we have, what plays right now, what you can ask for.',
-              ru: 'Весь каталог: что у нас есть, что можно смотреть сразу и что можно запросить.',
-              zh: '完整片库：已有的、可立即观看的、可以申请的。',
-            ),
-            style: TextStyle(color: vjodInk.withValues(alpha: 0.55), fontSize: 17 * s),
-          ),
         ],
       ),
     );
@@ -455,24 +509,57 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             )
           : const Center(child: CircularProgressIndicator());
     } else {
-      final cardW = 165 * s;
       final tagged = [for (final item in _items) (item, _availabilityOf(item))];
       final shown = [for (final t in tagged) if (catalogueFilterKeeps(_logicFilter, t.$2)) t];
-      Widget grid(List<(SeerrDiscoverItem, CatalogueAvailability)> list, {bool first = false}) => Wrap(
-        spacing: 15 * s,
-        runSpacing: 18 * s,
-        children: [
-          for (final (i, (item, a)) in list.indexed)
-            _CatalogueCard(
-              item: item,
-              availability: a,
-              width: cardW,
+      final kind = widget.isTv ? VjodShelfKind.series : VjodShelfKind.films;
+      // Le titre se lit sur l'affiche : il n'est réécrit que sous celle qu'on
+      // a choisie, ou partout quand on touche l'écran du doigt.
+      final named = !PlatformDetection.isTV;
+      // Une étagère par ligne d'affiches. [small] : ce qui n'est pas prêt.
+      List<Widget> shelves(
+        List<(SeerrDiscoverItem, CatalogueAvailability)> list, {
+        bool first = false,
+        bool small = false,
+        bool labels = false,
+      }) {
+        final cardW = (small ? 128 : 152) * s;
+        final fit = vjodShelfFit(width - 2 * left, cardW, (isMobile ? 14 : 26) * s);
+        return [
+          for (var from = 0; from < list.length; from += fit.columns)
+            VjodShelfLine(
+              key: ValueKey('etagere-${list[from].$1.id}'),
+              kind: kind,
+              count: math.min(fit.columns, list.length - from),
+              cardWidth: cardW,
+              gap: fit.gap,
               scale: s,
-              autofocus: first && i == 0 && PlatformDetection.isTV,
-              onTap: () => _tap(item, a),
+              lit: first && from == 0,
+              still: _light,
+              card: (i, onFocus) {
+                final (item, a) = list[from + i];
+                final (label, color) = _labelOf(l10n, onServer, a);
+                return VjodShelfPoster(
+                  kind: kind,
+                  imageUrl: item.posterPath == null ? null : '$_tmdbPoster${item.posterPath}',
+                  title: item.title ?? item.name ?? '',
+                  detail: _detailOf(item, l10n.localeName),
+                  alwaysNamed: named,
+                  label: labels || a == CatalogueAvailability.requested
+                      ? label
+                      : null,
+                  labelColor: color,
+                  action: simple ? _SimpleActionLabel(action: simpleActionFor(a), scale: s) : null,
+                  width: cardW,
+                  scale: s,
+                  autofocus: first && from + i == 0 && PlatformDetection.isTV,
+                  onTap: () => _tap(item, a),
+                  onFocus: onFocus,
+                );
+              },
             ),
-        ],
-      );
+        ];
+      }
+
       Widget section(String title) => Padding(
         padding: EdgeInsets.only(top: 24 * s, bottom: 10 * s),
         child: Text(title, style: TextStyle(color: vjodInk, fontSize: 22 * s, fontWeight: FontWeight.w700)),
@@ -485,12 +572,12 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         if (now.isNotEmpty) {
           children
             ..add(section(vjodText(context, fr: 'À regarder tout de suite', en: 'Watch right now', ru: 'Смотреть сейчас', zh: '立即观看')))
-            ..add(grid(now, first: true));
+            ..addAll(shelves(now, first: true));
         }
         if (later.isNotEmpty) {
           children
             ..add(section(l10n.vjodToRequest))
-            ..add(grid(later, first: now.isEmpty));
+            ..addAll(shelves(later, first: now.isEmpty));
         }
       } else if (_filter == _tvFilter) {
         // VJOD 5.39 : sur téléphone, des vignettes deux par ligne comme les
@@ -521,7 +608,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         if (soon == null) {
           children.add(Padding(padding: EdgeInsets.only(top: 24 * s), child: const CircularProgressIndicator()));
         } else {
-          children.add(grid([for (final item in soon) (item, _availabilityOf(item))], first: true));
+          children.addAll(shelves([for (final item in soon) (item, _availabilityOf(item))], first: true, labels: true));
           children.add(Padding(
             padding: EdgeInsets.only(top: 24 * s),
             child: Align(
@@ -542,8 +629,15 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         }
       } else if (_filter == 0) {
         final server = [for (final t in shown) if (t.$2 == CatalogueAvailability.server) t];
-        final rest = [for (final t in shown) if (t.$2 != CatalogueAvailability.server) t];
-        if (server.isNotEmpty) children..add(section(onServer))..add(grid(server, first: true));
+        final now = [for (final t in shown) if (t.$2 == CatalogueAvailability.iptv) t];
+        final rest = [for (final t in shown) if (catalogueFilterKeeps(3, t.$2)) t];
+        // Ce qui est sur le serveur ouvre la page, sans titre : c'est prêt.
+        if (server.isNotEmpty) children.addAll(shelves(server, first: true));
+        if (now.isNotEmpty) {
+          children
+            ..add(section(vjodText(context, fr: 'À regarder tout de suite', en: 'Watch right now', ru: 'Смотреть сейчас', zh: '立即观看')))
+            ..addAll(shelves(now, first: server.isEmpty));
+        }
         // « Tout » shows a line of what is on TV or in replay, the filter
         // has the rest.
         final tv = _tvCards(s, isMobile ? (width - 2 * left) * 0.44 : 300 * s);
@@ -562,8 +656,8 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         }
         if (rest.isNotEmpty) {
           children
-            ..add(section(vjodText(context, fr: 'À découvrir', en: 'To discover', ru: 'Открыть для себя', zh: '发现更多')))
-            ..add(grid(rest, first: server.isEmpty));
+            ..add(section(l10n.vjodToRequest))
+            ..addAll(shelves(rest, first: server.isEmpty && now.isEmpty, small: true));
         }
       } else if (shown.isEmpty) {
         children.add(Padding(
@@ -580,7 +674,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           ),
         ));
       } else {
-        children.add(grid(shown, first: true));
+        children.addAll(shelves(shown, first: true));
       }
       if (!_end && _filter != _tvFilter && _filter != _soonFilter) {
         children.add(Padding(
@@ -607,6 +701,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       // liste : fixes, ils prenaient la moitié de l'écran du Fold fermé.
       content = ListView(
         controller: _tabScroll,
+        // La rangée du dessous existe toujours avant que la télécommande y
+        // descende.
+        scrollCacheExtent: ScrollCacheExtent.pixels(700 * s),
         padding: EdgeInsets.fromLTRB(left, 0, left, 40),
         children: [
           if (isMobile) Padding(padding: EdgeInsets.fromLTRB(0, top, 0, 16 * s), child: header.child),
@@ -619,98 +716,6 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [header, Expanded(child: content)],
-    );
-  }
-}
-
-class _CatalogueCard extends StatelessWidget {
-  final SeerrDiscoverItem item;
-  final CatalogueAvailability availability;
-  final double width;
-  final double scale;
-  final bool autofocus;
-  final VoidCallback onTap;
-
-  const _CatalogueCard({
-    required this.item,
-    required this.availability,
-    required this.width,
-    required this.scale,
-    required this.autofocus,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final s = scale;
-    final (label, color) = switch (availability) {
-      CatalogueAvailability.server => (
-        vjodText(context, fr: 'Sur le serveur', en: 'On the server', ru: 'На сервере', zh: '服务器上'),
-        AppColorScheme.statusAvailable,
-      ),
-      CatalogueAvailability.iptv => ('IPTV', vjodIptvColor),
-      CatalogueAvailability.requested => (l10n.seerrTagRequested, AppColorScheme.statusRequested),
-      CatalogueAvailability.toRequest => (l10n.vjodToRequest, AppColorScheme.accent),
-    };
-    final poster = item.posterPath;
-    return VjodFocusable(
-      autofocus: autofocus,
-      onTap: onTap,
-      builder: (context, focused) => SizedBox(
-        width: width,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              height: width * 1.5,
-              decoration: BoxDecoration(
-                color: AppColorScheme.surface,
-                borderRadius: BorderRadius.circular(4),
-                boxShadow: vjodFocusRing(s, on: focused),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: poster == null
-                  ? const SizedBox.shrink()
-                  : OfflineAwareImage(imageUrl: '$_tmdbPoster$poster', fit: BoxFit.cover),
-            ),
-            SizedBox(height: 6 * s),
-            if (vjodSimpleMode())
-              _SimpleActionLabel(action: simpleActionFor(availability), scale: s)
-            else
-            Row(
-              children: [
-                Container(
-                  width: 7 * s,
-                  height: 7 * s,
-                  decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                ),
-                SizedBox(width: 6 * s),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: color == AppColorScheme.accent ? vjodInk : color,
-                      fontSize: 15 * s,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            Text(
-              item.title ?? item.name ?? '',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 14 * s),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

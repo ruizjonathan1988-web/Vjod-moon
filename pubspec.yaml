@@ -285,6 +285,7 @@ flutter:
     - pubspec.yaml
     - assets/images/
     - assets/explorer/
+    - assets/halos/
     - assets/sounds/
     - assets/icons/
     - assets/icons/ratings/
