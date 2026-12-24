@@ -183,12 +183,16 @@ class _FakeGamesApi extends GamesApi {
     String kind = 'state',
   }) async {
     if (settingsStall && kind == 'settings') await Completer<void>().future;
-    if (kind == 'state') await pendingPut?.future;
+    if (kind == 'state') {
+      statePuts++;
+      await pendingPut?.future;
+    }
     saves[gameId] = data;
   }
 
   /// Serveur lent : la sauvegarde reste en route.
   Completer<void>? pendingPut;
+  int statePuts = 0;
 
   /// Serveur lent : la sauvegarde demandée n'arrive pas encore.
   Completer<void>? pendingGet;
@@ -200,6 +204,10 @@ class _SilentRomm extends RommGamesApi {
   _SilentRomm() : super('https://romm.exemple', 'rmm_jeton');
 
   final List<List<int>> kept = [];
+
+  /// RomM revenu : la partie qu'il rend.
+  List<int>? back;
+  int stateReads = 0;
 
   @override
   Future<GameDetail?> getGame(String libraryId, String gameId) =>
@@ -214,8 +222,11 @@ class _SilentRomm extends RommGamesApi {
   }) => _FakeGamesApi().downloadRom(libraryId, gameId, destPath);
 
   @override
-  Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async =>
-      kind == 'state' ? throw RommException('RomM ne répond pas.') : null;
+  Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async {
+    if (kind != 'state') return null;
+    stateReads++;
+    return back ?? (throw RommException('RomM ne répond pas.'));
+  }
 
   @override
   Future<void> putSave(
@@ -1432,7 +1443,7 @@ void main() {
       expect(find.textContaining('le jeu part du début'), findsWidgets);
 
       await openExitChoices(tester);
-      expect(find.textContaining('n\'a pas pu être lue'), findsOneWidget);
+      expect(find.textContaining('n\'a pas été reprise'), findsOneWidget);
       await tester.tap(find.text('Sauvegarder et quitter'));
       await tester.pumpAndSettle();
       expect(find.byType(NativeGamePlayerScreen), findsOneWidget);
@@ -1789,8 +1800,28 @@ void main() {
     }
   });
 
-  testWidgets('module muet au lancement : refusé tant qu\'il se tait, puis '
-      'l\'ancienne sauvegarde est mise de côté', (tester) async {
+  /// « Sauvegarder la partie », menu ouvert puis refermé par la réponse.
+  Future<void> saveFromMenu(WidgetTester tester) async {
+    player.emitMenuPressed();
+    await tester.pumpAndSettle();
+    final row = find.text('Sauvegarder la partie');
+    await tester.tap(row);
+    await letDiskWork(tester, done: () => row.evaluate().isEmpty);
+    await tester.pumpAndSettle();
+  }
+
+  /// La ligne n'apparaît qu'une fois une sauvegarde remplacée.
+  Future<void> expectPreviousSave(WidgetTester tester) async {
+    player.emitMenuPressed();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Charger la sauvegarde d\'avant', skipOffstage: false),
+      findsOneWidget,
+    );
+  }
+
+  testWidgets('module muet au lancement : l\'ancienne sauvegarde n\'est jamais '
+      'remplacée sans le dire', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     try {
       final key = gameStateKey('game1', 'snes');
@@ -1800,27 +1831,153 @@ void main() {
       await openGame(tester);
       await letDiskWork(tester);
 
-      Future<void> save() async {
-        player.emitMenuPressed();
-        await tester.pumpAndSettle();
-        final row = find.text('Sauvegarder la partie');
-        await tester.tap(row);
-        await letDiskWork(tester, done: () => row.evaluate().isEmpty);
-      }
-
-      await save();
+      await saveFromMenu(tester);
       expect(player.saveStateCount, 1);
       expect(gamesApi.saves[key], [9, 9, 9]);
+      expect(find.textContaining('VJOD ne la remplace pas'), findsWidgets);
+
+      // Il répond de nouveau : elle est toujours là, et le joueur l'apprend.
+      gamesApi.statesUnreachable = false;
+      await saveFromMenu(tester);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+      expect(find.textContaining('rien n\'est remplacé'), findsWidgets);
+
+      // Prévenu, il insiste : l'ancienne passe sous « d'avant ».
+      await saveFromMenu(tester);
+      expect(gamesApi.saves[key], [1, 2, 3]);
+      await expectPreviousSave(tester);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('deux « Sauvegarder » pendant que VJOD vérifie l\'ancienne : aucun '
+      'ne la remplace', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      gamesApi.statesUnreachable = true;
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      await letDiskWork(tester);
 
       gamesApi.statesUnreachable = false;
-      await save();
+      final checking = gamesApi.pendingGet = Completer<void>();
+      for (var press = 0; press < 2; press++) {
+        player.emitMenuPressed();
+        await tester.pumpAndSettle();
+        await tapRow(tester, 'Sauvegarder la partie');
+        await letDiskWork(tester);
+        // Retour : le jeu reprend.
+        player.emitMenuPressed();
+        await tester.pumpAndSettle();
+      }
+      checking.complete();
+      await letDiskWork(tester);
+      await tester.pumpAndSettle();
+      expect(player.saveStateCount, 2);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+      expect(find.textContaining('rien n\'est remplacé'), findsWidgets);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('sauvegarde refusée par l\'émulateur au lancement : pas perdue, '
+      'donc pas remplacée sans le dire', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      player
+        ..loadStateResult = false
+        ..capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      expect(find.textContaining('Elle n\'est pas perdue'), findsWidgets);
+      await letDiskWork(tester);
+
+      await saveFromMenu(tester);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+      expect(find.textContaining('rien n\'est remplacé'), findsWidgets);
+      await saveFromMenu(tester);
       expect(gamesApi.saves[key], [1, 2, 3]);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('« Sauvegarder » raté : ni « Recommencer » ni « Charger » '
+      'n\'effacent la partie', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      await letDiskWork(tester);
+      final loaded = player.loadedStates.length;
+
+      Future<void> failBehind(String label) async {
+        final sending = gamesApi.pendingPut = Completer<void>();
+        final sent = gamesApi.statePuts;
+        player.emitMenuPressed();
+        await tester.pumpAndSettle();
+        await tapRow(tester, 'Sauvegarder la partie');
+        await letDiskWork(tester, done: () => gamesApi.statePuts > sent);
+        await tapRow(tester, label);
+        await tester.pump(const Duration(milliseconds: 1500));
+        expect(find.textContaining('finit de se sauvegarder'), findsWidgets);
+        sending.completeError(const SocketException('disque plein'));
+        await letDiskWork(tester);
+        gamesApi.pendingPut = null;
+        // Les phrases attendent leur tour.
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+      }
+
+      await failBehind('Recommencer');
+      expect(player.restartCount, 0);
+      expect(find.textContaining('n\'a pas recommencé'), findsWidgets);
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pumpAndSettle();
+
+      await failBehind('Charger la sauvegarde');
+      expect(player.loadedStates, hasLength(loaded));
+      expect(find.textContaining('n\'a pas été chargée'), findsWidgets);
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pumpAndSettle();
+
+      // Prévenu, le joueur insiste.
       player.emitMenuPressed();
       await tester.pumpAndSettle();
-      expect(
-        find.text('Charger la sauvegarde d\'avant', skipOffstage: false),
-        findsOneWidget,
-      );
+      await tapRow(tester, 'Recommencer');
+      await tester.pumpAndSettle();
+      expect(player.restartCount, 1);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('RomM muet au lancement, revenu ensuite : la partie d\'avant n\'est '
+      'pas lue en sauvegardant, il la met de côté', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final romm = _SilentRomm();
+      when(() => client.gamesApi).thenReturn(romm);
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      await letDiskWork(tester);
+
+      romm.back = [9, 9, 9];
+      final reads = romm.stateReads;
+      await saveFromMenu(tester);
+      expect(romm.kept, [
+        [1, 2, 3],
+      ]);
+      expect(romm.stateReads, reads);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

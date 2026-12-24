@@ -268,8 +268,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// remplace, on ne sait pas ce qu'on effacerait.
   bool _storedSaveKnown = false;
 
-  /// On a essayé de la lire, sans réponse : le joueur doit le savoir.
-  bool _storedSaveUnread = false;
+  /// Celle que le lancement n'a pas pu reprendre.
+  final _unreadSave = UnreadSaveGuard();
+
+  /// Pourquoi la dernière sauvegarde demandée n'a pas été faite.
+  String? _saveRefusal;
 
   /// La sauvegarde remplacée en dernier est gardée sur cet appareil.
   bool _hasPreviousSave = false;
@@ -288,10 +291,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     try {
       save = await _readSavedState(games);
     } catch (_) {
-      _storedSaveUnread = !_storedSaveKnown;
+      if (!_storedSaveKnown) _unreadSave.unreachable();
       rethrow;
     }
-    _storedSaveUnread = false;
     if (save == null || save.isEmpty) {
       _storedSave = null;
     } else {
@@ -359,6 +361,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       debugPrint(
         '[NativeGamePlayerScreen] Save state unreadable: ${e.runtimeType}',
       );
+      // Lue au premier essai, avant « Réessayer ».
+      if (_storedSaveKnown) _unreadSave.notResumed();
       _showTransientMessage(
         'Ta sauvegarde est injoignable pour l\'instant : le jeu part du début. '
         'Elle n\'est pas perdue.',
@@ -366,6 +370,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       );
       return;
     }
+    // « Réessayer » relance le jeu : seul ce lancement-ci compte.
+    _unreadSave.settled();
     // Le joueur a pu partir pendant la lecture : le moteur s'arrête déjà.
     if (save == null || !mounted || _exiting || _error != null) return;
     if (_savedInGame) {
@@ -378,6 +384,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (await _player.loadState(save)) {
       _rememberPile();
     } else {
+      _unreadSave.notResumed();
       _showTransientMessage(
         'Ta sauvegarde n\'a pas pu être reprise : le jeu part du début. '
         'Elle n\'est pas perdue.',
@@ -899,9 +906,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   void _showTransientMessage(
     String message, {
     Duration duration = const Duration(seconds: 3),
+    bool now = false,
   }) {
     if (!mounted) return;
-    showGamePlaybackMessage(context, message, duration: duration);
+    showGamePlaybackMessage(context, message, duration: duration, now: now);
   }
 
   // Cores warn about things like missing system files while they run, so show
@@ -3143,6 +3151,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// [before] : l'envoi d'avant. De front, sa partie plus vieille pourrait
   /// arriver en dernier et rester.
   Future<bool> _sendState(Future<bool>? before) async {
+    final told = _unreadSave.announced;
+    _saveRefusal = null;
     // Dernier filet : rien d'ici ne remplace la sauvegarde d'un invité.
     if (_leavesSaveAlone) return false;
     final games = _gamesApi;
@@ -3157,20 +3167,30 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     } catch (_) {
       // Celui-là a déjà dit son échec.
     }
-    // Jamais à l'aveugle : une sauvegarde pas encore lue (source muette au
-    // lancement, nouvelle partie) l'est d'abord. Si elle ne répond toujours
-    // pas, l'erreur remonte et rien n'est remplacé.
-    if (!_storedSaveKnown) {
+    final romm = games is RommGamesApi;
+    _saveRefusal = await _unreadSave.refusal(
+      () => _fetchStoredSave(games),
+      told: told,
+      keepsOthers: romm,
+    );
+    if (_saveRefusal != null) return false;
+    // Jamais à l'aveugle : une sauvegarde pas encore lue (nouvelle partie) l'est
+    // d'abord, pour rester « d'avant ». Celle que le lancement n'a pas pu lire,
+    // RomM la met de côté lui-même tant que personne ici ne l'a lue.
+    if (!_storedSaveKnown && !(romm && _unreadSave.unread)) {
       try {
         await _fetchStoredSave(games);
       } catch (_) {
-        // RomM, lui, garde la partie sur l'appareil et met de côté celle qu'il
-        // n'a pas pu lire : refuser ferait perdre la partie pour rien.
-        if (games is! RommGamesApi) rethrow;
+        // RomM garde aussi la partie sur l'appareil : refuser la ferait perdre
+        // pour rien.
+        if (!romm) {
+          _saveRefusal = UnreadSave.silent.refusal;
+          return false;
+        }
       }
     }
     await _keepStoredSave();
-    if (games is LocalDeviceGamesApi || games is RommGamesApi) {
+    if (games is LocalDeviceGamesApi || romm) {
       await writeOrMakeRoom(
         () => games.putSave(_stateKey, bytes),
         _dropPreviousSave,
@@ -3180,17 +3200,22 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     _storedSave = bytes;
     _storedSaveKnown = true;
-    _storedSaveUnread = false;
+    _unreadSave.settled();
     if (pile != null) {
       unawaited(seen!.then((value) => pile.remember(seen: value)));
     }
     return true;
   }
 
-  String get _saveFailedMessage => _storedSaveUnread
-      ? 'Ta sauvegarde d\'avant est injoignable : VJOD ne la remplace pas. '
-            'Réessaie dans un moment.'
-      : 'Impossible de sauvegarder la partie.';
+  /// [after] : ce que devient le jeu.
+  void _sayNotSaved([String after = '']) {
+    final refusal = _saveRefusal;
+    _showTransientMessage(
+      '${refusal ?? 'Impossible de sauvegarder la partie.'}$after',
+      duration: Duration(seconds: refusal == null ? 3 : 8),
+      now: refusal != null,
+    );
+  }
 
   Future<void> _saveState() async {
     if (_sendingThisState) {
@@ -3219,7 +3244,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         : null;
     final closed = _closeOverlayAfter(turn);
     if (!saved) {
-      _showTransientMessage(_saveFailedMessage);
+      _sayNotSaved();
     } else if (kept != null) {
       _showTransientMessage(kept, duration: const Duration(seconds: 8));
     } else if (!closed && _error == null) {
@@ -3233,7 +3258,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     saved: saved,
     romm: _gamesApi is RommGamesApi,
     gone: _gone || !mounted,
-    failure: _saveFailedMessage,
+    refused: _saveRefusal != null,
   );
 
   /// Leaves only once the state is stored. Exiting on a failed save is the
@@ -3261,20 +3286,18 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     setState(() => _savingForExit = false);
     if (_error != null) return;
-    _showTransientMessage('$_saveFailedMessage Le jeu reste ouvert.');
+    _sayNotSaved(' Le jeu reste ouvert.');
   }
+
+  Future<bool> _sendingArrived() => sendingArrived(
+    _sending,
+    onSlow: () => _showTransientMessage('Ta partie finit de se sauvegarder…'),
+  );
 
   Future<void> _loadState() => _loadFrom(() async {
     final games = _gamesApi;
-    if (games == null) return null;
-    try {
-      // Une partie encore en route est celle qu'on veut reprendre.
-      await _sending;
-    } catch (_) {
-      // Son échec est déjà dit : celle d'avant est toujours rangée.
-    }
-    return _fetchStoredSave(games);
-  });
+    return games == null ? null : await _fetchStoredSave(games);
+  }, stored: true);
 
   /// La sauvegarde remplacée en dernier. Rien n'est écrit : la sauvegarde
   /// rangée ne change que si le joueur sauvegarde ensuite.
@@ -3282,13 +3305,28 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     () async => (await _previousSaves()).getSave(_previousSaveKey),
   );
 
-  Future<void> _loadFrom(Future<List<int>?> Function() read) async {
+  /// [stored] : [read] rend la sauvegarde rangée, celle de [_unreadSave].
+  Future<void> _loadFrom(
+    Future<List<int>?> Function() read, {
+    bool stored = false,
+  }) async {
     final turn = _loadTurn = ++_menuTurn;
     try {
+      // Une partie encore en route est celle qu'on veut reprendre.
+      if (!await _sendingArrived()) {
+        if (turn == _loadTurn) {
+          _sayLeftAside(
+            'Ta partie n\'est pas sauvegardée : l\'ancienne n\'a pas été chargée.',
+          );
+        }
+        return;
+      }
       final save = await read();
       if (save == null || save.isEmpty) {
+        if (stored) _unreadSave.settled();
         _showTransientMessage('Aucune sauvegarde pour ce jeu.');
       } else if (!_stillInMenu(turn)) {
+        if (stored) _unreadSave.leftAside();
         // Elle remplacerait ce qu'on vient de jouer.
         if (turn == _loadTurn) {
           _sayLeftAside(
@@ -3297,10 +3335,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           );
         }
       } else if (!await _player.loadState(Uint8List.fromList(save))) {
+        if (stored) _unreadSave.leftAside();
         _showTransientMessage(
           'Cette sauvegarde ne marche pas avec cet émulateur.',
         );
       } else {
+        if (stored) _unreadSave.settled();
         _rememberPile();
       }
     } catch (_) {
@@ -3320,7 +3360,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         await _player.setOption(option.id, option.current);
       }
       await _persistOptionsBriefly();
-      if (!_stillInMenu(turn)) {
+      if (!await _sendingArrived() || !_stillInMenu(turn)) {
         if (turn == _restartTurn) {
           _sayLeftAside(
             'Le jeu n\'a pas recommencé : ta partie reste comme elle est.',
@@ -3380,7 +3420,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             .toList(growable: false);
       });
       await _persistOptionsBriefly();
-      if (!_stillInMenu(turn)) {
+      if (!await _sendingArrived() || !_stillInMenu(turn)) {
         if (turn == _restartTurn) {
           _sayLeftAside(
             'Réglages réinitialisés, sans relancer ta partie : « Recommencer » '
@@ -4656,8 +4696,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (_leavesSaveAlone) {
       return 'Tu joues la partie de ton ami : ta sauvegarde à toi ne change pas.';
     }
-    if (_storedSaveUnread) {
-      return 'Ta sauvegarde d\'avant n\'a pas pu être lue. '
+    if (_unreadSave.unread) {
+      return 'Ta sauvegarde d\'avant n\'a pas été reprise. '
           '« Quitter sans sauvegarder » la laisse comme elle est.';
     }
     return 'Quitter ce jeu ? Sans sauvegarder, la progression depuis la '
