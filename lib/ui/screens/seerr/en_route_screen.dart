@@ -16,6 +16,8 @@ import '../../../l10n/app_localizations.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
+import '../../../util/vjod_text.dart';
+import '../../../util/while_seen.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
@@ -56,7 +58,9 @@ class EnRouteScreen extends StatefulWidget {
 class _EnRouteScreenState extends State<EnRouteScreen> {
   List<_EnRouteEntry>? _entries;
   bool _failed = false;
-  Timer? _refresh;
+
+  /// La fiche d'un titre ou un film posé par-dessus : la liste attend.
+  final _whileSeen = WhileSeen();
 
   @override
   void initState() {
@@ -66,12 +70,18 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
     // opening En route asks it to look now (an administrator's VJOD only).
     unawaited(_freshen());
     // Downloads move every few seconds, so the bars keep up while open.
-    _refresh = Timer.periodic(const Duration(seconds: 8), (_) => _load());
+    _whileSeen.every(const Duration(seconds: 8), _load);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _whileSeen.follow(context);
   }
 
   @override
   void dispose() {
-    _refresh?.cancel();
+    _whileSeen.dispose();
     super.dispose();
   }
 
@@ -86,6 +96,13 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
       if (mounted) unawaited(_load());
     } catch (_) {}
   }
+
+  /// Quand Seerr a répondu pour la dernière fois, et combien de fois de suite
+  /// il s'est tu depuis. Une barre figée ferait croire le téléchargement
+  /// bloqué.
+  DateTime? _answeredAt;
+  int _misses = 0;
+  static const _missesToSay = 3;
 
   // VJOD 5.42 : un seul chargement à la fois. Avec une seedbox lente, le
   // rafraîchissement toutes les 8 s lançait un nouveau chargement avant la
@@ -170,10 +187,18 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
       setState(() {
         _entries = enriched;
         _failed = false;
+        _answeredAt = now;
+        _misses = 0;
       });
     } catch (e) {
       debugPrint('[EnRoute] Failed to load requests: $e');
-      if (mounted && _entries == null) setState(() => _failed = true);
+      _misses++;
+      if (!mounted) return;
+      if (_entries == null) {
+        setState(() => _failed = true);
+      } else if (_misses == _missesToSay) {
+        setState(() {});
+      }
     }
   }
 
@@ -264,6 +289,7 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
     final left = isMobile ? 16.0 : (navbarIsLeft ? 120.0 : 64 * s);
     final top = MediaQuery.paddingOf(context).top + navbarHeight + 12;
 
+    final since = _answeredAt;
     final header = Padding(
       padding: EdgeInsets.fromLTRB(left, top, left, 16 * s),
       child: Wrap(
@@ -276,7 +302,16 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
             style: vjodDisplay(48 * s),
           ),
           Text(
-            l10n.enRouteSubtitle,
+            // À la place du sous-titre : rien ne bouge en dessous.
+            _misses >= _missesToSay && since != null
+                ? vjodText(
+                    context,
+                    fr: 'Seerr ne répond pas : liste de ${since.hour} h ${since.minute.toString().padLeft(2, '0')}.',
+                    en: 'Seerr isn\'t answering: list from ${since.hour}:${since.minute.toString().padLeft(2, '0')}.',
+                    ru: 'Seerr не отвечает: список от ${since.hour}:${since.minute.toString().padLeft(2, '0')}.',
+                    zh: 'Seerr 没有响应：列表更新于 ${since.hour}:${since.minute.toString().padLeft(2, '0')}。',
+                  )
+                : l10n.enRouteSubtitle,
             style: TextStyle(
               color: vjodInk.withValues(alpha: 0.55),
               fontSize: 17 * s,

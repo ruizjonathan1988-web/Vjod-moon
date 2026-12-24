@@ -662,6 +662,23 @@ enum HomeSectionType {
       this == HomeSectionType.vjodShortGems ||
       this == HomeSectionType.vjodMood;
 
+  /// Rows filled by Seerr: on a server without it they have nothing to show,
+  /// on Home as in its editor.
+  bool get drawsFromSeerr => switch (this) {
+    HomeSectionType.seerrForYou ||
+    HomeSectionType.seerrMyRequests ||
+    HomeSectionType.seerrBecause ||
+    HomeSectionType.seerrSagas ||
+    HomeSectionType.seerrGems ||
+    HomeSectionType.seerrUpcoming ||
+    HomeSectionType.top10Movies ||
+    HomeSectionType.top10Series ||
+    HomeSectionType.frenchMovies ||
+    HomeSectionType.frenchSeries ||
+    HomeSectionType.frenchClassics => true,
+    _ => seerrRowType != null || (isVjodRow && !isVjodLibraryRow),
+  };
+
   static HomeSectionType fromSerialized(String name) {
     if (name == 'watchlist') return HomeSectionType.playlists;
     // The single Top 10 became one for films and one for series.

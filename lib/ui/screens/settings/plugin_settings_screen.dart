@@ -6,6 +6,7 @@ import 'package:server_core/server_core.dart';
 import '../../../data/services/plugin_sync_service.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/focus/input_mode_tracker.dart';
+import '../../../util/vjod_text.dart';
 import '../../widgets/adaptive/adaptive_dialog.dart';
 import '../../widgets/overlay_sheet.dart';
 import '../../widgets/settings/clean_settings_typography.dart';
@@ -132,7 +133,7 @@ class _PluginSettingsSectionState extends State<PluginSettingsSection> {
     setState(() => _profileSyncBusy = true);
     final client = GetIt.instance<MediaServerClient>();
     final profile = _syncService.syncProfile;
-    await _syncService.pushSettingsForProfile(
+    final refused = await _syncService.pushSettingsForProfile(
       client,
       profile: profile,
       force: true,
@@ -144,11 +145,29 @@ class _PluginSettingsSectionState extends State<PluginSettingsSection> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          l10n.syncedSettingsToProfile(_profileLabel(profile, l10n)),
+          refused == null
+              ? l10n.syncedSettingsToProfile(_profileLabel(profile, l10n))
+              : _notSent(refused),
         ),
       ),
     );
   }
+
+  String _notSent(int status) => status == 0
+      ? vjodText(
+          context,
+          fr: 'Réglages pas envoyés : le serveur ne répond pas. Réessaie.',
+          en: 'Settings not sent: the server isn\'t answering. Try again.',
+          ru: 'Настройки не отправлены: сервер не отвечает. Попробуй ещё раз.',
+          zh: '设置未发送：服务器没有响应。请重试。',
+        )
+      : vjodText(
+          context,
+          fr: 'Réglages pas envoyés : le serveur a refusé ($status).',
+          en: 'Settings not sent: the server refused ($status).',
+          ru: 'Настройки не отправлены: сервер отказал ($status).',
+          zh: '设置未发送：服务器拒绝（$status）。',
+        );
 
   Future<void> _resetSelectedProfile() async {
     if (_profileSyncBusy || !_syncService.pluginAvailable) return;

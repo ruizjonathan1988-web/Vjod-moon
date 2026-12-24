@@ -366,6 +366,19 @@ void main() {
       expect(deviceGamesCountSummary(const []), 'Aucun jeu trouvé');
     });
 
+    test('fichiers ignorés : le format, et quoi faire d\'une archive', () {
+      expect(deviceGamesUnsupportedLabel(0, 0), isNull);
+      expect(
+        deviceGamesUnsupportedLabel(1, 0),
+        '1 fichier ignoré : ce format n\'est pas pris en charge.',
+      );
+      expect(
+        deviceGamesUnsupportedLabel(2, 1),
+        '2 fichiers ignorés : ce format n\'est pas pris en charge. Pour un '
+        '.7z ou un .rar, décompresse-le puis relance la recherche.',
+      );
+    });
+
     test('date du dernier scan', () {
       final now = DateTime(2026, 12, 11, 15, 30);
       expect(

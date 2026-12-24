@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../util/games/external_emulators.dart';
+import '../../../util/games/game_download.dart';
 import '../../../util/games/game_ready.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 
@@ -42,6 +43,9 @@ class _ExternalGameLaunchScreenState extends State<ExternalGameLaunchScreen> wit
   bool _multiFile = false;
   bool _instant = false;
 
+  /// Le jeu est en train d'arriver : partir l'arrête.
+  bool _preparing = false;
+
   @override
   void initState() {
     super.initState();
@@ -52,6 +56,7 @@ class _ExternalGameLaunchScreenState extends State<ExternalGameLaunchScreen> wit
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (_preparing) GameReady.cancel(widget.libraryId, widget.gameId);
     super.dispose();
   }
 
@@ -84,8 +89,11 @@ class _ExternalGameLaunchScreenState extends State<ExternalGameLaunchScreen> wit
       // VJOD 5.49 : un jeu déjà sur l'appareil part tout de suite, sans
       // écran d'attente (juste le titre le temps que l'émulateur s'ouvre).
       final ready = await GameReady.readyPath(widget.libraryId, widget.gameId);
-      if (mounted) setState(() => _instant = ready != null);
+      if (!mounted) return;
+      setState(() => _instant = ready != null);
+      _preparing = true;
       final path = await GameReady.prepare(widget.libraryId, widget.gameId);
+      _preparing = false;
       if (!mounted) return;
       if (!externalCanOpen(path)) {
         setState(() {
@@ -109,6 +117,8 @@ class _ExternalGameLaunchScreenState extends State<ExternalGameLaunchScreen> wit
         _launched = true;
         _status = 'Bon jeu dans ${widget.emulator.name} !';
       });
+    } on GameDownloadCancelled {
+      return; // « Annuler » : l'écran se ferme.
     } on GameReadyException catch (e) {
       if (mounted) setState(() { _instant = false; _error = e.message; });
     } catch (e) {
@@ -120,6 +130,7 @@ class _ExternalGameLaunchScreenState extends State<ExternalGameLaunchScreen> wit
         });
       }
     } finally {
+      _preparing = false;
       progress.removeListener(onProgress);
     }
   }

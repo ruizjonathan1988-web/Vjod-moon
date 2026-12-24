@@ -149,7 +149,12 @@ class LocalGame {
 
 /// Result of [scanLocalGames].
 class LocalGamesScan {
-  const LocalGamesScan({required this.games, required this.skipped});
+  const LocalGamesScan({
+    required this.games,
+    required this.skipped,
+    this.unsupported = 0,
+    this.archives = 0,
+  });
 
   /// Games found, sorted by system then title.
   final List<LocalGame> games;
@@ -157,6 +162,11 @@ class LocalGamesScan {
   /// Visible files that are neither a game, a BIOS, nor a track or disc
   /// already covered by a .cue / .m3u (unknown formats, notes, images...).
   final int skipped;
+
+  /// The ones among [skipped] that look like games in a format VJOD can't
+  /// read, and how many of those are .7z / .rar archives.
+  final int unsupported;
+  final int archives;
 }
 
 // ---------------------------------------------------------------------------
@@ -292,7 +302,22 @@ const Set<String> _notBiosExtensions = {
   'cfg', 'db', 'log', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'mp4',
   'mkv', 'mp3', 'srm', 'sav', 'state', 'st0', 'mcr', 'cht', 'ips', 'bps',
   'ups', 'cue', 'm3u', 'sub', 'ccd', 'exe', 'lnk',
+  // Games in a format this console's folder does not take.
+  '7z', 'rar', 'chd', 'iso', 'cso', 'rvz', 'wbfs', 'gdi', 'raw',
 };
+
+/// Archives VJOD does not open, wherever they are.
+const Set<String> _unreadArchives = {'7z', 'rar'};
+
+/// Disc images only some consoles take: unsupported in a console folder that
+/// does not list them. Outside of one the folder is what's missing.
+const Set<String> _gameImages = {
+  'chd', 'iso', 'cso', 'rvz', 'wbfs', 'gdi', 'cdi', 'gcz', 'ciso',
+};
+
+/// No BIOS is bigger. Each game copies the BIOS files next to it into the
+/// app's own storage: a disc image among them would fill a small box.
+const int _maxBiosBytes = 32 * 1024 * 1024;
 
 String _normalizeFolder(String name) =>
     name.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '');
@@ -504,6 +529,8 @@ LocalGamesScan _scanSync(String rootPath) {
   final biosByConsoleDir = <String, List<String>>{};
   final consoleDirOfGame = <int, String>{};
   var skipped = 0;
+  var unsupported = 0;
+  var archives = 0;
 
   for (final e in entries) {
     final key = _key(e.file);
@@ -539,11 +566,18 @@ LocalGamesScan _scanSync(String rootPath) {
         consoleIndex >= 0 && consoleIndex == dirs.length - 1;
     final ext = _extensionOf(fileName);
     if (atConsoleRoot &&
+        e.size <= _maxBiosBytes &&
         (isLocalBiosFileName(fileName) || !_notBiosExtensions.contains(ext))) {
       biosByConsoleDir.putIfAbsent(consoleDir!, () => []).add(e.file);
       continue;
     }
     skipped++;
+    if (_unreadArchives.contains(ext)) {
+      archives++;
+      unsupported++;
+    } else if (consoleIndex >= 0 && _gameImages.contains(ext)) {
+      unsupported++;
+    }
   }
 
   // Titles, pictures and descriptions from gamelist.xml files.
@@ -608,7 +642,12 @@ LocalGamesScan _scanSync(String rootPath) {
     final byTitle = a.title.toLowerCase().compareTo(b.title.toLowerCase());
     return byTitle != 0 ? byTitle : a.path.compareTo(b.path);
   });
-  return LocalGamesScan(games: withBios, skipped: skipped);
+  return LocalGamesScan(
+    games: withBios,
+    skipped: skipped,
+    unsupported: unsupported,
+    archives: archives,
+  );
 }
 
 final RegExp _cueFileLine =
@@ -741,6 +780,13 @@ class LocalGamesStore extends ChangeNotifier {
   String? get rootPath => _rootPath;
   List<LocalGame> get games => _games;
   DateTime? get lastScan => _lastScan;
+
+  /// Files the last scan left out because VJOD can't read their format (see
+  /// [LocalGamesScan.unsupported] and [LocalGamesScan.archives]).
+  int get unsupportedFiles => _unsupported;
+  int get unsupportedArchives => _archives;
+  int _unsupported = 0;
+  int _archives = 0;
   bool get scanning => _scanning;
 
   LocalGame? byId(String id) => _byId[id];
@@ -768,6 +814,10 @@ class LocalGamesStore extends ChangeNotifier {
       _lastScan = last is num
           ? DateTime.fromMillisecondsSinceEpoch(last.toInt())
           : null;
+      final unsupported = decoded['unsupported'];
+      final archives = decoded['archives'];
+      _unsupported = unsupported is num ? unsupported.toInt() : 0;
+      _archives = archives is num ? archives.toInt() : 0;
       final rawGames = decoded['games'];
       if (rawGames is List) {
         _setGames([
@@ -791,6 +841,7 @@ class LocalGamesStore extends ChangeNotifier {
     if (normalized == null) {
       _setGames(const []);
       _lastScan = null;
+      _unsupported = _archives = 0;
       await _save();
       notifyListeners();
       return;
@@ -845,6 +896,8 @@ class LocalGamesStore extends ChangeNotifier {
       // The folder may have changed while scanning.
       if (_rootPath != root) return scan;
       _setGames(scan.games);
+      _unsupported = scan.unsupported;
+      _archives = scan.archives;
       _lastScan = DateTime.now();
       await _save();
       return scan;
@@ -873,6 +926,8 @@ class LocalGamesStore extends ChangeNotifier {
         'format': _format,
         'root': _rootPath,
         'lastScan': _lastScan?.millisecondsSinceEpoch,
+        'unsupported': _unsupported,
+        'archives': _archives,
         'games': [for (final g in _games) g.toJson()],
       }));
       await tmp.rename(file.path);

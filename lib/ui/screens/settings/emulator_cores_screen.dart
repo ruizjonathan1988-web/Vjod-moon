@@ -57,8 +57,8 @@ class _EmulatorCoresScreenState extends State<EmulatorCoresScreen> with WidgetsB
       ExternalEmulators.refresh().then((v) {
         if (mounted) setState(() => _externalInstalled = v);
       });
-      _measureKept();
     }
+    _measureKept();
   }
 
   Future<void> _measureKept() async {

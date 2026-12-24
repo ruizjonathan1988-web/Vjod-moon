@@ -27,6 +27,7 @@ class ArenaBroadcast {
   Timer? _timer;
   bool _stopped = false;
   int _failures = 0;
+  int _unsent = 0;
 
   bool get running => !_stopped && _timer != null;
 
@@ -50,20 +51,24 @@ class ArenaBroadcast {
     final began = DateTime.now();
     final jpeg = await capture();
     if (_stopped) return;
-    if (jpeg == null || jpeg.isEmpty) return _failed();
+    if (jpeg == null || jpeg.isEmpty) {
+      if (++_failures >= _maxFailures) return stop();
+      return _plan(idle * _failures);
+    }
+    _failures = 0;
     final reply = await send(jpeg);
     if (_stopped) return;
     if (reply.stop) return stop();
     final watchers = reply.watchers;
-    if (watchers == null) return _failed();
-    _failures = 0;
+    if (watchers == null) {
+      // Ma TV ou le réseau se tait (redémarrage, Wi-Fi) : ça revient. On
+      // réessaie tant que le match dure, de moins en moins souvent.
+      if (_unsent < _maxFailures) _unsent++;
+      return _plan(idle * _unsent);
+    }
+    _unsent = 0;
     final left = (watchers > 0 ? watched : idle) - DateTime.now().difference(began);
     // Au moins un petit répit : le jeu et la manette d'abord.
     _plan(left < const Duration(milliseconds: 40) ? const Duration(milliseconds: 40) : left);
-  }
-
-  void _failed() {
-    if (++_failures >= _maxFailures) return stop();
-    _plan(idle * _failures);
   }
 }

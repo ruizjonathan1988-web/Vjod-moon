@@ -71,6 +71,29 @@ void main() {
       expect(meter.verdict, GameSpeedVerdict.playable);
     });
 
+    test('un menu ouvert puis refermé entre deux relevés ne compte pas', () async {
+      var now = DateTime(2026, 12, 18, 18);
+      var frames = 0;
+      final meter = GameSpeedMeter(
+        read: () async => GameSpeedSample(frames: frames, skipped: 0, late: 0, fps: 60),
+        clock: () => now,
+      );
+      await meter.tick(active: true);
+      // 10 s de menu dans ces 15 s : le jeu n'est pas lent pour autant.
+      meter.interrupt();
+      now = now.add(const Duration(seconds: 15));
+      frames += 300;
+      await meter.tick(active: true);
+      expect(meter.seconds, 0);
+      for (var i = 0; i < 4; i++) {
+        now = now.add(const Duration(seconds: 15));
+        frames += 900;
+        await meter.tick(active: true);
+      }
+      expect(meter.seconds, 60);
+      expect(meter.verdict, GameSpeedVerdict.playable);
+    });
+
     test('un émulateur qui ne répond pas ne casse rien', () async {
       final meter = GameSpeedMeter(read: () async => null);
       await meter.tick(active: true);

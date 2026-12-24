@@ -3,6 +3,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../util/game_storage.dart';
+import '../../../util/games/romm.dart';
 import '../../../util/platform_detection.dart';
 import '../../widgets/adaptive/adaptive_dialog.dart';
 import '../../widgets/adaptive/adaptive_list_section.dart';
@@ -139,7 +140,7 @@ class _DownloadedGamesScreenState extends State<DownloadedGamesScreen> {
   }
 
   Widget _buildGameTile(CachedGame game, {required bool first}) {
-    final system = game.system;
+    final system = shownGameSystem(game.system ?? '');
 
     return TvFocusHighlight(
       builder: (_, focused) => ListTile(
@@ -161,7 +162,7 @@ class _DownloadedGamesScreenState extends State<DownloadedGamesScreen> {
           ),
         ),
         subtitle: Text(
-          system == null ? game.sizeLabel : '$system  •  ${game.sizeLabel}',
+          system.isEmpty ? game.sizeLabel : '$system  •  ${game.sizeLabel}',
           style: TextStyle(
             color: focused ? AppColors.black.withValues(alpha: 0.54) : null,
           ),

@@ -204,9 +204,17 @@ class ArenaMatchCard extends StatelessWidget {
           ArenaMatchState.waiting => 'À venir',
           ArenaMatchState.bye => 'Passe au tour suivant',
           ArenaMatchState.ready => match.has(me) ? 'À toi de jouer' : 'Prêt',
-          ArenaMatchState.playing => match.live ? 'En direct' : 'En cours',
+          ArenaMatchState.playing => _playing,
           ArenaMatchState.done => 'Terminé',
         };
+  }
+
+  String get _playing {
+    if (match.awaits(me)) {
+      if (match.online && match.room.isNotEmpty) return '${match.host} t’attend';
+      if (match.openingAt(DateTime.now())) return '${match.host} ouvre la partie…';
+    }
+    return match.live ? 'En direct' : 'En cours';
   }
 
   @override
@@ -260,13 +268,24 @@ class ArenaMatchCard extends StatelessWidget {
       ),
       boxShadow: vjodFocusRing(s, on: focused),
     );
-    if (onTap == null) {
-      return Opacity(opacity: 0.6, child: DecoratedBox(decoration: box(false), child: card));
-    }
-    return VjodFocusable(
-      autofocus: autofocus,
-      onTap: onTap,
-      builder: (context, focused) => DecoratedBox(decoration: box(focused), child: card),
+    // Même sans rien à y faire, la télécommande passe dessus : c'est elle qui
+    // fait défiler un tableau plus grand que l'écran.
+    return Opacity(
+      opacity: onTap == null ? 0.6 : 1,
+      child: VjodFocusable(
+        autofocus: autofocus,
+        onTap: onTap,
+        onFocusChange: (on) {
+          // Choisi d'office à l'ouverture, un match plus bas ne se voyait pas.
+          if (on) {
+            Scrollable.ensureVisible(
+              context,
+              alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+            );
+          }
+        },
+        builder: (context, focused) => DecoratedBox(decoration: box(focused), child: card),
+      ),
     );
   }
 
@@ -421,13 +440,21 @@ class ArenaRankTable extends StatelessWidget {
   final bool crowns;
   final double scale;
 
+  /// Une étape pour la télécommande : sans elle, un classement plus bas que
+  /// l'écran ne se voyait jamais sur la télé.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => VjodFocusable(builder: _table);
+
+  Widget _table(BuildContext context, bool focused) {
     final s = scale;
     return Container(
       constraints: BoxConstraints(maxWidth: 620 * s),
       padding: EdgeInsets.symmetric(horizontal: 16 * s, vertical: 8 * s),
-      decoration: BoxDecoration(color: AppColorScheme.surface, borderRadius: BorderRadius.circular(10 * s)),
+      decoration: BoxDecoration(
+        color: AppColorScheme.surface,
+        borderRadius: BorderRadius.circular(10 * s),
+        boxShadow: vjodFocusRing(s, on: focused),
+      ),
       child: Column(
         children: [
           for (final (i, r) in ranks.indexed)

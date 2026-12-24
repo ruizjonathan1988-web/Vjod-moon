@@ -27,8 +27,14 @@ class SagaService {
 
   void clearCache() => _cache.clear();
 
-  @visibleForTesting
+  /// Counts the profile changes, so a load begun for the last profile isn't
+  /// kept for the next one.
+  int _profile = 0;
+
+  /// Forgets everything, for a change of profile: the next one must not see
+  /// the sagas the last one is in the middle of.
   void reset() {
+    _profile++;
     _cache.clear();
     _inflight.clear();
   }
@@ -74,14 +80,17 @@ class SagaService {
     }
     final running = _inflight[serverId];
     if (running != null) return running;
+    final profile = _profile;
     final future = _gather(loadWatched, collectionOf, fetchCollection).then((
       snapshot,
     ) {
-      _cache[serverId] = snapshot;
+      if (profile == _profile) _cache[serverId] = snapshot;
       return snapshot;
     });
     _inflight[serverId] = future;
-    return future.whenComplete(() => _inflight.remove(serverId));
+    return future.whenComplete(() {
+      if (profile == _profile) _inflight.remove(serverId);
+    });
   }
 
   Future<_SagaSnapshot> _gather(
