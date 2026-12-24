@@ -34,6 +34,7 @@ class _Seerr extends Fake implements SeerrRepository {
   bool hasMore = false;
   int moreOnServer = 0;
   int toAsk = 0;
+  bool asked = false;
 
   @override
   bool get isAvailable => true;
@@ -53,7 +54,11 @@ class _Seerr extends Fake implements SeerrRepository {
           SeerrDiscoverPage(
             results: [
               if (first && hasTitle)
-                const SeerrDiscoverItem(id: 1, title: 'Film en tête'),
+                SeerrDiscoverItem(
+                  id: 1,
+                  title: 'Film en tête',
+                  mediaInfo: asked ? const SeerrMediaInfo(status: 2) : null,
+                ),
               if (first)
                 for (var i = 0; i < toAsk; i++)
                   SeerrDiscoverItem(id: 500 + i, title: 'Film demandable $i'),
@@ -387,6 +392,21 @@ void main() {
     ForYouService.instance.forgetRequest(9);
     await settle(tester);
     expect(on('À demander'), findsOneWidget);
+  }, () => MockClient(maTv)));
+
+  testWidgets('demande annulée, dans une liste qui la disait déjà : à demander', (
+    tester,
+  ) => http.runWithClient(() async {
+    seerr.asked = true;
+    await open(tester);
+    Finder on(String label) => find.descendant(
+      of: find.byType(VjodShelfPoster),
+      matching: find.text(label),
+    );
+    expect(on('Demandé'), findsOneWidget);
+    ForYouService.instance.forgetRequested('movie', 1);
+    await settle(tester);
+    expect(on('Demandé'), findsNothing);
   }, () => MockClient(maTv)));
 
   testWidgets('la télé du moment est relue, sans un mot si Ma TV se tait', (

@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/repositories/seerr_repository.dart';
+import '../../../data/services/seerr/for_you_service.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
 import '../../../data/services/sport/sport_hub.dart';
 import '../../../data/services/sport/sportarr_client.dart' as arr;
@@ -68,8 +69,13 @@ class BientotScreen extends StatefulWidget {
 
 class _BientotScreenState extends State<BientotScreen> {
 
+  void _onRequested() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    ForYouService.instance.requestedChanges.removeListener(_onRequested);
     _tabScroll.dispose();
     super.dispose();
   }
@@ -90,6 +96,7 @@ class _BientotScreenState extends State<BientotScreen> {
   @override
   void initState() {
     super.initState();
+    ForYouService.instance.requestedChanges.addListener(_onRequested);
     unawaited(_load());
     unawaited(_loadSport());
   }
@@ -369,7 +376,14 @@ class _ComingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final s = scale;
-    final status = coming.item?.mediaInfo?.status;
+    final item = coming.item;
+    final status = item == null
+        ? null
+        : ForYouService.instance.shownStatus(
+            item.mediaInfo?.status,
+            coming.isTv ? 'tv' : 'movie',
+            item.id,
+          );
     final (label, color) = coming.isSport
         ? (
             coming.event!.hasFile

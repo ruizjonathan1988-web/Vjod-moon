@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -16,7 +17,10 @@ import 'package:moonfin/data/services/download_notification_service.dart';
 import 'package:moonfin/data/services/media_server_client_factory.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/socket_handler.dart';
+import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/user_preferences.dart';
+import 'package:moonfin/ui/navigation/app_router.dart';
+import 'package:moonfin/ui/navigation/destinations.dart';
 
 class _AuthStore extends Fake implements AuthenticationStore {}
 
@@ -190,5 +194,37 @@ void main() {
     );
 
     expect(player.transcodingAllowed, isTrue);
+  });
+
+  testWidgets('un jeu est ouvert : la partie reste, le film envoyé attend', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: appRouter.routerDelegate.navigatorKey,
+        // L'appli enveloppe ses pages de la même façon : ses messages passent
+        // au-dessus de tout.
+        builder: (_, child) =>
+            Overlay(initialEntries: [OverlayEntry(builder: (_) => child!)]),
+        locale: const Locale('fr'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const SizedBox.expand(),
+      ),
+    );
+    await appRouter.routerDelegate.setNewRoutePath(
+      appRouter.configuration.findMatch(
+        Uri.parse(Destinations.localGamePlayerOf('mario')),
+      ),
+    );
+
+    await session.handleRemoteCommandForTest(
+      const PlayMessage(itemIds: ['e1']),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(player.started, isNull);
+    expect(find.textContaining('Un jeu est ouvert'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
   });
 }
