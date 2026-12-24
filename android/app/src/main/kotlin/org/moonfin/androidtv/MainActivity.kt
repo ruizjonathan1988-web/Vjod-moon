@@ -206,6 +206,10 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
 
     companion object {
         private var engineHandedToActivity: FlutterEngine? = null
+
+        // The engine whose Dart side has already asked for its first link: it
+        // asks only once, whatever Activity comes after.
+        private var engineThatAskedForLink: FlutterEngine? = null
         private const val CHANNEL = "org.moonfin.androidtv/pip"
         private const val CAST_CHANNEL = "com.moonfin/native_cast"
         private const val CAST_EVENTS_CHANNEL = "com.moonfin/native_cast_events"
@@ -322,7 +326,12 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        deepLinkFrom(intent)?.let { pendingDeepLink = it }
+        // Android rebuilds a screen it had closed, or reopens one from the recent
+        // apps, with the request that opened it the first time: « mets Coco »
+        // would start Coco again, hours later.
+        val replayed = savedInstanceState != null ||
+            (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (!replayed) deepLinkFrom(intent)?.let { deliverDeepLink(it) }
         gameInputManager?.registerInputDeviceListener(gameInputDeviceListener, null)
     }
 
@@ -330,7 +339,19 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         super.onNewIntent(intent)
         if (PersoApkInstaller.handle(this, intent)) return
         setIntent(intent)
-        deepLinkFrom(intent)?.let { watchNextChannel?.invokeMethod("onDeepLink", it) }
+        deepLinkFrom(intent)?.let { deliverDeepLink(it) }
+    }
+
+    /// Before Dart asks, the newest request replaces an older one. A link shared
+    /// while VJOD runs opens a second screen on the same engine, where Dart
+    /// won't ask again: it is told.
+    private fun deliverDeepLink(link: String) {
+        val engine = flutterEngine
+        if (engine != null && engine === engineThatAskedForLink) {
+            watchNextChannel?.invokeMethod("onDeepLink", link)
+        } else {
+            pendingDeepLink = link
+        }
     }
 
     private fun hasHardwareDecoder(mime: String): Boolean = runCatching {
@@ -390,7 +411,8 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
         val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return null
         // An invitation to the seedbox's catalogue passes through as it is.
         Regex("moonfin://vjodcatalog\\?\\S+").find(text)?.let { return it.value.trim() }
-        val match = Regex("https?://\\S+").find(text) ?: return null
+        // Text with no address in it: VJOD opened for nothing, and says so.
+        val match = Regex("https?://\\S+").find(text) ?: return "moonfin://tvadd"
         val url = match.value.trim()
         // The bare address of the catalogue file counts as an invitation too.
         if (url.contains("catalog.json")) {
@@ -1038,6 +1060,7 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
                     result.success(null)
                 }
                 "getInitialDeepLink" -> {
+                    engineThatAskedForLink = flutterEngine
                     result.success(pendingDeepLink)
                     pendingDeepLink = null
                 }
