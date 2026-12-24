@@ -359,7 +359,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       return;
     }
     // Le joueur a pu partir pendant la lecture : le moteur s'arrête déjà.
-    if (save == null || !mounted || _exiting) return;
+    if (save == null || !mounted || _exiting || _error != null) return;
     if (_savedInGame) {
       // Il a déjà choisi celle du jeu, et rien n'a été sauvegardé dans VJOD
       // depuis : la question ne revient pas à chaque lancement.
@@ -417,7 +417,27 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
   }
 
-  String? _error;
+  String? _errorText;
+  String? get _error => _errorText;
+
+  /// Plus de jeu à l'écran : la manette doit pouvoir choisir « Réessayer ».
+  set _error(String? message) {
+    _errorText = message;
+    _ownPad(message == null);
+  }
+
+  /// La manette est au jeu : l'appli ne la lit plus.
+  bool _ownsPad = false;
+
+  void _ownPad(bool own) {
+    if (own == _ownsPad) return;
+    _ownsPad = own;
+    if (own) {
+      GamepadSuppressor.push();
+    } else {
+      GamepadSuppressor.pop();
+    }
+  }
 
   /// Ce que le moteur dit lui-même de son arrêt, sous la phrase.
   String? _errorDetail;
@@ -429,6 +449,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// Un lancement est en cours : un autre par-dessus ouvrirait deux jeux.
   bool _preparing = false;
   final FocusNode _retryFocus = FocusNode(debugLabel: 'Réessayer');
+
+  /// Le clavier de l'ordinateur, quand c'est lui qui joue.
+  final FocusNode _keyboardFocus = FocusNode(debugLabel: 'Jeu au clavier');
 
   /// Rien n'a démarré : relancer repart de zéro. Un jeu arrêté en pleine partie
   /// se relance depuis sa fiche, avec sa sauvegarde.
@@ -628,8 +651,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     // screen's search field would otherwise sit in front of the d-pad.
     detachTextInputForPlayback();
     // The pad belongs to the libretro core while a game is running, so UI level
-    // pad navigation stays suppressed for the lifetime of this screen.
-    GamepadSuppressor.push();
+    // pad navigation stays suppressed for the lifetime of this screen, except
+    // while an error is all there is to see (see [_error]).
+    _ownPad(true);
     claimGameAudio();
     _events = _player.events.listen(
       _onEvent,
@@ -704,6 +728,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _startHoldTimer?.cancel();
     _coreMessageTimer?.cancel();
     _retryFocus.dispose();
+    _keyboardFocus.dispose();
     _netplayTimer?.cancel();
     _netplayEndTimer?.cancel();
     _arenaBroadcast?.stop();
@@ -717,7 +742,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _overlayScroll.dispose();
     _settingsScroll.dispose();
     _pickerScroll.dispose();
-    GamepadSuppressor.pop();
+    _ownPad(false);
     // Best-effort restore if disposed without going through an exit path.
     unawaited(_restoreSystemUi());
     // _exit() and _backOut() already await/queue their own stop() before
@@ -840,9 +865,16 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       _error = message;
       _errorDetail = detail;
       _engineAtFault = engineAtFault;
-      if (hadTexture) _textureId = null;
+      if (hadTexture) {
+        _textureId = null;
+        // Le menu cacherait l'erreur, et ses boutons n'ont plus de jeu.
+        _leaveOverlay();
+      }
     });
     if (hadTexture) {
+      // L'ami, lui, ne doit pas attendre un moteur arrêté.
+      _netplayTimer?.cancel();
+      _closeRelay();
       // Mark the session as torn down so dispose()'s stop() guard and any
       // later _exit()/_backOut() do not stop() a second time. The route pop
       // stays available: _exiting is deliberately left alone here, so the
@@ -1682,7 +1714,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     // Last check before starting the one-per-process native session: if the
     // screen was unmounted while settings were loading, starting it now
     // would leave a session running with nothing left to tear it down.
-    if (!mounted) return;
+    if (!mounted || _exiting) return;
     final info = await _player.load(
       core: coreId,
       corePath: corePath,
@@ -1693,7 +1725,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       options: settingsJson,
       hardwareRenderingEnabled: widget.hardwareRenderingEnabled,
     );
-    if (!mounted) {
+    // Retour fait disparaître l'écran un instant plus tard : le jeu arrêté
+    // entre-temps ne doit pas repartir derrière la fiche.
+    if (!mounted || _exiting) {
       await _player.stop();
       return;
     }
@@ -1717,14 +1751,26 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       unawaited(_lookForPreviousSave());
       if (!widget.startFresh) await _resumeFromSave(games);
     }
+    if (await _stoppedAlready()) return;
     // Après la sauvegarde : c'est cette partie-là que l'hôte envoie à son ami.
     final netplay = widget.netplay;
     if (netplay != null) await _beginNetplay(netplay);
+    if (await _stoppedAlready()) return;
     if (mounted) setState(() => _textureId = info.textureId);
     if (mounted) _startArenaBroadcast();
     // The app may have left the screen while the game was loading.
     if (mounted && _inBackground) unawaited(_pauseGame());
     if (mounted && _choosingSave && !_exiting) _toggleOverlay();
+  }
+
+  /// Le moteur s'est arrêté dès ses premières images (l'erreur est à l'écran),
+  /// ou la personne est repartie : pas d'image à montrer.
+  Future<bool> _stoppedAlready() async {
+    if (_error == null && !_exiting) return false;
+    _netplayTimer?.cancel();
+    _closeRelay();
+    await _player.stop();
+    return true;
   }
 
   /// Petites box : saute des images quand l'appareil prend du retard, et
@@ -2345,10 +2391,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     return mounted;
   }
 
-  /// About the message for `load_failed` (see [gameFailureMessage]).
+  /// Whether the detail page of this game offers the other player: server
+  /// games only, RomM and device games have just this one.
   ///
-  /// `load_failed` is deliberately not reported as an error condition the user
-  /// should try to interpret. It is the single code every native load failure
+  /// The advice that sends the user there follows `load_failed`, which is
+  /// deliberately not reported as an error condition the user should try to
+  /// interpret. It is the single code every native load failure
   /// collapses into -- the core rejecting the ROM, and the core demanding a
   /// renderer this host does not provide, arrive here identically -- so naming
   /// a cause would be a guess. What every one of those cases has in common is
@@ -2361,8 +2409,6 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// answers RETRO_ENVIRONMENT_SET_HW_RENDER with false, and cores with no
   /// software renderer (e.g. Nintendo 64's mupen64plus_next) fail their
   /// content load outright.
-  /// La fiche de ce jeu propose l'autre lecteur : seulement pour un jeu du
-  /// serveur. Ceux de RomM et de l'appareil n'ont que celui-ci.
   bool get _hasOtherPlayer =>
       emulatorJsAvailable && !_isLocalGame && !isRommLibrary(widget.libraryId);
 
@@ -2388,7 +2434,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     } catch (_) {
       // Treated the same as "no settings": the button must not appear.
     }
-    if (mounted) {
+    // « Réessayer » a pu être pressé avant la réponse.
+    if (mounted && _error != null) {
       setState(() => _coreOptionsAvailable = available);
       _focusRetry();
     }
@@ -2414,8 +2461,20 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// Clears the error and loads again: the connection may be back, or a
   /// changed setting may take effect.
   Future<void> _retry() async {
-    if (!mounted || !_canRetry) return;
+    if (!mounted || _exiting || !_canRetry) return;
+    // Ce que l'essai raté a laissé d'une partie en ligne : sans ça, l'invité
+    // passerait pour quelqu'un qui joue seul, avec sa propre sauvegarde.
+    _netplayTimer?.cancel();
+    _netplayEndTimer?.cancel();
+    _closeRelay();
+    _speedTimer?.cancel();
     setState(() {
+      _netplayStatus = null;
+      _netplayEndShown = false;
+      _netplayEndHidden = false;
+      _joinedFriend = false;
+      _guestAlone = false;
+      _choosingSave = false;
       _error = null;
       _errorDetail = null;
       _engineAtFault = false;
@@ -2423,12 +2482,14 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       _status = '';
       _progress = null;
     });
+    // Le bouton s'en va : sans ça, le clavier ne jouerait plus.
+    if (usesKeyboardInput) _keyboardFocus.requestFocus();
     await _begin();
   }
 
   /// Un lancement raté : la phrase à l'écran, le détail à Ma TV.
   void _showStartFailure(Object error) {
-    if (!mounted) return;
+    if (!mounted || _exiting) return;
     final message = gameFailureMessage(error);
     // Un appareil plein n'est pas une panne, et la personne sait quoi faire.
     if (message != deviceFullMessage) {
@@ -2720,17 +2781,19 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
   }
 
+  void _leaveOverlay() {
+    _overlayOpen = false;
+    _settingsOpen = false;
+    _controllerMappingOpen = false;
+    _confirmingExit = false;
+    _choosingSave = false;
+    _confirmingControllerMappingExit = false;
+    _controllerMappingExitWarning = '';
+    _pickerOption = null;
+  }
+
   void _closeOverlay() {
-    setState(() {
-      _overlayOpen = false;
-      _settingsOpen = false;
-      _controllerMappingOpen = false;
-      _confirmingExit = false;
-      _choosingSave = false;
-      _confirmingControllerMappingExit = false;
-      _controllerMappingExitWarning = '';
-      _pickerOption = null;
-    });
+    setState(_leaveOverlay);
     unawaited(AndroidGamepadChannel.setOverlayOpen(false));
     _player.resume();
   }
@@ -3020,6 +3083,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     if (!mounted) return;
     setState(() => _savingForExit = false);
+    if (_error != null) return;
     _showTransientMessage('$_saveFailedMessage Le jeu reste ouvert.');
   }
 
@@ -3883,7 +3947,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     // event handled, which shows up as input lag. Android catches Escape in
     // NativePadInput instead, alongside Menu, and never involves Flutter.
     if (usesKeyboardInput) {
-      scaffold = Focus(autofocus: true, onKeyEvent: _onKey, child: scaffold);
+      scaffold = Focus(
+        focusNode: _keyboardFocus,
+        autofocus: true,
+        onKeyEvent: _onKey,
+        child: scaffold,
+      );
     }
     // Back never exits directly while a game runs: it walks out of settings and
     // the overlay first, then opens the overlay, whose Exit action saves before
