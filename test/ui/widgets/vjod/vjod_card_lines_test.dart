@@ -15,6 +15,19 @@ class _Card extends StatelessWidget {
   );
 }
 
+/// Un bouton sous les cartes, toujours construit, qui prend le focus.
+class _More extends StatelessWidget {
+  const _More();
+
+  @override
+  Widget build(BuildContext context) => const Align(
+    alignment: Alignment.centerLeft,
+    child: Focus(
+      child: SizedBox(width: 160, height: 48, child: Text('Voir plus')),
+    ),
+  );
+}
+
 void main() {
   late ScrollController scroll;
 
@@ -22,7 +35,8 @@ void main() {
   tearDown(() => scroll.dispose());
 
   // L'écran de test fait 800 × 600 : quatre cartes par ligne.
-  Widget page(int count) => MaterialApp(
+  // [next] : les cartes du mois d'après, numérotées à la suite.
+  Widget page(int count, {int next = 0}) => MaterialApp(
     home: Scaffold(
       body: LayoutBuilder(
         builder: (context, box) => VjodCardPage(
@@ -38,7 +52,18 @@ void main() {
               count: count,
               card: _Card.new,
             ),
-            const Text('Voir plus'),
+            if (next > 0) ...[
+              const Text('Février'),
+              VjodCardLines(
+                width: box.maxWidth - 40,
+                cardWidth: 165,
+                spacing: 15,
+                runSpacing: 18,
+                count: next,
+                card: (i) => _Card(count + i),
+              ),
+            ],
+            const _More(),
           ],
         ),
       ),
@@ -48,6 +73,11 @@ void main() {
   int? focused() => FocusManager.instance.primaryFocus?.context
       ?.findAncestorWidgetOfExactType<_Card>()
       ?.index;
+
+  bool onMore() =>
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<_More>() !=
+      null;
 
   testWidgets('les cartes sont là où un Wrap les mettrait', (tester) async {
     Offset at(int i) => tester.getTopLeft(find.text('carte $i'));
@@ -67,7 +97,7 @@ void main() {
                 runSpacing: 18,
                 children: [for (var i = 0; i < 10; i++) _Card(i)],
               ),
-              const Text('Voir plus'),
+              const _More(),
             ],
           ),
         ),
@@ -130,5 +160,86 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pump();
     expect(focused(), before + 4);
+  });
+
+  // Flutter prend ce qui existe plus bas, même loin de l'écran : le bouton
+  // sous la grille est toujours là, la ligne d'après pas encore.
+  testWidgets('la flèche gardée appuyée ne saute jamais au bouton du bas', (
+    tester,
+  ) async {
+    await tester.pumpWidget(page(200));
+    await tester.pump();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+    for (var image = 1; image <= 20; image++) {
+      for (var i = 0; i < 5; i++) {
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowDown);
+      }
+      expect(focused(), image * 4, reason: 'une ligne par image');
+      await tester.pump();
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowUp);
+    for (var image = 19; image >= 1; image--) {
+      for (var i = 0; i < 5; i++) {
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowUp);
+      }
+      expect(focused(), image * 4);
+      await tester.pump();
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowUp);
+  });
+
+  testWidgets('ni aux cartes du mois suivant', (tester) async {
+    await tester.pumpWidget(page(80, next: 80));
+    await tester.pump();
+
+    for (var i = 0; i < 8; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    }
+    expect(focused(), 4);
+
+    // Le mois suivant vient à son tour, à sa première ligne.
+    for (var line = 2; line <= 21; line++) {
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      expect(focused(), line * 4);
+    }
+  });
+
+  testWidgets('le bouton du bas reste atteignable, page longue ou courte', (
+    tester,
+  ) async {
+    for (final count in [40, 3]) {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(page(count));
+      await tester.pump();
+      expect(focused(), 0);
+      for (var line = 1; line < (count / 4).ceil(); line++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        expect(focused(), line * 4);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(onMore(), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(focused(), ((count / 4).ceil() - 1) * 4);
+    }
+  });
+
+  testWidgets('gauche et droite ne sont pas retenues', (tester) async {
+    await tester.pumpWidget(page(200));
+    await tester.pump();
+
+    for (var i = 1; i <= 3; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      expect(focused(), i);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    expect(focused(), 6);
   });
 }
