@@ -6959,7 +6959,12 @@ class _ContentRowsState extends State<_ContentRows>
   }
 
   Future<void> _showTop10({required bool series}) async {
-    if (await widget.viewModel.showTop10(series: series) || !mounted) return;
+    // Said late, it would land over the film started meanwhile.
+    if (await widget.viewModel.showTop10(series: series) ||
+        !mounted ||
+        !_isHomeRouteActive()) {
+      return;
+    }
     FloatingNotification.show(
       context,
       'Top 10',
