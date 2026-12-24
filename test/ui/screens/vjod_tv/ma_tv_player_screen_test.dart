@@ -73,6 +73,11 @@ void main() {
       }
       expect(h.preferred.length, lessThanOrEqualTo(3));
       expect(find.textContaining('Image bloquée sur toutes les sources'), findsWidgets);
+      // L'image repart : le message et le bandeau s'en vont.
+      h.engine.buffer(false);
+      await tester.pump(const Duration(seconds: 3));
+      await h.settle(tester);
+      expect(find.text('Chaînes'), findsNothing);
       await h.leave(tester);
     });
 
@@ -273,7 +278,8 @@ void main() {
       h.engine.picture();
       await key(tester, LogicalKeyboardKey.mediaPause);
       await tester.pump(const Duration(minutes: 3));
-      expect(h.asked.where((u) => u.queryParameters['hold'] == '1').length, greaterThanOrEqualTo(4));
+      expect(h.asked.where((u) => u.queryParameters['hold'] == 'start'), hasLength(1));
+      expect(h.asked.where((u) => u.queryParameters['hold'] == '1').length, greaterThanOrEqualTo(3));
       // Comme pour l'image, sinon Ma TV prendrait une connexion de plus.
       expect(h.asked.where((u) => u.queryParameters['hold'] == '1').map((u) => u.queryParameters['u']), everyElement('essai'));
       // « Pause » encore : toujours en pause.
@@ -284,6 +290,10 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
       await key(tester, LogicalKeyboardKey.mediaPlay);
       expect(last(), '/tv/shift/c1.ts');
+      expect(h.asked.where((u) => u.queryParameters['hold'] == '0'), isEmpty);
+      // Chaîne quittée : la connexion est rendue.
+      await key(tester, LogicalKeyboardKey.channelUp);
+      expect(h.asked.where((u) => u.queryParameters['hold'] == '0').map((u) => u.queryParameters['id']), ['c1']);
       await h.leave(tester);
     });
 
@@ -343,6 +353,23 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       h.engine.position = const Duration(minutes: 10, seconds: 9);
       await tester.pump(const Duration(seconds: 8));
+      expect(h.engine.opened, hasLength(1));
+      await h.leave(tester);
+    });
+
+    testWidgets('reculer juste après une erreur sans suite n\'est pas une coupure', (tester) async {
+      final p = MaTvPlayerHarness.program('Hier', startedAgo: const Duration(hours: 20), length: _hour);
+      await h.open(tester, five, replay: p);
+      h.engine.picture();
+      h.engine.position = const Duration(minutes: 10);
+      await tester.pump();
+      h.engine.fail();
+      await tester.pump(const Duration(milliseconds: 500));
+      h.engine.position = const Duration(minutes: 10, seconds: 1);
+      await tester.pump(const Duration(seconds: 2));
+      await key(tester, LogicalKeyboardKey.mediaRewind);
+      h.engine.position = const Duration(minutes: 9, seconds: 31);
+      await tester.pump(const Duration(seconds: 10));
       expect(h.engine.opened, hasLength(1));
       await h.leave(tester);
     });
