@@ -20,7 +20,7 @@ class ServerPlaybackTrouble {
     _subs = [
       _manager.bringupStateStream.listen(onBringup),
       _manager.sessionEndedStream.listen((_) => _closeSoon()),
-      _manager.state.bufferingStream.listen(_trouble.buffering),
+      _manager.state.bufferingStream.listen(_onBuffering),
       _manager.state.positionStream.listen(onPosition),
     ];
   }
@@ -53,6 +53,29 @@ class ServerPlaybackTrouble {
   /// Ni la musique, ni les bandes-annonces, ni les génériques de lancement.
   static const _watched = {'Movie', 'Episode', 'Video', 'MusicVideo', 'Recording', 'Program', 'TvChannel', 'LiveTvChannel'};
 
+  /// L'image de ce film a déjà été vue.
+  bool _seen = false;
+
+  /// L'image est bloquée depuis un moment. Rouvrir un film passe aussi par un
+  /// chargement, juste avant : celui-là ne compte pas.
+  bool _stuck = false;
+  Timer? _stuckTimer;
+
+  void _onBuffering(bool on) {
+    _stuckTimer?.cancel();
+    _stuck = false;
+    if (on) _stuckTimer = Timer(const Duration(seconds: 2), () => _stuck = true);
+    _trouble.buffering(on);
+  }
+
+  /// Le film déjà en lecture se rouvre : autre langue, autre qualité, autre
+  /// moteur. C'est un nouveau démarrage, pas une image bloquée. Sauf si l'image
+  /// l'était déjà : là, c'est la même panne qui continue.
+  void _reopened() {
+    if (_seen && !_stuck) _trouble.close();
+    _seen = false;
+  }
+
   /// L'image est là quand la position avance d'elle-même.
   void onPosition(Duration p) {
     final item = _awaitingPicture;
@@ -63,6 +86,7 @@ class ServerPlaybackTrouble {
       if (step > Duration.zero && step <= _playingStep) {
         if (_pausedBeforePicture) _open(item);
         _stopAwaiting();
+        _seen = true;
         _trouble.picture();
       }
     }
@@ -109,6 +133,7 @@ class ServerPlaybackTrouble {
           PlaybackBringupPhase.waitingForReady ||
           PlaybackBringupPhase.seekingResume:
         _closing?.cancel();
+        _reopened();
         _open(item);
       case PlaybackBringupPhase.ready:
         _closing?.cancel();
@@ -157,6 +182,7 @@ class ServerPlaybackTrouble {
 
   void dispose() {
     _closing?.cancel();
+    _stuckTimer?.cancel();
     _stopAwaiting();
     _trouble.close();
     for (final s in _subs) {

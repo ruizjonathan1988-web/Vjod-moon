@@ -136,4 +136,82 @@ void main() {
       expect(sent, isEmpty);
     });
   });
+
+  group('le film déjà en lecture se rouvre', () {
+    late PlaybackManager manager;
+    late ServerPlaybackTrouble server;
+    late DateTime now;
+    late List<MaTvReport> sent;
+
+    void phase(PlaybackBringupPhase p) => server.onBringup(PlaybackBringupState(phase: p));
+
+    Future<void> wait(WidgetTester tester, int seconds) async {
+      now = now.add(Duration(seconds: seconds));
+      await tester.pump(Duration(seconds: seconds));
+    }
+
+    void start() {
+      manager = PlaybackManager();
+      now = DateTime(2026, 12, 24, 20);
+      sent = [];
+      server = ServerPlaybackTrouble(
+        manager,
+        trouble: PlaybackTrouble(
+          where: 'serveur',
+          now: () => (player: 'Media3', position: Duration.zero),
+          send: (r, _) => sent.add(r),
+          clock: () => now,
+          inForeground: () => true,
+        ),
+      );
+      manager.queueService.setQueue([item('Movie', 'Dune')]);
+      phase(PlaybackBringupPhase.resolving);
+      phase(PlaybackBringupPhase.ready);
+      server.onPosition(const Duration(milliseconds: 500));
+    }
+
+    testWidgets('changer de langue n’est pas une coupure', (tester) async {
+      start();
+      for (var i = 0; i < 3; i++) {
+        manager.state.setBuffering(true);
+        await tester.pump();
+        phase(PlaybackBringupPhase.resolving);
+        await wait(tester, 9);
+        manager.state.setBuffering(false);
+        phase(PlaybackBringupPhase.ready);
+        server.onPosition(Duration(seconds: i, milliseconds: 600));
+        server.onPosition(Duration(seconds: i, milliseconds: 900));
+        await tester.pump();
+      }
+      final messages = sent.map((r) => r.message).toList();
+      server.dispose();
+
+      expect(messages, isEmpty);
+    });
+
+    testWidgets('une réouverture qui n’en finit pas est signalée', (tester) async {
+      start();
+      phase(PlaybackBringupPhase.resolving);
+      await wait(tester, 30);
+      phase(PlaybackBringupPhase.ready);
+      server.onPosition(const Duration(milliseconds: 900));
+      final kinds = sent.map((r) => r.kind).toList();
+      server.dispose();
+
+      expect(kinds, ['slow']);
+    });
+
+    testWidgets('rouvrir parce que l’image est bloquée reste une coupure', (tester) async {
+      start();
+      manager.state.setBuffering(true);
+      await tester.pump();
+      await wait(tester, 5);
+      phase(PlaybackBringupPhase.resolving);
+      await wait(tester, 5);
+      final kinds = sent.map((r) => r.kind).toList();
+      server.dispose();
+
+      expect(kinds, ['cut']);
+    });
+  });
 }

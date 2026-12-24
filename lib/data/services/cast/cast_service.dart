@@ -33,6 +33,14 @@ class CastService {
   int _missedPolls = 0;
   static const _remoteGoneAfter = 3;
 
+  /// How many answers in a row with nothing playing end the session on this
+  /// side: a minute once it has played, five when it never did or is not
+  /// heard of, since a slow start or a lost network looks the same.
+  static const _doneAfter = 12;
+  static const _silentAfter = 60;
+  int _quietPolls = 0;
+  bool _seenPlaying = false;
+
   /// Latest receiver-side failure. A load request reports success as soon as
   /// it is issued, so a receiver that cant play the stream has no other way to
   /// say so. The mini player shows the message and clears it.
@@ -132,6 +140,8 @@ class CastService {
     final pollable = _pollableForKind(kind);
     if (pollable == null) return;
     _missedPolls = 0;
+    _quietPolls = 0;
+    _seenPlaying = false;
     unawaited(_pollRemoteState(kind, pollable));
     _remotePollTimer = Timer.periodic(
       _remotePollInterval,
@@ -166,14 +176,42 @@ class CastService {
       remoteStateNotifier.value = snapshot.state;
       remotePositionNotifier.value = snapshot.positionTicks;
       remoteVolumeNotifier.value = snapshot.volume;
+      if (snapshot.state == null) {
+        // Between two episodes too, which is why it takes a minute.
+        _letGoWhenQuiet(kind, _seenPlaying ? _doneAfter : _silentAfter);
+      } else {
+        _seenPlaying = true;
+        _quietPolls = 0;
+      }
     } catch (_) {
       if (activeKindNotifier.value == kind) _onRemotePollMissed(kind);
     }
   }
 
+  /// Nothing says a session is over. Without this the bar stays for good, the
+  /// server is asked every few seconds, and this device's own player keeps
+  /// behaving as if it were casting.
+  void _letGoWhenQuiet(CastTargetKind kind, int after) {
+    if (++_quietPolls < after) return;
+    castDiag('receiver done (${kind.name})');
+    _forgetReceiver();
+  }
+
+  void _forgetReceiver() {
+    _stopRemotePolling();
+    activeKindNotifier.value = null;
+    activeTargetNotifier.value = null;
+    castItemNotifier.value = null;
+    remoteStateNotifier.value = null;
+    remotePositionNotifier.value = 0;
+    remoteVolumeNotifier.value = null;
+  }
+
   /// A receiver switched off sends no goodbye. Left alone, the bar would keep
-  /// saying it plays. Polling goes on, so it comes back by itself.
+  /// saying it plays. Polling goes on for a while, so a network that drops
+  /// comes back by itself.
   void _onRemotePollMissed(CastTargetKind kind) {
+    _letGoWhenQuiet(kind, _silentAfter);
     if (++_missedPolls != _remoteGoneAfter) return;
     castDiag('receiver gone (${kind.name})', level: LogLevel.warning);
     remoteStateNotifier.value = null;
@@ -313,15 +351,7 @@ class CastService {
   Future<void> stop(CastTargetKind kind) async {
     final provider = _controlProviderForKind(kind);
     await provider.stop(kind);
-    if (activeKindNotifier.value == kind) {
-      _stopRemotePolling();
-      activeKindNotifier.value = null;
-      activeTargetNotifier.value = null;
-      castItemNotifier.value = null;
-      remoteStateNotifier.value = null;
-      remotePositionNotifier.value = 0;
-      remoteVolumeNotifier.value = null;
-    }
+    if (activeKindNotifier.value == kind) _forgetReceiver();
   }
 
   Future<double?> getVolume(CastTargetKind kind) async {

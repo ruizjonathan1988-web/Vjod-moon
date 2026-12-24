@@ -4549,12 +4549,15 @@ class PlaybackManager implements AudioOwnable {
       final resolution = _currentResolution ?? _lastPlaybackResolution;
       final reportItem = item ?? _lastPlaybackItem;
       final backendPos = _backend?.position ?? Duration.zero;
-      final pos = Duration(
-        microseconds: [
-          backendPos.inMicroseconds,
-          state.position.inMicroseconds,
-          _lastKnownPosition.inMicroseconds,
-        ].reduce((a, b) => a > b ? a : b),
+      final pos = _leftAt(
+        reportItem,
+        Duration(
+          microseconds: [
+            backendPos.inMicroseconds,
+            state.position.inMicroseconds,
+            _lastKnownPosition.inMicroseconds,
+          ].reduce((a, b) => a > b ? a : b),
+        ),
       );
       final progressGeneration = _progressGeneration;
       if (progressGeneration != null) {
@@ -4614,6 +4617,23 @@ class PlaybackManager implements AudioOwnable {
     }
   }
 
+  /// The position to report for [item] when it is left at [position]. A title
+  /// left before it moved was not watched from the start: it keeps the resume
+  /// point it had, which a zero would wipe on the server.
+  Duration _leftAt(dynamic item, Duration position) {
+    if (position > Duration.zero) return position;
+    try {
+      final data = item is Map ? item : item.rawData as Map?;
+      final ticks = (data?['UserData'] as Map?)?['PlaybackPositionTicks'];
+      if (ticks is num && ticks > 0) {
+        return Duration(microseconds: ticks.toInt() ~/ 10);
+      }
+    } catch (_) {
+      // An item of another shape has no resume point to keep.
+    }
+    return position;
+  }
+
   /// Closes a session overtaken before it was up. [position] is where it meant
   /// to start: reporting zero would tell the server the item was left at the
   /// very beginning, and wipe the resume point.
@@ -4628,7 +4648,7 @@ class PlaybackManager implements AudioOwnable {
             ?.onPlaybackStop(
               item,
               resolution,
-              position,
+              _leftAt(item, position),
               releaseLiveStream: _claimLiveStreamRelease(resolution),
             )
             .catchError((_) => null),

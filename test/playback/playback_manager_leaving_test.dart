@@ -184,12 +184,17 @@ class _TestService extends Fake implements PlayerService {
 }
 
 class _Item {
-  _Item(this.id, {this.runtime});
+  _Item(this.id, {this.runtime, this.resumeAt = Duration.zero});
 
   final String id;
   final Duration? runtime;
+  final Duration resumeAt;
   String get type => 'Movie';
-  Map<String, dynamic> get rawData => {'Id': id, 'Type': 'Movie'};
+  Map<String, dynamic> get rawData => {
+    'Id': id,
+    'Type': 'Movie',
+    'UserData': {'PlaybackPositionTicks': resumeAt.inMicroseconds * 10},
+  };
 }
 
 /// Lets what is already queued run, without waiting for anything held open.
@@ -238,6 +243,32 @@ void main() {
 
       expect(service.stopPositions, [const Duration(minutes: 50)]);
       expect(backend.playedUrls, isEmpty);
+    });
+
+    test('while the next, half watched one loads keeps its point', () async {
+      const half = Duration(minutes: 20);
+      await manager.playItems([_Item('e1'), _Item('e2', resumeAt: half)]);
+      resolver.gate = Completer<void>();
+      final next = manager.nextInQueue();
+      await _settle();
+      service.stopPositions.clear();
+
+      await manager.stop(userInitiated: false);
+      resolver.gate!.complete();
+      await next;
+      await _settle();
+
+      expect(service.stopPositions, [half]);
+    });
+
+    test('before the first picture of a half watched one keeps its point', () async {
+      const half = Duration(minutes: 20);
+      await manager.playItems([_Item('e1', resumeAt: half)]);
+
+      await manager.stop(userInitiated: false);
+      await _settle();
+
+      expect(service.stopPositions, [half]);
     });
 
     test('while the parental check is out starts nothing', () async {
