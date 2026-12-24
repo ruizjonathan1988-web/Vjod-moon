@@ -75,6 +75,10 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
 
   List<_RequestShelf> _rows = const [];
 
+  /// Les demandes déjà faites : leur jaquette dit où elles en sont.
+  List<req.GameRequest> _asked = const [];
+  int _askedSeq = 0;
+
   static SeerrngGamesClient? get _client {
     if (!GetIt.instance.isRegistered<SeerrngGamesClient>()) return null;
     final client = GetIt.instance<SeerrngGamesClient>();
@@ -100,7 +104,23 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
   Future<void> _load() async {
     final key = _keyOf(widget.shelves);
     final rows = await _read(widget.shelves);
-    if (mounted && key == _keyOf(widget.shelves)) setState(() => _rows = rows);
+    if (!mounted || key != _keyOf(widget.shelves)) return;
+    setState(() => _rows = rows);
+    if (rows.isNotEmpty) await _refreshAsked();
+  }
+
+  /// Relues à part : les rangées, elles, sont gardées dix minutes.
+  Future<void> _refreshAsked() async {
+    final client = _client;
+    if (client == null) return;
+    final seq = ++_askedSeq;
+    try {
+      final asked = await client.requests();
+      if (mounted && seq == _askedSeq) setState(() => _asked = asked);
+    } catch (e) {
+      // On garde ce qu'on savait.
+      debugPrint('[À demander] Demandes : $e');
+    }
   }
 
   static Future<List<_RequestShelf>> _read(List<VjodGameShelf> shelves) {
@@ -169,12 +189,14 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
     }
   }
 
-  void _open(_RequestShelf row, req.CatalogGame game) {
+  Future<void> _open(_RequestShelf row, req.CatalogGame game) async {
     final client = _client;
     if (client == null) return;
-    Navigator.of(context).push(MaterialPageRoute<void>(
+    await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => GameRequestDetailScreen(game: game, system: row.system, client: client),
     ));
+    // Demandé (ou retiré) depuis la fiche : la jaquette doit le dire.
+    if (mounted) await _refreshAsked();
   }
 
   @override
@@ -219,8 +241,8 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
                   seed: '${g.igdbId}',
                   width: cardW,
                   imageHeight: imageH,
-                  badge: const _AskBadge(),
-                  onTap: () => _open(row, g),
+                  badge: _AskBadge(req.followedRequestFor(_asked, g, row.system)?.status),
+                  onTap: () => unawaited(_open(row, g)),
                 );
               },
             ),
@@ -231,17 +253,29 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
   }
 }
 
-/// « À DEMANDER », au même endroit et du même style que « PRÊT ».
+/// « À DEMANDER », au même endroit et du même style que « PRÊT » ; une fois le
+/// jeu demandé, les mêmes mots que dans « Demander un jeu ».
 class _AskBadge extends StatelessWidget {
-  const _AskBadge();
+  const _AskBadge(this.status);
+
+  /// L'état de la demande, null si personne n'a demandé ce jeu.
+  final req.GameRequestStatus? status;
+
+  /// Refusée ou échouée : le jeu se redemande.
+  String get _label => switch (status?.seerrMediaStatus) {
+        2 => 'DEMANDÉ',
+        3 => 'EN ROUTE',
+        5 => 'PRÊT',
+        _ => 'À DEMANDER',
+      };
 
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
         decoration: BoxDecoration(color: const Color(0xE6101012), borderRadius: BorderRadius.circular(4)),
-        child: const Text(
-          'À DEMANDER',
-          style: TextStyle(color: Color(0xFFF2EDE4), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.6),
+        child: Text(
+          _label,
+          style: const TextStyle(color: Color(0xFFF2EDE4), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.6),
         ),
       );
 }
