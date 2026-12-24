@@ -13,6 +13,7 @@ import '../../widgets/bottom_nav/bottom_nav_fakes.dart';
 /// Un Ma TV de 40 chaînes, qui compte ce qu'on lui demande.
 class _MaTv extends MaTvClient {
   int asked = 0;
+  bool silent = false;
 
   static const _theme = MaTvCategory(id: 't', label: 'Générales', kind: 'theme', count: 40);
 
@@ -44,7 +45,7 @@ class _MaTv extends MaTvClient {
   @override
   Future<List<MaTvChannel>?> channels(String category, {bool fresh = false}) async {
     asked++;
-    return _all;
+    return silent ? null : _all;
   }
 }
 
@@ -108,6 +109,30 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(tv.asked, before + 1);
+    await close(tester);
+  });
+
+  testWidgets('au retour sans réseau, les rangées restent ; elles se relisent ensuite', (tester) async {
+    await show(tester, television: true);
+    expect(cards('Ensuite'), findsWidgets);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator).first)
+      ..push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('un film'))));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pump(const Duration(minutes: 1));
+    final before = tv.asked;
+    tv.silent = true;
+    nav.pop();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(tv.asked, before + 1);
+    expect(cards('Émission'), findsWidgets);
+    expect(cards('Ensuite'), findsWidgets);
+    tv.silent = false;
+    await tester.pump(const Duration(seconds: 61));
+    expect(tv.asked, before + 2);
+    expect(cards('Émission'), findsWidgets);
     await close(tester);
   });
 

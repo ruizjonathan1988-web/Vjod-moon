@@ -162,6 +162,8 @@ class _DirectScreenState extends State<DirectScreen> {
     if (directNowRow(chans ?? const [], DateTime.now()).length < 6 && _themes.isNotEmpty) {
       final first = _themes.firstWhere((c) => c.kind != 'fav' && c.kind != 'recent', orElse: () => _themes.first);
       final more = await _client.channels(first.id);
+      // Ma TV n'a pas répondu (box qui se réveille) : on garde les rangées.
+      if (chans == null && more == null) return;
       final seen = {for (final c in chans ?? const <MaTvChannel>[]) c.id};
       chans = [...?chans, for (final c in more ?? const <MaTvChannel>[]) if (seen.add(c.id)) c];
     }
