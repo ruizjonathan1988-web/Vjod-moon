@@ -766,7 +766,7 @@ void main() {
     }
   });
 
-  group('appareil plein : la note ne s\'écrit plus, mais RomM a la partie', () {
+  group('appareil plein : une partie ou sa note ne s\'écrit plus', () {
     /// La partie ([kind] « state ») ou sa note (« romm ») sur l'appareil.
     Future<File> fichier(String kind) async => File(
       localGameSaveFilePath(
@@ -834,6 +834,52 @@ void main() {
       expect(await (await fichier('state')).readAsBytes(), [2]);
       expect(romm.parties[nom]!.contenu, [2]);
       expect(romm.parties.containsKey(autre), isFalse);
+    });
+
+    test('plein en rouvrant la partie d\'un autre appareil : celle d\'ici, mise '
+        'à côté, y reste', () async {
+      await ouvrir().putSave(cle, [1]);
+      romm.coupe = true;
+      await ouvrir().putSave(cle, [2]);
+      romm.coupe = false;
+      romm.ranger(
+        nom,
+        [3],
+        DateTime.now().toUtc().add(const Duration(hours: 1)),
+      );
+      await boucher('state');
+      final envoi = Completer<void>();
+      romm.appels.clear();
+      romm.barriere = envoi.future;
+      final renvoi = ouvrir().sendPendingSaves();
+      await attendre(() => romm.appels.any((a) => a.startsWith('POST')));
+      romm.barriere = null;
+      expect(await ouvrir().getSave(cle), [3]);
+      envoi.complete();
+      await renvoi;
+
+      // La copie d'ici est toujours [2] : ce n'est pas elle qui reprend.
+      expect(await ouvrir().getSave(cle), [3]);
+      await ouvrir().putSave(cle, [4]);
+      expect(romm.parties[nom]!.contenu, [4]);
+      expect(romm.parties[autre]!.contenu, [2]);
+    });
+
+    test('plein, puis RomM muet en rouvrant : la dernière partie, qui n\'est '
+        'que dans RomM, n\'est pas écrasée', () async {
+      await ouvrir().putSave(cle, [1]);
+      final bouchon = await boucher('state');
+      await ouvrir().putSave(cle, [2]);
+      await bouchon.delete();
+      romm.coupe = true;
+      expect(await ouvrir().getSave(cle), [1]);
+      expect(RommGamesApi.takeResumeNotice('42'), rommOldCopyMessage);
+      romm.coupe = false;
+      await ouvrir().putSave(cle, [3]);
+      expect(romm.parties[nom]!.contenu, [3]);
+      expect(romm.parties[autre]!.contenu, [2]);
+      expect(await ouvrir().getSave(cle), [3]);
+      expect(RommGamesApi.takeResumeNotice('42'), rommAsideTheirsMessage);
     });
   });
 

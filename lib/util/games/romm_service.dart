@@ -766,26 +766,29 @@ class RommGamesApi extends GamesApi {
       }
       final bytes = theirs ?? await _stateContent(state);
       if (bytes == null) return copy;
-      var moved = false;
-      try {
-        await _inTurn(local, () async {
-          final now = await _noteOrNull(device, local);
-          if (!same(now)) {
-            moved = now != null;
-            return;
-          }
-          await device?.putSave(local, bytes);
-          await _writeNote(
-            device,
-            local,
-            RommSaveNote(key: gameId, owner: owner, seen: state.updatedAt),
-          );
-        });
-      } catch (e) {
-        debugPrint('[RomM] Copie sur l\'appareil impossible : $e');
-      }
       // Rendue sans être notée, elle passerait pour jamais lue ici, et
       // prendrait plus tard la place de celle qu'on a mise de côté.
+      var moved = false;
+      await _inTurn(local, () async {
+        final now = await _noteOrNull(device, local);
+        if (!same(now)) {
+          moved = now != null;
+          return;
+        }
+        final opened = RommSaveNote(
+          key: gameId,
+          owner: owner,
+          seen: state.updatedAt,
+        );
+        try {
+          await device?.putSave(local, bytes);
+          await _writeNote(device, local, opened);
+        } catch (e) {
+          // Appareil plein : la copie d'ici reste l'ancienne.
+          debugPrint('[RomM] Copie sur l\'appareil impossible : $e');
+          await _keepNote(device, local, opened.copyWith(copyBehind: true));
+        }
+      });
       if (moved) return getSave(gameId);
       _tell(romId, aside);
       return bytes;
@@ -794,11 +797,29 @@ class RommGamesApi extends GamesApi {
       debugPrint('[RomM] Lecture de la partie impossible : $e');
       if (copy != null) {
         // Pas encore envoyée, c'est bien la dernière d'ici : c'est déjà dit.
-        if (!note.pending) {
+        if (!note.pending || note.copyBehind) {
           _resumeNotices.putIfAbsent(
             romId,
             () => rommOldCopyMessageFor(_error(e).status, viaMaTv: _viaMaTv),
           );
+        }
+        if (note.copyBehind) {
+          // On repart de plus vieux que RomM : la prochaine sauvegarde mettra
+          // la sienne à côté, au lieu de l'écraser.
+          await _inTurn(local, () async {
+            if (!await untouched()) return;
+            await _keepNote(
+              device,
+              local,
+              RommSaveNote(
+                key: note.key,
+                owner: note.owner,
+                pendingSince: note.pendingSince,
+                copyBehind: true,
+                aside: note.aside,
+              ),
+            );
+          });
         }
         return copy;
       }
@@ -1121,7 +1142,7 @@ class RommGamesApi extends GamesApi {
           owner: owner,
           seen: ours ? now.seen : seen,
           pendingSince: done ? '' : now.pendingSince,
-          copyBehind: done && !kept,
+          copyBehind: done && !kept || ours && now.copyBehind,
           aside: aside.isEmpty || opened ? now.aside : aside,
           // RomM n'a pas donné sa date : on ne la reconnaîtra qu'à ça.
           unanswered: seen.isEmpty && !ours ? now.unanswered : const [],
@@ -1207,7 +1228,7 @@ class RommGamesApi extends GamesApi {
     return parseRommStates(body);
   }
 
-  /// Dans un navigateur, ce délai compte tout l'envoi, pas l'attente de la
+  /// Dans un navigateur, ce délai compte toute la lecture, pas l'attente de la
   /// réponse : une partie de 16 Mo sur une connexion lente ne passait pas.
   static const Duration? _bigFile = kIsWeb ? Duration(minutes: 5) : null;
 
@@ -1249,7 +1270,8 @@ class RommGamesApi extends GamesApi {
           headers: _auth,
           responseType: ResponseType.plain,
           sendTimeout: upload.sendTimeout,
-          receiveTimeout: _bigFile,
+          // Là aussi, un navigateur y compte tout l'envoi.
+          receiveTimeout: kIsWeb ? upload.sendTimeout : null,
         ),
       ),
     );
