@@ -39,7 +39,7 @@ import '../../../util/games/game_cleanup.dart';
 import '../../../util/games/game_download.dart';
 import '../../../util/games/game_exit_notice.dart';
 import '../../../util/games/game_keep.dart';
-import '../../../util/games/romm.dart' show isRommLibrary;
+import '../../../util/games/romm.dart' show isRommLibrary, rommOwnerTag;
 import '../../../util/games/romm_service.dart';
 import '../../../util/touch_gamepad_layout.dart';
 import 'touch_gamepad.dart';
@@ -281,8 +281,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   GamePileMark? _pileMark;
 
   /// Elle a changé depuis la dernière sauvegarde VJOD reprise ou enregistrée
-  /// ici : le joueur dit laquelle reprendre.
-  bool _savedInGame = false;
+  /// ici, ou on ne sait pas : le joueur dit laquelle reprendre.
+  GamePileNews _pileNews = GamePileNews.none;
+
+  /// L'émulateur DS range la pile un peu après avoir repris une sauvegarde.
+  Timer? _latePileTimer;
 
   /// Lit la sauvegarde rangée et la retient. Lève une erreur si la source ne
   /// répond pas.
@@ -375,15 +378,16 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _unreadSave.settled();
     // Le joueur a pu partir pendant la lecture : le moteur s'arrête déjà.
     if (save == null || !mounted || _exiting || _error != null) return;
-    if (_savedInGame) {
+    if (_pileNews != GamePileNews.none) {
       // Il a déjà choisi celle du jeu, et rien n'a été sauvegardé dans VJOD
       // depuis : la question ne revient pas à chaque lancement.
       final answered = await _pileMark?.hasRefused(save) ?? false;
       if (!answered && mounted && !_exiting) _askWhichSave();
       return;
     }
+    final before = await _pileBeforeLoad();
     if (await _player.loadState(save)) {
-      _rememberPile();
+      _rememberPile(before: before);
     } else {
       _unreadSave.notResumed();
       _showTransientMessage(
@@ -404,11 +408,35 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   /// La sauvegarde du jeu et celle de VJOD vont ensemble. Elle est sur le
-  /// disque : le moteur la range à la pause et après chaque reprise.
-  void _rememberPile() {
+  /// disque : le moteur la range à la pause et après chaque reprise. [before] :
+  /// voir [_pileBeforeLoad].
+  void _rememberPile({String? before}) {
     final pile = _pileMark;
-    if (pile != null) unawaited(pile.remember());
+    if (pile == null) return;
+    unawaited(pile.remember());
+    _latePileTimer?.cancel();
+    if (!_writesOwnPile) return;
+    // La pile reprise arrive sur le disque quelques secondes plus tard : ce
+    // n'est pas le joueur qui a sauvegardé. Le jeu en pause ne la range pas.
+    var left = 5;
+    _latePileTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+      if (_overlayOpen || _inBackground) return;
+      if (left-- <= 0) return timer.cancel();
+      final now = await pile.current();
+      if (now == null || now == before || !timer.isActive) return;
+      timer.cancel();
+      await pile.remember(seen: now);
+    });
   }
+
+  bool get _writesOwnPile {
+    final coreId = libretroCoreId(widget.core);
+    return coreId != null && writesOwnPile(coreId);
+  }
+
+  /// La pile avant une reprise, quand l'émulateur ne la remplace qu'après.
+  Future<String?> _pileBeforeLoad() async =>
+      _writesOwnPile ? await _pileMark?.current() : null;
 
   /// « Celle du jeu », choisie exprès. Retour garde aussi celle du jeu, mais
   /// n'est pas une réponse : la question reviendra.
@@ -425,9 +453,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     if (widget.netplay?.isHost ?? false) {
       // L'ami attend cette partie : pas de menu en travers.
       _showTransientMessage(
-        'La sauvegarde du jeu a changé depuis ta sauvegarde VJOD : rien n\'est '
-        'remplacé. « Charger la sauvegarde », dans le menu, reprend celle de '
-        'VJOD.',
+        'Ce jeu a sa propre sauvegarde, peut-être plus récente que celle de '
+        'VJOD : rien n\'est remplacé. « Charger la sauvegarde », dans le menu, '
+        'reprend celle de VJOD.',
         duration: const Duration(seconds: 8),
       );
       return;
@@ -571,6 +599,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   bool _controllerMappingOpen = false;
   bool _confirmingExit = false;
   bool _choosingSave = false;
+
+  /// La sauvegarde demandée dans le menu, qui effacerait celle faite dans le
+  /// jeu depuis : le joueur confirme d'abord.
+  ({List<int> save, bool stored})? _loadToConfirm;
   bool _confirmingControllerMappingExit = false;
   String _controllerMappingExitLeaveLabel = 'Quitter quand même';
   String _controllerMappingExitWarning = '';
@@ -755,6 +787,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _events?.cancel();
     _gamepadEvents?.cancel();
     _startHoldTimer?.cancel();
+    _latePileTimer?.cancel();
     _coreMessageTimer?.cancel();
     _retryFocus.dispose();
     _keyboardFocus.dispose();
@@ -1777,9 +1810,17 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     // Preserve stored values while filling missing options with app defaults.
     settingsJson = withCoreOptionDefaults(coreId, settingsJson);
     // Avant que le moteur n'y touche : il la réécrit pendant le jeu.
-    final pile = GamePileMark(saveDir, widget.gameId);
-    _pileMark = pile;
-    _savedInGame = await pile.changed();
+    final place = await GamePilePlace.prepare(
+      saveDir: saveDir,
+      gameId: widget.gameId,
+      // Un jeu de l'appareil a une seule sauvegarde VJOD pour tous, et un match
+      // une pile à part.
+      owner: _isLocalGame || _isArena ? '' : rommOwnerTag(_jellyfinId()),
+      coreId: coreId,
+      contentPath: contentPath,
+    );
+    _pileMark = place.mark;
+    _pileNews = await place.mark.news();
     // Last check before starting the one-per-process native session: if the
     // screen was unmounted while settings were loading, starting it now
     // would leave a session running with nothing left to tear it down.
@@ -1789,8 +1830,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       corePath: corePath,
       romPath: contentPath,
       systemDir: systemDir,
-      saveDir: saveDir,
-      gameId: widget.gameId,
+      saveDir: place.saveDir,
+      gameId: place.saveId,
       options: settingsJson,
       hardwareRenderingEnabled: widget.hardwareRenderingEnabled,
     );
@@ -2717,8 +2758,24 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         _OverlayAction('Celle du jeu', _keepGamePile),
         _OverlayAction(
           'Celle de VJOD',
-          () => unawaited(_loadFrom(() async => _storedSave)),
+          () => unawaited(_loadFrom(() async => _storedSave, confirmed: true)),
         ),
+      ];
+    }
+    final toConfirm = _loadToConfirm;
+    if (toConfirm != null) {
+      return [
+        _OverlayAction('Garder ma partie', _closeOverlay),
+        _OverlayAction('Charger quand même', () {
+          setState(() => _loadToConfirm = null);
+          unawaited(
+            _loadFrom(
+              () async => toConfirm.save,
+              stored: toConfirm.stored,
+              confirmed: true,
+            ),
+          );
+        }, danger: true),
       ];
     }
     return _mainActions();
@@ -2892,6 +2949,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
 
   void _leaveOverlay() {
     _menuTurn++;
+    if (_loadToConfirm?.stored ?? false) _leaveStoredSave();
+    _loadToConfirm = null;
     _overlayOpen = false;
     _settingsOpen = false;
     _controllerMappingOpen = false;
@@ -3316,9 +3375,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   );
 
   /// [stored] : [read] rend la sauvegarde rangée, celle de [_unreadSave].
+  /// [confirmed] : le joueur sait qu'elle remplace aussi celle du jeu.
   Future<void> _loadFrom(
     Future<List<int>?> Function() read, {
     bool stored = false,
+    bool confirmed = false,
   }) async {
     final turn = _loadTurn = ++_menuTurn;
     try {
@@ -3332,6 +3393,12 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         return;
       }
       final save = await read();
+      final erasesPile =
+          !confirmed &&
+          save != null &&
+          save.isNotEmpty &&
+          (await _pileMark?.news() ?? GamePileNews.none) != GamePileNews.none;
+      final before = await _pileBeforeLoad();
       if (save == null || save.isEmpty) {
         if (stored) _unreadSave.settled();
         _showTransientMessage('Aucune sauvegarde pour ce jeu.');
@@ -3344,6 +3411,13 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
             'ta partie reste comme elle est.',
           );
         }
+      } else if (erasesPile) {
+        // Un autre tour : la fin de cette attente ne ferme pas la question.
+        _menuTurn++;
+        setState(() {
+          _loadToConfirm = (save: save, stored: stored);
+          _selected = 0;
+        });
       } else if (!await _player.loadState(Uint8List.fromList(save))) {
         if (stored) _leaveStoredSave();
         _showTransientMessage(
@@ -3351,7 +3425,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         );
       } else {
         if (stored) _unreadSave.settled();
-        _rememberPile();
+        _rememberPile(before: before);
       }
     } catch (_) {
       // Lue, peut-être, avant que l'émulateur échoue.
@@ -4812,12 +4886,26 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           if (_choosingSave &&
               !_confirmingExit &&
               !_confirmingControllerMappingExit)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: Text(
+                _pileNews == GamePileNews.unknown
+                    ? 'Ce jeu a sa propre sauvegarde sur cet appareil, et VJOD '
+                          'ne sait pas si elle est plus récente que la sienne. '
+                          'Laquelle veux-tu reprendre ? Celle de VJOD remplace '
+                          'celle du jeu.'
+                    : 'Ce jeu a sa propre sauvegarde, et elle a changé depuis '
+                          'ta sauvegarde VJOD. Laquelle veux-tu reprendre ? '
+                          'Celle de VJOD remplace celle du jeu.',
+                style: const TextStyle(color: Colors.white70, fontSize: 18),
+              ),
+            ),
+          if (_loadToConfirm != null)
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
               child: Text(
-                'Ce jeu a sa propre sauvegarde, et elle a changé depuis ta '
-                'sauvegarde VJOD. Laquelle veux-tu reprendre ? Celle de VJOD '
-                'remplace celle du jeu.',
+                'Ta sauvegarde faite dans le jeu est peut-être plus récente. '
+                'Charger celle de VJOD l\'efface.',
                 style: TextStyle(color: Colors.white70, fontSize: 18),
               ),
             ),

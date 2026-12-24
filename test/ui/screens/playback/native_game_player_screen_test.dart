@@ -13,6 +13,8 @@ import 'package:playback_core/playback_core.dart';
 import 'package:go_router/go_router.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:moonfin/auth/models/user.dart';
+import 'package:moonfin/auth/repositories/user_repository.dart';
 import 'package:moonfin/data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_reports.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
@@ -322,6 +324,9 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
 
   /// load, start et stop, dans l'ordre.
   final List<String> calls = [];
+  String? loadSaveDir;
+  String? loadGameId;
+
   int get loadCount => calls.where((call) => call == 'load').length;
 
   /// Les réglages lus sans lancer de jeu, pour l'écran d'erreur.
@@ -339,6 +344,8 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
     bool hardwareRenderingEnabled = true,
   }) async {
     loadOptions = options;
+    loadSaveDir = saveDir;
+    loadGameId = gameId;
     calls.add('load');
     await pendingLoad?.future;
     final error = loadError;
@@ -1467,6 +1474,150 @@ void main() {
     }
   });
 
+  testWidgets('sauvegarde du jeu dont VJOD ne sait rien : il demande aussi', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      // Une sauvegarde VJOD faite sur un autre appareil : pas de marque ici.
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      await saveInGame(tester, [4, 5, 6]);
+      await openGame(tester);
+      await tester.pumpAndSettle();
+      expect(player.loadedStates, isEmpty);
+      expect(find.textContaining('ne sait pas si elle est plus'), findsOneWidget);
+      expect(_highlightedOverlayRowLabel(tester), 'Celle du jeu');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  /// Le profil Jellyfin qui joue.
+  void playAs(String id) {
+    if (!GetIt.instance.isRegistered<UserRepository>()) {
+      GetIt.instance.registerSingleton<UserRepository>(UserRepository());
+    }
+    GetIt.instance<UserRepository>().setCurrentUser(
+      PublicUser(id: id, name: id, serverId: 's', hasPassword: false),
+    );
+  }
+
+  Future<void> quitWithoutSaving(WidgetTester tester) async {
+    await letDiskWork(tester);
+    await openExitChoices(tester);
+    await tester.tap(find.text('Quitter sans sauvegarder'));
+    await tester.pumpAndSettle();
+    await letDiskWork(tester);
+    expect(find.text('home'), findsOneWidget);
+  }
+
+  testWidgets('deux profils : la sauvegarde VJOD de l\'un n\'efface pas la '
+      'partie de l\'autre', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      // La pile d'avant, commune aux deux.
+      await saveInGame(tester, [4, 5, 6]);
+      final piles = <String>[];
+      for (final who in ['Alice-1', 'Bob-2']) {
+        playAs(who);
+        await openGame(tester);
+        final pile = File('${player.loadSaveDir}/${player.loadGameId}.srm');
+        piles.add(pile.path);
+        // Chacun retrouve celle d'avant, et la suivante reste à lui.
+        expect(await tester.runAsync(pile.readAsBytes), [4, 5, 6]);
+        await tester.runAsync(() => pile.writeAsBytes([who.length, 1, 2]));
+        await quitWithoutSaving(tester);
+      }
+      expect(piles.toSet(), hasLength(2));
+      playAs('Alice-1');
+      await openGame(tester);
+      expect('${player.loadSaveDir}/${player.loadGameId}.srm', piles.first);
+      expect(await tester.runAsync(File(piles.first).readAsBytes), [7, 1, 2]);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('« Charger la sauvegarde » après avoir sauvegardé dans le jeu : '
+      'VJOD prévient avant d\'effacer', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
+      await seedPile(tester, changed: false);
+      await openGame(tester);
+      await letDiskWork(tester);
+      expect(player.loadedStates, hasLength(1));
+      await saveInGame(tester, [7, 8, 9]);
+
+      Future<void> askToLoad() async {
+        player.emitMenuPressed();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Charger la sauvegarde'));
+        await letDiskWork(tester);
+      }
+
+      await askToLoad();
+      expect(player.loadedStates, hasLength(1));
+      expect(find.textContaining('peut-être plus récente'), findsOneWidget);
+      expect(_highlightedOverlayRowLabel(tester), 'Garder ma partie');
+      await tester.tap(find.text('Garder ma partie'));
+      await letDiskWork(tester);
+      expect(find.text('Charger quand même'), findsNothing);
+      expect(player.loadedStates, hasLength(1));
+
+      await askToLoad();
+      await tester.tap(find.text('Charger quand même'));
+      await letDiskWork(tester);
+      expect(player.loadedStates, hasLength(2));
+      expect(find.text('Charger quand même'), findsNothing);
+
+      // La pile vient d'être remplacée : plus rien à perdre, plus de question.
+      await askToLoad();
+      expect(player.loadedStates, hasLength(3));
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('DS : la sauvegarde que l\'émulateur range lui-même compte aussi', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      playAs('Alice-1');
+      gamesApi.saves[gameStateKey('game1', 'nds')] = [9, 9, 9];
+      // melonDS écrit « <nom du jeu>.sav », jamais de .srm.
+      await tester.runAsync(() async {
+        final dir = (await GameStorage.saveDir()).path;
+        await File('$dir/game.sav').writeAsBytes([4, 5, 6]);
+      });
+      await openGame(tester, core: 'nds');
+      await tester.pumpAndSettle();
+      expect(player.loadedStates, isEmpty);
+      expect(find.text('Celle du jeu'), findsOneWidget);
+      final sav = File('${player.loadSaveDir}/game.sav');
+      expect(await tester.runAsync(sav.readAsBytes), [4, 5, 6]);
+
+      await tester.tap(find.text('Celle de VJOD'));
+      await letDiskWork(tester);
+      expect(player.loadedStates, hasLength(1));
+      // L'émulateur range la pile reprise un peu après : ce n'est pas le joueur
+      // qui a sauvegardé, la question ne revient pas.
+      await tester.runAsync(() => sav.writeAsBytes([1, 1, 2]));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(seconds: 1));
+        await letDiskWork(tester);
+      }
+      await quitWithoutSaving(tester);
+      await openGame(tester, core: 'nds');
+      await letDiskWork(tester);
+      expect(find.text('Celle du jeu'), findsNothing);
+      expect(player.loadedStates, hasLength(2));
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('sauvegarde faite dans le jeu depuis : VJOD demande, et ne remplace '
       'rien sans accord', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -1516,7 +1667,7 @@ void main() {
         );
         await tester.pump();
       }
-      expect(await tester.runAsync(pile.changed), isFalse);
+      expect(await tester.runAsync(pile.news), GamePileNews.none);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -1593,7 +1744,7 @@ void main() {
       sending.complete();
       await letDiskWork(tester, done: () => gamesApi.saves[key]!.first == 1);
       await letDiskWork(tester);
-      expect(await tester.runAsync(pile.changed), isTrue);
+      expect(await tester.runAsync(pile.news), GamePileNews.changed);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
