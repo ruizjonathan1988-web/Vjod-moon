@@ -3217,14 +3217,26 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
   }
 
-  // The first value in a legacy libretro option is its core-defined default.
+  /// Le réglage du premier lancement : celui de VJOD quand il en pose un (sans
+  /// lui, l'écran tactile de la DS ne répond plus), sinon celui du moteur, la
+  /// première valeur de la liste.
+  String _firstLaunchValue(GameCoreOption option) {
+    final coreId = libretroCoreId(widget.core);
+    final ours = coreId == null
+        ? null
+        : withCoreOptionDefaults(coreId, const {})?[option.id];
+    return ours != null && option.choices.contains(ours)
+        ? ours
+        : option.choices.first;
+  }
+
   // Restart immediately because many cores only read these during initialization.
   Future<void> _resetEmulatorSettings() async {
     try {
       final options = await _player.getOptions();
       if (options.isEmpty) return;
       for (final option in options) {
-        await _player.setOption(option.id, option.choices.first);
+        await _player.setOption(option.id, _firstLaunchValue(option));
       }
       if (!mounted) return;
       _optionChanges++;
@@ -3234,7 +3246,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
               (option) => GameCoreOption(
                 id: option.id,
                 label: option.label,
-                current: option.choices.first,
+                current: _firstLaunchValue(option),
                 choices: option.choices,
               ),
             )

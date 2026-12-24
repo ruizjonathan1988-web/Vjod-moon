@@ -398,8 +398,12 @@ class _FakeNativeGamePlayer implements NativeGamePlayer {
     String corePath,
     String systemDir,
   ) async => probed;
+  /// Les réglages envoyés au moteur, le dernier de chacun.
+  final Map<String, String> optionsSet = {};
+
   @override
-  Future<void> setOption(String id, String value) async {}
+  Future<void> setOption(String id, String value) async =>
+      optionsSet[id] = value;
 
   /// What the loaded game currently has set. Cores publish per-game options
   /// (FBNeo's dipswitches are per driver), so this is deliberately NOT every
@@ -2520,6 +2524,52 @@ void main() {
       }
     },
   );
+
+  testWidgets('réinitialiser les réglages : ceux que pose VJOD reviennent, '
+      'l\'écran tactile de la DS répond encore', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      expect(libretroCoreId('nds'), 'melonds');
+      player.options = const [
+        GameCoreOption(
+          id: 'melonds_touch_mode',
+          label: 'Écran tactile',
+          current: 'Joystick',
+          choices: ['Mouse', 'Touch', 'Joystick'],
+        ),
+        GameCoreOption(
+          id: 'autre',
+          label: 'Autre',
+          current: 'b',
+          choices: ['a', 'b'],
+        ),
+      ];
+      await openGame(tester, core: 'nds', startFresh: true);
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      final reset = find.text('Réinitialiser les réglages de l\'émulateur');
+      await tester.scrollUntilVisible(
+        reset,
+        100,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(reset);
+      await tester.pumpAndSettle();
+
+      expect(player.restartCount, 1);
+      expect(player.optionsSet, {'melonds_touch_mode': 'Touch', 'autre': 'a'});
+      // Et c'est ce qui reviendra au prochain lancement.
+      expect(
+        String.fromCharCodes(
+          gamesApi.saves['moonfin-native-melonds-game1-device-1']!,
+        ),
+        'melonds_touch_mode=Touch\nautre=a',
+      );
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 
   /// Menu › Touches de la manette, ouvert.
   Future<void> openMapping(WidgetTester tester, {double delta = 100}) async {
