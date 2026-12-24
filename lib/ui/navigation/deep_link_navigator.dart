@@ -131,6 +131,24 @@ Future<void> sayUnknownLink() async {
   );
 }
 
+/// Whether an open game keeps the app where it is, which is then said. Going
+/// elsewhere closes every page, and a game is only saved from its own menu:
+/// closed from outside, everything played since is lost.
+bool heldByGame() {
+  final open = appRouter.routerDelegate.currentConfiguration.matches;
+  if (!open.any((page) => Destinations.isGameRoute(page.matchedLocation))) {
+    return false;
+  }
+  _say(
+    (context) => vjodText(
+      context,
+      fr: 'Un jeu est ouvert : sauvegarde et quitte-le, puis refais ta demande.',
+      en: 'A game is open: save and quit it, then ask again.',
+    ),
+  );
+  return true;
+}
+
 void _say(String Function(BuildContext context) text) {
   final context = appRouter.routerDelegate.navigatorKey.currentContext;
   if (context == null || !context.mounted) return;
@@ -215,6 +233,7 @@ bool _switchBlocked(String userId) {
 /// for startup to settle first, which costs nothing once the app is running.
 Future<void> _navigate(String route, String? pinnedUserId) async {
   await _startupSettled();
+  if (heldByGame()) return;
   final activeUserId = GetIt.instance<SessionRepository>().activeUserId;
   if (pinnedUserId == null || pinnedUserId == activeUserId) {
     appRouter.go(route);

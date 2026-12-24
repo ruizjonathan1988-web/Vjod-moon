@@ -520,8 +520,10 @@ class Destinations {
   /// Whether [path] is one of the full-screen player routes: video, audio,
   /// the reader and its overlays, live TV, or a game.
   static bool isPlayerRoute(String path) =>
-      path.startsWith('/player/') ||
-      path == liveTvPlayer ||
+      path.startsWith('/player/') || path == liveTvPlayer || isGameRoute(path);
+
+  /// Whether [path] is a game being played, from the server or the device.
+  static bool isGameRoute(String path) =>
       path.startsWith('/game-player/') ||
       path.startsWith('/local-game-player/');
 
@@ -561,9 +563,7 @@ class Destinations {
   /// treating the whole group alike leaves Escape doing nothing in a book, a
   /// photo or a trailer.
   static bool routeReadsBackKey(String path) =>
-      path == videoPlayer ||
-      path.startsWith('/game-player/') ||
-      path.startsWith('/local-game-player/');
+      path == videoPlayer || isGameRoute(path);
 
   /// The player routes that play through the shared playback manager, so
   /// opening one replaces whatever it was playing. The trailer, photo, book

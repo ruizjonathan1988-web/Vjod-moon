@@ -1,18 +1,23 @@
 // « Ok Google, mets Coco sur VJOD » alors que personne n'est connecté : la
 // demande attend la connexion, et VJOD le dit au lieu de l'oublier en silence.
+// En plein jeu, elle ne ferme pas la partie.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:moonfin/auth/repositories/session_repository.dart';
 import 'package:moonfin/data/services/connectivity_service.dart';
+import 'package:moonfin/data/services/seerr_notification_service.dart';
+import 'package:moonfin/di/providers.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/navigation/app_router.dart';
 import 'package:moonfin/ui/navigation/deep_link_navigator.dart';
 import 'package:moonfin/ui/navigation/destinations.dart';
+import 'package:moonfin/ui/widgets/offline_banner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Session extends Fake implements SessionRepository {
@@ -47,17 +52,27 @@ void main() {
       appRouter.routerDelegate.currentConfiguration.uri.toString();
 
   /// Le vrai routeur et ses redirections, sans dessiner ses écrans.
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(
+    WidgetTester tester, {
+    Widget screen = const SizedBox.expand(),
+    bool serverAnswers = true,
+  }) async {
     await tester.pumpWidget(
-      MaterialApp(
-        navigatorKey: appRouter.routerDelegate.navigatorKey,
-        // The app wraps its navigator in an overlay the same way.
-        builder: (_, child) =>
-            Overlay(initialEntries: [OverlayEntry(builder: (_) => child!)]),
-        locale: const Locale('fr'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: const Scaffold(body: SizedBox.expand()),
+      ProviderScope(
+        overrides: [
+          isOnlineProvider.overrideWithValue(true),
+          activeServerReachableProvider.overrideWithValue(serverAnswers),
+        ],
+        child: MaterialApp(
+          navigatorKey: appRouter.routerDelegate.navigatorKey,
+          // The app wraps its navigator in an overlay the same way.
+          builder: (_, child) =>
+              Overlay(initialEntries: [OverlayEntry(builder: (_) => child!)]),
+          locale: const Locale('fr'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: screen),
+        ),
       ),
     );
     final context = appRouter.routerDelegate.navigatorKey.currentContext!;
@@ -165,6 +180,84 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.textContaining('Connecte-toi'), findsNothing);
     await settle(tester);
+  });
+
+  group('en plein jeu', () {
+    final zelda = Destinations.gamePlayerOf('jeux', 'zelda', core: 'snes');
+
+    String onScreen() => appRouter
+        .routerDelegate
+        .currentConfiguration
+        .matches
+        .last
+        .matchedLocation;
+
+    Future<void> play(WidgetTester tester, String game) async {
+      await signIn(tester);
+      unawaited(appRouter.push(game));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(onScreen(), Uri.parse(game).path);
+      // L'adresse reste celle de la page d'en dessous.
+      expect(shown(), Destinations.home);
+    }
+
+    /// Rien n'a bougé, et c'est dit.
+    Future<void> expectStillPlaying(WidgetTester tester, String game) async {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(onScreen(), Uri.parse(game).path);
+      expect(find.textContaining('Un jeu est ouvert'), findsOneWidget);
+    }
+
+    for (final (where, game) in [
+      ('du serveur', zelda),
+      ('de l\'appareil', Destinations.localGamePlayerOf('mario')),
+    ]) {
+      testWidgets('jeu $where : la partie reste ouverte, puis Coco se lance '
+          'une fois le jeu quitté', (tester) async {
+        await open(tester);
+        await play(tester, game);
+        navigateWhenReady(coco);
+        await expectStillPlaying(tester, game);
+
+        appRouter.go(Destinations.home);
+        await tester.pump(const Duration(milliseconds: 100));
+        navigateWhenReady(coco);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(shown(), coco);
+        await settle(tester);
+      });
+    }
+
+    testWidgets('bandeau d\'alerte touché : la partie reste ouverte', (
+      tester,
+    ) async {
+      await open(tester);
+      await play(tester, zelda);
+      SeerrNotificationService().show(
+        'Coco est prêt',
+        'Touche pour le voir',
+        coco,
+        phone: false,
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Coco est prêt'));
+      await expectStillPlaying(tester, zelda);
+      await settle(tester);
+    });
+
+    testWidgets('« Changer de serveur » touché : la partie reste ouverte', (
+      tester,
+    ) async {
+      await open(tester, screen: const OfflineBanner(), serverAnswers: false);
+      await play(tester, zelda);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Changer de serveur'));
+      await expectStillPlaying(tester, zelda);
+      await settle(tester);
+    });
   });
 
   testWidgets('lien inconnu : VJOD le dit', (tester) async {
