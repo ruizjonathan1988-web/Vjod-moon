@@ -387,14 +387,16 @@ class SeerrRequestsViewModel extends ChangeNotifier {
       });
 
   /// Asks Seerr, since the list shows only one filter and what was read of it.
-  /// Without an answer the title keeps saying « Demandé ».
   Future<void> _forgetIfNoneLeft(String mediaType, int tmdbId) async {
     try {
       final info = mediaType == 'tv'
           ? (await _repo.getTvDetails(tmdbId)).mediaInfo
           : (await _repo.getMovieDetails(tmdbId)).mediaInfo;
-      if (info?.requests?.any((r) => r.isUnderWay) ?? false) return;
-      ForYouService.instance.forgetRequested(mediaType, tmdbId);
+      if (info?.requests?.any((r) => r.isUnderWay) ?? false) {
+        ForYouService.instance.markRequested(mediaType, tmdbId);
+      } else {
+        ForYouService.instance.forgetRequested(mediaType, tmdbId);
+      }
     } catch (e) {
       vjodLogError('Demandes restantes après un refus', e);
     }

@@ -7,13 +7,14 @@ import '../seerr/seerr_api_models.dart';
 enum CatalogueAvailability { server, iptv, requested, toRequest }
 
 /// How a title can be watched: on the server first, then at the provider,
-/// then already asked for, else to ask for.
-CatalogueAvailability catalogueAvailability({int? seerrStatus, required bool hasIptv}) {
+/// then already asked for, else to ask for. [askedHere]: asked for since
+/// [seerrStatus] was read.
+CatalogueAvailability catalogueAvailability({int? seerrStatus, required bool hasIptv, bool askedHere = false}) {
   if (seerrStatus == SeerrMediaStatus.available || seerrStatus == SeerrMediaStatus.partiallyAvailable) {
     return CatalogueAvailability.server;
   }
   if (hasIptv) return CatalogueAvailability.iptv;
-  if (seerrStatus == SeerrMediaStatus.pending || seerrStatus == SeerrMediaStatus.processing) {
+  if (askedHere || seerrStatus == SeerrMediaStatus.pending || seerrStatus == SeerrMediaStatus.processing) {
     return CatalogueAvailability.requested;
   }
   return CatalogueAvailability.toRequest;

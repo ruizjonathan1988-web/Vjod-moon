@@ -42,6 +42,9 @@ class ForYouService {
   /// read before still calls them requested.
   final Set<String> _unrequested = {};
 
+  /// Seerr's own number for each of those requests, and its title.
+  final Map<int, String> _requestIds = {};
+
   /// Counts the requests made or dropped this session, for the home screen to mark
   /// the cards it already shows.
   final ValueNotifier<int> requestedChanges = ValueNotifier(0);
@@ -52,10 +55,14 @@ class ForYouService {
   /// The titles no longer requested, as [forYouKey] keys.
   Set<String> get unrequestedKeys => Set.unmodifiable(_unrequested);
 
+  bool isRequested(String mediaType, int tmdbId) =>
+      _requested.contains(forYouKey(mediaType, tmdbId));
+
   /// Remembers a request so the title stays out of For You and shows as
   /// requested on the cards already drawn.
-  void markRequested(String mediaType, int tmdbId) {
+  void markRequested(String mediaType, int tmdbId, {int? requestId}) {
     final key = forYouKey(mediaType, tmdbId);
+    if (requestId != null) _requestIds[requestId] = key;
     final dropped = _unrequested.remove(key);
     if (_requested.add(key) || dropped) requestedChanges.value++;
   }
@@ -64,6 +71,7 @@ class ForYouService {
   /// showing as requested and may come back in For You.
   void forgetRequested(String mediaType, int tmdbId) {
     final key = forYouKey(mediaType, tmdbId);
+    _requestIds.removeWhere((_, title) => title == key);
     final marked = _requested.remove(key);
     if (_unrequested.add(key) || marked) requestedChanges.value++;
   }
@@ -93,6 +101,14 @@ class ForYouService {
         : SeerrMediaStatus.pending;
   }
 
+  /// A request was cancelled or declined: its title can be asked for again,
+  /// unless another request made here still stands (HD and 4K, or seasons).
+  void forgetRequest(int requestId) {
+    final key = _requestIds.remove(requestId);
+    if (key == null || _requestIds.containsValue(key)) return;
+    if (_requested.remove(key)) requestedChanges.value++;
+  }
+
   void clearCache() => _cache.clear();
 
   /// Counts the profile changes, so a load begun for the last profile isn't
@@ -107,6 +123,7 @@ class ForYouService {
     _inflight.clear();
     _requested.clear();
     _unrequested.clear();
+    _requestIds.clear();
   }
 
   Future<List<ForYouPick>> load({

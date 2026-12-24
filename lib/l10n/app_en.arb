@@ -1185,7 +1185,7 @@
   "@librivoxDescription": {
     "description": "Subtitle for audiobook discovery section"
   },
-  "titlesCount": "{count} titles",
+  "titlesCount": "{count, plural, =1{1 title} other{{count} titles}}",
   "@titlesCount": {
     "description": "Label showing number of titles",
     "placeholders": {
@@ -6430,6 +6430,11 @@
   "vjodFromStart": "From the start",
   "vjodResumeEpisode": "Resume episode {number}",
   "@vjodResumeEpisode": {"placeholders": {"number": {"type": "int"}}},
+  "vjodResumeAt": "Resume at {position}",
+  "@vjodResumeAt": {"placeholders": {"position": {"type": "String"}}},
+  "vjodWhoPlays": "Cast",
+  "vjodSeenOf": "{seen, plural, =1{1 watched of {total}} other{{seen} watched of {total}}}",
+  "@vjodSeenOf": {"placeholders": {"seen": {"type": "int"}, "total": {"type": "int"}}},
   "vjodSeasonsHere": "{count, plural, =1{1 season here} other{{count} seasons here}}",
   "@vjodSeasonsHere": {"placeholders": {"count": {"type": "int"}}},
   "vjodEpisodesWatched": "{watched} of {total} episodes watched",

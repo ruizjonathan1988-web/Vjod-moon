@@ -60,6 +60,7 @@ class _FakeSeerr extends Fake implements SeerrRepository {
   @override
   Future<void> deleteRequest(int requestId) async {
     if (refusal case final refusal? when requestId >= refusedFrom) throw refusal;
+    ForYouService.instance.forgetRequest(requestId);
   }
 }
 
@@ -204,7 +205,7 @@ void main() {
   test('une demande sur deux annulée : le titre reste demandé', () async {
     final service = ForYouService.instance..reset();
     addTearDown(service.reset);
-    service.markRequested('movie', 42);
+    service.markRequested('movie', 42, requestId: 7);
     seerr.second = true;
     final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
     addTearDown(vm.dispose);

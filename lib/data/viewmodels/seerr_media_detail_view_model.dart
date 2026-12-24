@@ -797,11 +797,14 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
   /// With [gone] cancelled or declined and no other request under way among
   /// [all], the title stops showing as requested.
   void _forgetIfNoneLeft(List<SeerrRequest> all, Set<int> gone) {
-    if (all.any((r) => !gone.contains(r.id) && r.isUnderWay)) return;
-    ForYouService.instance.forgetRequested(
-      _state.isTv ? 'tv' : 'movie',
-      _state.tmdbId,
-    );
+    final mediaType = _state.isTv ? 'tv' : 'movie';
+    // The repository only knows the requests made here: one of someone else
+    // keeps the title requested.
+    if (all.any((r) => !gone.contains(r.id) && r.isUnderWay)) {
+      ForYouService.instance.markRequested(mediaType, _state.tmdbId);
+    } else {
+      ForYouService.instance.forgetRequested(mediaType, _state.tmdbId);
+    }
   }
 
   /// Re-sends a request so Radarr/Sonarr searches for it again, for one that

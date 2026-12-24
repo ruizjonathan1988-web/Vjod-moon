@@ -552,7 +552,7 @@
     "@librivoxDescription": {
         "description": "Subtitle for audiobook discovery section"
     },
-    "titlesCount": "{count} titres",
+    "titlesCount": "{count, plural, one{{count} titre} other{{count} titres}}",
     "@titlesCount": {
         "description": "Label showing number of titles",
         "placeholders": {
@@ -9765,6 +9765,9 @@
     "vjodEndsAtShort": "Fin à {time}",
     "vjodFromStart": "Depuis le début",
     "vjodResumeEpisode": "Reprendre l'épisode {number}",
+    "vjodResumeAt": "Reprendre à {position}",
+    "vjodWhoPlays": "Qui joue",
+    "vjodSeenOf": "{seen, plural, =1{1 vu sur {total}} other{{seen} vus sur {total}}}",
     "vjodSeasonsHere": "{count, plural, =1{1 saison chez vous} other{{count} saisons chez vous}}",
     "vjodEpisodesWatched": "{watched} épisodes vus sur {total}",
     "vjodLeftOfEpisode": "reste {minutes} min de l'épisode {number}",
