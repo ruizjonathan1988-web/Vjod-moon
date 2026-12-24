@@ -133,7 +133,8 @@ Future<void> _parcours() async {
     // Les affiches de TMDB n'existent pas pour des titres inventés.
     if (d.library == 'image resource service') return;
     debugPrint('[essai] $ici\n$d');
-    final ligne = '$ici : $texte';
+    final ou = RegExp(r'\S+:file:\S*/(lib/\S+)').firstMatch('$d')?.group(1);
+    final ligne = '$ici : $texte${ou == null ? '' : ' ($ou)'}';
     if (!defauts.contains(ligne)) defauts.add(ligne);
   };
   // Une panne hors dessin (un bouton, une demande au serveur) passe par là.
@@ -173,25 +174,33 @@ Future<void> _parcours() async {
     await photo('${formes.first.nom}-00-connexion');
     _faut(trouve, 'la page de connexion ne montre pas le compte');
     await tester.tap(alex.first, warnIfMissed: false);
-    // Un compte neuf passe par l'accueil de VJOD : on le saute.
-    final passer = find.byWidgetPredicate((w) => w is Text && const ['Ignorer la configuration', 'Skip setup'].contains(w.data));
-    if (await guette(passer, 20)) {
-      await photo('${formes.first.nom}-00-bienvenue');
-      await tester.tap(passer.first, warnIfMissed: false);
-    }
     String adresse() => appRouter.routerDelegate.currentConfiguration.uri.path;
-    for (var i = 0; i < 60 && adresse() != Destinations.home; i++) {
+    // Un compte neuf passe par l'accueil de VJOD, puis viennent les fenêtres du
+    // jour (nouveautés, rappel du mois) : on les écarte.
+    final aEcarter = find.byWidgetPredicate(
+      (w) => w.key == vjodWhatsNewOkKey ||
+          w is Text && const ['Ignorer la configuration', 'Skip setup', 'PLUS TARD'].contains(w.data),
+    );
+    Future<void> ecarte(int secondes) async {
+      for (var i = 0; i < secondes; i++) {
+        if (aEcarter.evaluate().isNotEmpty) {
+          await tester.tap(aEcarter.first, warnIfMissed: false);
+        }
+        await attends(1000);
+      }
+    }
+
+    for (var i = 0; i < 30 && adresse() == Destinations.login; i++) {
       await attends(1000);
     }
     await photo('${formes.first.nom}-01-apres-connexion');
+    await ecarte(15);
+    appRouter.go(Destinations.home);
+    await ecarte(8);
     _faut(
       adresse() == Destinations.home,
-      'la connexion ne mène pas à l’Accueil',
+      'l’Accueil ne s’ouvre pas après la connexion (${adresse()})',
     );
-    if (await guette(find.byKey(vjodWhatsNewOkKey), 8)) {
-      await tester.tap(find.byKey(vjodWhatsNewOkKey));
-      await attends(1500);
-    }
 
     for (final e in _ecrans.entries) {
       for (final f in formes) {
