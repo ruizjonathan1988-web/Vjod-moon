@@ -62,6 +62,29 @@ Uri? findApkLink(String html, String pattern, Uri page) {
   return page.resolve(m.group(0)!);
 }
 
+/// Où en est l'installation quand [EmulatorInstaller.install] rend la main.
+enum EmulatorInstall {
+  /// Android a pris la suite, ou la personne a tout arrêté.
+  handedOver,
+
+  /// La personne est revenue sans donner l'autorisation d'installer.
+  notAllowed,
+
+  /// Raté : au Play Store de prendre le relais.
+  failed;
+
+  /// La phrase à montrer, null si tout va bien.
+  String? message(String emulator) => switch (this) {
+    handedOver => null,
+    notAllowed =>
+      'Sans l\'autorisation, $emulator n\'est pas installé. Tu peux réessayer '
+          'dans Réglages › Émulateurs.',
+    failed =>
+      '$emulator n\'a pas pu être installé. Réessaie dans Réglages › '
+          'Émulateurs.',
+  };
+}
+
 const _apkChannel = MethodChannel('org.moonfin.androidtv/perso_update');
 
 abstract final class EmulatorInstaller {
@@ -109,37 +132,40 @@ abstract final class EmulatorInstaller {
     return findApkLink(await res.transform(utf8.decoder).join(), source.pattern!, page);
   }
 
-  /// Télécharge et lance l'installation. Faux : passer par le Play Store.
-  /// [wanted] devient faux quand la fenêtre est fermée : tout s'arrête.
-  static Future<bool> install(
+  /// Télécharge et lance l'installation. [wanted] devient faux quand la
+  /// fenêtre est fermée : tout s'arrête.
+  static Future<EmulatorInstall> install(
     ExternalEmulator emulator,
     ValueNotifier<double?> progress, {
     required bool Function() wanted,
   }) async {
     final source = emulatorApkSources[emulator.id];
-    if (source == null || !ExternalEmulators.supported) return false;
+    if (source == null || !ExternalEmulators.supported) {
+      return EmulatorInstall.failed;
+    }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
       if (!await _canInstall()) {
         // L'autorisation donnée, la suite se fait toute seule : VJOD ne
         // propose l'émulateur qu'une fois.
-        if (!await _askPermission()) return false;
-        if (!wanted() || !await _canInstall()) return true;
+        if (!await _askPermission()) return EmulatorInstall.failed;
+        if (!wanted()) return EmulatorInstall.handedOver;
+        if (!await _canInstall()) return EmulatorInstall.notAllowed;
       }
       final url = await _apkUrl(source, client).timeout(_silence);
-      if (!wanted()) return true;
-      if (url == null || url.scheme != 'https') return false;
+      if (!wanted()) return EmulatorInstall.handedOver;
+      if (url == null || url.scheme != 'https') return EmulatorInstall.failed;
       final dir = Directory('${(await getApplicationCacheDirectory()).path}/emulateurs');
       await dir.create(recursive: true);
       final file = File('${dir.path}/${emulator.id}.apk');
       final res = await (await client.getUrl(url)).close().timeout(_silence);
-      if (res.statusCode != 200) return false;
+      if (res.statusCode != 200) return EmulatorInstall.failed;
       final total = res.contentLength;
       var received = 0;
       final sink = file.openWrite();
       try {
         await for (final chunk in res.timeout(_silence)) {
-          if (!wanted()) return true;
+          if (!wanted()) return EmulatorInstall.handedOver;
           sink.add(chunk);
           received += chunk.length;
           if (total > 0) progress.value = received / total;
@@ -149,10 +175,10 @@ abstract final class EmulatorInstaller {
       }
       progress.value = null;
       await _apkChannel.invokeMethod<bool>('installApk', {'path': file.path});
-      return true;
+      return EmulatorInstall.handedOver;
     } catch (e) {
       debugPrint('[Émulateurs] installation : $e');
-      return false;
+      return EmulatorInstall.failed;
     } finally {
       client.close(force: true);
     }
@@ -165,6 +191,7 @@ Future<void> installEmulatorWithProgress(BuildContext context, ExternalEmulator 
   // Celui de showDialog : le panneau des réglages a le sien, et c'est sa page
   // qui se fermait à la place de la fenêtre.
   final navigator = Navigator.of(context, rootNavigator: true);
+  final messenger = ScaffoldMessenger.maybeOf(context);
   var open = true;
   showDialog<void>(
     context: context,
@@ -193,8 +220,17 @@ Future<void> installEmulatorWithProgress(BuildContext context, ExternalEmulator 
       ],
     ),
   ).whenComplete(() => open = false);
-  final ok = await EmulatorInstaller.install(emulator, progress, wanted: () => open);
+  final result = await EmulatorInstaller.install(emulator, progress, wanted: () => open);
   if (!open) return; // Fermée par la personne : on n'ouvre plus rien.
   navigator.pop();
-  if (!ok) await ExternalEmulators.openStore(emulator.storePackage);
+  if (result == EmulatorInstall.failed &&
+      await ExternalEmulators.openStore(emulator.storePackage)) {
+    return;
+  }
+  // VJOD ne le propose qu'une fois : sans un mot, on le croirait installé.
+  final message = result.message(emulator.name);
+  if (message == null) return;
+  messenger?.showSnackBar(
+    SnackBar(content: Text(message), duration: const Duration(seconds: 8)),
+  );
 }
