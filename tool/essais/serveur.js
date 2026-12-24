@@ -85,7 +85,7 @@ http.createServer((req, res) => {
     fs.appendFileSync(JOURNAL, req.method + ' ' + req.url + '\n');
     if (p === '/Moonfin/Ping') return j({ installed: true, version: '2.7.0', settingsSyncEnabled: false, seerrEnabled: true, seerrUrl: 'http://seerr', jellyseerrEnabled: true, mdblistAvailable: false, tmdbAvailable: false });
     if (p === '/Moonfin/Seerr/Config') return j({ enabled: true, url: 'http://seerr', displayName: 'Seerr', variant: 'jellyseerr' });
-    if (p === '/Moonfin/Seerr/Status') return j({ enabled: true, authenticated: true, url: 'http://seerr', jellyseerrUserId: 1, displayName: 'Alex', avatar: '', permissions: 32 });
+    if (p === '/Moonfin/Seerr/Status') return j({ enabled: true, authenticated: true, url: 'http://seerr', jellyseerrUserId: 1, displayName: 'Alex', avatar: '', permissions: 1056 });
     if (p === '/Moonfin/Seerr/Validate') return j({ valid: true });
     const sp = p.replace('/Moonfin/Seerr/Api/', '');
     const kind = sp.includes('tv') ? 'serie' : 'film', all = Object.keys(T).filter(i => T[i].t === kind);

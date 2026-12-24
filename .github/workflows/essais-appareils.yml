@@ -11,7 +11,6 @@ on:
     paths:
       - 'integration_test/essais/**'
       - 'tool/essais/**'
-      - 'test_driver/essais.dart'
       - '.github/workflows/essais-appareils.yml'
 
 permissions:
@@ -59,7 +58,7 @@ jobs:
             options="--flavor mobile-beta"
           fi
           bash tool/retry_net.sh construction.txt flutter build apk --debug --target-platform android-x64 \
-            --target integration_test/essais/essais_test.dart --dart-define=VJOD_SERVEUR=http://localhost:8200 $options \
+            --target integration_test/essais/essais_app.dart --dart-define=VJOD_SERVEUR=http://localhost:8200 $options \
             || { tail -60 construction.txt; exit 1; }
 
       - name: Essais
