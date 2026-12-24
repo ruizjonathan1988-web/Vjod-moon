@@ -2493,6 +2493,11 @@ class PlaybackManager implements AudioOwnable {
     // The shown position is seeded too: an auto-advance keeps the queue, so
     // nothing resets it, and the stop report takes the furthest of the two.
     _lastKnownPosition = startPosition;
+    // Reopening the same title does not take the viewer anywhere.
+    if (!_teardownForReResolve) {
+      _positionIsReal = false;
+      _reopenedAfterFault = false;
+    }
     state.setPosition(startPosition);
     final sessionToken = ++_playbackSessionToken;
     final itemId = _traceItemId(item);
@@ -4451,8 +4456,7 @@ class PlaybackManager implements AudioOwnable {
     _itemKnownDuration = itemDuration;
     _currentResolution = null;
     _lastKnownPosition = startPosition;
-    // Reopening the same title does not take the viewer anywhere.
-    if (!_teardownForReResolve) _positionIsReal = false;
+    _positionIsReal = false;
     state.setPosition(startPosition);
 
     if (queueUrls.isNotEmpty) {

@@ -9,6 +9,7 @@ class _TestBackend extends Fake implements PlayerBackend {
   Completer<void>? seekGate;
   int resumes = 0;
   final completed = StreamController<bool>.broadcast();
+  final positions = StreamController<Duration>.broadcast();
   Completer<void>? stopGate;
   final autoPlays = <Object?>[];
   final List<String> playedUrls = <String>[];
@@ -35,7 +36,7 @@ class _TestBackend extends Fake implements PlayerBackend {
   bool get isBuffering => false;
 
   @override
-  Stream<Duration> get positionStream => const Stream<Duration>.empty();
+  Stream<Duration> get positionStream => positions.stream;
 
   @override
   Stream<Duration> get durationStream => const Stream<Duration>.empty();
@@ -264,6 +265,21 @@ void main() {
     test('before the first picture of a half watched one keeps its point', () async {
       const half = Duration(minutes: 20);
       await manager.playItems([_Item('e1', resumeAt: half)]);
+
+      await manager.stop(userInitiated: false);
+      await _settle();
+
+      expect(service.stopPositions, [half]);
+    });
+
+    test('a half watched one left before its picture keeps its point, even '
+        'after another played', () async {
+      const half = Duration(minutes: 20);
+      await manager.playItems([_Item('e1'), _Item('e2', resumeAt: half)]);
+      backend.positions.add(const Duration(minutes: 5));
+      await _settle();
+      await manager.nextInQueue();
+      service.stopPositions.clear();
 
       await manager.stop(userInitiated: false);
       await _settle();

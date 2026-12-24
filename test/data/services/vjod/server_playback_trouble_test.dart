@@ -207,14 +207,29 @@ void main() {
       expect(kinds, ['slow']);
     });
 
+    testWidgets('changer de langue pendant une pause ne signale rien', (tester) async {
+      start();
+      manager.state.setPlayWhenReady(false);
+      phase(PlaybackBringupPhase.resolving);
+      await wait(tester, 12);
+      phase(PlaybackBringupPhase.opening);
+      phase(PlaybackBringupPhase.ready);
+      await wait(tester, 60);
+      manager.state.setPlayWhenReady(true);
+      server.onPosition(const Duration(milliseconds: 600));
+      server.onPosition(const Duration(milliseconds: 900));
+      final messages = sent.map((r) => r.message).toList();
+      server.dispose();
+
+      expect(messages, isEmpty);
+    });
+
     testWidgets('un flux qui lâche et se rouvre sans cesse est signalé', (tester) async {
       start(_FaultyManager());
       for (var i = 0; i < 3; i++) {
         manager.state.setBuffering(false);
         await tester.pump();
         phase(PlaybackBringupPhase.resolving);
-        manager.state.setBuffering(true);
-        await tester.pump();
         await wait(tester, 5);
         phase(PlaybackBringupPhase.ready);
         manager.state.setBuffering(false);
@@ -237,8 +252,6 @@ void main() {
       manager.state.setBuffering(false);
       await tester.pump();
       phase(PlaybackBringupPhase.resolving);
-      manager.state.setBuffering(true);
-      await tester.pump();
       await wait(tester, 9);
       final kinds = sent.map((r) => r.kind).toList();
       server.dispose();

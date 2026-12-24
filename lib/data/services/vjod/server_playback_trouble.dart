@@ -53,8 +53,11 @@ class ServerPlaybackTrouble {
   /// Ni la musique, ni les bandes-annonces, ni les génériques de lancement.
   static const _watched = {'Movie', 'Episode', 'Video', 'MusicVideo', 'Recording', 'Program', 'TvChannel', 'LiveTvChannel'};
 
-  /// L'image de ce film a déjà été vue.
-  bool _seen = false;
+  /// Le film dont l'image a déjà été vue.
+  String? _seenId;
+
+  /// Rouvert pendant une pause : personne n'attend l'image.
+  bool _reopenedPaused = false;
 
   /// L'image est bloquée depuis un moment. Rouvrir un film passe aussi par un
   /// chargement, juste avant : celui-là ne compte pas.
@@ -66,7 +69,7 @@ class ServerPlaybackTrouble {
     // Le moteur qu'on arrête pour rouvrir dit aussi « je ne charge plus » :
     // l'image n'est tenue pour revenue qu'un instant après.
     if (on || _stuck) {
-      _stuckTimer = Timer(const Duration(seconds: 2), () => _stuck = on && _seen);
+      _stuckTimer = Timer(const Duration(seconds: 2), () => _stuck = on && _seenId != null);
     }
     _trouble.buffering(on);
   }
@@ -75,9 +78,18 @@ class ServerPlaybackTrouble {
   /// C’est un nouveau démarrage, pas une image bloquée. Sauf si l'image
   /// l'était déjà, ou si le lecteur rouvre à cause d'une panne : là, c'est la
   /// même panne qui continue, et elle compte.
-  void _reopened() {
-    if (_seen && !_stuck && !_manager.reopenedAfterFault) _trouble.close();
-    _seen = false;
+  void _reopened(AggregatedItem item) {
+    if (_seenId == item.id) {
+      if (_stuck || _manager.reopenedAfterFault) {
+        // Le moteur arrêté ne dira plus qu'il charge : seule l'image revenue
+        // met fin à cette panne.
+        _trouble.interrupted();
+      } else {
+        _trouble.close();
+        _reopenedPaused = _manager.isPausedOnPurpose;
+      }
+    }
+    _seenId = null;
     // Le chargement qui suit est celui de la réouverture.
     _stuckTimer?.cancel();
     _stuck = false;
@@ -93,7 +105,7 @@ class ServerPlaybackTrouble {
       if (step > Duration.zero && step <= _playingStep) {
         if (_pausedBeforePicture) _open(item);
         _stopAwaiting();
-        _seen = true;
+        _seenId = item.id;
         _trouble.picture();
       }
     }
@@ -104,7 +116,8 @@ class ServerPlaybackTrouble {
 
   void _awaitPicture(AggregatedItem item) {
     _awaitingPicture = item;
-    _pausedBeforePicture = false;
+    _pausedBeforePicture = _reopenedPaused;
+    _reopenedPaused = false;
     _lastPosition = _manager.state.position;
     _pauseWatch?.cancel();
     _pauseWatch = Timer.periodic(const Duration(seconds: 2), (watch) {
@@ -127,6 +140,7 @@ class ServerPlaybackTrouble {
   void onBringup(PlaybackBringupState s) {
     if (s.phase != PlaybackBringupPhase.ready) _stopAwaiting();
     if (s.phase == PlaybackBringupPhase.idle) {
+      _reopenedPaused = false;
       _closeSoon();
       return;
     }
@@ -140,7 +154,9 @@ class ServerPlaybackTrouble {
           PlaybackBringupPhase.waitingForReady ||
           PlaybackBringupPhase.seekingResume:
         _closing?.cancel();
-        _reopened();
+        _reopened(item);
+        if (_reopenedPaused && _manager.isPausedOnPurpose) return;
+        _reopenedPaused = false;
         _open(item);
       case PlaybackBringupPhase.ready:
         _closing?.cancel();
