@@ -404,12 +404,17 @@ class HomeViewModel extends ChangeNotifier {
     return '$_serverId|$userId|$sections|$multiServer|$merge|$blocked|offline:$offline|fields:$shape$kids';
   }
 
+  /// A Home nothing was kept for is still loading the rows on screen. Saved
+  /// now, by « Reprendre » arriving first, it would open next time on that row
+  /// alone and take every other for an empty one.
+  bool _firstRowsPending = false;
+
   /// Called again when the resume and next up rows refresh on their own, or
   /// the next cold start paints the ones from before the last episode
   /// finished.
   void _saveRowCache() {
     // The store keeps one Home: the next profile's, once this one has left.
-    if (_disposedVjod) return;
+    if (_disposedVjod || _firstRowsPending) return;
     unawaited(_cacheStore.write(_homeCacheKey(), _rows));
   }
 
@@ -986,6 +991,7 @@ class HomeViewModel extends ChangeNotifier {
           StartupTimeline.mark('Rangées affichées (mémoire) : ${cached.length}');
           notifyListeners();
         }
+        _firstRowsPending = !hydratedFromCache;
       }
 
       final activeConfigs = _prefs.activeHomeSectionConfigs;
@@ -1379,6 +1385,12 @@ class HomeViewModel extends ChangeNotifier {
       await mapBounded<HomeSectionConfig, void>(seen, 3, loadConfigItem);
       if (_disposedVjod) return;
       if (rest.isNotEmpty) StartupTimeline.mark('Rangées à l’écran chargées');
+      // Kept without waiting for the hidden rows: Home closed before them
+      // would start from nothing again.
+      if (_firstRowsPending) {
+        _firstRowsPending = false;
+        if (_kidsMode == kids) _saveRowCache();
+      }
       await mapBounded<HomeSectionConfig, void>(rest, 3, loadConfigItem);
       if (_disposedVjod) return;
 

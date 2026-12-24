@@ -46,7 +46,13 @@ class _Cache extends Fake implements HomeRowCacheStore {
   Future<List<HomeRow>?> read(String cacheKey) async => cached;
 
   @override
-  Future<void> write(String cacheKey, List<HomeRow> rows) async {}
+  Future<void> write(String cacheKey, List<HomeRow> rows) async => written.add([
+    for (final row in rows)
+      if (row.items.isNotEmpty) row.id,
+  ]);
+
+  /// Les rangées gardées, à chaque écriture.
+  final written = <List<String>>[];
 }
 
 HomeSectionConfig collection(int n) => HomeSectionConfig.pluginDynamic(
@@ -86,6 +92,8 @@ void main() {
   late List<String> loaded;
   late Set<String> silent;
   late Set<String> broken;
+  late Map<String, Completer<void>> slow;
+  late _Cache cache;
   Completer<void>? gate;
 
   setUpAll(() => registerFallbackValue(HomeSectionPluginSource.collections));
@@ -118,6 +126,7 @@ void main() {
     loaded = [];
     silent = {};
     broken = {};
+    slow = {};
     gate = null;
     source = _DataSource();
     when(
@@ -134,6 +143,7 @@ void main() {
       final id = invocation.namedArguments[#rowId] as String;
       loaded.add(id);
       await gate?.future;
+      await slow[id]?.future;
       if (broken.contains(id)) throw StateError('la source ne répond pas');
       return silent.contains(id)
           ? HomeRow(id: id, title: id, rowType: HomeRowType.pluginDynamic)
@@ -156,7 +166,7 @@ void main() {
       client: client,
       mediaBarViewModel: mediaBar,
       multiServerRepo: _MultiServer(),
-      cacheStore: _Cache(cached),
+      cacheStore: cache = _Cache(cached),
     );
     addTearDown(vm.dispose);
     return vm;
@@ -188,6 +198,32 @@ void main() {
     // Huit rangées se voient : la 7, les 8 à 11 qui la suivent et attendent
     // qu'on défile, puis 1 à 3. Le reste est derrière « Plus d'idées ».
     expect(loaded, [for (final n in [7, 1, 2, 3, 0, 4, 5, 6]) idOf(n)]);
+  });
+
+  test('première ouverture : gardée dès que l’écran est plein, jamais avant', () async {
+    await prefs.set(UserPreferences.vjodHomeHidden, idOf(0));
+    slow = {idOf(0): Completer<void>(), idOf(1): Completer<void>()};
+    final vm = model();
+    final loading = vm.load();
+    await pumpEventQueue();
+    // Une rangée arrive par un autre chemin pendant que l'écran se remplit :
+    // gardée seule, elle ferait passer les autres pour vides.
+    vm.loadSectionsNear(vm.rows.sublist(8, 9));
+    await pumpEventQueue();
+    expect(loaded, contains(idOf(8)));
+    expect(cache.written, isEmpty);
+
+    // La rangée masquée n'a pas répondu : fermer maintenant ne perd rien de
+    // ce qui se voyait.
+    slow[idOf(1)]!.complete();
+    await pumpEventQueue();
+    expect(cache.written, [
+      [for (var n = 1; n <= 8; n++) idOf(n)],
+    ]);
+
+    slow[idOf(0)]!.complete();
+    await loading;
+    expect(cache.written.last, [for (var n = 0; n <= 8; n++) idOf(n)]);
   });
 
   test('loads a deferred section once its row comes near', () async {
