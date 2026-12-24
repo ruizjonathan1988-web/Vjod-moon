@@ -78,8 +78,9 @@ class VideoMiniPlayerController {
 
   bool get isMinimized => _minimized;
 
-  /// Whether a player screen opening now takes over a video left in the bar.
-  bool get holdsSession => _holdsSession;
+  /// The item the viewer asked to stop after, for the player screen to find
+  /// again when the video comes back out of the bar.
+  Object? stopAfter;
 
   /// Whether the bar shows: minimized, with no player route on screen.
   final ValueNotifier<bool> visible = ValueNotifier<bool>(false);
@@ -102,7 +103,8 @@ class VideoMiniPlayerController {
   /// identity: when the video sits behind a transparent Flutter window the
   /// session moves here instead of being torn down, so the HDR picture, and
   /// the display mode with it, carry on into the thumbnail.
-  void minimize({Object? screen}) {
+  void minimize({Object? screen, Object? stopAfter}) {
+    this.stopAfter = stopAfter;
     _minimized = true;
     _holdsSession = true;
     final backend = hdrBackend;
@@ -175,6 +177,7 @@ class VideoMiniPlayerController {
 
   void _end() {
     _holdsSession = false;
+    stopAfter = null;
     hdrHole.value = null;
     final backend = hdrBackend;
     if (backend != null) unawaited(backend.releaseNativeHdrPresenter(this));

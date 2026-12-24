@@ -355,7 +355,11 @@ void main() {
   });
 
   group('arrêter', () {
-    Future<void> open(WidgetTester tester, {int episodes = 1}) async {
+    Future<void> open(
+      WidgetTester tester, {
+      int episodes = 1,
+      void Function()? before,
+    }) async {
       for (final channel in [
         const MethodChannel('window_manager'),
         SystemChannels.platform,
@@ -374,6 +378,7 @@ void main() {
       manager.queueService.setQueue([
         for (var i = 1; i <= episodes; i++) _episode('e$i', 'Épisode $i'),
       ]);
+      before?.call();
       await pumpPlayer(tester);
       manager.state
         ..setPlaying(true)
@@ -458,11 +463,29 @@ void main() {
     testWidgets('« fin de l’épisode » tient après le mini-lecteur', (
       tester,
     ) async {
-      manager.autoAdvanceEnabled = false;
-      VideoMiniPlayerController.instance.minimize();
-      await open(tester, episodes: 2);
+      final mini = VideoMiniPlayerController.instance;
+      await open(
+        tester,
+        episodes: 2,
+        before: () =>
+            mini.minimize(stopAfter: manager.queueService.currentItem),
+      );
 
       expect(manager.autoAdvanceEnabled, isFalse);
+      await close(tester);
+    });
+
+    testWidgets('« fin de l’épisode » ne passe pas à un autre titre', (
+      tester,
+    ) async {
+      final mini = VideoMiniPlayerController.instance;
+      await open(
+        tester,
+        episodes: 2,
+        before: () => mini.minimize(stopAfter: _episode('autre', 'Autre')),
+      );
+
+      expect(manager.autoAdvanceEnabled, isTrue);
       await close(tester);
     });
 

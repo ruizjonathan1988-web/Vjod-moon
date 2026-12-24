@@ -765,9 +765,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // presenter claim below, so the window is never torn down in between.
     final miniPlayer = VideoMiniPlayerController.instance;
     // « Fin de l'épisode », choisi avant de réduire le lecteur, tient toujours.
-    if (miniPlayer.holdsSession &&
-        !_manager.autoAdvanceEnabled &&
-        _prefs.get(UserPreferences.autoplayNextEpisode)) {
+    // Pas pour un autre titre lancé entre-temps.
+    final stopAfter = miniPlayer.stopAfter;
+    miniPlayer.stopAfter = null;
+    if (stopAfter != null &&
+        identical(stopAfter, _manager.queueService.currentItem)) {
       _sleepStep = -1;
     }
     miniPlayer.playerScreenOpened(this);
@@ -3284,7 +3286,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // Set before the awaits below: if the route goes away during them, the
     // dispose that skips the stop still leaves a bar to control playback.
     _isMinimizing = true;
-    VideoMiniPlayerController.instance.minimize(screen: this);
+    VideoMiniPlayerController.instance.minimize(
+      screen: this,
+      stopAfter: _sleepStep == -1 ? _manager.queueService.currentItem : null,
+    );
     // The next up card goes with the screen, and a pending card would keep
     // the manager from advancing on its own.
     _manager.suppressAutoNext = false;

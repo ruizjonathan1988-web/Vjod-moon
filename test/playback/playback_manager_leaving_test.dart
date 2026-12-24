@@ -397,6 +397,19 @@ void main() {
     await sub.cancel();
   });
 
+  test('a library that announces too little still stops at its end', () async {
+    manager.autoAdvanceEnabled = false;
+    await manager.playItems([
+      _Item('e1', runtime: const Duration(minutes: 25)),
+      _Item('e2'),
+    ]);
+    reachEnd(const Duration(minutes: 25));
+    await _settle();
+
+    expect(backend.playedUrls, hasLength(1));
+    expect(service.stopPositions, hasLength(1));
+  });
+
   group('a file shorter than the library says', () {
     test('goes on to the next item at its own end', () async {
       await manager.playItems([
