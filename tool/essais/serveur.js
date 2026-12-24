@@ -22,7 +22,7 @@ const ti = id => {
   const t = T[id], f = t.t === 'film', n = Object.keys(T).indexOf(id) % 9 + 1;
   const o = { Name: t.n, SortName: t.n, Type: f ? 'Movie' : 'Series', IsFolder: !f, MediaType: f ? 'Video' : 'Unknown', ProductionYear: t.y, PremiereDate: t.y + '-05-12T00:00:00Z', DateCreated: '2026-12-0' + n + 'T00:00:00Z', Genres: [t.g], GenreItems: [{ Name: t.g, Id: hx('g' + t.g.slice(0, 5)) }], Overview: t.syn, CommunityRating: Number(t.r.split(',').join('.')), CriticRating: 94, RunTimeTicks: tk(t.d),
     People: ['A. Morel', 'S. Kante', 'J. Vidal'].map((p, i) => ({ Name: p, Id: hx('p' + i), Role: ['Odile', 'Le capitaine', 'Rémi'][i], Type: 'Actor' })), Studios: [], Taglines: [], RemoteTrailers: [{ Url: 'https://example.com/x', Name: 'BA' }], ProviderIds: { Tmdb: String(1000 + Object.keys(T).indexOf(id)) }, UserData: P[id] ? prog(id, t.d) : f ? ud() : ud({ UnplayedItemCount: 5 }) };
-  if (f) { o.MediaSources = ms(id, t.d); o.MediaStreams = o.MediaSources[0].MediaStreams; } else { o.Status = 'Continuing'; o.ChildCount = t.se; o.RecursiveItemCount = 8; }
+  if (f) { o.MediaSources = ms(id, t.d); if (id === 'phare') { o.MediaSources[0].Name = '4K · FR / EN'; o.MediaSources.push({ ...ms(id, t.d)[0], Id: hx('pharehd'), Name: '1080p · FR' }); } o.MediaStreams = o.MediaSources[0].MediaStreams; } else { o.Status = 'Continuing'; o.ChildCount = t.se; o.RecursiveItemCount = 8; }
   return base(id, o);
 };
 const ep = (id, e) => {

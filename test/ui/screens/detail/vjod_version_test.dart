@@ -268,6 +268,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.text('Sources & langues'), findsOneWidget);
+    expect(find.text('Version courte'), findsNothing, reason: 'déjà dit dans le volet');
     await tester.tap(find.text('Serveur · Version longue'));
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
