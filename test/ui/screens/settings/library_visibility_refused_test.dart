@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -117,6 +118,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(refused), findsNothing);
   });
+
+  for (final (status, reason) in [
+    (403, 'ton compte n\'a pas le droit de le changer.'),
+    (500, 'le serveur a répondu une erreur (500).'),
+  ]) {
+    testWidgets('le serveur répond $status : c\'est ce qui est dit', (
+      tester,
+    ) async {
+      await open(tester);
+      await hide(tester);
+      final request = RequestOptions(path: '/Users/Configuration');
+      views.saves.single.completeError(
+        DioException.badResponse(
+          statusCode: status,
+          requestOptions: request,
+          response: Response<void>(requestOptions: request, statusCode: status),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Réglage pas enregistré : $reason'), findsOneWidget);
+      expect(find.text(refused), findsNothing);
+      expect(shown(tester), isTrue);
+
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+    });
+  }
 
   testWidgets('deux changements refusés : rien ne passe pour enregistré', (
     tester,
