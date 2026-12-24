@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 
@@ -10,6 +10,9 @@ import '../../auth/store/authentication_preferences.dart';
 import '../../auth/store/authentication_store.dart';
 import '../../preference/user_preferences.dart';
 import '../../util/pin_code_util.dart';
+import '../../util/vjod_text.dart';
+import '../../util/voice_command.dart';
+import '../widgets/floating_notification.dart';
 import 'app_router.dart';
 import 'destinations.dart';
 
@@ -19,6 +22,11 @@ import 'destinations.dart';
 /// first to the user the link pinned. Otherwise it waits for the first moment
 /// the app is authenticated and settled on Home.
 void navigateWhenReady(String route) {
+  // Two requests waiting for the same sign-in would both open, the older one
+  // over the newer.
+  _dropWaiting?.call();
+  _dropWaiting = null;
+
   final pinnedUserId = _pinnedUserId(route);
   if (_isAuthenticated()) {
     unawaited(_navigate(route, pinnedUserId));
@@ -26,10 +34,15 @@ void navigateWhenReady(String route) {
   }
 
   var done = false;
+  var asked = route;
+  final timers = <Timer>[];
   late final VoidCallback listener;
   void finish({required bool navigate}) {
     if (done) return;
     done = true;
+    for (final timer in timers) {
+      timer.cancel();
+    }
     appRouter.routerDelegate.removeListener(listener);
     // Defer off the router-notification call stack. The listener fires
     // synchronously inside the startup navigation to Home (the delegate
@@ -37,11 +50,12 @@ void navigateWhenReady(String route) {
     // would fight go_router mid-transition. A post-frame hop lets Home settle.
     if (navigate) {
       WidgetsBinding.instance.addPostFrameCallback(
-        (_) => unawaited(_navigate(route, pinnedUserId)),
+        (_) => unawaited(_navigate(asked, pinnedUserId)),
       );
     }
   }
 
+  _dropWaiting = () => finish(navigate: false);
   listener = () {
     if (_isAuthenticated() && _currentPath() == Destinations.home) {
       finish(navigate: true);
@@ -49,14 +63,84 @@ void navigateWhenReady(String route) {
   };
   appRouter.routerDelegate.addListener(listener);
 
+  timers.add(
+    Timer(const Duration(minutes: 1), () => asked = _searchedOnly(route)),
+  );
   // Detach only, never an early drop. This survives long PIN, login, and
   // server-select cold starts, and can't leak a listener if auth never lands.
-  Timer(const Duration(minutes: 5), () => finish(navigate: false));
+  timers.add(
+    Timer(const Duration(minutes: 5), () {
+      finish(navigate: false);
+      _say(
+        (context) => vjodText(
+          context,
+          fr: 'Ta demande date de plus de cinq minutes : refais-la.',
+          en: 'Your request is over five minutes old: ask again.',
+        ),
+      );
+    }),
+  );
 
   // Cold start with a pinned user: establish that stored session directly so
   // the profile picker isn't needed. Best effort and non blocking, so any gate
   // or failure falls through to the picker path above, which is unchanged.
-  unawaited(_pinUserIfRequested(route, onPinned: () => finish(navigate: true)));
+  unawaited(
+    _pinUserIfRequested(
+      route,
+      onPinned: () => finish(navigate: true),
+    ).whenComplete(() => _sayWaiting(() => done)),
+  );
+}
+
+/// Forgets the request still waiting for somebody to sign in.
+void Function()? _dropWaiting;
+
+/// « Mets Coco », said before a sign-in that took its time: Coco is looked
+/// for, but no film starts by itself long after it was asked for.
+String _searchedOnly(String route) {
+  final said = Uri.tryParse(route)?.queryParameters['voixcmd'];
+  if (said == null) return route;
+  return Uri(
+    path: Destinations.search,
+    queryParameters: {'query': VoiceCommand.parse(said)?.query ?? said},
+  ).toString();
+}
+
+/// Nobody is signed in once startup has settled: the sign-in pages say nothing
+/// of what brought the person here.
+Future<void> _sayWaiting(bool Function() done) async {
+  if (!await _startupSettled() || done() || _isAuthenticated()) return;
+  _say(
+    (context) => vjodText(
+      context,
+      fr: 'Connecte-toi : VJOD ouvrira ensuite ce que tu as demandé.',
+      en: 'Sign in: VJOD will then open what you asked for.',
+    ),
+  );
+}
+
+/// A link that opened VJOD and that it can't read.
+Future<void> sayUnknownLink() async {
+  await _startupSettled();
+  _say(
+    (context) => vjodText(
+      context,
+      fr: 'VJOD ne reconnaît pas ce lien.',
+      en: 'VJOD doesn’t recognize this link.',
+    ),
+  );
+}
+
+void _say(String Function(BuildContext context) text) {
+  final context = appRouter.routerDelegate.navigatorKey.currentContext;
+  if (context == null || !context.mounted) return;
+  FloatingNotification.show(
+    context,
+    'VJOD',
+    text(context),
+    null,
+    icon: Icons.link_rounded,
+  );
 }
 
 /// Cold-start user pin for a deep link that carried `userId`: establish that

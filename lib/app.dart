@@ -131,10 +131,13 @@ class _MoonfinAppState extends State<MoonfinApp> {
       _prefs.addListener(_syncSiriRemoteFromPrefs);
       SiriRemoteGlide.instance.attach();
     }
-    WatchNextService().startDeepLinkListener(navigateWhenReady);
+    WatchNextService().startDeepLinkListener(
+      navigateWhenReady,
+      onUnknown: sayUnknownLink,
+    );
     // OS-registered moonfin:// links. The service no-ops on platforms without
     // an app_links backend.
-    _deepLinks.startListener(navigateWhenReady);
+    _deepLinks.startListener(navigateWhenReady, onUnknown: sayUnknownLink);
   }
 
   void _syncThemeFromPrefs() {

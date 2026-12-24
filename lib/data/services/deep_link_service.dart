@@ -13,8 +13,12 @@ class DeepLinkService {
       !PlatformDetection.isWeb && !PlatformDetection.isAppleTV;
 
   /// Starts listening for `moonfin://` links, including the one the app was
-  /// launched with. [onRoute] receives an in-app route path.
-  void startListener(void Function(String route) onRoute) {
+  /// launched with. [onRoute] receives an in-app route path, [onUnknown] hears
+  /// about a link that leads nowhere.
+  void startListener(
+    void Function(String route) onRoute, {
+    void Function()? onUnknown,
+  }) {
     if (!_enabled) return;
     _subscription?.cancel();
     // uriLinkStream replays the launch link before live ones, so this is both
@@ -22,7 +26,11 @@ class DeepLinkService {
     _subscription = AppLinks().uriLinkStream.listen(
       (uri) {
         final route = routeForDeepLink(uri);
-        if (route != null) onRoute(route);
+        if (route != null) {
+          onRoute(route);
+        } else if (uri.scheme == 'moonfin' && uri.host.isNotEmpty) {
+          onUnknown?.call();
+        }
       },
       onError: (_) {},
     );

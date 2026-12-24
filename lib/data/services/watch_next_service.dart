@@ -266,15 +266,22 @@ class WatchNextService {
   /// What Android hands over that isn't a plain link: the Assistant's « mets
   /// Coco sur VJOD », the « VJOD TV » icon, a shared playlist, a launcher card.
   /// Only the cards belong to the television; the rest reaches phones too.
-  void startDeepLinkListener(void Function(String route) onRoute) {
+  /// [onUnknown] hears about what VJOD can't read.
+  void startDeepLinkListener(
+    void Function(String route) onRoute, {
+    void Function()? onUnknown,
+  }) {
     if (!PlatformDetection.isAndroid) return;
 
     void dispatch(String? url) {
       if (url == null) return;
       final uri = Uri.tryParse(url);
-      if (uri == null) return;
-      final route = DeepLinkService.routeForDeepLink(uri);
-      if (route != null) onRoute(route);
+      final route = uri == null ? null : DeepLinkService.routeForDeepLink(uri);
+      if (route != null) {
+        onRoute(route);
+      } else {
+        onUnknown?.call();
+      }
     }
 
     _channel.setMethodCallHandler((call) async {

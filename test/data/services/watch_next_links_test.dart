@@ -52,6 +52,23 @@ void main() {
         );
         expect(routes, ['/search?voixcmd=coco']);
       });
+
+      test('un partage sans lien ouvre VJOD, qui dit pourquoi rien ne vient', () async {
+        messenger.setMockMethodCallHandler(
+          channel,
+          (call) async =>
+              call.method == 'getInitialDeepLink' ? 'moonfin://tvadd' : null,
+        );
+        final routes = <String>[];
+        var unknown = 0;
+        WatchNextService().startDeepLinkListener(
+          routes.add,
+          onUnknown: () => unknown++,
+        );
+        await pumpEventQueue();
+        expect(routes, isEmpty);
+        expect(unknown, 1);
+      });
     });
   }
 }
