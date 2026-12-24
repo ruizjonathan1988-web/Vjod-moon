@@ -11,24 +11,11 @@ import '../../utils/blocked_ratings.dart';
 import '../home_highlights.dart' show familyGenreNames;
 import '../row_data_source.dart';
 
-/// La période des fêtes un jour donné : « Joyeux Noël » du 15 au 26 décembre,
-/// puis « Joyeuses fêtes » jusqu'au 1er janvier. [annee] est celle de ce Noël.
-class Fetes {
-  final int annee;
-  final bool noel;
-
-  const Fetes({required this.annee, required this.noel});
-
-  static Fetes? du(DateTime jour) {
-    if (jour.month == 12 && jour.day >= 15) {
-      return Fetes(annee: jour.year, noel: jour.day <= 26);
-    }
-    if (jour.month == 1 && jour.day == 1) {
-      return Fetes(annee: jour.year - 1, noel: false);
-    }
-    return null;
-  }
-}
+/// L'année de Noël si l'accueil des fêtes se montre ce [jour], sinon null.
+/// Du 15 au 27 décembre : il disparaît tout seul le 28 à minuit, à l'heure de
+/// l'appareil (demande de Jon, 24/12/2026).
+int? anneeDeNoel(DateTime jour) =>
+    jour.month == 12 && jour.day >= 15 && jour.day < 28 ? jour.year : null;
 
 /// Minuscules, sans accents ni ponctuation.
 @visibleForTesting

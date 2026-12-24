@@ -82,14 +82,12 @@ class _Client extends Fake implements MediaServerClient {
 }
 
 void main() {
-  test('Noël du 15 au 26, les fêtes jusqu\'au 1er janvier', () {
-    expect(Fetes.du(DateTime(2026, 12, 14, 23, 59)), isNull);
-    expect(Fetes.du(DateTime(2026, 12, 15))!.noel, isTrue);
-    expect(Fetes.du(DateTime(2026, 12, 26, 23))!.noel, isTrue);
-    expect(Fetes.du(DateTime(2026, 12, 27))!.noel, isFalse);
-    final an = Fetes.du(DateTime(2027, 1, 1, 12))!;
-    expect((an.noel, an.annee), (false, 2026));
-    expect(Fetes.du(DateTime(2027, 1, 2)), isNull);
+  test('l\'accueil de Noël disparaît tout seul le 28 à minuit', () {
+    expect(anneeDeNoel(DateTime(2026, 12, 14, 23, 59)), isNull);
+    expect(anneeDeNoel(DateTime(2026, 12, 15)), 2026);
+    expect(anneeDeNoel(DateTime(2026, 12, 27, 23, 59, 59)), 2026);
+    expect(anneeDeNoel(DateTime(2026, 12, 28)), isNull);
+    expect(anneeDeNoel(DateTime(2027, 1, 1)), isNull);
   });
 
   test('un film de Noël se reconnaît au titre ou au mot-clé', () {

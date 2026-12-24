@@ -295,14 +295,14 @@ class _DirectScreenState extends State<DirectScreen> {
             onSelect: (i) => setState(() => _filter = DirectFilter.values[i]),
           ),
           VjodFocusable(
-            onTap: () => context.go(Destinations.liveTvGuide),
+            onTap: () => context.navigateTopLevel(Destinations.liveTvGuide),
             builder: (context, focused) => VjodButton(
               label: 'Guide et chaînes',
               icon: Icons.view_list_rounded,
               light: focused,
               compact: isMobile,
               scale: s,
-              onTap: () => context.go(Destinations.liveTvGuide),
+              onTap: () => context.navigateTopLevel(Destinations.liveTvGuide),
             ),
           ),
           VjodFocusable(
@@ -317,14 +317,14 @@ class _DirectScreenState extends State<DirectScreen> {
             ),
           ),
           VjodFocusable(
-            onTap: () => context.go(Destinations.replay),
+            onTap: () => context.navigateTopLevel(Destinations.replay),
             builder: (context, focused) => VjodButton(
               label: 'Tout le replay',
               icon: Icons.replay_rounded,
               light: focused,
               compact: isMobile,
               scale: s,
-              onTap: () => context.go(Destinations.replay),
+              onTap: () => context.navigateTopLevel(Destinations.replay),
             ),
           ),
         ],
@@ -451,7 +451,7 @@ class _DirectScreenState extends State<DirectScreen> {
             status: 'Chaîne par chaîne, par catégorie',
             statusColor: vjodInk.withValues(alpha: 0.6),
             title: 'Tout le replay',
-            onTap: () => context.go(Destinations.replay),
+            onTap: () => context.navigateTopLevel(Destinations.replay),
           ),
         ],
       ));

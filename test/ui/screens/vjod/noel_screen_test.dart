@@ -140,7 +140,6 @@ void main() {
     WidgetTester tester, {
     Future<FilmsDeNoel> Function()? chercher,
     Size taille = _tele,
-    Fetes fetes = const Fetes(annee: 2026, noel: true),
     Widget accueil = const Text('ACCUEIL'),
   }) async {
     final tele = taille == _tele;
@@ -189,7 +188,7 @@ void main() {
           .push<String>(
             MaterialPageRoute(
               builder: (_) => NoelScreen(
-                fetes: fetes,
+                annee: 2026,
                 chercher: chercher ?? () async => _films,
               ),
             ),
@@ -439,10 +438,22 @@ void main() {
     expect(choisi(tester, 'noel-principal'), isTrue);
   });
 
-  testWidgets('après le 26, « Joyeuses fêtes »', (tester) async {
-    await ouvrir(tester, fetes: const Fetes(annee: 2026, noel: false));
-    expect(find.text('JOYEUSES FÊTES'), findsOneWidget);
-    expect(find.text('JOYEUX NOËL'), findsNothing);
+  testWidgets('on en sort par la croix au doigt, par Retour sur la télé', (
+    tester,
+  ) async {
+    await ouvrir(tester, taille: _foldFerme);
+    await tester.tap(find.byKey(const Key('noel-fermer')));
+    await tester.pumpAndSettle();
+    expect(find.byType(NoelScreen), findsNothing);
+    expect(find.text('ACCUEIL'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await ouvrir(tester);
+    expect(find.byKey(const Key('noel-fermer')), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(NoelScreen), findsNothing);
+    expect(find.text('ACCUEIL'), findsOneWidget);
   });
 
   for (final (nom, taille) in const [
@@ -520,7 +531,7 @@ void main() {
       expect(ecran, findsOneWidget);
       await accueil(tester, DateTime(2026, 12, 25, 9));
       expect(ecran, findsOneWidget);
-      await accueil(tester, DateTime(2027, 1, 2));
+      await accueil(tester, DateTime(2026, 12, 28));
       expect(ecran, findsNothing);
     });
 

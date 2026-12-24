@@ -33,7 +33,8 @@ class MediaBarViewModel extends ChangeNotifier {
       '${_client.baseUrl}|${_client.userId}|${_prefs.get(UserPreferences.mediaBarMode)}'
       '|${_prefs.get(UserPreferences.mediaBarContentType)}'
       '|${_prefs.get(UserPreferences.mediaBarItemCount)}'
-      '|${_prefs.get(UserPreferences.mediaBarSourceType)}';
+      '|${_prefs.get(UserPreferences.mediaBarSourceType)}'
+      '${_prefs.get(UserPreferences.kidsModeEnabled) ? '|kids' : ''}';
 
   final _ratings = <String, Map<String, double>>{};
   final _bookshelfDetails = <String, BookshelfDetail>{};
@@ -50,6 +51,7 @@ class MediaBarViewModel extends ChangeNotifier {
   late String _lastContentType;
   late String _lastItemCount;
   late String _lastSource;
+  late bool _lastKidsMode;
 
   List<MediaBarSlideItem> get items =>
       _state is MediaBarReady ? (_state as MediaBarReady).items : const [];
@@ -133,6 +135,7 @@ class MediaBarViewModel extends ChangeNotifier {
     _lastContentType = _prefs.get(UserPreferences.mediaBarContentType);
     _lastItemCount = _prefs.get(UserPreferences.mediaBarItemCount);
     _lastSource = _prefs.get(UserPreferences.mediaBarSourceType);
+    _lastKidsMode = _prefs.get(UserPreferences.kidsModeEnabled);
     _prefs.addListener(_onPrefsChanged);
     TonightService.instance.answersChanged.addListener(_onTonightChanged);
   }
@@ -173,34 +176,56 @@ class MediaBarViewModel extends ChangeNotifier {
     final contentType = _prefs.get(UserPreferences.mediaBarContentType);
     final itemCount = _prefs.get(UserPreferences.mediaBarItemCount);
     final source = _prefs.get(UserPreferences.mediaBarSourceType);
+    final kidsMode = _prefs.get(UserPreferences.kidsModeEnabled);
+    final kidsModeChanged = kidsMode != _lastKidsMode;
 
     if (mode != _lastMode ||
         contentType != _lastContentType ||
         itemCount != _lastItemCount ||
-        source != _lastSource) {
+        source != _lastSource ||
+        kidsModeChanged) {
       _lastMode = mode;
       _lastContentType = contentType;
       _lastItemCount = itemCount;
       _lastSource = source;
+      _lastKidsMode = kidsMode;
       _tonightRetries = 0;
-      load(force: true);
+      // The slides picked on the other side of Kids Mode go at once, those of
+      // a load still out included.
+      if (kidsModeChanged) _isLoading = false;
+      load(force: true, preserveCurrent: !kidsModeChanged);
     }
+  }
+
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    // A load still out belongs to the profile that is leaving: it must not be
+    // saved, since the client already answers for the next one.
+    _loadGeneration++;
     _prefs.removeListener(_onPrefsChanged);
     _tonightRetry?.cancel();
     TonightService.instance.answersChanged.removeListener(_onTonightChanged);
     super.dispose();
   }
 
+  /// Whether the last load failed, with or without older slides to show
+  /// instead: any [load] may then try again, [force] or not.
+  bool _failed = false;
+
   Future<void> load({
     BuildContext? context,
     bool preserveCurrent = true,
     bool force = false,
   }) async {
-    if (_state is! MediaBarLoading && !force) return;
+    if (_state is! MediaBarLoading && !_failed && !force) return;
     if (_isLoading) return;
     _isLoading = true;
     final loadGeneration = ++_loadGeneration;
@@ -213,13 +238,18 @@ class MediaBarViewModel extends ChangeNotifier {
     _galleryDetails.clear();
     _galleryDetailInFlight.clear();
     _ratingsInFlight.clear();
-    if (!preserveCurrent || previousReady == null) {
+    // A try nobody asked for leaves the « Réessayer » panel, and the focus on
+    // it, where they are.
+    if (!preserveCurrent ||
+        (previousReady == null && (force || _state is! MediaBarError))) {
       _state = const MediaBarLoading();
       notifyListeners();
     }
 
     try {
-      var fallback = previousReady;
+      // Kids Mode just changed: a failure must not bring back the slides
+      // picked for the other side.
+      var fallback = preserveCurrent ? previousReady : null;
       if (!_triedCache && previousReady == null) {
         _triedCache = true;
         final mode = _prefs.get(UserPreferences.mediaBarMode);
@@ -238,6 +268,7 @@ class MediaBarViewModel extends ChangeNotifier {
 
       final nextState = await _repository.loadItems();
       if (loadGeneration != _loadGeneration) return;
+      _failed = nextState is MediaBarError;
       StartupTimeline.mark('Bandeau à jour');
       if (nextState is MediaBarReady) {
         unawaited(_cache.write(_cacheKey(), nextState.items));
@@ -248,14 +279,7 @@ class MediaBarViewModel extends ChangeNotifier {
         return;
       }
 
-      if (nextState is MediaBarError &&
-          previousReady != null &&
-          preserveCurrent) {
-        _state = previousReady;
-      } else {
-        _state = nextState;
-      }
-
+      _state = nextState;
       notifyListeners();
 
       if (_state is MediaBarReady) {

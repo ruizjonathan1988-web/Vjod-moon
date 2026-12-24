@@ -51,6 +51,32 @@ void main() {
     });
   });
 
+  test('Ma TV redémarre pendant le match : les images reprennent', () {
+    fakeAsync((async) {
+      var up = false;
+      var tries = 0;
+      var sent = 0;
+      final b = ArenaBroadcast(
+        capture: () async => jpeg,
+        send: (_) async {
+          tries++;
+          if (!up) return (watchers: null, stop: false);
+          sent++;
+          return (watchers: 0, stop: false);
+        },
+        active: () => true,
+      )..start();
+      async.elapse(const Duration(minutes: 3));
+      expect(b.running, isTrue);
+      expect(tries, lessThan(15), reason: 'sans s’acharner');
+      up = true;
+      async.elapse(const Duration(seconds: 30));
+      expect(sent, greaterThan(0));
+      b.stop();
+      expect(async.pendingTimers, isEmpty);
+    });
+  });
+
   test('match fini, ou appareil qui ne sait pas : tout s’arrête', () {
     fakeAsync((async) {
       final done = ArenaBroadcast(

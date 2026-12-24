@@ -237,6 +237,7 @@ class SeerrngGamesClient {
     Map<String, Object> query = const {},
   }) => _send(
     () => _dio.get<Object?>(_url(path), queryParameters: query, options: _options()),
+    needsBody: true,
   );
 
   Future<Map<dynamic, dynamic>> _post(
@@ -264,8 +265,9 @@ class SeerrngGamesClient {
   );
 
   Future<Map<dynamic, dynamic>> _send(
-    Future<Response<Object?>> Function() call,
-  ) async {
+    Future<Response<Object?>> Function() call, {
+    bool needsBody = false,
+  }) async {
     final Response<Object?> response;
     try {
       response = await call();
@@ -280,6 +282,13 @@ class SeerrngGamesClient {
     final data = response.data;
     final body = data is Map ? data : const <dynamic, dynamic>{};
     if (status >= 200 && status < 300) {
+      // Une autre appli à cette adresse répond aussi « 200 », avec sa page :
+      // l'adresse passait pour bonne et remplaçait celle de Ma TV.
+      if (needsBody && data is! Map) {
+        throw const GameRequestsException(
+          'Ce n’est pas SeerrNG qui répond à cette adresse.',
+        );
+      }
       return body;
     }
     throw GameRequestsException(

@@ -119,6 +119,10 @@ abstract class GamesApi {
     void Function(int received, int total)? onProgress,
   });
 
+  /// Stops the [downloadRom] writing to [destPath], which then throws. An API
+  /// without support lets it finish.
+  void cancelRomDownload(String destPath) {}
+
   /// Streams GET /Moonfin/Games/{libraryId}/Bios/{biosId} to [destPath].
   Future<void> downloadBios(String libraryId, String biosId, String destPath);
 

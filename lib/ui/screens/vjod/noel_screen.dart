@@ -34,8 +34,8 @@ import '../detail/item_detail_screen.dart'
 const _logo = 'assets/images/vjod_logo.png';
 const _boitier = 'assets/images/vjod_noel.webp';
 
-/// À l'ouverture de l'Accueil, du 15 décembre au 1er janvier, une fois par
-/// jour et par profil.
+/// À l'ouverture de l'Accueil, du 15 au 27 décembre, une fois par jour et
+/// par profil.
 Future<void> maybeShowNoel(
   BuildContext context, {
   DateTime? now,
@@ -48,8 +48,8 @@ Future<void> maybeShowNoel(
     return;
   }
   final jour = now ?? DateTime.now();
-  final fetes = Fetes.du(jour);
-  if (fetes == null) return;
+  final annee = anneeDeNoel(jour);
+  if (annee == null) return;
   final getIt = GetIt.instance;
   final qui =
       profile ??
@@ -79,7 +79,7 @@ Future<void> maybeShowNoel(
   final destination = await navigateur.push<String>(
     MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => NoelScreen(fetes: fetes),
+      builder: (_) => NoelScreen(annee: annee),
     ),
   );
   if (destination == null) return;
@@ -91,13 +91,13 @@ Future<void> maybeShowNoel(
 enum _Etat { cherche, pret, vide, panne }
 
 class NoelScreen extends StatefulWidget {
-  final Fetes fetes;
+  final int annee;
 
   /// Remplace la recherche sur le serveur, pour les tests.
   @visibleForTesting
   final Future<FilmsDeNoel> Function()? chercher;
 
-  const NoelScreen({super.key, required this.fetes, this.chercher});
+  const NoelScreen({super.key, required this.annee, this.chercher});
 
   @override
   State<NoelScreen> createState() => _NoelScreenState();
@@ -416,7 +416,7 @@ class _NoelScreenState extends State<NoelScreen> {
         : math.min(l / 480, h / 970).clamp(0.72, 1.35);
     final corps = _corps(context, s, centre: !cote);
     final boitier = _Boitier(
-      annee: widget.fetes.annee,
+      annee: widget.annee,
       pret: _etat == _Etat.pret,
       scale: s,
     );
@@ -466,6 +466,20 @@ class _NoelScreenState extends State<NoelScreen> {
             ),
           ),
         ),
+        // Au doigt, une croix toujours visible ; sur télé, la touche Retour.
+        if (!PlatformDetection.isTV)
+          Positioned(
+            top: 4,
+            right: 4,
+            child: IconButton(
+              key: const Key('noel-fermer'),
+              iconSize: 28,
+              color: vjodInk,
+              tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+              icon: const Icon(Icons.close_rounded),
+              onPressed: _fermer,
+            ),
+          ),
         if (PlatformDetection.isTV && _etat == _Etat.pret)
           Positioned(
             right: marge,
@@ -492,37 +506,20 @@ class _NoelScreenState extends State<NoelScreen> {
   }
 
   Widget _titre(BuildContext context, double s, {required bool cote}) {
-    final noel = widget.fetes.noel;
-    final titre = noel
-        ? vjodText(
-            context,
-            fr: 'JOYEUX NOËL',
-            en: 'MERRY CHRISTMAS',
-            ru: 'С РОЖДЕСТВОМ',
-            zh: '圣诞快乐',
-          )
-        : vjodText(
-            context,
-            fr: 'JOYEUSES FÊTES',
-            en: 'HAPPY HOLIDAYS',
-            ru: 'С ПРАЗДНИКАМИ',
-            zh: '节日快乐',
-          );
-    final voeu = noel
-        ? vjodText(
-            context,
-            fr: 'JE VOUS SOUHAITE DE JOYEUSES FÊTES',
-            en: 'WISHING YOU HAPPY HOLIDAYS',
-            ru: 'ЖЕЛАЮ ВАМ СЧАСТЛИВЫХ ПРАЗДНИКОВ',
-            zh: '祝大家节日愉快',
-          )
-        : vjodText(
-            context,
-            fr: 'JE VOUS SOUHAITE UNE BELLE FIN D’ANNÉE',
-            en: 'WISHING YOU A WONDERFUL END OF YEAR',
-            ru: 'ЖЕЛАЮ ВАМ ЧУДЕСНОГО КОНЦА ГОДА',
-            zh: '祝大家岁末愉快',
-          );
+    final titre = vjodText(
+      context,
+      fr: 'JOYEUX NOËL',
+      en: 'MERRY CHRISTMAS',
+      ru: 'С РОЖДЕСТВОМ',
+      zh: '圣诞快乐',
+    );
+    final voeu = vjodText(
+      context,
+      fr: 'JE VOUS SOUHAITE DE JOYEUSES FÊTES',
+      en: 'WISHING YOU HAPPY HOLIDAYS',
+      ru: 'ЖЕЛАЮ ВАМ СЧАСТЛИВЫХ ПРАЗДНИКОВ',
+      zh: '祝大家节日愉快',
+    );
     return Column(
       children: [
         FittedBox(
@@ -534,7 +531,7 @@ class _NoelScreenState extends State<NoelScreen> {
         ),
         SizedBox(height: 4 * s),
         Text(
-          '$voeu (${widget.fetes.annee})',
+          '$voeu (${widget.annee})',
           textAlign: TextAlign.center,
           style: TextStyle(
             color: vjodInk.withValues(alpha: 0.72),

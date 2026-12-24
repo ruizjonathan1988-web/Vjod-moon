@@ -6,6 +6,7 @@ class HomeRefreshBus extends ValueNotifier<int> {
   HomeRefreshBus() : super(0);
 
   bool _pendingRefresh = false;
+  bool _pendingNewSectionsOnly = false;
   bool _newMediaBar = false;
   bool _newSectionsOnly = false;
 
@@ -31,7 +32,10 @@ class HomeRefreshBus extends ValueNotifier<int> {
     return newSectionsOnly;
   }
 
-  void requestAfterNavigation() {
+  void requestAfterNavigation({bool newSectionsOnly = false}) {
+    // Asked for more than once, the fuller request wins.
+    _pendingNewSectionsOnly =
+        newSectionsOnly && (!_pendingRefresh || _pendingNewSectionsOnly);
     _pendingRefresh = true;
   }
 
@@ -39,15 +43,17 @@ class HomeRefreshBus extends ValueNotifier<int> {
     if (hasListeners) {
       request(newSectionsOnly: newSectionsOnly);
     } else {
-      requestAfterNavigation();
+      requestAfterNavigation(newSectionsOnly: newSectionsOnly);
     }
   }
 
-  bool consumePending() {
+  /// What was asked for while Home wasn't there, told once; null when nothing
+  /// was.
+  ({bool newSectionsOnly})? consumePending() {
     if (!_pendingRefresh) {
-      return false;
+      return null;
     }
     _pendingRefresh = false;
-    return true;
+    return (newSectionsOnly: _pendingNewSectionsOnly);
   }
 }

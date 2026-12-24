@@ -247,9 +247,7 @@ final appRouter = GoRouter(
     // The hard gate for Kids Mode. Hiding a nav entry is presentation, but a
     // deep link reaches these screens without one.
     if (getIt<UserPreferences>().get(UserPreferences.kidsModeEnabled) &&
-        (path.startsWith('/admin') ||
-            path.startsWith('/seerr') ||
-            path.startsWith('/live-tv'))) {
+        Destinations.closedInKidsMode(path)) {
       return Destinations.home;
     }
 
@@ -643,6 +641,8 @@ final appRouter = GoRouter(
         final forceEmulatorJs =
             state.uri.queryParameters['backend'] == 'emulatorjs';
         final hardwareRenderingEnabled = state.uri.queryParameters['hw'] != '0';
+        final netplay = NetplaySetup.fromQuery(state.uri.queryParameters);
+        final arena = ArenaMatchRef.fromQuery(state.uri.queryParameters);
         return _opaqueFullScreenPage<void>(
           state: state,
           // Native libretro or the EmulatorJS WebView: forced where only one
@@ -651,9 +651,14 @@ final appRouter = GoRouter(
           // (a PSP or N64 title on the bundled Apple targets).
           // RomM plays in the native player, except on the web (no native
           // player there): VJOD 5.62 lends it the Moonbase EmulatorJS shell.
+          // An online or Arena match only exists in the native player.
           child:
-              (isRommLibrary(libraryId) && nativeGameBackendSupported) ||
-                  (!forceEmulatorJs && usesNativeGameBackendFor(core))
+              opensNativeGamePlayer(
+                core,
+                romm: isRommLibrary(libraryId),
+                forceEmulatorJs: forceEmulatorJs,
+                together: netplay != null || arena != null,
+              )
               ? NativeGamePlayerScreen(
                   libraryId: libraryId,
                   gameId: gameId,
@@ -661,8 +666,8 @@ final appRouter = GoRouter(
                   gameName: state.uri.queryParameters['name'],
                   startFresh: startFresh,
                   hardwareRenderingEnabled: hardwareRenderingEnabled,
-                  netplay: NetplaySetup.fromQuery(state.uri.queryParameters),
-                  arena: ArenaMatchRef.fromQuery(state.uri.queryParameters),
+                  netplay: netplay,
+                  arena: arena,
                 )
               : GameEmulatorScreen(
                   libraryId: libraryId,

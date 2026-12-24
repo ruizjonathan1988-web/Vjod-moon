@@ -1,10 +1,11 @@
 /// La page manette envoyée aux téléphones par la box (« Tout le monde
 /// joue »). Une seule page, sans fichier externe : elle marche sans Internet.
 ///
-/// Elle se connecte en WebSocket à /ws avec le code secret du QR code, et
-/// envoie {"b": boutons, "x": joystick X, "y": joystick Y} à chaque
-/// changement (et une fois par seconde, au cas où), ou {"m": 1} pour le
-/// bouton pause.
+/// Elle se connecte en WebSocket à /ws avec le code secret du QR code et un
+/// nom tiré au hasard que ce téléphone garde (il retrouve sa place s'il
+/// revient). Elle envoie {"b": boutons, "x": joystick X, "y": joystick Y} à
+/// chaque changement, et une fois par seconde pour dire qu'elle est toujours
+/// là (voir PhonePadServer.silence), ou {"m": 1} pour le bouton pause.
 const String phonePadPageHtml = r'''<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -59,18 +60,25 @@ html,body{margin:0;height:100%;background:#0d0f14;color:#fff;font-family:system-
   var knob=document.getElementById('knob');
   var stick=document.getElementById('stick');
   var colors=['#ff5a5f','#3d9bff','#2fd07a','#ffc83d'];
-  var ws=null,done=false,mask=0,sx=0,sy=0,last='';
+  var ws=null,done=false,full=false,mask=0,sx=0,sy=0,last='';
   var touches={},stickId=null;
+  var id='';
+  try{id=localStorage.getItem('vjod-manette')||'';}catch(_){}
+  if(!id){
+    id=Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
+    try{localStorage.setItem('vjod-manette',id);}catch(_){}
+  }
   function say(t,p){status.innerHTML=t;if(p)status.style.setProperty('--c',colors[(p-1)%4]);}
   function connect(){
-    ws=new WebSocket('ws://'+location.host+'/ws?k='+encodeURIComponent(key));
+    ws=new WebSocket('ws://'+location.host+'/ws?k='+encodeURIComponent(key)+'&id='+encodeURIComponent(id));
     ws.onmessage=function(e){
       var m={};try{m=JSON.parse(e.data)}catch(_){}
-      if(m.p){say('<b>Joueur '+m.p+'</b>Regarde l\'écran !',m.p);if(navigator.vibrate)navigator.vibrate([60,40,60]);}
-      else if(m.full){done=true;say('La partie est complète (4 joueurs).');}
+      if(m.p){full=false;say('<b>Joueur '+m.p+'</b>Regarde l\'écran !',m.p);if(navigator.vibrate)navigator.vibrate([60,40,60]);}
+      else if(m.full){full=true;say('La partie est complète (4 joueurs).<br>Reste là : la première place libre est pour toi.');}
+      else if(m.twice){done=true;say('Ta manette est ouverte dans une autre page.');}
       else if(m.bye){done=true;say('La partie est terminée.<br>Merci d\'avoir joué !');}
     };
-    ws.onclose=function(){ws=null;if(!done){say('Connexion perdue, je réessaie…');setTimeout(connect,1000);}};
+    ws.onclose=function(){ws=null;if(done)return;if(!full)say('Connexion perdue, je réessaie…');setTimeout(connect,full?3000:1000);};
   }
   function send(force){
     var msg=JSON.stringify({b:mask,x:sx,y:sy});

@@ -10,6 +10,7 @@ import sys
 
 def lire(chemin):
     suites, tests, erreurs, fins, bloques = {}, {}, {}, {}, {}
+    dites = {}
     try:
         lignes = open(chemin, encoding="utf-8", errors="replace").read().splitlines()
     except OSError as e:
@@ -33,10 +34,23 @@ def lire(chemin):
             erreurs.setdefault(e["testID"], []).append(
                 (e.get("error", ""), e.get("stackTrace", ""))
             )
+        elif genre == "print" and "EXCEPTION CAUGHT" in e.get("message", ""):
+            dites.setdefault(e["testID"], []).append(e["message"])
         elif genre == "testDone":
             fins[e["testID"]] = e
             bloques.pop(e["testID"], None)
+    # Un test d'écran écrit sa vraie raison à part et ne laisse ici que « See
+    # exception logs above ».
+    for ident, messages in dites.items():
+        if any("See exception logs above" in erreur for erreur, _ in erreurs.get(ident, [])):
+            erreurs[ident] = [(cause(m), "") for m in messages]
     return tests, erreurs, fins, bloques
+
+
+def cause(message):
+    """Le début d'une exception de Flutter, sans son cadre ni ses lignes vides."""
+    lignes = [l.rstrip() for l in message.splitlines()]
+    return "\n".join(l for l in lignes if l and "EXCEPTION CAUGHT" not in l and set(l) != {"═"})
 
 
 def court(chemin):

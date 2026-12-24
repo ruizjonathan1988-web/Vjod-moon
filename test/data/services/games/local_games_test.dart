@@ -114,6 +114,24 @@ void main() {
   });
 
   group('scan d\'un dossier', () {
+    // Ils étaient recopiés dans la mémoire de l'appareil au premier jeu lancé.
+    test('un jeu dans un format non lu n\'est pas pris pour un BIOS', () async {
+      write('PSP/Daxter.cso');
+      write('PSP/ppge_atlas.zim', 'bios');
+      write('PSP/Patapon.chd');
+      write('PSP/Lumines.7z');
+      write('PSP/Tekken.dat').openSync(mode: FileMode.append)
+        ..truncateSync(33 * 1024 * 1024)
+        ..closeSync();
+
+      final scan = await scanLocalGames(tmp);
+      expect(scan.games.single.biosPaths, [abs('PSP/ppge_atlas.zim')]);
+      expect(scan.skipped, 3);
+      // Patapon.chd et Lumines.7z se disent ; Tekken.dat n'est pas un jeu.
+      expect(scan.unsupported, 2);
+      expect(scan.archives, 1);
+    });
+
     test('jeux, BIOS, .cue, .m3u, fichiers inconnus et cachés', () async {
       write('SNES/Super Mario World (USA) [!].sfc', 'snes rom');
       write('SNES/readme.txt');
@@ -156,6 +174,8 @@ void main() {
       ]));
       // readme.txt, inconnu.xyz, Jeu.iso. Hidden files are not counted.
       expect(scan.skipped, 3);
+      // Jeu.iso se lit : il lui manque seulement le dossier de sa console.
+      expect(scan.unsupported, 0);
 
       final mario = byTitle['Super Mario World']!;
       expect(mario.system, 'snes');
@@ -308,6 +328,23 @@ void main() {
     await reloaded.setRoot(null);
     expect(reloaded.rootPath, isNull);
     expect(reloaded.games, isEmpty);
+  });
+
+  test('LocalGamesStore : les fichiers écartés se retiennent', () async {
+    final support = Directory(p.join(tmp.path, 'support'));
+    write('roms/Mega Drive/Sonic.7z');
+    write('roms/Mega Drive/notes.txt');
+    final store = LocalGamesStore(storageDirectory: () async => support);
+    await store.setRoot(p.join(tmp.path, 'roms'));
+    expect(store.games, isEmpty);
+    expect(store.unsupportedFiles, 1);
+
+    final reloaded = LocalGamesStore(storageDirectory: () async => support);
+    await reloaded.load();
+    expect(reloaded.unsupportedFiles, 1);
+    expect(reloaded.unsupportedArchives, 1);
+    await reloaded.setRoot(null);
+    expect(reloaded.unsupportedFiles, 0);
   });
 
   test('LocalGamesStore : nouvelle recherche seulement après 10 minutes',

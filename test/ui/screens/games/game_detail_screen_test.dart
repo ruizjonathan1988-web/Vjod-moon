@@ -15,9 +15,13 @@ import 'package:moonfin/data/services/retro_artwork/retro_artwork_transport.dart
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/navigation/destinations.dart';
+import 'package:moonfin/ui/navigation/route_lifecycle_observer.dart';
 import 'package:moonfin/ui/screens/games/game_detail_screen.dart';
 import 'package:moonfin/ui/widgets/game/retro_artwork_image.dart';
 import 'package:moonfin/util/game_cores.dart';
+import 'package:moonfin/util/games/game_exit_notice.dart';
+import 'package:moonfin/util/games/romm.dart';
+import 'package:moonfin/util/games/romm_service.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -302,6 +306,138 @@ void main() {
     ).called(greaterThan(0));
   });
 
+  testWidgets('sans réponse, la fiche propose de réessayer', (tester) async {
+    var down = true;
+    when(() => gamesApi.getGame('library', 'game')).thenAnswer((_) async {
+      if (down) throw StateError('coupé');
+      return _gameDetail();
+    });
+    await pumpDetailScreen(tester);
+    expect(find.text('BurgerTime'), findsNothing);
+
+    down = false;
+    await tester.tap(find.byType(FilledButton));
+    for (var i = 0; i < 3; i++) {
+      await tester.pump();
+    }
+    expect(find.text('BurgerTime'), findsWidgets);
+  });
+
+  testWidgets('deux jeux de la même console : elle n\'est lue qu\'une fois', (
+    tester,
+  ) async {
+    when(
+      () => gamesApi.getGame('library', 'autre'),
+    ).thenAnswer((_) async => _gameDetail(id: 'autre', title: 'Pac-Man'));
+    await pumpDetailScreen(tester);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const GameDetailScreen(libraryId: 'library', gameId: 'autre'),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Pac-Man'), findsWidgets);
+    verify(() => gamesApi.getGames('library', system: 'MAME')).called(1);
+  });
+
+  testWidgets('un jeu RomM montre le nom de sa console, pas son numéro', (
+    tester,
+  ) async {
+    // La rangée « Plus de jeux » lit les réglages, toujours là dans l'appli.
+    await _registerInstalledCores(const []);
+    when(() => gamesApi.getGame('library', 'game')).thenAnswer(
+      (_) async => const GameDetail(
+        id: 'game',
+        title: 'Zelda',
+        system: '19',
+        systemName: 'Super Nintendo',
+        core: 'snes',
+        fileName: 'zelda.sfc',
+        sizeBytes: 1,
+        bios: [],
+      ),
+    );
+    when(
+      () => gamesApi.getGames('library', system: '19'),
+    ).thenAnswer(
+      (_) async => const [
+        GameSummary(
+          id: 'x',
+          title: 'Metroid',
+          system: '19',
+          core: 'snes',
+          fileName: 'metroid.sfc',
+        ),
+      ],
+    );
+    await pumpDetailScreen(tester);
+    await tester.pump();
+    expect(find.text('Super Nintendo'), findsWidgets);
+    expect(find.text('Plus de jeux Super Nintendo'), findsOneWidget);
+    expect(find.text('19'), findsNothing);
+  });
+
+  // Avant le premier téléchargement du moteur, la fiche cherchait la
+  // sauvegarde du lecteur web et disait « Jouer » au lieu de « Continuer ».
+  testWidgets('un jeu RomM retrouve sa sauvegarde sur un appareil neuf', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await _registerInstalledCores(const []);
+    when(() => gamesApi.getGame('library', 'game')).thenAnswer(
+      (_) async => const GameDetail(
+        id: 'game',
+        title: 'Zelda',
+        system: '19',
+        systemName: 'Super Nintendo',
+        fromRomm: true,
+        core: 'snes',
+        fileName: 'zelda.sfc',
+        sizeBytes: 1,
+        bios: [],
+      ),
+    );
+    when(
+      () => gamesApi.getSave('lr-snes-game'),
+    ).thenAnswer((_) async => const [1]);
+    await pumpDetailScreen(tester);
+    await tester.pump();
+    expect(find.text('Continuer'), findsOneWidget);
+    expect(find.textContaining('Émulateur intégré'), findsWidgets);
+    expect(find.textContaining('WebView'), findsNothing);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('RomM a gardé une autre partie : c\'est dit en ouvrant la fiche', (
+    tester,
+  ) async {
+    await _registerInstalledCores(const []);
+    when(() => gamesApi.getGame('library', 'game')).thenAnswer(
+      (_) async => const GameDetail(
+        id: '42',
+        title: 'Zelda',
+        system: '19',
+        systemName: 'Super Nintendo',
+        fromRomm: true,
+        core: 'snes',
+        fileName: 'zelda.sfc',
+        sizeBytes: 1,
+        bios: [],
+      ),
+    );
+    RommGamesApi.setResumeNotice(42, rommAsideOursMessage);
+    await pumpDetailScreen(tester);
+    await tester.pump();
+    expect(find.text(rommAsideOursMessage), findsOneWidget);
+    expect(RommGamesApi.takeResumeNotice('42'), isNull);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   testWidgets('opening a game focuses the primary action once it loads', (
     tester,
   ) async {
@@ -382,6 +518,64 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(opened.toSet(), {'/game-player/library/game'});
+  });
+
+  // Z5-45 : la fiche ne relisait pas la sauvegarde.
+  testWidgets('au retour d\'une première partie, « Jouer » devient « Continuer »', (
+    tester,
+  ) async {
+    await _registerInstalledCores(const ['fbneo']);
+    List<int>? stored;
+    when(() => gamesApi.getSave(any())).thenAnswer((_) async => stored);
+    final router = GoRouter(
+      initialLocation: Destinations.gameDetailOf('library', 'game'),
+      observers: [routeLifecycleObserver],
+      routes: [
+        GoRoute(
+          path: Destinations.gameDetail,
+          builder: (_, _) =>
+              const GameDetailScreen(libraryId: 'library', gameId: 'game'),
+        ),
+        GoRoute(
+          path: Destinations.gamePlayer,
+          builder: (_, _) => const Text('en jeu'),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      MaterialApp.router(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        routerConfig: router,
+      ),
+    );
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await settle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Jouer'));
+    await settle();
+    expect(find.text('en jeu'), findsOneWidget);
+
+    // La partie est rangée, mais RomM ne l'a pas reçue.
+    stored = const [1, 2, 3];
+    RommGamesApi.lastSaveKeptHere = true;
+    addTearDown(() => RommGamesApi.lastSaveKeptHere = false);
+    // Et un réglage changé en quittant n'est pas parti non plus.
+    GameExitNotice.keep('game', 'Réglage pas enregistré.');
+    router.pop();
+    await settle();
+    expect(find.widgetWithText(FilledButton, 'Continuer'), findsOneWidget);
+    expect(find.text(rommSaveKeptMessage), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    await settle();
+    expect(find.text('Réglage pas enregistré.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    await settle();
   });
 
   testWidgets('a failed save check offers a retry before launch', (
