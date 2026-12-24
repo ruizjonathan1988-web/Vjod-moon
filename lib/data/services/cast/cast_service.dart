@@ -39,6 +39,7 @@ class CastService {
   static const _doneAfter = 12;
   static const _silentAfter = 60;
   int _quietPolls = 0;
+  int _pollSession = 0;
   bool _seenPlaying = false;
 
   /// Latest receiver-side failure. A load request reports success as soon as
@@ -142,10 +143,11 @@ class CastService {
     _missedPolls = 0;
     _quietPolls = 0;
     _seenPlaying = false;
-    unawaited(_pollRemoteState(kind, pollable));
+    final session = _pollSession;
+    unawaited(_pollRemoteState(kind, pollable, session));
     _remotePollTimer = Timer.periodic(
       _remotePollInterval,
-      (_) => unawaited(_pollRemoteState(kind, pollable)),
+      (_) => unawaited(_pollRemoteState(kind, pollable, session)),
     );
   }
 
@@ -161,13 +163,16 @@ class CastService {
   Future<void> _pollRemoteState(
     CastTargetKind kind,
     PollableRemoteState pollable,
+    int session,
   ) async {
-    if (activeKindNotifier.value != kind) return;
+    // An answer to the previous sending says nothing about this one.
+    bool stale() => activeKindNotifier.value != kind || session != _pollSession;
+    if (stale()) return;
     try {
       final snapshot = await pollable.fetchRemoteSnapshot(kind);
       // The target can be dropped while the request is out, and writing then
       // would light the mini player back up for a session nobody is on.
-      if (activeKindNotifier.value != kind) return;
+      if (stale()) return;
       if (snapshot == null) {
         _onRemotePollMissed(kind);
         return;
@@ -178,21 +183,22 @@ class CastService {
       remoteVolumeNotifier.value = snapshot.volume;
       if (snapshot.state == null) {
         // Between two episodes too, which is why it takes a minute.
-        _letGoWhenQuiet(kind, _seenPlaying ? _doneAfter : _silentAfter);
+        if (++_quietPolls >= (_seenPlaying ? _doneAfter : _silentAfter)) {
+          _letGo(kind);
+        }
       } else {
         _seenPlaying = true;
         _quietPolls = 0;
       }
     } catch (_) {
-      if (activeKindNotifier.value == kind) _onRemotePollMissed(kind);
+      if (!stale()) _onRemotePollMissed(kind);
     }
   }
 
   /// Nothing says a session is over. Without this the bar stays for good, the
   /// server is asked every few seconds, and this device's own player keeps
   /// behaving as if it were casting.
-  void _letGoWhenQuiet(CastTargetKind kind, int after) {
-    if (++_quietPolls < after) return;
+  void _letGo(CastTargetKind kind) {
     castDiag('receiver done (${kind.name})');
     _forgetReceiver();
   }
@@ -211,8 +217,11 @@ class CastService {
   /// saying it plays. Polling goes on for a while, so a network that drops
   /// comes back by itself.
   void _onRemotePollMissed(CastTargetKind kind) {
-    _letGoWhenQuiet(kind, _silentAfter);
-    if (++_missedPolls != _remoteGoneAfter) return;
+    if (++_missedPolls >= _silentAfter) {
+      _letGo(kind);
+      return;
+    }
+    if (_missedPolls != _remoteGoneAfter) return;
     castDiag('receiver gone (${kind.name})', level: LogLevel.warning);
     remoteStateNotifier.value = null;
     // Cleared first: the same words a second time would not notify anyone.
@@ -221,6 +230,7 @@ class CastService {
   }
 
   void _stopRemotePolling() {
+    _pollSession++;
     _remotePollTimer?.cancel();
     _remotePollTimer = null;
   }

@@ -112,6 +112,19 @@ void main() {
     await cast.dispose();
   });
 
+  testWidgets('réseau coupé une minute, puis entre deux épisodes : le lien tient', (
+    tester,
+  ) async {
+    await send(tester);
+    tv.snapshot = null;
+    await tester.pump(const Duration(seconds: 70));
+    tv.snapshot = const RemotePlaybackSnapshot();
+    await tester.pump(const Duration(seconds: 20));
+
+    expect(cast.activeKind, CastTargetKind.jellyfinSession);
+    await cast.dispose();
+  });
+
   testWidgets('télé éteinte : le lien tient quelques minutes, puis lâche', (
     tester,
   ) async {

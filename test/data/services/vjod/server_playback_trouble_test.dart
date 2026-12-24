@@ -7,6 +7,12 @@ import 'package:moonfin/data/services/vjod/server_playback_trouble.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Le lecteur rouvre de lui-même, à cause d'une panne.
+class _FaultyManager extends PlaybackManager {
+  @override
+  bool get reopenedAfterFault => true;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -150,8 +156,8 @@ void main() {
       await tester.pump(Duration(seconds: seconds));
     }
 
-    void start() {
-      manager = PlaybackManager();
+    void start([PlaybackManager? using]) {
+      manager = using ?? PlaybackManager();
       now = DateTime(2026, 12, 24, 20);
       sent = [];
       server = ServerPlaybackTrouble(
@@ -199,6 +205,45 @@ void main() {
       server.dispose();
 
       expect(kinds, ['slow']);
+    });
+
+    testWidgets('un flux qui lâche et se rouvre sans cesse est signalé', (tester) async {
+      start(_FaultyManager());
+      for (var i = 0; i < 3; i++) {
+        manager.state.setBuffering(false);
+        await tester.pump();
+        phase(PlaybackBringupPhase.resolving);
+        manager.state.setBuffering(true);
+        await tester.pump();
+        await wait(tester, 5);
+        phase(PlaybackBringupPhase.ready);
+        manager.state.setBuffering(false);
+        await tester.pump();
+        server.onPosition(Duration(seconds: i, milliseconds: 600));
+        server.onPosition(Duration(seconds: i, milliseconds: 900));
+      }
+      final messages = sent.map((r) => r.message).toList();
+      server.dispose();
+
+      expect(messages.single, startsWith('Coupures répétées'));
+    });
+
+    testWidgets('image bloquée, le moteur s’arrête puis rouvre : reste une coupure', (tester) async {
+      start();
+      manager.state.setBuffering(true);
+      await tester.pump();
+      await wait(tester, 5);
+      // L'arrêt du moteur, juste avant la réouverture.
+      manager.state.setBuffering(false);
+      await tester.pump();
+      phase(PlaybackBringupPhase.resolving);
+      manager.state.setBuffering(true);
+      await tester.pump();
+      await wait(tester, 9);
+      final kinds = sent.map((r) => r.kind).toList();
+      server.dispose();
+
+      expect(kinds, ['cut']);
     });
 
     testWidgets('rouvrir parce que l’image est bloquée reste une coupure', (tester) async {

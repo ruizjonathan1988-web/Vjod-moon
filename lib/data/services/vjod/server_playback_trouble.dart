@@ -63,17 +63,24 @@ class ServerPlaybackTrouble {
 
   void _onBuffering(bool on) {
     _stuckTimer?.cancel();
-    _stuck = false;
-    if (on) _stuckTimer = Timer(const Duration(seconds: 2), () => _stuck = true);
+    // Le moteur qu'on arrête pour rouvrir dit aussi « je ne charge plus » :
+    // l'image n'est tenue pour revenue qu'un instant après.
+    if (on || _stuck) {
+      _stuckTimer = Timer(const Duration(seconds: 2), () => _stuck = on && _seen);
+    }
     _trouble.buffering(on);
   }
 
-  /// Le film déjà en lecture se rouvre : autre langue, autre qualité, autre
-  /// moteur. C'est un nouveau démarrage, pas une image bloquée. Sauf si l'image
-  /// l'était déjà : là, c'est la même panne qui continue.
+  /// Le film déjà en lecture se rouvre : autre langue, autre qualité.
+  /// C’est un nouveau démarrage, pas une image bloquée. Sauf si l'image
+  /// l'était déjà, ou si le lecteur rouvre à cause d'une panne : là, c'est la
+  /// même panne qui continue, et elle compte.
   void _reopened() {
-    if (_seen && !_stuck) _trouble.close();
+    if (_seen && !_stuck && !_manager.reopenedAfterFault) _trouble.close();
     _seen = false;
+    // Le chargement qui suit est celui de la réouverture.
+    _stuckTimer?.cancel();
+    _stuck = false;
   }
 
   /// L'image est là quand la position avance d'elle-même.

@@ -271,6 +271,20 @@ void main() {
       expect(service.stopPositions, [half]);
     });
 
+    test('back at the very start on purpose does not bring it back', () async {
+      const half = Duration(minutes: 20);
+      await manager.playItems([
+        _Item('e1', resumeAt: half),
+      ], startPosition: half);
+
+      await manager.seekTo(Duration.zero);
+      manager.state.setPosition(Duration.zero);
+      await manager.stop(userInitiated: false);
+      await _settle();
+
+      expect(service.stopPositions, [Duration.zero]);
+    });
+
     test('while the parental check is out starts nothing', () async {
       final answer = Completer<bool>();
       manager.setContentRefusal(playRefusal: (_) => answer.future);
