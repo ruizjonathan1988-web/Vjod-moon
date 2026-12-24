@@ -20,6 +20,7 @@ import '../vjod_tv/ma_tv_replay_screen.dart' show showReplaySheet;
 import '../../../data/services/vjod/ma_tv_replay.dart' show MaTvReplay, ReplayItem;
 import '../../../util/accent_folding.dart' show foldForSearch;
 import '../../../data/services/vjod/direct_hub.dart' show DirectKind, directReplayKind;
+import '../../../data/services/plugin_sync_service.dart';
 import '../../../data/services/recent_searches_store.dart';
 import '../../../data/services/remote_search_session.dart';
 import '../../../data/services/voice_search_controller.dart';
@@ -29,6 +30,7 @@ import '../../../data/services/vjod/xtream_catalog.dart';
 import '../../../data/services/vjod/channel_search.dart' show normalizeChannelQuery;
 import '../../../data/services/vjod/ma_tv.dart' show MaTvAccess, MaTvChannel, MaTvClient, ensureMaTvConfigured, searchChannelHits;
 import '../../../util/vjod_log.dart' show vjodLogError;
+import '../vjod_tv/ma_tv_open.dart' show sayMaTvSilent;
 import '../vjod_tv/ma_tv_player_screen.dart' show MaTvPlayerScreen;
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 import '../../../preference/preference_constants.dart';
@@ -158,7 +160,8 @@ class _SearchScreenState extends State<SearchScreen>
     _vm.addListener(_onViewModelChanged);
     _vm.warmUpProvider();
     _vm.warmUpChannels();
-    _initSeerr();
+    _vm.connectSeerr = _connectSeerr;
+    _vm.warmUpSeerr();
     unawaited(_loadTvChannels());
 
     if (widget.startVoice) {
@@ -209,17 +212,23 @@ class _SearchScreenState extends State<SearchScreen>
   @override
   void didPushNext() => widget.remoteSearch?.close();
 
-  Future<void> _initSeerr() async {
-    try {
-      final repo = await GetIt.instance.getAsync<SeerrRepository>();
-      await repo.ensureInitialized();
-      if (repo.isAvailable && mounted) {
-        _vm.setSeerrRepository(repo);
-        if (_vm.query.isNotEmpty) {
-          _vm.searchImmediate(_vm.query);
-        }
-      }
-    } catch (_) {}
+  Future<SeerrRepository?> _connectSeerr() async {
+    // Kids Mode: nothing says the age of what Seerr finds, so it isn't asked.
+    if (_userPreferences.get(UserPreferences.kidsModeEnabled)) return null;
+    // It's asked through the server: out of reach, only downloads are searched.
+    if (shouldUseOfflineCatalog()) return null;
+    final getIt = GetIt.instance;
+    if (!getIt.isRegistered<SeerrRepository>()) return null;
+    final repo = await getIt.getAsync<SeerrRepository>();
+    await repo.ensureInitialized();
+    if (repo.isAvailable) return repo;
+    // A server without Seerr, or a profile not signed in to it, isn't Seerr
+    // failing to answer.
+    if (repo.serverReportsEnabled ||
+        !getIt<PluginSyncService>().seerrAvailable) {
+      return null;
+    }
+    throw StateError('Seerr unavailable');
   }
 
   /// Demande à lancer dès que ses sources répondent (« mets Coco »,
@@ -769,6 +778,8 @@ class _SearchScreenState extends State<SearchScreen>
         if (mounted) setState(() {});
         return;
       }
+      // « cherche Coco » : le mot de commande ne se cherche pas.
+      if (command != null && command.searchOnly) result = command.query;
     }
     final query = result.trim();
     _searchController.text = query;
@@ -1306,34 +1317,67 @@ class _SearchScreenState extends State<SearchScreen>
     return RequestInitialFocus(targetNode: _fieldNode, child: scaffold);
   }
 
+  /// The sources that didn't answer this search, by the name people know.
+  List<String> get _silentSources {
+    final failed = _vm.failedSources;
+    return [
+      if (failed.contains(SearchSource.people))
+        vjodText(context, fr: 'ton serveur', en: 'your server', ru: 'твой сервер', zh: '你的服务器'),
+      // Turned off in the settings, nobody waits for it.
+      if (failed.contains(SearchSource.seerr) &&
+          _userPreferences.get(UserPreferences.seerrEnabled))
+        'Seerr',
+      if (failed.contains(SearchSource.iptv))
+        (_vm.providerCatalog?.isMaTv ?? false)
+            ? 'Ma TV'
+            : vjodText(context, fr: 'l\'IPTV', en: 'IPTV', ru: 'IPTV', zh: 'IPTV'),
+    ];
+  }
+
   Widget _buildBody() {
+    final nothing =
+        _vm.results.isEmpty &&
+        !_hasSeerr &&
+        !_hasGames &&
+        !_hasProvider &&
+        !_hasChannels;
     switch (_vm.state) {
       case SearchState.idle:
         return _buildIdeas();
-      case SearchState.loading:
-        if (_vm.results.isEmpty) {
-          return const SkeletonLibraryGrid(
-            aspectRatio: 2 / 3,
-            itemCount: 18,
-          );
-        }
-        return _buildResults();
-      case SearchState.ready
-          when _vm.results.isEmpty &&
-              _vm.seerrResults.isEmpty &&
-              _vm.gameResults.isEmpty &&
-              _vm.providerResults.isEmpty &&
-              !_hasChannels:
+      case SearchState.loading || SearchState.ready
+          when nothing &&
+              (_vm.state == SearchState.loading || _vm.waiting):
+        return const SkeletonLibraryGrid(
+          aspectRatio: 2 / 3,
+          itemCount: 18,
+        );
+      case SearchState.ready when nothing:
+        final names = _silentSources;
+        final several = names.length > 1;
+        final silent = names.join(
+          vjodText(context, fr: ' et ', en: ' and ', ru: ' и ', zh: '和'),
+        );
         return Center(
           child: Text(
-            AppLocalizations.of(context).noResultsForQuery(_vm.query),
+            names.isEmpty
+                ? AppLocalizations.of(context).noResultsForQuery(_vm.query)
+                : vjodText(
+                    context,
+                    fr: 'Rien trouvé, mais $silent ne répond${several ? 'ent' : ''} pas. Réessaie dans un instant.',
+                    en: 'Nothing found, but $silent ${several ? 'aren\'t' : 'isn\'t'} answering. Try again in a moment.',
+                    ru: 'Ничего не найдено, но $silent не отвеча${several ? 'ют' : 'ет'}. Попробуй чуть позже.',
+                    zh: '没有找到，但 $silent 没有响应。请稍后再试。',
+                  ),
+            textAlign: TextAlign.center,
             style: TextStyle(
               color: AppColorScheme.onSurface.withAlpha(179),
               fontSize: 16,
             ),
           ),
         );
-      case SearchState.ready:
+      case SearchState.loading || SearchState.ready:
+        return _buildResults();
+      case SearchState.error when !nothing:
         return _buildResults();
       case SearchState.error:
         final l10n = AppLocalizations.of(context);
@@ -1426,7 +1470,7 @@ class _SearchScreenState extends State<SearchScreen>
     );
     final totalCount =
         _vm.results.fold<int>(0, (s, g) => s + g.items.length) +
-        _vm.seerrResults.length +
+        (_hasSeerr ? _vm.seerrResults.length : 0) +
         _vm.gameResults.length +
         _vm.providerResults.length +
         _channelHits.length +
@@ -1454,6 +1498,28 @@ class _SearchScreenState extends State<SearchScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_vm.failedSources.contains(SearchSource.server))
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              12,
+              horizontalPadding,
+              0,
+            ),
+            child: Text(
+              vjodText(
+                context,
+                fr: 'Ton serveur ne répond pas : il peut manquer des titres.',
+                en: 'Your server isn\'t answering: some titles may be missing.',
+                ru: 'Твой сервер не отвечает: некоторых фильмов может не быть.',
+                zh: '你的服务器没有响应：可能缺少一些作品。',
+              ),
+              style: TextStyle(
+                color: AppColorScheme.onSurface.withAlpha(179),
+                fontSize: 14,
+              ),
+            ),
+          ),
         Padding(
           padding: EdgeInsets.fromLTRB(
             horizontalPadding,
@@ -1617,7 +1683,7 @@ class _SearchScreenState extends State<SearchScreen>
 
     final groups = _vm.results;
 
-    final hasSeerr = _vm.seerrResults.isNotEmpty;
+    final hasSeerr = _hasSeerr;
     final hasGames = _vm.gameResults.isNotEmpty;
     final hasProvider = _hasProvider;
     final channels = _channelHits;
@@ -2164,7 +2230,10 @@ class _SearchScreenState extends State<SearchScreen>
       return;
     }
     final catalog = _vm.providerCatalog;
-    if (catalog == null) return;
+    if (catalog == null) {
+      sayMaTvSilent(context);
+      return;
+    }
     if (title.kind == XtreamKind.series) {
       context.push(
         Destinations.providerSeries(

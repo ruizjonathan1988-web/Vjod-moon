@@ -37,6 +37,7 @@ import '../../../util/games/romm.dart';
 import '../../../util/game_cores.dart';
 import '../../../util/device_performance.dart';
 import '../../../util/game_library.dart';
+import '../../../util/games/game_exit_notice.dart';
 import '../../../util/games/game_weight.dart';
 import '../../../util/games/external_emulators.dart';
 import '../../../util/games/emulator_install.dart';
@@ -44,7 +45,9 @@ import '../../../util/games/game_pc.dart';
 import '../../../util/games/game_pc_service.dart';
 import '../../../util/games/game_pc_share.dart';
 import '../../../util/games/game_ready.dart';
+import '../../../util/games/game_lists.dart';
 import '../../../util/games/recent_games.dart';
+import '../../../util/games/romm_service.dart';
 import 'external_game_launch_screen.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/tv_image_cache_stub.dart'
@@ -111,6 +114,9 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
   bool _artworkRefreshQueued = false;
   late bool _autoPlayPending = widget.autoPlay;
 
+  /// Un jeu lancé d'ici est à l'écran : sa sauvegarde aura pu changer.
+  bool _gameOpen = false;
+
   /// Number of in-flight `showDialog` calls from this screen. Dialogs push a
   /// route too, which fires [didPushNext] the same as navigating away to the
   /// gameplay screen — without this guard, opening "Choose player" wipes the
@@ -158,6 +164,29 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     _routeIsCovered = false;
     _retroArtworkDataSource?.onRouteReentered();
     if (mounted) setState(() {});
+    if (!_gameOpen) return;
+    _gameOpen = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _backFromGame());
+  }
+
+  /// « Jouer » devient « Continuer » après une première partie, et une partie
+  /// que RomM n'a pas reçue se dit : elle n'est pas perdue.
+  void _backFromGame() {
+    if (!mounted) return;
+    _say(RommGamesApi.takeKeptNotice());
+    _say(GameExitNotice.take(widget.gameId));
+    final games = gamesApiForLibrary(widget.libraryId);
+    final game = _game;
+    if (games != null && game != null) {
+      unawaited(_loadSave(games, game, quiet: true));
+    }
+  }
+
+  void _say(String? message) {
+    if (message == null) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 8)),
+    );
   }
 
   @override
@@ -166,6 +195,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       routeLifecycleObserver.unsubscribe(this);
       _observedRoute = null;
     }
+    GameReady.stopPrefetch(this);
     _retroArtworkDataSource?.removeSnapshotListener(_onArtworkChanged);
     _retroArtworkDataSource?.dispose();
     _retroArtworkTransport?.dispose();
@@ -277,12 +307,31 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     return KeyEventResult.ignored;
   }
 
+  /// Relit tout, y compris l'accès à RomM s'il avait manqué.
+  void _retryLoad() {
+    RommStore.forgetMaTvProbe();
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    unawaited(_load());
+  }
+
   Future<void> _load() async {
-    final games = gamesApiForLibrary(widget.libraryId);
+    final romm = isRommLibrary(widget.libraryId);
+    var games = gamesApiForLibrary(widget.libraryId);
+    if (games == null && romm) {
+      // Ouverte depuis l'Accueil avant que RomM soit branché.
+      await RommStore.load();
+      if (!mounted) return;
+      games = gamesApiForLibrary(widget.libraryId);
+    }
     if (games == null) {
       setState(() {
         _loading = false;
-        _error = 'Ce serveur ne gère pas les jeux.';
+        _error = romm
+            ? RommStore.failure
+            : 'Ce serveur ne gère pas les jeux.';
       });
       return;
     }
@@ -316,7 +365,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
         // en Wi-Fi pendant qu'on lit la fiche, et Jouer part aussitôt.
         await GameReady.readyPath(widget.libraryId, game.id);
         if (mounted) setState(() {});
-        await GameReady.prefetch(widget.libraryId, game.id, game.core);
+        await GameReady.prefetch(widget.libraryId, game.id, game.core, this);
         if (mounted) setState(() {});
       }));
 
@@ -344,9 +393,15 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     }
   }
 
-  Future<void> _loadSave(GamesApi games, GameDetail game) async {
+  /// [quiet] : relue au retour du jeu, sans fermer le bouton ni prendre la
+  /// sélection ; sans réponse, ce qu'on savait reste vrai.
+  Future<void> _loadSave(
+    GamesApi games,
+    GameDetail game, {
+    bool quiet = false,
+  }) async {
     final generation = ++_saveCheckGeneration;
-    if (mounted && _saveReadiness != _SaveReadiness.checking) {
+    if (!quiet && mounted && _saveReadiness != _SaveReadiness.checking) {
       setState(() => _saveReadiness = _SaveReadiness.checking);
     }
     try {
@@ -355,6 +410,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
         game.id,
         game.core,
         forceEmulatorJs: _usesEmulatorJsOverride(game),
+        romm: game.fromRomm,
       );
       if (!mounted || generation != _saveCheckGeneration) return;
       setState(() {
@@ -362,10 +418,17 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
             ? _SaveReadiness.available
             : _SaveReadiness.absent;
       });
+      if (game.fromRomm) {
+        // Une autre partie que celle attendue s'ouvre. Au retour du jeu, on
+        // sait déjà que RomM se tait.
+        final notice = RommGamesApi.takeResumeNotice(game.id);
+        if (!quiet || !isRommOldCopyMessage(notice)) _say(notice);
+      }
     } catch (_) {
-      if (!mounted || generation != _saveCheckGeneration) return;
+      if (quiet || !mounted || generation != _saveCheckGeneration) return;
       setState(() => _saveReadiness = _SaveReadiness.failed);
     }
+    if (quiet) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || generation != _saveCheckGeneration || _routeIsCovered) {
         return;
@@ -381,7 +444,11 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
 
   Future<void> _loadRelated(GamesApi games, GameDetail game) async {
     try {
-      final all = await games.getGames(widget.libraryId, system: game.system);
+      final all = await GameLists.first(
+        games,
+        widget.libraryId,
+        game.system,
+      );
       if (!mounted) return;
       setState(() {
         _related = all
@@ -406,9 +473,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
         ? null
         : misfiledGameMessage(core: game.core, fileName: game.fileName, sizeBytes: game.sizeBytes);
     if (misfiled != null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(misfiled), duration: const Duration(seconds: 8)),
-      );
+      _say(misfiled);
       return;
     }
     // Un émulateur a pu être installé entre-temps (Play Store) : relire la
@@ -431,7 +496,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       unawaited(rememberGame(RecentGame(
         route: Destinations.gameDetailOf(widget.libraryId, game.id),
         title: game.title,
-        system: game.system,
+        system: game.systemLabel,
       )));
       Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => ExternalGameLaunchScreen(
@@ -490,13 +555,28 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     if (gameCoreSupported(game.core)) _playBuiltIn(fresh: fresh);
   }
 
+  /// La sauvegarde est connue. Sinon, le dit (et la redemande si elle n'a pas
+  /// pu se lire) : l'appui ne reste jamais sans réponse.
+  bool _saveKnown() {
+    switch (_saveReadiness) {
+      case _SaveReadiness.absent:
+      case _SaveReadiness.available:
+        return true;
+      case _SaveReadiness.checking:
+        _say('Ta sauvegarde se vérifie encore : réessaie dans un instant.');
+      case _SaveReadiness.failed:
+        _say(
+          'Ta sauvegarde n\'a pas pu être vérifiée. Nouvel essai : attends '
+          'un instant avant de relancer.',
+        );
+        _retrySaveCheck();
+    }
+    return false;
+  }
+
   void _playBuiltIn({required bool fresh}) {
     final game = _game;
-    if (game == null ||
-        (_saveReadiness != _SaveReadiness.absent &&
-            _saveReadiness != _SaveReadiness.available)) {
-      return;
-    }
+    if (game == null || !_saveKnown()) return;
     if (!PlatformDetection.gamesPlaybackSupported ||
         !gameCoreSupported(game.core)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -510,8 +590,9 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
     unawaited(rememberGame(RecentGame(
       route: Destinations.gameDetailOf(widget.libraryId, game.id),
       title: game.title,
-      system: game.system,
+      system: game.systemLabel,
     )));
+    _gameOpen = true;
     context.push(
       Destinations.gamePlayerOf(
         widget.libraryId,
@@ -538,7 +619,7 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
         // VJOD 5.58 : pas sur un jeu connu comme solo.
         netplayFitsPlayers(game.players) &&
         !_usesEmulatorJsOverride(game) &&
-        usesNativeGameBackendFor(game.core);
+        nativeGameCanStart(game.core);
   }
 
   /// VJOD 5.89 : ce jeu peut faire un tournoi de VJOD Arena.
@@ -558,13 +639,10 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
 
   Future<void> _playTogether() async {
     final game = _game;
-    if (game == null ||
-        (_saveReadiness != _SaveReadiness.absent &&
-            _saveReadiness != _SaveReadiness.available)) {
-      return;
-    }
+    if (game == null || !_saveKnown()) return;
     final setup = await showNetplaySheet(context);
     if (setup == null || !mounted) return;
+    _gameOpen = true;
     context.push(
       Destinations.gamePlayerOf(
         widget.libraryId,
@@ -686,7 +764,18 @@ class _GameDetailScreenState extends State<GameDetailScreen> with RouteAware {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(_error!, textAlign: TextAlign.center),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_error!, textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton(
+                autofocus: true,
+                onPressed: _retryLoad,
+                child: Text(AppLocalizations.of(context).retry),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -886,7 +975,7 @@ class _PortraitBody extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 22, bottom: 24),
               child: GamePosterRail(
-                title: 'Plus de jeux ${game.system}',
+                title: 'Plus de jeux ${game.systemLabel}',
                 games: related,
                 artworkScope: artworkScope,
                 artworkDataSource: artworkDataSource,
@@ -1034,7 +1123,7 @@ class _LandscapeBody extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 28),
                     child: GamePosterRail(
-                      title: 'Plus de jeux ${game.system}',
+                      title: 'Plus de jeux ${game.systemLabel}',
                       games: related,
                       artworkScope: artworkScope,
                       artworkDataSource: artworkDataSource,
@@ -1384,7 +1473,7 @@ class _HeroTitle extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text(
-          game.system,
+          game.systemLabel,
           style: const TextStyle(color: Colors.white70, fontSize: 14),
         ),
         if (_metaSummary(game) case final summary?) ...[
@@ -2257,8 +2346,11 @@ String _coreLabel(String core) => switch (core) {
 bool _usesEmulatorJsOverride(GameDetail game) =>
     game.userBackendOverride == 'emulatorjs';
 
-bool _usesNativeBackend(GameDetail game) =>
-    !_usesEmulatorJsOverride(game) && usesNativeGameBackendFor(game.core);
+bool _usesNativeBackend(GameDetail game) => opensNativeGamePlayer(
+  game.core,
+  romm: game.fromRomm,
+  forceEmulatorJs: _usesEmulatorJsOverride(game),
+);
 
 /// The core-picker button's fill: same green/blue hues [_BackendPill] uses
 /// for native/WebView, so the two stay visually paired, but solid rather than

@@ -35,6 +35,29 @@ void main() {
       expect(c.play, isTrue);
     });
 
+    test('d’autres façons de demander', () {
+      for (final s in [
+        'mets-nous Titanic',
+        'remets Titanic',
+        'tu peux me mettre Titanic',
+        'peux-tu lancer Titanic',
+        'j’aimerais regarder Titanic',
+        'mets l’épisode suivant de Titanic',
+      ]) {
+        final c = p(s)!;
+        expect((c.query, c.play), ('Titanic', true), reason: s);
+      }
+    });
+
+    test('« cherche » cherche sans lancer', () {
+      for (final s in ['cherche Coco', 'trouve-moi Coco', 'Ok Google, cherche le film Coco sur VJOD']) {
+        final c = p(s, force: true)!;
+        expect((c.query, c.play, c.searchOnly), ('Coco', false, true), reason: s);
+      }
+      expect(p('cherche Joue-la comme Beckham')!.query, 'Joue-la comme Beckham');
+      expect(p('Recherche Susan désespérément')!.query, 'Recherche Susan désespérément');
+    });
+
     test('phrase vide ou sans titre', () {
       expect(p(''), isNull);
       expect(VoiceCommand.parse(null), isNull);
@@ -110,6 +133,35 @@ void main() {
       expect(pick('mets canal plus'), (VoiceKind.channel, 7));
       expect(pick('mets la chaîne 13'), (VoiceKind.channel, 3));
       expect(pick('mets BFM'), (VoiceKind.channel, 3));
+    });
+
+    test('« mets sur TF1 », « mets-moi sur la 2 », « La Chaîne Météo »', () {
+      const more = <VoiceChannel>[
+        ...channels,
+        (name: 'France 2', number: 2, country: 'FR'),
+        (name: 'La Chaîne Météo', number: 60, country: 'FR'),
+      ];
+      expect(pick('mets sur TF1'), (VoiceKind.channel, 1));
+      expect(pick('mets-moi sur la 1 sur VJOD'), (VoiceKind.channel, 1));
+      expect(pick('mets-moi sur la 2', ch: more), (VoiceKind.channel, 8));
+      expect(pick('mets sur la 21'), (VoiceKind.channel, 5));
+      expect(pick('mets sur la chaîne 13'), (VoiceKind.channel, 3));
+      expect(pick('mets la chaîne numéro 13'), (VoiceKind.channel, 3));
+      expect(pick('mets la chaîne météo', ch: more), (VoiceKind.channel, 9));
+      expect(pick('mets sur la chaîne météo', ch: more), (VoiceKind.channel, 9));
+      expect(pick('allume TF1'), (VoiceKind.channel, 1));
+    });
+
+    test('« Nous » et « Moi » peuvent être le début du titre', () {
+      expect(pick('mets Nous finirons ensemble', videos: ['Ensemble', 'Nous finirons ensemble']), (VoiceKind.video, 1));
+      expect(pick('mets Moi, moche et méchant', videos: ['Méchant', 'Moi, moche et méchant']), (VoiceKind.video, 1));
+      expect(pick('mets-nous Titanic', videos: ['Titanic', 'Titanic 2']), (VoiceKind.video, 0));
+    });
+
+    test('un titre qui commence par « Sur » reste un titre', () {
+      expect(pick('mets Sur écoute', videos: ['Sur écoute']), (VoiceKind.video, 0));
+      expect(pick('mets Sur la route de Madison', videos: ['Sur la route de Madison']), (VoiceKind.video, 0));
+      expect(pick('mets Sur la route de Madison', videos: ['Sur la route', 'Madison']), (null, -1));
     });
 
     test('un jeu, et la console quand il y en a deux', () {

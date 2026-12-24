@@ -11,6 +11,9 @@ class SeerrPreferences {
 
   SeerrPreferences(this._store, this._session);
 
+  /// Le profil à qui appartiennent ces réglages.
+  String get profileId => _session.activeUserId ?? '';
+
   String _userKey(String key) {
     final uid = _session.activeUserId ?? '';
     return 'seerr_${key}_$uid';

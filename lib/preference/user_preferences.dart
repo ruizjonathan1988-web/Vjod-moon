@@ -770,19 +770,12 @@ class UserPreferences extends ChangeNotifier {
       }
     }
 
-    if (_isScopedPreference(pref)) {
-      final scoped = _scopedPreference(pref);
-      if (scoped != null) {
-        await _store.set(scoped, value);
-      } else {
-        await _store.set(pref, value);
-      }
-      notifyListeners();
-      return;
-    }
-
-    await _store.set(pref, value);
-    notifyListeners();
+    final target = getEffectivePreference(pref);
+    // The value already there, written again, gives nobody anything to redo.
+    final unchanged =
+        _store.containsKey(target.key) && _store.get(target) == value;
+    await _store.set(target, value);
+    if (!unchanged) notifyListeners();
   }
 
   /// set pref if it doesn't exist, scoped to the active profile

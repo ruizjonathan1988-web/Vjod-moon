@@ -4,12 +4,14 @@ import 'dart:math' as math;
 import '../seerr/for_you_ranker.dart';
 import '../seerr/seerr_api_models.dart';
 import '../seerr/taste_profile.dart';
+import '../vjod/xtream_catalog.dart' show XtreamTitle;
 import 'evening_journal.dart';
 import 'habit_model.dart';
 import 'tonight_models.dart';
 
-/// Whether a title can be played now, or first needs a request.
-enum TonightAvailability { inLibrary, requested, requestable }
+/// Whether a title can be played now, from the server or the IPTV, or first
+/// needs a request.
+enum TonightAvailability { inLibrary, iptv, requested, requestable }
 
 /// A title Tonight may suggest, from the library or from TMDB through Seerr.
 /// Both are scored the same way: a request lands within minutes.
@@ -54,6 +56,9 @@ class TonightCandidate {
 
   /// What to play: the next episode, or the movie.
   final String? playItemId;
+
+  /// The IPTV's copy of a film, when that is what plays.
+  final XtreamTitle? iptv;
   final String? posterUrl;
   final String? backdropUrl;
   final String? overview;
@@ -84,6 +89,7 @@ class TonightCandidate {
     this.freshlyAdded = false,
     this.libraryItemId,
     this.playItemId,
+    this.iptv,
     this.posterUrl,
     this.backdropUrl,
     this.overview,
@@ -94,6 +100,13 @@ class TonightCandidate {
   bool get isMovie => mediaType == 'movie';
 
   String? get tmdbKey => tmdbId == null ? null : '$mediaType:$tmdbId';
+
+  /// Whether a press is enough to watch it.
+  bool get startsNow => switch (availability) {
+    TonightAvailability.inLibrary => playItemId != null,
+    TonightAvailability.iptv => iptv != null,
+    _ => false,
+  };
 
   /// Minutes still to watch, or null when the length isn't known.
   int? get minutesLeft {
@@ -107,6 +120,7 @@ class TonightCandidate {
     TonightAvailability? availability,
     String? libraryItemId,
     String? playItemId,
+    XtreamTitle? iptv,
     String? overview,
     String? backdropUrl,
   }) => TonightCandidate(
@@ -129,6 +143,7 @@ class TonightCandidate {
     freshlyAdded: freshlyAdded,
     libraryItemId: libraryItemId ?? this.libraryItemId,
     playItemId: playItemId ?? this.playItemId,
+    iptv: iptv ?? this.iptv,
     posterUrl: posterUrl,
     backdropUrl: backdropUrl ?? this.backdropUrl,
     overview: overview ?? this.overview,
@@ -161,6 +176,7 @@ class TonightCandidate {
     freshlyAdded: freshlyAdded || other.freshlyAdded,
     libraryItemId: libraryItemId ?? other.libraryItemId,
     playItemId: playItemId ?? other.playItemId,
+    iptv: iptv ?? other.iptv,
     posterUrl: posterUrl ?? other.posterUrl,
     backdropUrl: backdropUrl ?? other.backdropUrl,
     overview: (overview?.isNotEmpty ?? false) ? overview : other.overview,
@@ -477,15 +493,14 @@ abstract final class TonightEngine {
     );
   }
 
-  /// Every title the server can start right now, best first, by the same
+  /// Every title that can start right now, best first, by the same
   /// rules and scores as [rank]: what a chained evening is made of.
   static List<TonightPick> playable(TonightInput input) {
     final weights = _effectiveWeights(input, neutralMood: false);
     final slot = TonightSlot.of(input.now);
     return [
       for (final row in _ranked(input).scored)
-        if (row.candidate.availability == TonightAvailability.inLibrary &&
-            row.candidate.playItemId != null)
+        if (row.candidate.startsNow)
           _pick(row, weights, slot, input.profile),
     ];
   }

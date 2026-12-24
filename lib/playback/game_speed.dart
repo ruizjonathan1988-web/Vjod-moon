@@ -119,6 +119,7 @@ class GameSpeedMeter {
   GameSpeedSample? _last;
   DateTime? _lastAt;
   bool _lastActive = false;
+  bool _interrupted = false;
 
   double _seconds = 0;
   int _frames = 0;
@@ -128,6 +129,11 @@ class GameSpeedMeter {
 
   /// Le temps de vrai jeu compté jusqu'ici.
   double get seconds => _seconds;
+
+  /// La partie vient de s'arrêter un moment (menu, accueil…). Même finie avant
+  /// le prochain relevé, cette pause ne doit pas passer pour un jeu lent :
+  /// l'intervalle en cours est ignoré.
+  void interrupt() => _interrupted = true;
 
   /// Relève les compteurs. [active] dit si la partie a tourné normalement
   /// depuis le dernier relevé (pas en pause, pas d'avance rapide, pas à
@@ -142,6 +148,7 @@ class GameSpeedMeter {
         lastAt != null &&
         active &&
         _lastActive &&
+        !_interrupted &&
         sample.frames >= last.frames) {
       _seconds += now.difference(lastAt).inMilliseconds / 1000.0;
       _frames += sample.frames - last.frames;
@@ -152,6 +159,7 @@ class GameSpeedMeter {
     _last = sample;
     _lastAt = now;
     _lastActive = active;
+    _interrupted = false;
   }
 
   /// Le verdict, ou null tant qu'on a trop peu joué.

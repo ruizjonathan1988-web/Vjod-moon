@@ -66,6 +66,9 @@ void main() {
     test('flux préparé depuis le point de reprise : la Chromecast part de zéro', () {
       final s = castSourceFromMaTv(200, '{"url":"https://h/tv/cast/abc/index.m3u8","offset":1195.0}')!;
       expect(s.offset, const Duration(seconds: 1195));
+      expect(s.total, Duration.zero);
+      final whole = castSourceFromMaTv(200, '{"url":"https://h/tv/cast/abc/index.m3u8","duration":7200.5}')!;
+      expect(whole.total, const Duration(milliseconds: 7200500));
       expect(castStartTicks(s, const Duration(minutes: 20)), 0);
     });
 

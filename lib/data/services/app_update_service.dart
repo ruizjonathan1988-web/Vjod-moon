@@ -297,11 +297,12 @@ class AppUpdateService {
         installed = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
       }
     } catch (_) {}
+    final offered = persoFileVersion(label: asset?.label, title: release.title);
     if (asset == null ||
         !persoUpdateIsNewer(
           published: published,
           installed: installed,
-          releaseVersion: vjodVersionFromTitle(release.title),
+          releaseVersion: offered,
           currentVersion: VjodBuild.version,
         )) {
       return const DesktopUpdateCheckResult(
@@ -326,7 +327,7 @@ class AppUpdateService {
         downloadUri: Uri.parse(asset.downloadUrl),
         releaseNotesUrl: release.releaseNotesUrl,
         builtAt: local,
-        vjodVersion: vjodVersionFromTitle(release.title),
+        vjodVersion: offered,
         vjodChanges: vjodChangesFromNotes(release.notes),
       ),
     );
@@ -416,6 +417,7 @@ class AppUpdateService {
               name: name,
               downloadUrl: downloadUrl,
               updatedAt: asset['updated_at']?.toString(),
+              label: asset['label']?.toString(),
             ),
           );
         }
@@ -598,10 +600,14 @@ class _ReleaseAsset {
   final String downloadUrl;
   final String? updatedAt;
 
+  /// « VJOD 5.96 »: the version of this very file (perso-apk.yml).
+  final String? label;
+
   const _ReleaseAsset({
     required this.name,
     required this.downloadUrl,
     this.updatedAt,
+    this.label,
   });
 }
 
@@ -616,6 +622,14 @@ String? selectTvApkName(List<String> names, {required bool arm32}) {
   if (arm32 && light.isNotEmpty) return light.first;
   return full.firstOrNull;
 }
+
+/// The VJOD number of the APK a device would download: the one written on the
+/// file ([label]) when there is one, the release's [title] otherwise. The
+/// title is shared by every device, so it can be ahead of a file whose build
+/// failed: trusting it alone reinstalled the same version every hour.
+@visibleForTesting
+String? persoFileVersion({required String? label, required String? title}) =>
+    vjodVersionFromTitle(label) ?? vjodVersionFromTitle(title);
 
 /// Whether the perso APK of a release should replace this copy. The VJOD
 /// number decides when the release title carries one that differs from this

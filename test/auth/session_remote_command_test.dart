@@ -128,6 +128,9 @@ class _RecordingManager extends Fake implements PlaybackManager {
   Future<void> previous() async => calls.add('previous');
 
   @override
+  Future<void> stopFromAfar() async => calls.add('stop');
+
+  @override
   Future<void> stop({bool userInitiated = true}) async {
     calls.add('stop');
     await stopBarrier?.future;
@@ -455,6 +458,44 @@ void main() {
       );
     },
   );
+
+  for (final (order, args) in [
+    ('GoHome', <String, String>{}),
+    ('GoToSearch', {'MoonfinInputId': 'phone'}),
+    ('SendString', {'String': 'a'}),
+  ]) {
+    testWidgets('$order leaves an open game alone, and says so', (
+      tester,
+    ) async {
+      PlatformDetection.setTvMode(true);
+      final delegate = appRouter.routerDelegate;
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: delegate.navigatorKey,
+          // The app wraps its navigator in an overlay the same way.
+          builder: (_, child) =>
+              Overlay(initialEntries: [OverlayEntry(builder: (_) => child!)]),
+          home: const SizedBox.expand(),
+        ),
+      );
+      appRouter.go(Destinations.startup);
+      delegate.currentConfiguration = appRouter.configuration.findMatch(
+        Uri.parse(Destinations.gamePlayerOf('jeux', 'zelda', core: 'snes')),
+      );
+      addTearDown(() => delegate.currentConfiguration = RouteMatchList.empty);
+
+      await sendGeneral(order, args: args);
+      await tester.pump();
+      expect(manager.calls, isEmpty);
+      expect(
+        appRouter.routeInformationProvider.value.uri.path,
+        Destinations.startup,
+      );
+      expect(find.textContaining('A game is open'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+    });
+  }
 
   testWidgets('Back closes the top dialog before navigating the TV page', (
     tester,

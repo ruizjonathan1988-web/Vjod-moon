@@ -11,10 +11,12 @@ import 'package:moonfin/auth/repositories/session_repository.dart';
 import 'package:moonfin/auth/repositories/user_repository.dart';
 import 'package:moonfin/data/models/aggregated_library.dart';
 import 'package:moonfin/data/repositories/search_repository.dart';
+import 'package:moonfin/data/repositories/seerr_repository.dart';
 import 'package:moonfin/data/repositories/user_views_repository.dart';
 import 'package:moonfin/data/services/media_server_client_factory.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/recent_searches_store.dart';
+import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/data/services/server_messages_service.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/seerr_preferences.dart';
@@ -90,6 +92,8 @@ class _MockImageApi extends Mock implements ImageApi {}
 class _FakeItemsApi extends Fake implements ItemsApi {
   // Made on the first search so it completes inside the test's fake clock.
   Completer<Map<String, dynamic>>? people;
+  bool empty = false;
+  bool down = false;
 
   @override
   Future<Map<String, dynamic>> getPersons({
@@ -100,12 +104,47 @@ class _FakeItemsApi extends Fake implements ItemsApi {
   }) => (people ??= Completer()).future;
 
   @override
-  dynamic noSuchMethod(Invocation invocation) => Future.value(const {
-    'Items': [
-      {'Id': 'm1', 'Name': 'Movie One', 'Type': 'Movie'},
-      {'Id': 'f1', 'Name': 'Folder One', 'Type': 'Folder'},
-    ],
-  });
+  dynamic noSuchMethod(Invocation invocation) => down
+      ? Future<Map<String, dynamic>>.error(StateError('coupure'))
+      : Future<Map<String, dynamic>>.value({
+          'Items': [
+            if (!empty) ...const [
+              {'Id': 'm1', 'Name': 'Movie One', 'Type': 'Movie'},
+              {'Id': 'f1', 'Name': 'Folder One', 'Type': 'Folder'},
+            ],
+          ],
+        });
+}
+
+/// Trouve toujours un titre que le serveur n'a pas.
+class _FakeSeerr extends Fake implements SeerrRepository {
+  int asked = 0;
+
+  /// Retient la réponse.
+  Completer<SeerrDiscoverPage>? answer;
+
+  @override
+  bool get isAvailable => true;
+
+  @override
+  Future<void> ensureInitialized({bool force = false}) async {}
+
+  @override
+  Future<SeerrDiscoverPage> search(
+    String query, {
+    String? mediaType,
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    asked++;
+    final held = answer;
+    if (held != null) return held.future;
+    return const SeerrDiscoverPage(
+      results: [
+        SeerrDiscoverItem(id: 603, mediaType: 'movie', title: 'One à demander'),
+      ],
+    );
+  }
 }
 
 void main() {
@@ -147,7 +186,10 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<void> searchWithPeoplePending(WidgetTester tester) async {
+  Future<void> searchWithPeoplePending(
+    WidgetTester tester, {
+    bool settle = true,
+  }) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -159,7 +201,7 @@ void main() {
       ),
     );
     await tester.pump(const Duration(seconds: 1));
-    await tester.pumpAndSettle();
+    if (settle) await tester.pumpAndSettle();
   }
 
   Future<void> peopleAnswer(WidgetTester tester) async {
@@ -210,6 +252,126 @@ void main() {
       FocusManager.instance.primaryFocus,
       Focus.of(tester.element(find.text('Folder One').first)),
     );
+  });
+
+  group('les titres à demander', () {
+    late _FakeSeerr seerr;
+
+    setUp(() {
+      seerr = _FakeSeerr();
+      GetIt.instance.registerLazySingletonAsync<SeerrRepository>(
+        () async => seerr,
+      );
+    });
+
+    testWidgets('sont parmi les résultats', (tester) async {
+      await searchWithPeoplePending(tester);
+      expect(find.text('One à demander'), findsOneWidget);
+
+      await peopleAnswer(tester);
+      // La rangée des personnes a poussé la leur sous le bas de l'écran.
+      await tester.drag(find.text('Movie One'), const Offset(0, -600));
+      await tester.pumpAndSettle();
+
+      expect(find.text('One à demander'), findsOneWidget);
+      expect(seerr.asked, 1);
+    });
+
+    Future<void> nothingElseFound(WidgetTester tester) async {
+      itemsApi.empty = true;
+      seerr.answer = Completer();
+      await searchWithPeoplePending(tester, settle: false);
+      itemsApi.people!.complete({'Items': <Object>[]});
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    const silent =
+        'Nothing found, but Seerr isn\'t answering. Try again in a moment.';
+
+    testWidgets('en retard ou en panne, ne passent pas pour « Aucun résultat »', (
+      tester,
+    ) async {
+      await GetIt.instance<UserPreferences>().set(
+        UserPreferences.seerrEnabled,
+        true,
+      );
+      await nothingElseFound(tester);
+      expect(find.textContaining('No results for'), findsNothing);
+      expect(find.text(silent), findsNothing);
+
+      seerr.answer!.completeError(StateError('coupure'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text(silent), findsOneWidget);
+      expect(find.textContaining('No results for'), findsNothing);
+    });
+
+    testWidgets('très en retard : c’est dit au bout de dix secondes, et ils paraissent quand même', (
+      tester,
+    ) async {
+      await GetIt.instance<UserPreferences>().set(
+        UserPreferences.seerrEnabled,
+        true,
+      );
+      await nothingElseFound(tester);
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pump();
+      expect(find.text(silent), findsOneWidget);
+
+      seerr.answer!.complete(
+        const SeerrDiscoverPage(
+          results: [
+            SeerrDiscoverItem(
+              id: 603,
+              mediaType: 'movie',
+              title: 'One à demander',
+            ),
+          ],
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text(silent), findsNothing);
+      expect(find.text('One à demander'), findsOneWidget);
+    });
+
+    testWidgets('Seerr éteint dans les réglages : pas un mot sur lui', (
+      tester,
+    ) async {
+      await nothingElseFound(tester);
+      seerr.answer!.completeError(StateError('coupure'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining('Seerr'), findsNothing);
+      expect(find.textContaining('No results for'), findsOneWidget);
+    });
+
+    testWidgets('le serveur en panne, une ligne dit qu’il peut en manquer', (
+      tester,
+    ) async {
+      itemsApi.down = true;
+      await searchWithPeoplePending(tester);
+      expect(find.text('One à demander'), findsOneWidget);
+      expect(
+        find.text(
+          'Your server isn\'t answering: some titles may be missing.',
+        ),
+        findsOneWidget,
+      );
+      await peopleAnswer(tester);
+    });
+
+    testWidgets('ne paraissent pas en mode enfant', (tester) async {
+      await GetIt.instance<UserPreferences>().set(
+        UserPreferences.kidsModeEnabled,
+        true,
+      );
+      await searchWithPeoplePending(tester);
+      await peopleAnswer(tester);
+
+      expect(find.text('Movie One'), findsOneWidget);
+      expect(find.text('One à demander'), findsNothing);
+      // La question n'est même pas posée.
+      expect(seerr.asked, 0);
+    });
   });
 
   // The mic is the trailing icon in the pill, so right reaches it and left

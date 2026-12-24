@@ -116,17 +116,22 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
       if (systems == null) _error = error ?? 'SeerrNG est injoignable.';
     });
     if (list.isNotEmpty) unawaited(_loadPopular(_system));
+    // Tapé avant que les consoles soient lues : rien n'a encore été cherché.
+    if (_query.text.trim().length >= 2) unawaited(_search());
   }
 
   static const _everywhere = '*';
 
   Future<void> _loadPopular(GameSystem? system) async {
     final key = system?.slug ?? _everywhere;
+    final seq = ++_popularSeq;
     if (_popular.containsKey(key)) {
-      setState(() => _selected = _popular[key]!.firstOrNull ?? _selected);
+      setState(() {
+        _selected = _popular[key]!.firstOrNull ?? _selected;
+        _loadingPopular = false;
+      });
       return;
     }
-    final seq = ++_popularSeq;
     setState(() => _loadingPopular = true);
     try {
       final games = system == null
@@ -171,7 +176,8 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     _lastQuery = text;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 600), _search);
-    setState(() {});
+    // Sans quoi « Aucun jeu trouvé » s'affiche avant même d'avoir cherché.
+    setState(() => _searching = text.length >= 2);
   }
 
   Future<void> _search() async {
@@ -209,16 +215,8 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
   }
 
   /// La demande suivie pour ce jeu sur cette console, s'il y en a une.
-  GameRequest? _requestFor(CatalogGame game, GameSystem? system) {
-    for (final request in _requests) {
-      if (!request.status.isOpen &&
-          request.status != GameRequestStatus.available) {
-        continue;
-      }
-      if (request.matches(game, system)) return request;
-    }
-    return null;
-  }
+  GameRequest? _requestFor(CatalogGame game, GameSystem? system) =>
+      followedRequestFor(_requests, game, system);
 
   // ── Actions ──────────────────────────────────────────────────────────
 
@@ -378,7 +376,13 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
                       ? null
                       : _requestFor(selected, _system)?.statusText,
                 ),
-              Expanded(child: searchMode ? _buildResults() : _buildRows()),
+              // Sans les consoles, pas de recherche : les rangées disent
+              // qu'elles arrivent, ou pourquoi elles manquent.
+              Expanded(
+                child: searchMode && _systems.isNotEmpty
+                    ? _buildResults()
+                    : _buildRows(),
+              ),
             ],
           ),
         ),
@@ -499,10 +503,8 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     }
     final tv = PlatformDetection.isTV;
     final shown = [
-      for (final r in _requests)
-        if ((r.status.isOpen || r.status == GameRequestStatus.available) &&
-            (r.catalogId ?? 0) > 0)
-          r,
+      for (final r in followedRequests(_requests))
+        if ((r.catalogId ?? 0) > 0) r,
     ];
     final popular =
         _popular[_system?.slug ?? _everywhere] ?? const <CatalogGame>[];
@@ -713,6 +715,7 @@ class _MessageView extends StatelessWidget {
             if (onRetry != null) ...[
               const SizedBox(height: 12),
               OutlinedButton(
+                autofocus: true,
                 onPressed: onRetry,
                 child: const Text('Réessayer'),
               ),

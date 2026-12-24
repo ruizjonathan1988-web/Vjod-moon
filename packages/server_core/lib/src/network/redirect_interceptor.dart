@@ -17,17 +17,26 @@ Interceptor redirectInterceptor(Dio dio) {
         if (depth >= 5) return handler.next(error);
         final location = error.response?.headers.value('location');
         if (location != null && location.isNotEmpty) {
-          final redirectUri = error.requestOptions.uri.resolve(location);
+          final original = error.requestOptions;
+          final redirectUri = original.uri.resolve(location);
           try {
+            // Cancelled, watched and timed as the caller asked: a save followed
+            // here otherwise passed for one that had stopped moving.
             final response = await dio.request(
               redirectUri.toString(),
-              data: error.requestOptions.data,
-              queryParameters: error.requestOptions.queryParameters,
+              data: original.data,
+              queryParameters: original.queryParameters,
+              cancelToken: original.cancelToken,
+              onSendProgress: original.onSendProgress,
+              onReceiveProgress: original.onReceiveProgress,
               options: Options(
-                method: error.requestOptions.method,
-                headers: error.requestOptions.headers,
+                method: original.method,
+                headers: original.headers,
+                responseType: original.responseType,
+                sendTimeout: original.sendTimeout,
+                receiveTimeout: original.receiveTimeout,
                 extra: {
-                  ...error.requestOptions.extra,
+                  ...original.extra,
                   '_redirectDepth': depth + 1,
                 },
               ),

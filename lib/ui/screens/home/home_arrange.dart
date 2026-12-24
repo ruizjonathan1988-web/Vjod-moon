@@ -63,6 +63,21 @@ List<HomeRow> orderHomeRows(
   return [...rest]..insertAll(resumeAt + 1, moving);
 }
 
+/// [ids], le nouvel ordre des rangées présentes, complété des rangées de
+/// l'ancien [order] absentes en ce moment (pas de match, Ma TV muette) :
+/// chacune reste derrière sa voisine d'avant, et la première en tête.
+List<String> withAbsentRows(List<String> ids, List<String> order) {
+  final result = [...ids];
+  String? previous;
+  for (final id in order) {
+    if (!result.contains(id)) {
+      result.insert(previous == null ? 0 : result.indexOf(previous) + 1, id);
+    }
+    previous = id;
+  }
+  return result;
+}
+
 /// [rows] rangés (voir plus haut). [hidden] : rangées masquées ; [order] :
 /// l'ordre choisi ; [showAll] : « Plus d'idées » déjà déplié.
 List<HomeRow> arrangeHomeRows(

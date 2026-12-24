@@ -45,11 +45,28 @@ String? tonightEndText(
 }) {
   final left = c.minutesLeft;
   if (left == null) return null;
-  if (!ready && c.availability != TonightAvailability.inLibrary) return null;
+  if (!ready &&
+      c.availability != TonightAvailability.inLibrary &&
+      c.availability != TonightAvailability.iptv) {
+    return null;
+  }
   final time = tonightClock(now.add(Duration(minutes: left)));
   return c.isMovie
       ? l10n.tonightEndsAround(time)
       : l10n.tonightEpisodeEndsAround(time);
+}
+
+/// Where the IPTV's copy of [c] plays, null without one.
+String? tonightIptvRoute(TonightCandidate c) {
+  final copy = c.iptv;
+  final catalog = currentProviderCatalog();
+  if (copy == null || catalog == null) return null;
+  final quality = defaultQuality(copy.qualities, MaTvDevice.maxHeight);
+  return Destinations.providerPlayer(
+    url: catalog.movieUrl(copy, quality: quality),
+    title: providerPlayerTitle(copy, quality: quality),
+    watch: IptvWatch.movie(copy),
+  );
 }
 
 /// Sets the evening's exact length, or the bedtime, by steps a remote
@@ -215,6 +232,7 @@ class TonightPlanCard extends StatelessWidget {
                     if ((c.nextEpisodeLabel ?? '').isNotEmpty)
                       c.nextEpisodeLabel!,
                     tonightRuntimeText(l10n, c.minutesLeft!),
+                    if (c.iptv != null) VjodHeroSource.iptv.label,
                   ].join('  \u00b7  '),
                   style: TextStyle(
                     color: onBg.withValues(alpha: 0.7),

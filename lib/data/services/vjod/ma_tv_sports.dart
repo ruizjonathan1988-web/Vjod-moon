@@ -253,11 +253,16 @@ String sportFollowKey(SportFollowKind kind, String name) => switch (kind) {
   SportFollowKind.team => name.trim(),
 };
 
-/// Les noms que Ma TV sait mettre en premier (les deux camps d'un match) :
-/// équipes et joueurs, sans les compétitions.
-List<String> sportServerTeams(List<String> follows) => [
+/// Ce que Ma TV met en premier dans sa liste, coupée quand il y a beaucoup de
+/// matchs : les rappels demandés (« rappel:12,34 »), les équipes et les
+/// joueurs, les compétitions (« ligue:Ligue 1 »). Un Ma TV plus ancien ne
+/// connaît que les noms d'équipes, et ne trouve rien pour les autres.
+List<String> sportServerTeams(List<String> follows, [Set<String> reminders = const {}]) => [
+  if (reminders.isNotEmpty) 'rappel:${reminders.join(',')}',
   for (final f in follows)
     if (sportFollowKind(f) != SportFollowKind.league) sportFollowLabel(f),
+  for (final f in follows)
+    if (sportFollowKind(f) == SportFollowKind.league) f,
 ];
 
 /// Whether [team] (as followed) is one of the two sides of [e], or, for a
@@ -273,6 +278,8 @@ bool followsTeam(SportEvent e, String team) {
   if (k.isEmpty) return false;
   for (final side in [e.home, e.away]) {
     final n = _norm(side);
+    // Un sport sans adversaire (Formule 1) : le camp vide n'est suivi par personne.
+    if (n.isEmpty) continue;
     if (n == k || n.split(' ').contains(k) || k.contains(n)) return true;
   }
   return false;
@@ -367,7 +374,15 @@ class SportsChoices {
     );
   }
 
-  static Future<void> setOn(bool v) async => _prefs?.set(UserPreferences.vjodSportsOn, v);
+  /// Prévenu dès que ce qu'on suit change (avec le match touché, si on l'a
+  /// sous la main), pour poser ou retirer l'alerte du téléphone tout de suite.
+  static void Function(SportEvent? event)? onFollowChanged;
+
+  static Future<void> setOn(bool v) async {
+    await _prefs?.set(UserPreferences.vjodSportsOn, v);
+    onFollowChanged?.call(null);
+  }
+
   static Future<void> setBanner(bool v) async => _prefs?.set(UserPreferences.vjodSportsBanner, v);
   static Future<void> setOdds(bool v) async => _prefs?.set(UserPreferences.vjodSportsOdds, v);
 
@@ -383,9 +398,10 @@ class SportsChoices {
     final p = _prefs;
     if (p == null) return;
     await p.set(UserPreferences.vjodSportsTeams, toggleInList(p.get(UserPreferences.vjodSportsTeams), team, '|'));
+    onFollowChanged?.call(null);
   }
 
-  static Future<void> toggleReminder(String id) async {
+  static Future<void> toggleReminder(String id, {SportEvent? event}) async {
     final p = _prefs;
     if (p == null) return;
     // Old reminders don't pile up: the last 40 are kept.
@@ -394,5 +410,6 @@ class SportsChoices {
       UserPreferences.vjodSportsReminders,
       joinList(items.length > 40 ? items.sublist(items.length - 40) : items, '|'),
     );
+    onFollowChanged?.call(event);
   }
 }

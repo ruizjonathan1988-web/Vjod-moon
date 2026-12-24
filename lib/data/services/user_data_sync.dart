@@ -29,6 +29,11 @@ class UserDataSync extends ChangeNotifier {
 
   final Map<String, Map<String, dynamic>> _userData = {};
   StreamSubscription<ServerWebSocketMessage>? _socketSubscription;
+  int _revision = 0;
+
+  /// Moves with every change, so whoever keeps a list of what was watched can
+  /// tell it is out of date.
+  int get revision => _revision;
 
   /// Records this client's own change before the server confirms it. Merges, so
   /// a patch that only carries `Played` leaves a known play count alone.
@@ -56,6 +61,7 @@ class UserDataSync extends ChangeNotifier {
       changed = true;
     });
     if (!changed) return;
+    _revision++;
     _evictOverflow();
     notifyListeners();
   }

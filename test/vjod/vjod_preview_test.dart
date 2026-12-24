@@ -536,7 +536,7 @@ Widget _maGrid() {
   }
   return MaTvGuideView(
     channels: _maChans,
-    programs: progs,
+    programsOf: (i) => progs[_maChans[i].id] ?? const [],
     row: 0,
     cursor: _maNow,
     windowStart: DateTime(2026, 10, 28, 20, 30),

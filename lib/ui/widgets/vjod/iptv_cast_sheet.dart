@@ -33,6 +33,11 @@ Future<void> showIptvCastSheet(
   final messenger = ScaffoldMessenger.maybeOf(context);
   messenger?.showSnackBar(SnackBar(content: Text('Préparation pour ${target.title}…')));
   final source = await resolveIptvCast(playUrl, title: title, position: position);
+  // Lecteur fermé pendant la préparation : la télé du salon reste tranquille.
+  if (!context.mounted) {
+    messenger?.hideCurrentSnackBar();
+    return;
+  }
   if (!source.ok) {
     messenger?.hideCurrentSnackBar();
     messenger?.showSnackBar(SnackBar(content: Text(source.problem ?? iptvCastMaTvFailed)));

@@ -33,6 +33,10 @@ class HomeRow {
   final int totalCount;
   final bool isAudio;
 
+  /// When its titles were read, for a row that keeps old ones while its source
+  /// doesn't answer. Null for « now ».
+  final DateTime? fetchedAt;
+
   const HomeRow({
     required this.id,
     required this.title,
@@ -41,6 +45,7 @@ class HomeRow {
     this.isLoading = false,
     this.totalCount = 0,
     this.isAudio = false,
+    this.fetchedAt,
   });
 
   HomeRow copyWith({
@@ -51,6 +56,7 @@ class HomeRow {
     bool? isLoading,
     int? totalCount,
     bool? isAudio,
+    DateTime? fetchedAt,
   }) =>
       HomeRow(
         id: id ?? this.id,
@@ -60,6 +66,7 @@ class HomeRow {
         isLoading: isLoading ?? this.isLoading,
         totalCount: totalCount ?? this.totalCount,
         isAudio: isAudio ?? this.isAudio,
+        fetchedAt: fetchedAt ?? (items == null ? this.fetchedAt : null),
       );
 
   bool get isEmpty => items.isEmpty && !isLoading;

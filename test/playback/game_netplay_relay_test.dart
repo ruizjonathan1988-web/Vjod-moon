@@ -112,6 +112,69 @@ class _FakeRelay {
   Future<void> stop() => server.close(force: true);
 }
 
+/// Un Ma TV d'aujourd'hui, sans WebSocket : les paquets sont numérotés. La
+/// première réponse de chaque paquet se perd en route.
+class _RelayAvecPertes extends _FakeRelay {
+  _RelayAvecPertes() : super(webSocket: false);
+
+  final Map<String, ({int n, List<int> octets, String ami})> _rendu = {};
+  final Map<String, int> _recu = {};
+  final Set<String> _perdus = {};
+  int pertes = 0;
+
+  /// Vrai la première fois : la connexion est coupée sans réponse.
+  Future<bool> _perd(HttpRequest req, String quoi) async {
+    if (!_perdus.add(quoi)) return false;
+    pertes++;
+    (await req.response.detachSocket(writeHeaders: false)).destroy();
+    return true;
+  }
+
+  @override
+  Future<void> _handle(HttpRequest req) async {
+    final q = req.uri.queryParameters;
+    final role = q['role'] ?? '';
+    final n = int.tryParse(q['n'] ?? '');
+    if (req.uri.path == '/tv/api/jeu2/envoi') {
+      if (!_present.contains(role)) _arrive(role);
+      final body = await req.fold<BytesBuilder>(BytesBuilder(), (b, c) => b..add(c));
+      if (n! > (_recu[role] ?? 0)) {
+        _recu[role] = n;
+        _give(role, body.takeBytes());
+        if (await _perd(req, 'envoi $role $n')) return;
+      }
+      req.response.write('{"ok":true,"n":1}');
+      await req.response.close();
+      return;
+    }
+    if (req.uri.path == '/tv/api/jeu2/recoit') {
+      if ((_rendu[role]?.n ?? 0) <= n!) {
+        for (var i = 0; i < 20; i++) {
+          if (_box[role]!.isNotEmpty || _events[role]!.isNotEmpty) break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        if (_box[role]!.isNotEmpty || _events[role]!.isNotEmpty) {
+          _rendu[role] = (
+            n: n + 1,
+            octets: _box[role]!.takeBytes(),
+            ami: _events[role]!.join(','),
+          );
+          _events[role]!.clear();
+        }
+      }
+      final paquet = _rendu[role];
+      final neuf = paquet != null && paquet.n > n;
+      if (neuf && await _perd(req, 'recoit $role ${paquet.n}')) return;
+      req.response.headers.set('X-Jeu2-N', '${neuf ? paquet.n : n}');
+      req.response.headers.set('X-Jeu2', neuf ? paquet.ami : '');
+      if (neuf) req.response.add(paquet.octets);
+      await req.response.close();
+      return;
+    }
+    return super._handle(req);
+  }
+}
+
 /// Les deux moteurs : celui de l'hôte écoute, celui de l'invité se connecte
 /// au pont ; ce qui part d'un côté doit arriver de l'autre.
 Future<void> _playBothWays(_FakeRelay relay) async {
@@ -222,6 +285,8 @@ void main() {
       );
       expect(netplayLabel(waiting, roomCode: '4827'), contains('4827'));
       expect(netplayLabel(waiting, roomCode: '4827'), isNot(contains('Tailscale')));
+      // Entre deux salons, pas de code, mais toujours pas de Tailscale.
+      expect(netplayLabel(waiting, viaMaTv: true), contains('se rouvre'));
     });
   });
 
@@ -236,6 +301,20 @@ void main() {
       }
     });
 
+    test('sans WebSocket, des réponses se perdent : la partie continue, rien '
+        'en moins ni en double', () async {
+      final relay = _RelayAvecPertes();
+      await relay.start();
+      try {
+        await _playBothWays(relay);
+        // HELLO et WELCOME, chacun à l'aller et au retour.
+        expect(relay.pertes, greaterThanOrEqualTo(4));
+      } finally {
+        await relay.stop();
+      }
+    });
+
+    // Le Ma TV de ce test ignore les numéros, comme les plus anciens.
     test('sans WebSocket : requêtes ordinaires', () async {
       final relay = _FakeRelay(webSocket: false);
       await relay.start();
@@ -284,6 +363,81 @@ void main() {
       expect(host.code, isNull);
       expect(bridges.values.every((b) => b.closed), isTrue);
       expect(codes, ['1000', null, '1001', null, '1002', null, '1003', null]);
+    });
+
+    test('la partie finit au départ d\'un ami : aucun nouveau salon', () async {
+      var rooms = 0;
+      final bridges = <_FakeBridge>[];
+      final host = NetplayRelayHost(
+        openRoom: () async => NetplayRoom(code: '${1000 + rooms++}'),
+        openBridge: (code, {required onFriend, required onClosed}) async {
+          final b = _FakeBridge(onFriend, onClosed);
+          bridges.add(b);
+          return b;
+        },
+        maxGuests: 1,
+        retryDelay: Duration.zero,
+      );
+      expect(await host.start(), isTrue);
+      bridges.single.friendArrives();
+      await pumpEventQueue();
+      expect(rooms, 1);
+      // Le moteur s'arrête avec son dernier invité : l'écran ferme tout.
+      await bridges.single.close();
+      await host.close();
+      await pumpEventQueue();
+      expect(rooms, 1);
+      expect(host.code, isNull);
+    });
+
+    test('fermée pendant l\'ouverture d\'un salon : il est rendu à Ma TV', () async {
+      final room = Completer<NetplayRoom?>();
+      final bridges = <_FakeBridge>[];
+      final codes = <String?>[];
+      final host = NetplayRelayHost(
+        openRoom: () => room.future,
+        openBridge: (code, {required onFriend, required onClosed}) async {
+          final b = _FakeBridge(onFriend, onClosed);
+          bridges.add(b);
+          return b;
+        },
+        onCode: codes.add,
+        retryDelay: Duration.zero,
+      );
+      final started = host.start();
+      await host.close();
+      room.complete(const NetplayRoom(code: '1000'));
+      expect(await started, isFalse);
+      await pumpEventQueue();
+      expect(bridges.single.closed, isTrue);
+      expect(codes, isEmpty, reason: 'le code n\'a jamais été montré');
+    });
+
+    test('Ma TV redémarre pendant l\'attente : la partie se rouvre', () async {
+      var asked = 0;
+      final bridges = <_FakeBridge>[];
+      final host = NetplayRelayHost(
+        // Elle a répondu la première fois, puis se tait deux fois.
+        openRoom: () async {
+          asked++;
+          if (asked == 2 || asked == 3) return null;
+          return NetplayRoom(code: '${1000 + asked}');
+        },
+        openBridge: (code, {required onFriend, required onClosed}) async {
+          final b = _FakeBridge(onFriend, onClosed);
+          bridges.add(b);
+          return b;
+        },
+        retryDelay: Duration.zero,
+      );
+      expect(await host.start(), isTrue);
+      expect(host.code, '1001');
+      await bridges.single.close();
+      expect(host.code, isNull);
+      await pumpEventQueue();
+      expect(asked, 4);
+      expect(host.code, '1004');
+      await host.close();
     });
 
     test('Ma TV muette : pas de partie', () async {

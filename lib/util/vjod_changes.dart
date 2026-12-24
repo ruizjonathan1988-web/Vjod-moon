@@ -15,6 +15,32 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.96', [
+    'Joyeux Noël ! Jusqu’au 27 décembre, un accueil de fête s’ouvre une fois par jour : lance un film de Noël, sa bande-annonce, ou parcours ta liste de Noël. Retour pour le quitter.',
+    'Jeux : tes parties ne se perdent plus. VJOD te prévient avant de remplacer une sauvegarde qu’il n’a pas pu reprendre, et garde celle d’avant. « Quitter sans sauvegarder » ne sauvegarde vraiment plus.',
+    'Jeux : chaque profil a sa propre sauvegarde faite dans le jeu (sauf Dreamcast, GameCube et PSP, encore communes). Si un jeu a déjà deux sauvegardes sur l’appareil, VJOD demande une seule fois laquelle reprendre.',
+    'Jeux : quand RomM est coupé, ta partie reste sur l’appareil et part toute seule à son retour. Un jeu qui ne démarre pas dit pourquoi, avec « Réessayer », et « Annuler » arrête vraiment un téléchargement.',
+    'Jouer en ligne : la partie se rouvre toute seule quand Ma TV se tait un moment, et l’invité garde sa propre sauvegarde.',
+    'Téléphone-manette : il retrouve sa place après une coupure, son joystick marche dans plus de jeux sur la box, et il peut régler « Touches de la manette ».',
+    'Jeux : l’onglet s’ouvre plus vite, un jeu demandé le dit sur sa jaquette, et « Lancer le tournoi » demande confirmation dans l’Arena.',
+    'Accueil : il s’ouvre plus vite et ne se recharge plus pour rien. « Continuer » se met à jour dès que tu commences un film, et Retour ramène à la page d’avant.',
+    'Quand Ma TV, Seerr ou le serveur ne répond pas, VJOD le dit au lieu d’un écran vide. Dans une demande, un Sonarr ou un Radarr en panne ne cache plus les autres.',
+    'Films, Séries et Bientôt défilent sans à-coups, même la flèche gardée appuyée.',
+    'Mode enfant : plus aucun titre à demander dans la recherche, l’Accueil et « Ce soir ? ».',
+    '« Ce soir ? » : les films de l’IPTV entrent dans les idées, avec leur heure de fin, et se lancent d’un appui. « Une soirée complète » peut finir sur l’un d’eux.',
+    'Films du serveur : quitter pendant le chargement ne fait plus perdre ta place. « Arrêter » dans la notification et la minuterie de sommeil ferment vraiment le lecteur.',
+    'Films du serveur : sur téléphone, le film continue écran éteint si « Lecture en arrière-plan » est activée.',
+    'Envoyer un film à la télé : la langue, les sous-titres et la version choisis suivent, et le téléphone se détache tout seul quand c’est fini.',
+    '« Regarder ensemble » : une pause ou un saut du groupe ne se perd plus, et VJOD le dit quand le serveur ne répond pas.',
+    'Films et séries de l’IPTV : après une coupure, le film rouvre au même endroit. L’épisode suivant garde ta version, et les menus obéissent mieux à la télécommande.',
+    'Chaînes Ma TV : la chaîne revient après la veille ou une panne, « −30 s » part de l’image que tu vois, et un replay coupé reprend au même endroit.',
+    'Écran partagé : au doigt, un appui choisit la case qu’on entend, un second ouvre son menu. Le guide est plus léger.',
+    'Sport : un match enregistré après le coup d’envoi est reconnu et peut s’arrêter depuis Sport. « Zéro spoiler » cache le score tant que VJOD ne sait pas ce qui est enregistré.',
+    'Alertes : elles sonnent à la bonne heure, reviennent après un redémarrage du téléphone et ouvrent le bon écran, même VJOD fermé. Pendant un jeu, elles ne ferment plus ta partie.',
+    'Voix : « mets sur TF1 », « allume M6 » ou « la chaîne numéro 21 » lancent la chaîne, et « cherche Coco » cherche sans lancer. « Ok Google, mets Coco sur VJOD » marche aussi sur téléphone.',
+    'Mises à jour : plus de réinstallation en boucle ni de téléchargement figé. Si Android refuse, VJOD dit pourquoi.',
+    'Profils : chaque profil a son propre droit de regarder Ma TV dès qu’on en change, et Ma TV revient plus vite après une panne.',
+  ]),
   VjodRelease('5.95', [
     '« Ce soir ? » : choisis une durée précise ou l’heure où tu te couches. VJOD ne propose que ce qui tient dans ce temps, et dit à quelle heure ça finit.',
     '« Ce soir ? » : « Une soirée complète » enchaîne le prochain épisode de ta série et un film, ou deux films, sans dépasser ton temps.',
