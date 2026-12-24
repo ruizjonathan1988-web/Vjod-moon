@@ -934,6 +934,8 @@ class SessionRepository {
     int startIndex,
     PlayMessage message,
   ) async {
+    // The players below a game close with everything over them, the game too.
+    if (heldByGame()) return;
     _remoteNavigationGeneration++;
     _remoteSearch?.close();
     final item = items[startIndex];

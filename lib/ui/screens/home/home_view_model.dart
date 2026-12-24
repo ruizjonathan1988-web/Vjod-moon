@@ -165,6 +165,7 @@ class HomeViewModel extends ChangeNotifier {
         frenchClassicsRowId,
       },
       requestedKeys: ForYouService.instance.requestedKeys,
+      unrequestedKeys: ForYouService.instance.unrequestedKeys,
       requestableFlag: forYouFlag,
     );
   }
