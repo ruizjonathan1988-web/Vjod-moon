@@ -128,6 +128,9 @@ class _RecordingManager extends Fake implements PlaybackManager {
   Future<void> previous() async => calls.add('previous');
 
   @override
+  Future<void> stopFromAfar() async => calls.add('stop');
+
+  @override
   Future<void> stop({bool userInitiated = true}) async {
     calls.add('stop');
     await stopBarrier?.future;

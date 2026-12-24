@@ -43,4 +43,17 @@ void main() {
     );
     expect(long, contains('plantage, il y a 2 h : ${'x' * 117}…'));
   });
+
+  test('un message technique n’y met pas les identifiants de la source', () {
+    final text = reportProblemText(
+      intro: 'Problème sur VJOD :',
+      what: 'Dune · Failed to open http://exemple.test/movie/nom-secret/passe-secret/1.mkv',
+      version: '4.12',
+      device: 'Mobile',
+      now: now,
+    );
+    expect(text, contains('Dune'));
+    expect(text, isNot(contains('nom-secret')));
+    expect(text, isNot(contains('passe-secret')));
+  });
 }

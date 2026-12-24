@@ -9,6 +9,7 @@ class _TestBackend extends Fake implements PlayerBackend {
   Completer<void>? seekGate;
   int resumes = 0;
   final completed = StreamController<bool>.broadcast();
+  final positions = StreamController<Duration>.broadcast();
   Completer<void>? stopGate;
   final autoPlays = <Object?>[];
   final List<String> playedUrls = <String>[];
@@ -35,7 +36,7 @@ class _TestBackend extends Fake implements PlayerBackend {
   bool get isBuffering => false;
 
   @override
-  Stream<Duration> get positionStream => const Stream<Duration>.empty();
+  Stream<Duration> get positionStream => positions.stream;
 
   @override
   Stream<Duration> get durationStream => const Stream<Duration>.empty();
@@ -184,12 +185,17 @@ class _TestService extends Fake implements PlayerService {
 }
 
 class _Item {
-  _Item(this.id, {this.runtime});
+  _Item(this.id, {this.runtime, this.resumeAt = Duration.zero});
 
   final String id;
   final Duration? runtime;
+  final Duration resumeAt;
   String get type => 'Movie';
-  Map<String, dynamic> get rawData => {'Id': id, 'Type': 'Movie'};
+  Map<String, dynamic> get rawData => {
+    'Id': id,
+    'Type': 'Movie',
+    'UserData': {'PlaybackPositionTicks': resumeAt.inMicroseconds * 10},
+  };
 }
 
 /// Lets what is already queued run, without waiting for anything held open.
@@ -238,6 +244,81 @@ void main() {
 
       expect(service.stopPositions, [const Duration(minutes: 50)]);
       expect(backend.playedUrls, isEmpty);
+    });
+
+    test('while the next, half watched one loads keeps its point', () async {
+      const half = Duration(minutes: 20);
+      await manager.playItems([_Item('e1'), _Item('e2', resumeAt: half)]);
+      resolver.gate = Completer<void>();
+      final next = manager.nextInQueue();
+      await _settle();
+      service.stopPositions.clear();
+
+      await manager.stop(userInitiated: false);
+      resolver.gate!.complete();
+      await next;
+      await _settle();
+
+      expect(service.stopPositions, [half]);
+    });
+
+    test('before the first picture of a half watched one keeps its point', () async {
+      const half = Duration(minutes: 20);
+      await manager.playItems([_Item('e1', resumeAt: half)]);
+
+      await manager.stop(userInitiated: false);
+      await _settle();
+
+      expect(service.stopPositions, [half]);
+    });
+
+    test('a half watched one left before its picture keeps its point, even '
+        'after another played', () async {
+      const half = Duration(minutes: 20);
+      await manager.playItems([_Item('e1'), _Item('e2', resumeAt: half)]);
+      backend.positions.add(const Duration(minutes: 5));
+      await _settle();
+      await manager.nextInQueue();
+      service.stopPositions.clear();
+
+      await manager.stop(userInitiated: false);
+      await _settle();
+
+      expect(service.stopPositions, [half]);
+    });
+
+    test('a half watched one asked for while another reopens keeps its point', () async {
+      const half = Duration(minutes: 20);
+      await manager.playItems([_Item('e1')]);
+      backend.positions.add(const Duration(minutes: 5));
+      await _settle();
+      resolver.gate = Completer<void>();
+      final reopened = manager.changeBitrate(4);
+      await _settle();
+      final other = manager.playItems([_Item('film', resumeAt: half)]);
+      await _settle();
+      resolver.gate!.complete();
+      await Future.wait([reopened, other]);
+      service.stopPositions.clear();
+
+      await manager.stop(userInitiated: false);
+      await _settle();
+
+      expect(service.stopPositions, [half]);
+    });
+
+    test('back at the very start on purpose does not bring it back', () async {
+      const half = Duration(minutes: 20);
+      await manager.playItems([
+        _Item('e1', resumeAt: half),
+      ], startPosition: half);
+
+      await manager.seekTo(Duration.zero);
+      manager.state.setPosition(Duration.zero);
+      await manager.stop(userInitiated: false);
+      await _settle();
+
+      expect(service.stopPositions, [Duration.zero]);
     });
 
     test('while the parental check is out starts nothing', () async {
@@ -306,6 +387,36 @@ void main() {
     });
   });
 
+  group('stopped from a phone', () {
+    late int ended;
+    setUp(() {
+      ended = 0;
+      manager.sessionEndedStream.listen((_) => ended++);
+    });
+
+    test('tells the player to leave', () async {
+      await manager.playItems([_Item('film')]);
+      await manager.stopFromAfar();
+      await _settle();
+
+      expect(ended, 1);
+    });
+
+    test('leaves alone a title sent right after', () async {
+      await manager.playItems([_Item('film')]);
+      backend.stopGate = Completer<void>();
+      final stopped = manager.stopFromAfar();
+      final sent = manager.playItems([_Item('other')]);
+      await _settle();
+      backend.stopGate!.complete();
+      await Future.wait([stopped, sent]);
+      await _settle();
+
+      expect(ended, 0);
+      expect(manager.queueService.currentItem, isNotNull);
+    });
+  });
+
   group('a title that cannot be opened', () {
     test('is reported when the next episode was asked for', () async {
       await manager.playItems([_Item('e1'), _Item('e2')]);
@@ -349,6 +460,35 @@ void main() {
 
       expect(manager.bringupState.phase, isNot(PlaybackBringupPhase.failed));
     });
+  });
+
+  test('a stream that runs dry is recovered even when nothing follows', () async {
+    resolver.playMethod = StreamPlayMethod.transcode;
+    manager.autoAdvanceEnabled = false;
+    var ended = 0;
+    final sub = manager.sessionEndedStream.listen((_) => ended++);
+    await manager.playItems([_Item('film', runtime: const Duration(minutes: 30))]);
+    reachEnd(const Duration(minutes: 12));
+    await _settle();
+
+    expect(ended, 0);
+    reachEnd(const Duration(minutes: 30));
+    await _settle();
+    expect(ended, 1, reason: 'the real end still closes the player');
+    await sub.cancel();
+  });
+
+  test('a library that announces too little still stops at its end', () async {
+    manager.autoAdvanceEnabled = false;
+    await manager.playItems([
+      _Item('e1', runtime: const Duration(minutes: 25)),
+      _Item('e2'),
+    ]);
+    reachEnd(const Duration(minutes: 25));
+    await _settle();
+
+    expect(backend.playedUrls, hasLength(1));
+    expect(service.stopPositions, hasLength(1));
   });
 
   group('a file shorter than the library says', () {

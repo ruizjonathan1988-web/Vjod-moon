@@ -25,6 +25,7 @@ import '../../../playback/html_video_backend.dart';
 import '../../../playback/iptv_exo_policy.dart';
 import '../../../playback/iptv_mpv_cache.dart';
 import '../../../playback/media3_player_backend.dart';
+import '../../../playback/shared_player_owner.dart';
 import '../../../preference/seerr_preferences.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
@@ -229,14 +230,14 @@ class MpvTvEngine implements TvEngine {
 // ---------------------------------------------------------------- ExoPlayer
 class ExoTvEngine implements TvEngine {
   ExoTvEngine() : _backend = GetIt.instance<Media3PlayerBackend>() {
-    _subs.add(_backend.firstFrameStream.listen((_) {
+    _subs.add(_backend.firstFrameStream.where(_mine).listen((_) {
       _first.add(null);
       if (_cushionDue) {
         _cushionDue = false;
         unawaited(_fillCushion());
       }
     }));
-    _subs.add(_backend.errorStream.listen((e) {
+    _subs.add(_backend.errorStream.where(_mine).listen((e) {
       final msg = (e['message'] ?? e['error'] ?? e['code'] ?? _tn('erreur ExoPlayer', 'ExoPlayer error', 'ошибка ExoPlayer', 'ExoPlayer 错误')).toString();
       // Un échec arrive en deux temps (« playerError » qui dit le genre, puis
       // « error ») : le genre trouvé au premier est gardé.
@@ -295,26 +296,42 @@ class ExoTvEngine implements TvEngine {
     t?.cancel();
   }
 
+  static SharedPlayerOwner get _owner => SharedPlayerOwner.exo;
+
+  /// Le lecteur est commun à tous les écrans : ce qu'il raconte n'est écouté
+  /// que tant que c'est celui-ci qui l'a.
+  bool _mine(Object? _) => _owner.isOwner(this);
+  int _opening = 0;
+
   @override
   String get name => 'ExoPlayer';
   @override
   Stream<void> get firstFrame => _first.stream;
   @override
-  Stream<bool> get buffering => _backend.bufferingStream;
+  Stream<bool> get buffering => _backend.bufferingStream.where(_mine);
   @override
   Stream<String> get errors => _errors.stream;
   @override
-  Stream<bool> get completed => _backend.completedStream;
+  Stream<bool> get completed => _backend.completedStream.where(_mine);
   @override
   Duration get position => _backend.position;
 
   @override
   Future<void> open(String url, {bool live = true}) async {
+    _owner.claim(this);
+    final opening = ++_opening;
     // The surface has to exist before the source is set.
     final ready = _viewReady;
     if (ready != null && !ready.isCompleted) {
       await ready.future.timeout(const Duration(seconds: 3), onTimeout: () {});
     }
+    // Android a pu reprendre le lecteur pendant une mise en veille : il est
+    // reconstruit s'il le faut (sans effet sinon).
+    await _backend.appResumed();
+    // Fermé, arrêté ou repris par un autre écran, pendant l'attente.
+    if (!_owner.isOwner(this) || opening != _opening) return;
+    // La vitesse d'un rattrapage ne suit pas la chaîne d'après.
+    if (_backend.playbackSpeed != 1) await _backend.setPlaybackSpeed(1);
     _dropCushion();
     _cushionDue = live;
     await _backend.play({
@@ -351,6 +368,7 @@ class ExoTvEngine implements TvEngine {
   Future<void> seek(Duration position) => _backend.seekTo(position);
   @override
   Future<void> stop() {
+    ++_opening;
     _dropCushion();
     return _backend.stop();
   }
@@ -384,6 +402,8 @@ class ExoTvEngine implements TvEngine {
     await _errors.close();
     // The backend is Moonfin's own, shared with Jellyfin playback: stopped,
     // never disposed.
+    // Un autre écran l'a déjà repris : l'arrêter couperait sa lecture.
+    if (!_owner.release(this)) return;
     try {
       await _backend.stop();
     } catch (_) {}
@@ -415,6 +435,8 @@ class AppleTvEngine implements TvEngine {
   /// Whether this platform plays live TV through it.
   static bool get wanted => PlatformDetection.isMacOS || PlatformDetection.isIOS;
 
+  static SharedPlayerOwner get _owner => SharedPlayerOwner.apple;
+
   @override
   String get name => 'Apple';
   @override
@@ -430,6 +452,7 @@ class AppleTvEngine implements TvEngine {
 
   @override
   Future<void> open(String url, {bool live = true}) async {
+    _owner.claim(this);
     _seen = false;
     await _backend.play({
       'url': url,
@@ -468,6 +491,8 @@ class AppleTvEngine implements TvEngine {
     await _first.close();
     await _errors.close();
     // Moonfin's own player, shared with the films: stopped, never disposed.
+    // Un autre écran l'a déjà repris : l'arrêter couperait sa lecture.
+    if (!_owner.release(this)) return;
     try {
       await _backend.stop();
     } catch (_) {}

@@ -5,6 +5,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -19,6 +20,7 @@ import '../../../data/services/vjod/ma_tv_replay.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
+import '../../../util/while_seen.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/vjod/vjod_wide_card.dart';
@@ -32,13 +34,17 @@ import '../../navigation/tab_scroll_memory.dart';
 class DirectScreen extends StatefulWidget {
   const DirectScreen({super.key});
 
+  /// Un autre Ma TV pour les essais.
+  @visibleForTesting
+  static MaTvClient? clientForTest;
+
   @override
   State<DirectScreen> createState() => _DirectScreenState();
 }
 
 class _DirectScreenState extends State<DirectScreen> {
   late final ScrollController _tabScroll = TabScrollMemory.controller('direct');
-  final _client = MaTvClient();
+  final _client = DirectScreen.clientForTest ?? MaTvClient();
   DirectFilter _filter = DirectFilter.all;
 
   /// Favourites and recent channels, else the first theme: what « En ce
@@ -52,7 +58,7 @@ class _DirectScreenState extends State<DirectScreen> {
   List<ReplayItem> _catchUp = const [];
   Map<String, String> _replayNames = const {};
   bool _loading = true;
-  Timer? _tick;
+  final _whileSeen = WhileSeen();
 
   @override
   void initState() {
@@ -60,18 +66,29 @@ class _DirectScreenState extends State<DirectScreen> {
     unawaited(_load());
     unawaited(_loadReplay());
     unawaited(_loadArena());
-    // What is on changes: the cards follow, once a minute.
-    _tick = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (!mounted) return;
-      unawaited(_refreshMine());
-      unawaited(_loadArena());
-    });
+    // What is on changes: the cards follow, once a minute, while they show.
+    _whileSeen.every(const Duration(minutes: 1), _everyMinute);
     MaTvHealth.instance.down.addListener(_onHealth);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _whileSeen.follow(context);
+  }
+
+  void _everyMinute() {
+    unawaited(_refreshMine());
+    unawaited(_loadArena());
   }
 
   /// Ma TV est revenue : les rangées se relisent toutes seules.
   void _onHealth() {
     if (!mounted || MaTvHealth.instance.down.value) return;
+    _whileSeen.run(_reload);
+  }
+
+  void _reload() {
     unawaited(_load());
     unawaited(_loadReplay());
   }
@@ -80,7 +97,7 @@ class _DirectScreenState extends State<DirectScreen> {
   void dispose() {
     MaTvHealth.instance.down.removeListener(_onHealth);
     _tabScroll.dispose();
-    _tick?.cancel();
+    _whileSeen.dispose();
     _arenaApi.close();
     super.dispose();
   }
@@ -145,6 +162,8 @@ class _DirectScreenState extends State<DirectScreen> {
     if (directNowRow(chans ?? const [], DateTime.now()).length < 6 && _themes.isNotEmpty) {
       final first = _themes.firstWhere((c) => c.kind != 'fav' && c.kind != 'recent', orElse: () => _themes.first);
       final more = await _client.channels(first.id);
+      // Ma TV n'a pas répondu (box qui se réveille) : on garde les rangées.
+      if (chans == null && more == null) return;
       final seen = {for (final c in chans ?? const <MaTvChannel>[]) c.id};
       chans = [...?chans, for (final c in more ?? const <MaTvChannel>[]) if (seen.add(c.id)) c];
     }
@@ -533,7 +552,9 @@ class _Row extends StatelessWidget {
   final String? title;
   final double scale;
   final double left;
-  final List<Widget> children;
+
+  /// Toutes de la même largeur.
+  final List<VjodWideCard> children;
 
   const _Row({required this.title, required this.scale, required this.left, required this.children});
 
@@ -550,19 +571,64 @@ class _Row extends StatelessWidget {
               padding: EdgeInsets.fromLTRB(left, 0, left, 10 * s),
               child: Text(title!, style: TextStyle(color: vjodInk, fontSize: 24 * s, fontWeight: FontWeight.w700)),
             ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            padding: EdgeInsets.symmetric(horizontal: left, vertical: 6 * s),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final c in children) Padding(padding: EdgeInsets.only(right: 16 * s), child: c),
-              ],
-            ),
-          ),
+          if (children.isNotEmpty) _cards(s),
         ],
       ),
+    );
+  }
+
+  /// Seules les cartes qu'on approche sont construites. Une liste de côté ne
+  /// connaît pas sa hauteur : une carte vide, invisible, la donne.
+  Widget _cards(double s) {
+    final width = children.first.width;
+    final extent = width + 16 * s;
+    final edge = EdgeInsets.symmetric(horizontal: left, vertical: 6 * s);
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Visibility(
+          visible: false,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: true,
+          child: ExcludeFocus(
+            // Toute la largeur : c'est la rangée entière qui en dépend.
+            child: Container(
+              width: double.infinity,
+              alignment: Alignment.topLeft,
+              padding: EdgeInsets.symmetric(vertical: 6 * s),
+              child: VjodWideCard(
+                width: width,
+                scale: s,
+                fallback: '',
+                // Ce rond rouge peut agrandir sa ligne.
+                status: children.any((c) => c.status.startsWith('⏺')) ? '⏺ À' : 'À',
+                statusColor: vjodInk,
+                title: 'À',
+                onTap: () {},
+              ),
+            ),
+          ),
+        ),
+        Positioned.fill(
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            padding: edge,
+            itemExtent: extent,
+            // Quelques cartes d'avance, pour la touche « droite » maintenue.
+            scrollCacheExtent: ScrollCacheExtent.pixels(extent * 3),
+            itemCount: children.length,
+            itemBuilder: (context, i) => OverflowBox(
+              alignment: Alignment.topLeft,
+              minWidth: 0,
+              minHeight: 0,
+              maxHeight: double.infinity,
+              child: children[i],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
