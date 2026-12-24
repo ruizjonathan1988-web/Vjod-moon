@@ -166,8 +166,9 @@ class _GameRequestDetailScreenState extends State<GameRequestDetailScreen> {
     final asked = _request;
     if (asked == null || _sending) return;
     if (!await _confirmCancel(asked) || !mounted || _sending) return;
-    // L'état a pu avancer pendant la question.
+    // L'état a pu avancer pendant la question : arrivé, plus rien à arrêter.
     final request = _request ?? asked;
+    if (!request.canWithdraw && !request.canCancel) return;
     setState(() => _sending = true);
     String message;
     try {
