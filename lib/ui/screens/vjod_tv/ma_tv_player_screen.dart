@@ -2469,6 +2469,8 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
 
   // ---------------------------------------------------------------- layout
   Future<void> _readSports() async {
+    // Sans cette liste, les scores restent cachés : redemandée si elle a raté.
+    if (MaTvRecorder.last == null) unawaited(MaTvRecorder().list());
     final c = _sportsChoices;
     final data = await _client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams, c.reminders), limit: 60);
     if (!mounted || data == null || _list.isEmpty) return;

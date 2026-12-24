@@ -144,9 +144,15 @@ class _SportScreenState extends State<SportScreen> {
 
   Future<void> _loadLive() async {
     final c = tv.SportsChoices.read();
+    // En même temps que les matchs : leurs scores dépendent de cette liste.
+    final recordings = _loadRecordings();
     try {
       final data = await _tv.sports(kinds: c.kinds, teams: tv.sportServerTeams(c.teams, c.reminders), limit: 120);
-      if (!mounted || data == null) return;
+      if (data == null) return;
+      // Au premier affichage, un instant pour elle ; ensuite les scores restent
+      // cachés jusqu'à sa réponse.
+      if (_recs == null) await recordings.timeout(const Duration(seconds: 2), onTimeout: () {});
+      if (!mounted) return;
       setState(() {
         _choices = c;
         _day = data.events;
@@ -158,7 +164,7 @@ class _SportScreenState extends State<SportScreen> {
         final e = data.events.where((e) => e.id == want && e.channels.isNotEmpty).firstOrNull;
         if (e != null) unawaited(_watchChannel(e));
       }
-      await _loadRecordings();
+      await recordings;
     } catch (e) {
       debugPrint('[Sport] Ma TV: $e');
     }

@@ -39,6 +39,10 @@ class MaTvGuidePick {
 }
 
 class MaTvGuideScreen extends StatefulWidget {
+  /// Le serveur des essais.
+  @visibleForTesting
+  static MaTvClient? clientForTest;
+
   final List<MaTvChannel> channels;
   final int startIndex;
   final String categoryLabel;
@@ -60,7 +64,7 @@ class MaTvGuideScreen extends StatefulWidget {
 }
 
 class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
-  final _client = MaTvClient();
+  final _client = MaTvGuideScreen.clientForTest ?? MaTvClient();
   final _focus = FocusNode(debugLabel: 'MaTvGuide');
   final _rows = ScrollController();
 
@@ -74,6 +78,7 @@ class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
   final Set<String> _asked = {};
   Timer? _clock;
   Timer? _fetchTimer;
+  Timer? _retryTimer;
   String? _toast;
   Timer? _toastTimer;
   Set<String> _favorites = {};
@@ -137,6 +142,7 @@ class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
   void dispose() {
     _clock?.cancel();
     _fetchTimer?.cancel();
+    _retryTimer?.cancel();
     _toastTimer?.cancel();
     _focus.dispose();
     _rows.removeListener(_onScrolled);
@@ -166,8 +172,17 @@ class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
     final ids = [for (var i = lo; i <= hi; i++) if (!_asked.contains(_chans[i].id)) _chans[i].id];
     if (ids.isEmpty) return;
     _asked.addAll(ids);
-    final got = await _client.programs(ids, _fetchedFrom!, _fetchedTo!);
-    if (!mounted || got == null) return;
+    final range = _fetchedFrom!;
+    final got = await _client.programs(ids, range, _fetchedTo!);
+    // Les heures ont bougé pendant la demande : une autre est partie.
+    if (!mounted || range != _fetchedFrom) return;
+    if (got == null) {
+      // Ma TV n'a pas répondu : ces lignes seront redemandées.
+      _asked.removeAll(ids);
+      _retryTimer?.cancel();
+      _retryTimer = Timer(const Duration(seconds: 5), () => unawaited(_fetch()));
+      return;
+    }
     setState(() => _progs.addAll(got));
   }
 
@@ -335,7 +350,7 @@ class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
             onHorizontalDragEnd: (d) => _swipeTime(d.primaryVelocity ?? 0),
             child: MaTvGuideView(
             channels: _chans,
-            programs: {for (var i = 0; i < _chans.length; i++) _chans[i].id: _rowPrograms(i)},
+            programsOf: _rowPrograms,
             row: _row,
             cursor: _cursor,
             windowStart: _win,
@@ -364,7 +379,9 @@ class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
 /// The grid itself, drawn from plain data.
 class MaTvGuideView extends StatelessWidget {
   final List<MaTvChannel> channels;
-  final Map<String, List<MaTvProgram>> programs;
+
+  /// Les programmes d'une ligne, demandés seulement pour celles qu'on dessine.
+  final List<MaTvProgram> Function(int row) programsOf;
   final int row;
   final DateTime cursor;
   final DateTime windowStart;
@@ -384,7 +401,7 @@ class MaTvGuideView extends StatelessWidget {
   const MaTvGuideView({
     super.key,
     required this.channels,
-    required this.programs,
+    required this.programsOf,
     required this.row,
     required this.cursor,
     required this.windowStart,
@@ -400,7 +417,7 @@ class MaTvGuideView extends StatelessWidget {
 
   MaTvProgram? get _selected {
     if (channels.isEmpty) return null;
-    for (final p in programs[channels[row.clamp(0, channels.length - 1)].id] ?? const <MaTvProgram>[]) {
+    for (final p in programsOf(row.clamp(0, channels.length - 1))) {
       if (!cursor.isBefore(p.start) && cursor.isBefore(p.end)) return p;
     }
     return null;
@@ -596,7 +613,7 @@ class MaTvGuideView extends StatelessWidget {
     final ch = channels[i];
     final on = i == row;
     final end = windowStart.add(_span);
-    final list = (programs[ch.id] ?? const <MaTvProgram>[])
+    final list = programsOf(i)
         .where((p) => p.end.isAfter(windowStart) && p.start.isBefore(end))
         .toList();
     return Padding(

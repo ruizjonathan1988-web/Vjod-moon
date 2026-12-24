@@ -792,7 +792,7 @@ class ReplaySources {
 
   /// The broadcast as the IPTV provider recorded it, when its catch-up of
   /// that channel goes back far enough.
-  static Future<Uri?> iptv(ReplayItem e) async {
+  static Future<Uri?> iptv(ReplayItem e, {@visibleForTesting MaTvClient? clientForTest}) async {
     // VJOD 5.12: only for an IPTV catch-up episode. France Télévisions and
     // Arte date an episode by when it was put online, not when it aired: the
     // recording at that time was another show (Okoo instead of « La Fabrique
@@ -801,8 +801,11 @@ class ReplaySources {
     final aired = e.aired;
     if (aired == null) return null;
     try {
-      final client = MaTvClient();
-      final all = await client.allChannels().timeout(const Duration(seconds: 6));
+      final client = clientForTest ?? MaTvClient();
+      // Cette chaîne seulement : la grille entière (12 000 chaînes) fige une
+      // box. Elle ne sert plus qu'à un ancien Ma TV, qui donne le nom.
+      var all = await client.channelsByIds([e.chan]).timeout(const Duration(seconds: 6));
+      if (all != null && all.isEmpty) all = await client.allChannels().timeout(const Duration(seconds: 6));
       if (all == null) return null;
       final key = replayNameKey(e.chan);
       final days = DateTime.now().difference(aired).inHours / 24;

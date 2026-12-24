@@ -25,6 +25,7 @@ class FakeTvEngine implements TvEngine {
   final log = <String>[];
   final opened = <Uri>[];
   Completer<void>? slowOpen;
+  bool? muted;
 
   final _first = StreamController<void>.broadcast();
   final _buffering = StreamController<bool>.broadcast();
@@ -68,7 +69,7 @@ class FakeTvEngine implements TvEngine {
   @override
   Future<void> stop() async => log.add('stop');
   @override
-  Future<void> setMuted(bool muted) async {}
+  Future<void> setMuted(bool muted) async => this.muted = muted;
   @override
   Future<void> setVolume(double volume) async {}
   @override
@@ -116,6 +117,11 @@ class MaTvPlayerHarness {
   Completer<void>? slowShift;
   Map<String, List<Map<String, Object?>>> programs = {};
 
+  /// Ce que répond le guide à chaque demande, dans l'ordre ; null : rien.
+  final List<Future<Map<String, Object?>?> Function()> guide = [];
+
+  late MaTvClient client;
+
   int count(String path) => asked.where((u) => u.path == path).length;
 
   static int secs(DateTime t) => t.millisecondsSinceEpoch ~/ 1000;
@@ -150,6 +156,10 @@ class MaTvPlayerHarness {
         preferred.add('${(jsonDecode(r.body) as Map)['src']}');
         return json({'sources': []});
       case '/tv/api/epg':
+        if (guide.isNotEmpty) {
+          final got = await guide.removeAt(0)();
+          return got == null ? http.Response('', 503) : json({'progs': got});
+        }
         return json({'progs': programs});
       case '/tv/api/chans':
         final ids = r.url.queryParameters['ids'];
@@ -160,6 +170,7 @@ class MaTvPlayerHarness {
                 'id': id,
                 'num': int.parse(id.substring(1)),
                 'name': 'Chaîne ${id.substring(1)}',
+                'arc': 7,
                 'now': {
                   't': 'À jour $id',
                   's': secs(DateTime.now()) - 60,
@@ -191,7 +202,8 @@ class MaTvPlayerHarness {
     GetIt.instance.registerSingleton<UserPreferences>(prefs);
     GetIt.instance.registerSingleton<ScreensaverController>(screensaver);
     MaTvPlayerScreen.engineForTest = () => engine;
-    MaTvPlayerScreen.clientForTest = _FakeMaTv(MockClient(_answer));
+    guide.clear();
+    MaTvPlayerScreen.clientForTest = client = _FakeMaTv(MockClient(_answer));
   }
 
   Future<void> tearDown() async {
