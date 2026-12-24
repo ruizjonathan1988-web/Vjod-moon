@@ -749,12 +749,27 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     });
   }
 
+  /// Change quand la personne passe à autre chose : elle reprend la partie, ou
+  /// lance une autre action du menu (voir le lecteur intégré).
+  int _menuTurn = 0;
+  int _loadTurn = 0;
+
+  /// L'attente commencée au tour [turn] finit sur le menu où elle est partie,
+  /// pas pendant qu'on joue, qu'on répond à une question ou qu'on règle.
+  bool _stillInMenu(int turn) =>
+      mounted &&
+      !_exiting &&
+      turn == _menuTurn &&
+      _overlayOpen &&
+      !_confirmingExit;
+
   /// Dismisses the overlay, resuming the game unless [resume] says otherwise.
   ///
   /// The controls picker is a handoff, not a dismissal: it keeps the pause and
   /// releases it in [_onEmulatorControlsClosed].
   void _closeOverlay({bool resume = true}) {
     if (!_overlayOpen) return;
+    _menuTurn++;
     setState(() {
       _overlayOpen = false;
       _confirmingExit = false;
@@ -1227,36 +1242,85 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     }
   }
 
+  /// L'envoi en route, et le tour du menu où il est parti.
+  Future<bool>? _sending;
+  int _sendingTurn = 0;
+
+  /// « Sauvegarder et quitter » attend son envoi.
+  bool _savingForExit = false;
+
+  /// Un envoi à la fois : de front, la partie la plus vieille pourrait arriver
+  /// en dernier et rester. Celui parti de ce même menu suffit, le jeu n'a pas
+  /// bougé depuis.
+  Future<bool> _sendState() {
+    final before = _sending;
+    if (before != null && _sendingTurn == _menuTurn) return before;
+    late final Future<bool> sending;
+    sending = _sendStateAfter(before).whenComplete(() {
+      if (identical(_sending, sending)) _sending = null;
+    });
+    _sending = sending;
+    _sendingTurn = _menuTurn;
+    return sending;
+  }
+
+  Future<bool> _sendStateAfter(Future<bool>? before) async {
+    try {
+      await before;
+    } catch (_) {
+      // Celui-là a déjà dit son échec.
+    }
+    return _saveState();
+  }
+
   Future<void> _saveAction() async {
+    if (_sending != null && _sendingTurn == _menuTurn) {
+      _showTransientMessage('Ta partie est déjà en train de se sauvegarder.');
+      return;
+    }
+    final turn = ++_menuTurn;
     var saved = false;
     try {
-      saved = await _saveState();
+      saved = await _sendState();
     } catch (_) {
       // Le joueur le sait juste après, comme pour un état vide.
     }
+    // « Sauvegarder et quitter » attend ce même envoi : il en dit la fin.
+    if (_exiting || _savingForExit) return;
+    final kept = saved && _romm ? RommGamesApi.takeKeptNotice() : null;
     if (!saved) {
       _sayNotSaved();
-    } else if (_romm) {
-      final kept = RommGamesApi.takeKeptNotice();
-      if (kept != null) {
-        _showTransientMessage(kept, duration: const Duration(seconds: 8));
-      }
+    } else if (kept != null) {
+      _showTransientMessage(kept, duration: const Duration(seconds: 8));
+    } else if (!_stillInMenu(turn) && _error == null) {
+      // Le menu qui se referme le disait.
+      _showTransientMessage('Partie sauvegardée.');
     }
-    _closeOverlay();
+    if (_stillInMenu(turn)) _closeOverlay();
   }
 
   /// Leaves only once the state is stored. Exiting on a failed save is the
   /// exact outcome the exit warning exists to prevent, so a failure keeps the
   /// game running and says so.
   Future<void> _saveAndExit() async {
+    if (_savingForExit) return;
+    _savingForExit = true;
+    final turn = _menuTurn;
     var saved = false;
     try {
-      saved = await _saveState();
+      saved = await _sendState();
     } catch (_) {
       saved = false;
+    } finally {
+      _savingForExit = false;
+    }
+    if (saved && turn == _menuTurn && _confirmingExit) {
+      await _exit(saveState: false);
+      return;
     }
     if (saved) {
-      await _exit(saveState: false);
+      // Retour sur la question pendant l'envoi : on ne quitte plus.
+      if (!_exiting) _showTransientMessage('Partie sauvegardée.');
       return;
     }
     _sayNotSaved(' Le jeu continue.');
@@ -1288,9 +1352,16 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
   }
 
   Future<void> _loadAction() async {
+    final turn = _loadTurn = ++_menuTurn;
     final games = _stateGames;
     if (games != null) {
       try {
+        try {
+          // Une partie encore en route est celle qu'on veut reprendre.
+          await _sending;
+        } catch (_) {
+          // Son échec est déjà dit : celle d'avant est toujours rangée.
+        }
         final bytes = await loadGameStateWithMigration(
           games,
           widget.gameId,
@@ -1301,15 +1372,24 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
         _replaceAnnounced = false;
         if (bytes != null && bytes.isNotEmpty) {
           _hasSave = true;
-          final b64 = base64.encode(bytes);
-          await _invokePlayer(
-            'moonfinLoadState',
-            [b64],
-            () async => _controller?.evaluateJavascript(
-              source:
-                  "window.moonfinLoadState && window.moonfinLoadState('$b64');",
-            ),
-          );
+          if (_stillInMenu(turn)) {
+            final b64 = base64.encode(bytes);
+            await _invokePlayer(
+              'moonfinLoadState',
+              [b64],
+              () async => _controller?.evaluateJavascript(
+                source:
+                    "window.moonfinLoadState && window.moonfinLoadState('$b64');",
+              ),
+            );
+          } else if (turn == _loadTurn && !_exiting && _error == null) {
+            // Elle remplacerait ce qu'on vient de jouer.
+            _showTransientMessage(
+              'Ta sauvegarde est arrivée trop tard : elle n\'a pas été chargée, '
+              'ta partie reste comme elle est.',
+              duration: const Duration(seconds: 6),
+            );
+          }
         } else {
           _showTransientMessage('Aucune sauvegarde pour ce jeu.');
         }
@@ -1317,10 +1397,11 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
         _showTransientMessage('Impossible de charger la sauvegarde.');
       }
     }
-    _closeOverlay();
+    if (_stillInMenu(turn)) _closeOverlay();
   }
 
   Future<void> _restartAction() async {
+    final turn = ++_menuTurn;
     try {
       // Awaited (unlike the other fire-and-forget evaluateJavascript calls in
       // this file) so a rejected WebView call is actually caught here instead
@@ -1335,7 +1416,7 @@ class _GameEmulatorScreenState extends State<GameEmulatorScreen>
     } catch (_) {
       _showTransientMessage('Impossible de recommencer.');
     }
-    _closeOverlay();
+    if (_stillInMenu(turn)) _closeOverlay();
   }
 
   void _toggleFastForward() {
