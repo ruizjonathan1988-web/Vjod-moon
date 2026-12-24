@@ -170,17 +170,17 @@ void main() {
     await open(tester);
     expect(find.byType(VjodGameShelfRow), findsOneWidget);
 
-    await tester.tap(find.text('Appareil'));
+    await tester.tap(find.byKey(const ValueKey('game-origin-filter-device')));
     await tester.pump();
     expect(find.byType(VjodGameShelfRow), findsNothing);
     expect(find.text('Mario'), findsNothing);
     expect(find.byType(GameSystemCard), findsOneWidget);
 
-    await tester.tap(find.text('Serveur'));
+    await tester.tap(find.byKey(const ValueKey('game-origin-filter-server')));
     await tester.pump();
     expect(find.byType(VjodGameShelfRow), findsOneWidget);
 
-    await tester.tap(find.text('Tous'));
+    await tester.tap(find.byKey(const ValueKey('game-origin-filter-all')));
     await tester.pump();
     expect(find.byType(VjodGameShelfRow), findsOneWidget);
   });
@@ -210,7 +210,7 @@ void main() {
     expect(selected(), GameOriginFilter.device);
 
     // Et « Tous » est de nouveau pris du premier coup.
-    await tester.tap(find.text('Tous'));
+    await tester.tap(find.byKey(const ValueKey('game-origin-filter-all')));
     await tester.pump();
     expect(selected(), GameOriginFilter.all);
     expect(readGameOriginFilter(), GameOriginFilter.all);
