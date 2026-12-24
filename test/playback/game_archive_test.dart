@@ -194,6 +194,34 @@ void main() {
       expect(File(launch).existsSync(), isTrue);
     });
 
+    test('un .zip arrivé coupé est effacé : l\'essai suivant le retélécharge',
+        () async {
+      final entier = _zip(dir, {'Mario.sfc': 'rom' * 200});
+      final octets = entier.readAsBytesSync();
+      entier.writeAsBytesSync(octets.sublist(0, octets.length ~/ 2));
+      try {
+        expect(await extractGameArchive(entier, dir, removeArchive: true), isNull);
+      } catch (_) {
+        // Illisible : peu importe la forme de l'échec.
+      }
+      expect(entier.existsSync(), isFalse);
+      expect(
+        Directory(p.join(dir.path, gameArchiveFolder)).existsSync(),
+        isFalse,
+      );
+    });
+
+    test('deux demandes en même temps partagent l\'extraction', () async {
+      final zip = _zip(dir, {'Mario.sfc': 'rom'});
+      final chemins = await Future.wait([
+        extractGameArchive(zip, dir, removeArchive: true),
+        extractGameArchive(zip, dir, removeArchive: true),
+      ]);
+      expect(chemins[0], isNotNull);
+      expect(chemins[1], chemins[0]);
+      expect(File(chemins[0]!).readAsStringSync(), 'rom');
+    });
+
     test('un .zip hors du cache (jeu de l\'appareil) n\'est jamais effacé',
         () async {
       final elsewhere = Directory.systemTemp.createTempSync('jeu_appareil');

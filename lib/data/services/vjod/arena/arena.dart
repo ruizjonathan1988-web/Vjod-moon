@@ -77,6 +77,7 @@ class ArenaMatch {
     this.online = false,
     this.host = '',
     this.live = false,
+    this.startedAt,
   });
 
   final String id;
@@ -97,7 +98,24 @@ class ArenaMatch {
   /// Des images arrivent : il passe sur la chaîne Arena.
   final bool live;
 
+  /// L'heure du premier lancement.
+  final DateTime? startedAt;
+
   bool has(String name) => arenaSameName(a, name) || arenaSameName(b, name);
+
+  /// L'autre joueur, que l'hôte attend.
+  bool awaits(String name) => has(name) && !arenaSameName(host, name);
+
+  /// L'hôte a choisi « en ligne », mais son jeu se télécharge encore : son code
+  /// arrive. Passé deux minutes, il a renoncé (le même délai que Ma TV).
+  bool openingAt(DateTime now) {
+    final at = startedAt;
+    return state == ArenaMatchState.playing &&
+        online &&
+        room.isEmpty &&
+        at != null &&
+        now.difference(at).abs() < const Duration(minutes: 2);
+  }
 
   static ArenaMatch? fromJson(Object? json) {
     if (json is! Map || _text(json['id']).isEmpty) return null;
@@ -119,6 +137,10 @@ class ArenaMatch {
       online: json['enligne'] == true,
       host: _text(json['hote']),
       live: json['direct'] == true,
+      startedAt: switch (_int(json['debut'])) {
+        > 0 && final seconds => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+        _ => null,
+      },
     );
   }
 }
@@ -324,6 +346,7 @@ List<ArenaAction> arenaActions(
   String me, {
   required bool canPlay,
   required bool canOnline,
+  DateTime? now,
 }) {
   final mine = match.has(me);
   final referee = mine || cup.isOwner(me) || arenaSameName(match.host, me);
@@ -331,11 +354,13 @@ List<ArenaAction> arenaActions(
   final open = match.state == ArenaMatchState.ready || match.state == ArenaMatchState.playing;
   // La partie est déjà ouverte chez l'autre : on la rejoint, on n'en ouvre pas une 2e.
   final elsewhere = match.state == ArenaMatchState.playing && match.online && match.room.isNotEmpty && !iHost;
+  // Ni pendant qu'il l'ouvre : chacun attendrait l'autre dans la sienne.
+  final free = open && !elsewhere && (iHost || !match.openingAt(now ?? DateTime.now()));
   final hasGame = cup.game.route.isNotEmpty;
   return [
     if (open && elsewhere && mine && canOnline && hasGame) ArenaAction.join,
-    if (open && !elsewhere && mine && canOnline && hasGame) ArenaAction.playOnline,
-    if (open && !elsewhere && referee && canPlay && hasGame) ArenaAction.playHere,
+    if (free && mine && canOnline && hasGame) ArenaAction.playOnline,
+    if (free && referee && canPlay && hasGame) ArenaAction.playHere,
     if (match.live) ArenaAction.watch,
     if (open && referee) ArenaAction.result,
     if (match.state == ArenaMatchState.done && referee) ArenaAction.fix,
@@ -448,6 +473,30 @@ class ArenaApi {
 
   Future<ArenaReply<ArenaCup>> act(String me, String cup, String action, [Map<String, Object?> more = const {}]) =>
       _json('/agir', ArenaCup.fromJson, body: {...more, 'qui': me, 'id': cup, 'action': action});
+
+  /// Donne à l'adversaire le code d'un match en ligne ('' : plus de place), en
+  /// insistant si Ma TV ne répond pas : sans lui, il attendrait pour rien.
+  /// [wanted] : ce code est toujours le bon. Rend ce qu'il faut dire à l'hôte,
+  /// '' si tout va bien.
+  Future<String> shareRoom(
+    String me,
+    ArenaMatchRef ref,
+    String code, {
+    bool Function()? wanted,
+    Duration pause = const Duration(seconds: 3),
+  }) async {
+    for (var attempt = 0; attempt < 4; attempt++) {
+      if (attempt > 0) await Future<void>.delayed(pause);
+      if (!(wanted?.call() ?? true)) return '';
+      final reply = await act(me, ref.cup, 'salon', {'match': ref.match, 'salon': code});
+      if (reply.value != null) return '';
+      if (reply.error == _silent) continue;
+      final match = (await cup(ref.cup)).value?.match(ref.match);
+      if (match == null || match.state != ArenaMatchState.playing || !match.awaits(me)) return '';
+      return '${match.host} a déjà ouvert ce match : quitte la partie, puis rejoins-le depuis le tableau.';
+    }
+    return code.isEmpty ? '' : 'Ma TV ne répond pas : donne le code $code à ton adversaire.';
+  }
 
   /// Retire le tournoi : '' si c'est fait, sinon pourquoi.
   Future<String> delete(String me, String cup) async =>

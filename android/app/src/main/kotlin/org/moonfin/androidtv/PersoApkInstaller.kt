@@ -17,6 +17,11 @@ import kotlin.concurrent.thread
 object PersoApkInstaller {
     const val CHANNEL = "org.moonfin.androidtv/perso_update"
 
+    private const val EXTRA_PATH = "org.moonfin.androidtv.PERSO_APK_PATH"
+
+    /// Set by the activity: carries a refusal of the system back to Dart.
+    var channel: MethodChannel? = null
+
     // Drawn on each run and handed to the installer alone, so [handle] answers
     // to nobody else.
     private val ACTION_STATUS = "org.moonfin.androidtv.PERSO_APK_STATUS." + UUID.randomUUID()
@@ -36,25 +41,37 @@ object PersoApkInstaller {
                     )
                 }
                 val sessionId = installer.createSession(params)
-                val session = installer.openSession(sessionId)
+                var committed = false
                 try {
-                    File(path).inputStream().use { input ->
-                        session.openWrite("vjod.apk", 0, -1).use { output ->
-                            input.copyTo(output)
-                            session.fsync(output)
+                    installer.openSession(sessionId).use { session ->
+                        File(path).inputStream().use { input ->
+                            session.openWrite("vjod.apk", 0, -1).use { output ->
+                                input.copyTo(output)
+                                session.fsync(output)
+                            }
+                        }
+                        // Copied in the session: this one only takes room.
+                        File(path).delete()
+                        val status = Intent(activity, activity.javaClass)
+                            .setAction(ACTION_STATUS)
+                            .putExtra(EXTRA_PATH, path)
+                        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                        } else {
+                            PendingIntent.FLAG_UPDATE_CURRENT
+                        }
+                        val pending = PendingIntent.getActivity(activity, sessionId, status, flags)
+                        session.commit(pending.intentSender)
+                        committed = true
+                    }
+                } finally {
+                    // A session left open keeps its share of the storage.
+                    if (!committed) {
+                        try {
+                            installer.abandonSession(sessionId)
+                        } catch (e: Exception) {
                         }
                     }
-                    val status = Intent(activity, activity.javaClass)
-                        .setAction(ACTION_STATUS)
-                    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-                    } else {
-                        PendingIntent.FLAG_UPDATE_CURRENT
-                    }
-                    val pending = PendingIntent.getActivity(activity, sessionId, status, flags)
-                    session.commit(pending.intentSender)
-                } finally {
-                    session.close()
                 }
                 activity.runOnUiThread { result.success(true) }
             } catch (e: Exception) {
@@ -114,7 +131,8 @@ object PersoApkInstaller {
     }
 
     /// The installer's answer comes back as an intent to the activity. When it
-    /// needs the user to confirm, it carries the screen to show.
+    /// needs the user to confirm, it carries the screen to show; when it
+    /// refuses, Dart says why.
     fun handle(activity: Activity, intent: Intent?): Boolean {
         if (intent?.action != ACTION_STATUS) return false
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
@@ -130,9 +148,21 @@ object PersoApkInstaller {
                 try {
                     activity.startActivity(confirm)
                 } catch (e: Exception) {
+                    failed(intent, PackageInstaller.STATUS_FAILURE, e.message)
                 }
+            } else {
+                failed(intent, PackageInstaller.STATUS_FAILURE, null)
             }
+        } else if (status != PackageInstaller.STATUS_SUCCESS) {
+            failed(intent, status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
         }
         return true
+    }
+
+    private fun failed(intent: Intent, status: Int, message: String?) {
+        channel?.invokeMethod(
+            "installFailed",
+            mapOf("path" to intent.getStringExtra(EXTRA_PATH), "status" to status, "message" to message),
+        )
     }
 }

@@ -64,6 +64,7 @@ class _ArenaChannelScreenState extends State<ArenaChannelScreen> {
     _screensaver?.setPlaybackActive(false);
     _api.close();
     unawaited(_native.hush());
+    _swap(null);
     super.dispose();
   }
 
@@ -94,7 +95,7 @@ class _ArenaChannelScreenState extends State<ArenaChannelScreen> {
       } else if (frame != null) {
         setState(() {
           _n = frame.n;
-          _image = frame.bytes;
+          _swap(frame.bytes);
           _message = '';
         });
       } else if (clock.elapsed < const Duration(seconds: 1)) {
@@ -103,10 +104,18 @@ class _ArenaChannelScreenState extends State<ArenaChannelScreen> {
     }
   }
 
+  /// Change l'image. L'ancienne quitte la mémoire de l'appli : à plusieurs
+  /// par seconde, elles en chassaient toutes les jaquettes.
+  void _swap(Uint8List? next) {
+    final old = _image;
+    _image = next;
+    if (old != null) unawaited(MemoryImage(old).evict());
+  }
+
   void _tune(ArenaMatchRef? ref) => setState(() {
     _ref = ref;
     _n = 0;
-    _image = null;
+    _swap(null);
     if (ref?.cup != _cup?.id) _cup = null;
   });
 

@@ -15100,15 +15100,9 @@ Future<void> _quickRequest(
                 r.id,
             ];
             if (ids.isEmpty) return;
-            await seerr.cancelRequests(ids);
+            final outcome = await seerr.cancelRequests(ids);
             if (context.mounted) {
-              FloatingNotification.show(
-                context,
-                l10n.requestUndone,
-                '',
-                null,
-                icon: Icons.undo_rounded,
-              );
+              showSeerrCancelOutcome(context, seerr, outcome);
             }
           }
         : null,

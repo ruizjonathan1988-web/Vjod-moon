@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -13,6 +14,8 @@ import 'package:moonfin/data/services/tonight/evening_planner.dart';
 import 'package:moonfin/data/services/tonight/tonight_engine.dart';
 import 'package:moonfin/data/services/tonight/tonight_models.dart';
 import 'package:moonfin/data/services/tonight/tonight_service.dart';
+import 'package:moonfin/data/services/vjod/tv_playlists.dart';
+import 'package:moonfin/data/services/vjod/xtream_catalog.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/seerr_preferences.dart';
 import 'package:moonfin/preference/user_preferences.dart';
@@ -30,6 +33,7 @@ class _Session extends Fake implements SessionRepository {
 
 class _Items extends Fake implements ItemsApi {
   bool broken = false;
+  bool watched = false;
 
   @override
   Future<Map<String, dynamic>> getItem(
@@ -43,7 +47,10 @@ class _Items extends Fake implements ItemsApi {
       'Name': itemId,
       // L'épisode a déjà dix minutes de vues.
       if (itemId == 'Les Voisins')
-        'UserData': {'PlaybackPositionTicks': 10 * 60 * 10000000},
+        'UserData': {
+          'PlaybackPositionTicks': 10 * 60 * 10000000,
+          'Played': watched,
+        },
     };
   }
 }
@@ -91,6 +98,9 @@ class _Player extends Fake implements PlaybackManager {
   }
 
   @override
+  bool autoAdvanceEnabled = true;
+
+  @override
   void setBitrateOverride(int? mbps) {}
 
   @override
@@ -108,6 +118,7 @@ TonightPick _pick(
   int runtime, {
   bool film = true,
   TonightAvailability availability = TonightAvailability.inLibrary,
+  XtreamTitle? iptv,
 }) => TonightPick(
   candidate: TonightCandidate(
     key: title,
@@ -118,7 +129,8 @@ TonightPick _pick(
     inProgress: !film,
     nextEpisodeLabel: film ? null : 'S2 · E4',
     availability: availability,
-    playItemId: title,
+    playItemId: iptv == null ? title : null,
+    iptv: iptv,
   ),
   score: 1,
   features: const {},
@@ -127,12 +139,31 @@ TonightPick _pick(
 
 final _film = _pick('Le Grand Chemin', 110);
 final _autre = _pick('La Longue Nuit', 105);
+final _iptv = _pick(
+  'Nuit Blanche',
+  110,
+  availability: TonightAvailability.iptv,
+  iptv: const XtreamTitle(
+    kind: XtreamKind.movie,
+    id: '42',
+    name: 'Nuit Blanche',
+    tag: 'FR',
+    poster: '',
+    extension: 'mkv',
+    searchKey: 'nuit blanche',
+    tmdbId: '7',
+  ),
+);
 final _episode = _pick('Les Voisins', 45, film: false);
 
-TonightView _view(TonightAnswers answers, {TonightPick? first}) => TonightView(
+TonightView _view(
+  TonightAnswers answers, {
+  TonightPick? first,
+  TonightPick? film,
+}) => TonightView(
   answers: answers,
   result: TonightResult(picks: [first ?? _film, _autre], poolSize: 2),
-  plans: [TonightPlan(_episode, _film), TonightPlan(_episode, _autre)],
+  plans: [TonightPlan(_episode, film ?? _film), TonightPlan(_episode, _autre)],
 );
 
 const _telephone = Size(390, 844);
@@ -158,6 +189,16 @@ void main() {
     final user = UserPreferences(store);
     await user.set(UserPreferences.use24HourClock, true);
     prefs = SeerrPreferences(store, _Session());
+    // Sans réponse récente, l'écran propose plus court une fois 22 h passées :
+    // les tests dépendaient de l'heure où ils tournaient.
+    await prefs.setTonightAnswersJson(
+      TonightAnswers(
+        company: TonightCompany.alone,
+        time: TonightTime.evening,
+        mood: TonightMood.surprise,
+        at: DateTime.now(),
+      ).encode(),
+    );
     GetIt.instance.registerSingleton<UserPreferences>(user);
     GetIt.instance.registerSingleton<SeerrPreferences>(prefs);
   });
@@ -171,6 +212,7 @@ void main() {
     WidgetTester tester, {
     Size size = _telephone,
     TonightPick? first,
+    Future<TonightView> Function(TonightAnswers answers)? search,
   }) async {
     PlatformDetection.setInterfaceLayout(
       size == _tele ? InterfaceLayout.desktop : InterfaceLayout.phone,
@@ -184,7 +226,9 @@ void main() {
         locale: const Locale('fr'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: TonightScreen(search: (a) async => _view(a, first: first)),
+        home: TonightScreen(
+          search: search ?? (a) async => _view(a, first: first),
+        ),
       ),
     );
     await tester.pump();
@@ -218,6 +262,40 @@ void main() {
     await go(tester);
     expect(saved().exactMinutes, 160);
     expect(find.textContaining('2 h 40'), findsWidgets);
+  });
+
+  testWidgets('rien trouvé : la faute au serveur seulement quand il se tait', (
+    tester,
+  ) async {
+    const silent = 'Ton serveur ne répond pas. Réessaie dans un instant.';
+    TonightView nothing(TonightAnswers a, {required bool serverSilent}) =>
+        TonightView(
+          answers: a,
+          result: TonightResult.empty,
+          serverSilent: serverSilent,
+        );
+    var asked = 0;
+    await open(
+      tester,
+      search: (a) async => switch (asked++) {
+        0 => nothing(a, serverSilent: true),
+        1 => throw StateError('coupure'),
+        _ => nothing(a, serverSilent: false),
+      },
+    );
+    await go(tester);
+    expect(find.text(silent), findsOneWidget);
+    expect(find.textContaining('Rien ne colle'), findsNothing);
+
+    await press(tester, 'Réessayer');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(asked, 2);
+    expect(find.text(silent), findsOneWidget);
+
+    await press(tester, 'Réessayer');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(silent), findsNothing);
+    expect(find.textContaining('Rien ne colle'), findsOneWidget);
   });
 
   testWidgets('l\'heure de coucher remplace la durée', (tester) async {
@@ -265,6 +343,16 @@ void main() {
     expect(find.textContaining('Lancé maintenant'), findsNothing);
   });
 
+  testWidgets('un film de l\'IPTV dit d\'où il vient et quand il finit', (
+    tester,
+  ) async {
+    await open(tester, first: _iptv);
+    await go(tester);
+    expect(find.text('Merci l\'IPTV'), findsOneWidget);
+    expect(find.text('Lancer'), findsOneWidget);
+    expect(find.textContaining('Lancé maintenant, fin vers'), findsOneWidget);
+  });
+
   for (final (name, size) in const [
     ('téléphone', _telephone),
     ('Fold fermé', _foldFerme),
@@ -296,7 +384,12 @@ void main() {
       GetIt.instance.registerSingleton<PlaybackManager>(player);
     });
 
-    Future<void> openFromHome(WidgetTester tester) async {
+    Future<void> openFromHome(
+      WidgetTester tester, {
+      TonightPick? first,
+      TonightPick? film,
+      String button = 'Lancer la soirée',
+    }) async {
       PlatformDetection.setInterfaceLayout(InterfaceLayout.phone);
       tester.view.physicalSize = _telephone;
       tester.view.devicePixelRatio = 1;
@@ -306,13 +399,30 @@ void main() {
           GoRoute(
             path: '/',
             builder: (context, _) => TextButton(
-              onPressed: () => Navigator.of(context, rootNavigator: true).push(
+              onPressed: () async {
+                final router = GoRouter.of(context);
+                // Comme showTonight, qui ouvre ce qui a été choisi.
+                final route = await Navigator.of(
+                  context,
+                  rootNavigator: true,
+                ).push<String>(
                 MaterialPageRoute<String>(
                   fullscreenDialog: true,
-                  builder: (_) => TonightScreen(search: (a) async => _view(a)),
+                  builder: (_) => TonightScreen(
+                    search: (a) async => _view(a, first: first, film: film),
+                  ),
                 ),
-              ),
+              );
+                if (route != null) unawaited(router.push(route));
+              },
               child: const Text('Accueil'),
+            ),
+          ),
+          GoRoute(
+            path: Destinations.providerPlayerPath,
+            builder: (context, state) => TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text('IPTV ${state.uri.queryParameters['w_id']}'),
             ),
           ),
           GoRoute(
@@ -339,7 +449,7 @@ void main() {
       await tester.pumpAndSettle();
       await press(tester, 'Durée précise');
       await go(tester);
-      await press(tester, 'Lancer la soirée');
+      await press(tester, button);
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
@@ -357,6 +467,57 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Accueil').hitTestable(), findsOneWidget);
       expect(find.byType(TonightScreen), findsNothing);
+    });
+
+    group('avec un film de l\'IPTV', () {
+      setUp(() async {
+        await prefs.setVjodTvPlaylistsJson(
+          TvPlaylists.encode(const [
+            TvPlaylist(
+              id: 'essai',
+              name: 'Essai',
+              kind: TvPlaylistKind.xtream,
+              url: 'http://fournisseur.invalid',
+              username: 'essai',
+              password: 'essai',
+            ),
+          ]),
+        );
+      });
+
+      testWidgets('un appui le lance, sans demande', (tester) async {
+        await openFromHome(tester, first: _iptv, button: 'Lancer');
+        expect(find.text('IPTV 42').hitTestable(), findsOneWidget);
+        expect(player.played, isNull);
+      });
+
+      testWidgets('il démarre quand l\'épisode est fini', (tester) async {
+        client.itemsApi.watched = true;
+        await openFromHome(tester, film: _iptv);
+        expect(player.played, ['Les Voisins']);
+        // L'épisode ne doit pas enchaîner sur la saison suivante.
+        expect(player.autoAdvanceEnabled, isFalse);
+
+        await tester.tap(find.text('Lecteur'));
+        await tester.pumpAndSettle();
+        expect(find.text('IPTV 42').hitTestable(), findsOneWidget);
+
+        await tester.tap(find.text('IPTV 42'));
+        await tester.pumpAndSettle();
+        expect(find.text('Accueil').hitTestable(), findsOneWidget);
+      });
+
+      testWidgets('il ne démarre pas si on quitte l\'épisode en route', (
+        tester,
+      ) async {
+        await openFromHome(tester, film: _iptv);
+        await tester.tap(find.text('Lecteur'));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        expect(find.text('IPTV 42'), findsNothing);
+        expect(find.text('Accueil').hitTestable(), findsOneWidget);
+      });
     });
 
     testWidgets('dit quand un titre n\'est plus là', (tester) async {

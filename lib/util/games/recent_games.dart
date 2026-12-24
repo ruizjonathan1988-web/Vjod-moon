@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:get_it/get_it.dart';
 
 import '../../preference/user_preferences.dart';
+import 'romm.dart';
 
 /// Un jeu lancé récemment : de quoi revenir à sa fiche d'un appui.
 class RecentGame {
@@ -30,7 +31,7 @@ class RecentGame {
     return RecentGame(
       route: route,
       title: title,
-      system: '${json['system'] ?? ''}',
+      system: shownGameSystem('${json['system'] ?? ''}'),
       at: DateTime.tryParse('${json['at'] ?? ''}'),
     );
   }

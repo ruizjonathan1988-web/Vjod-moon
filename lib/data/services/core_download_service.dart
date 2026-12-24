@@ -12,7 +12,16 @@ import '../../util/game_cores.dart';
 /// and desktop. Cores are not bundled, so the user picks which systems to add
 /// from the emulator cores settings screen.
 class CoreDownloadService {
-  CoreDownloadService(this._store, {Dio? dio}) : _dio = dio ?? Dio();
+  CoreDownloadService(this._store, {Dio? dio}) : _dio = dio ?? _patientDio();
+
+  /// Without limits, a connection that stalls half way leaves the game's
+  /// loading screen up forever.
+  static Dio _patientDio() => Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 20),
+      receiveTimeout: const Duration(seconds: 30),
+    ),
+  );
 
   final PreferenceStore _store;
   final Dio _dio;
@@ -58,7 +67,8 @@ class CoreDownloadService {
       throw StateError('Empty core download');
     }
 
-    final coreBytes = _extractCore(zipBytes);
+    // Off the UI thread: unzipping tens of megabytes freezes a small box.
+    final coreBytes = await compute(_extractCore, zipBytes);
     if (coreBytes == null) {
       throw StateError('Core file missing from download');
     }
@@ -66,7 +76,16 @@ class CoreDownloadService {
     final dir = await coresDirectory();
     if (!await dir.exists()) await dir.create(recursive: true);
     final file = File('${dir.path}/${coreFileName(coreId)}');
-    await file.writeAsBytes(coreBytes, flush: true);
+    // Beside the real name, then renamed: a box unplugged half way would leave
+    // a truncated core that no game can start, launch after launch.
+    final part = File('${file.path}.part');
+    try {
+      await part.writeAsBytes(coreBytes, flush: true);
+      await part.rename(file.path);
+    } catch (_) {
+      if (await part.exists()) await part.delete();
+      rethrow;
+    }
 
     if (support != null) {
       await installSupportFiles(
@@ -113,7 +132,7 @@ class CoreDownloadService {
     if (await staging.exists()) await staging.delete(recursive: true);
     await staging.create(recursive: true);
     try {
-      unpackSupportArchive(bytes, support.folder, staging);
+      await compute(_unpackSupport, (bytes, support.folder, staging.path));
       if (!await File('${staging.path}/${support.markerFile}').exists()) {
         throw StateError('Support files incomplete');
       }
@@ -151,7 +170,7 @@ class CoreDownloadService {
   }
 
   /// The single core binary inside a buildbot zip, whatever it is named.
-  Uint8List? _extractCore(List<int> zipBytes) {
+  static Uint8List? _extractCore(List<int> zipBytes) {
     final archive = ZipDecoder().decodeBytes(zipBytes);
     for (final entry in archive) {
       if (!entry.isFile) continue;
@@ -175,6 +194,10 @@ class CoreDownloadService {
     await _store.setStringList(installedCoresPreferenceKey, current);
   }
 }
+
+/// [unpackSupportArchive] with arguments an isolate can receive.
+void _unpackSupport((List<int>, String, String) job) =>
+    unpackSupportArchive(job.$1, job.$2, Directory(job.$3));
 
 /// Writes the entries under [folder] into [destination], flattening away the
 /// zip's top-level folder. Entries outside that folder, and any path climbing

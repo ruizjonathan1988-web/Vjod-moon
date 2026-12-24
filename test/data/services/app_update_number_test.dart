@@ -74,4 +74,26 @@ void main() {
     expect(trialFallsBackToValidated(null), isFalse);
     expect(trialFallsBackToValidated(500), isFalse);
   });
+
+  group('un APK en retard sur le titre de la version', () {
+    // La 5.94 du téléphone est sortie, celle de la télé a échoué : le titre
+    // dit 5.94 mais le fichier de la télé est toujours le 5.93 installé.
+    bool offered(String? label) => persoUpdateIsNewer(
+          published: sortie570,
+          installed: installee,
+          releaseVersion: persoFileVersion(label: label, title: 'VJOD 5.94'),
+          currentVersion: '5.93',
+        );
+
+    test('le numéro du fichier passe avant le titre : pas de réinstallation en boucle', () {
+      expect(offered('VJOD 5.93'), isFalse);
+      expect(offered('VJOD 5.94'), isTrue);
+    });
+
+    test('un fichier sans numéro (anciennes versions) garde celui du titre', () {
+      expect(persoFileVersion(label: null, title: 'VJOD 5.95'), '5.95');
+      expect(persoFileVersion(label: '', title: 'VJOD 5.95'), '5.95');
+      expect(persoFileVersion(label: null, title: 'VJOD essai'), isNull);
+    });
+  });
 }

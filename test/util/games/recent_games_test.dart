@@ -25,6 +25,14 @@ void main() {
     expect(decodeRecentGames('[{"route":"/game/a/1","title":"Zelda","system":"snes"}]').single.title, 'Zelda');
   });
 
+  test('un jeu RomM noté avec le numéro de sa console ne le montre pas', () {
+    final list = decodeRecentGames(
+      '[{"route":"/game/romm/1","title":"Zelda","system":"19"},'
+      '{"route":"/game/a/1","title":"Mario","system":"snes"}]',
+    );
+    expect([for (final g in list) g.system], ['', 'snes']);
+  });
+
   test('Accueil : seulement les parties de la semaine, trois au plus', () {
     final now = DateTime(2026, 12, 16, 12);
     final list = [

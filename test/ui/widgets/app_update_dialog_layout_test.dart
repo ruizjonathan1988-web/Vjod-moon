@@ -1,11 +1,16 @@
 // La fenêtre « VJOD 5.x est disponible » et « ce qui change » : quelle que
 // soit la longueur des nouveautés, le texte défile et les boutons restent à
 // l'écran et touchables (téléphone, Fold plié ou ouvert, box TV).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:go_router/go_router.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:moonfin/data/services/app_update_service.dart';
+import 'package:moonfin/data/services/update_install.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/widgets/app_update_dialog.dart';
@@ -106,6 +111,123 @@ void main() {
       expect(find.byKey(appUpdateDownloadKey), findsNothing);
     });
   }
+
+  testWidgets('pendant le téléchargement, on peut toujours partir', (tester) async {
+    final jobs = <UpdateJob>[];
+    final ends = <Completer<void>>[];
+    Future<void> show(BuildContext c) => showUpdateProgress(
+      c,
+      title: 'Mise à jour',
+      failed: 'raté',
+      work: (job) {
+        jobs.add(job);
+        final cut = Completer<void>();
+        ends.add(cut);
+        return cut.future; // le réseau ne répond plus
+      },
+    );
+    const size = Size(960, 540);
+    await open(tester, size, show);
+    jobs.last.advance(0.41);
+    await tester.pump();
+    expect(find.text('41%'), findsOneWidget);
+    expectOnScreen(tester, find.text('Plus tard'), size);
+    // À la télécommande : OK suffit, sans chercher le bouton.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(appUpdateLeaveKey), findsNothing);
+    expect(jobs.last.closed, isTrue);
+    expect(jobs.last.download.cancelled, isTrue);
+
+    ends.last.completeError('connexion fermée');
+    await tester.pump();
+
+    // Et la touche Retour aussi.
+    await tester.tap(find.text('ouvrir'));
+    await tester.pumpAndSettle();
+    expect(jobs, hasLength(2));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    ends.last.completeError('connexion fermée');
+    await tester.pump();
+    expect(find.byKey(appUpdateLeaveKey), findsNothing);
+    expect(jobs.last.closed, isTrue);
+  });
+
+  testWidgets('un changement d’écran n’arrête pas la mise à jour, et son échec se voit', (tester) async {
+    late UpdateJob job;
+    final end = Completer<void>();
+    final router = GoRouter(
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (context, _) => TextButton(
+            onPressed: () => showUpdateProgress(
+              Navigator.of(context, rootNavigator: true).context,
+              title: 'Mise à jour',
+              failed: 'raté',
+              work: (j) {
+                job = j;
+                return end.future;
+              },
+            ),
+            child: const Text('ouvrir'),
+          ),
+        ),
+        GoRoute(path: '/accueil', builder: (_, _) => const Text('Accueil')),
+      ],
+    );
+    await tester.pumpWidget(MaterialApp.router(
+      locale: const Locale('fr'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      routerConfig: router,
+    ));
+    await tester.tap(find.text('ouvrir'));
+    await tester.pumpAndSettle();
+    router.go('/accueil');
+    await tester.pumpAndSettle();
+    expect(find.byKey(appUpdateLeaveKey), findsNothing);
+    expect(job.closed, isFalse);
+    expect(job.download.cancelled, isFalse);
+    // Relancer montre la même mise à jour, sans en commencer une deuxième.
+    router.go('/');
+    await tester.pumpAndSettle();
+    final first = job;
+    await tester.tap(find.text('ouvrir'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(appUpdateLeaveKey), findsOneWidget);
+    expect(job, same(first));
+    router.go('/accueil');
+    await tester.pumpAndSettle();
+    end.completeError(const ApkInstallRefused(6, ''));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Plus assez de place'), findsOneWidget);
+    await tester.tap(find.text('Fermer'));
+    await tester.pumpAndSettle();
+    // Le signalement à Ma TV part un peu plus tard.
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('un refus d’Android remplace « Installation lancée »', (tester) async {
+    late UpdateJob job;
+    await open(tester, const Size(360, 640), (c) => showUpdateProgress(
+      c,
+      title: 'Mise à jour',
+      failed: 'raté',
+      work: (j) async => job = j..say('Installation lancée'),
+    ));
+    expect(find.text('Installation lancée'), findsOneWidget);
+    job.fail('Plus de place');
+    await tester.pump();
+    expect(find.text('Plus de place'), findsOneWidget);
+    job.say('Installation lancée');
+    await tester.pump();
+    expect(find.text('Plus de place'), findsOneWidget, reason: 'le refus reste affiché');
+    await tester.tap(find.text('Fermer'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(appUpdateLeaveKey), findsNothing);
+  });
 
   testWidgets('« ce qui change » après plusieurs versions : OK reste touchable',
       (tester) async {

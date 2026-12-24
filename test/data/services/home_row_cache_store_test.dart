@@ -58,6 +58,62 @@ void main() {
     expect(rows?.map((r) => r.rowType), [HomeRowType.resume]);
   });
 
+  test('la télé du moment garde sa place sans ses programmes, le match d’hier s’en va', () async {
+    await store.write('key', [
+      _row('resume', HomeRowType.resume),
+      _row('vjod_sport_live', HomeRowType.pluginDynamic),
+      _row('vjod_tv_now', HomeRowType.pluginDynamic),
+      _row('top10_movies', HomeRowType.pluginDynamic),
+    ]);
+
+    final rows = await store.read('key');
+
+    expect(rows?.map((r) => r.id), ['resume', 'vjod_tv_now', 'top10_movies']);
+    final place = rows![1];
+    expect(place.items, isEmpty);
+    expect(place.isLoading, isTrue);
+    expect(place.hasMore, isFalse);
+  });
+
+  test('la place reste gardée si l’Accueil s’enregistre avant la réponse', () async {
+    await store.write('key', [
+      _row('resume', HomeRowType.resume),
+      const HomeRow(
+        id: 'vjod_tv_now',
+        title: 'En ce moment à la télé',
+        rowType: HomeRowType.pluginDynamic,
+        isLoading: true,
+      ),
+    ]);
+
+    final rows = await store.read('key');
+
+    expect(rows?.map((r) => r.id), ['resume', 'vjod_tv_now']);
+  });
+
+  test('une rangée que sa source ne remplit plus vieillit, même regravée à chaque ouverture', () async {
+    HomeRow since(Duration age) => _row(
+      'demandes-${age.inDays}',
+      HomeRowType.pluginDynamic,
+    ).copyWith(fetchedAt: DateTime.now().subtract(age));
+
+    await store.write('key', [
+      _row('resume', HomeRowType.resume),
+      since(const Duration(days: 1)),
+      since(const Duration(days: 4)),
+    ]);
+    final rows = await store.read('key');
+    expect(rows?.map((r) => r.id), ['resume', 'demandes-1']);
+
+    // La relire puis l'enregistrer ne la rajeunit pas.
+    await store.write('key', rows!);
+    final again = await store.read('key');
+    expect(
+      DateTime.now().difference(again!.last.fetchedAt!).inHours,
+      greaterThanOrEqualTo(24),
+    );
+  });
+
   // The home saves once its sections load and again when the resume row
   // refreshes behind them, and the bigger first save takes longer to encode.
   test('a newer save lands after an older one still encoding', () async {

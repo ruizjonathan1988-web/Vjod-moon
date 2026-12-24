@@ -175,6 +175,30 @@ void main() {
     expect(find.text('Genres and Studios'), findsNothing);
   });
 
+  testWidgets('sans Seerr, seules les rangées VJOD lues dans la médiathèque '
+      'restent proposées', (tester) async {
+    await prefs.setHomeSectionsConfig([
+      for (final row in HomeSectionConfig.defaults())
+        row.copyWith(enabled: false),
+    ]);
+    await pump(tester, InterfaceLayout.phone);
+
+    expect(find.text('Seerr'), findsNothing);
+    expect(find.textContaining('Tonight, rather'), findsOneWidget);
+    expect(find.textContaining('Top 10'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    when(() => sync.seerrAvailable).thenReturn(true);
+    final seerrPrefs = _MockSeerrPreferences();
+    when(() => seerrPrefs.isSeerrHomeRowEnabled(any())).thenReturn(false);
+    GetIt.instance.registerSingleton<SeerrPreferences>(seerrPrefs);
+    await pump(tester, InterfaceLayout.phone);
+
+    await tester.tap(find.text('Seerr'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Top 10'), findsWidgets);
+  });
+
   testWidgets('rows switched on where they live sit in their groups', (
     tester,
   ) async {

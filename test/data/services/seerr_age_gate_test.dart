@@ -153,6 +153,63 @@ void main() {
       expect(gate.version, 1);
     });
 
+    testWidgets('un titre dont l\'âge n\'est pas venu reste caché, puis est redemandé', (tester) async {
+      var lookups = 0;
+      final gate = SeerrAgeGate((type, id) async {
+        if (++lookups == 1) throw StateError('Seerr trop lent');
+        return (certification: 'U', genres: const <int>[]);
+      }, paused: () => false);
+      addTearDown(gate.dispose);
+      final child = ParentalFilter.fromRatings(['12']);
+      expect(gate.allows('movie', 7, filter: child), isNull);
+      await tester.pump(const Duration(seconds: 1));
+      expect(gate.allows('movie', 7, filter: child), isNull);
+      expect(lookups, 1);
+
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pump(const Duration(seconds: 1));
+      expect(gate.allows('movie', 7, filter: child), isTrue);
+      expect(lookups, 2);
+    });
+
+    testWidgets('un titre sans réponse finit par ne plus être redemandé, et reste caché', (tester) async {
+      var lookups = 0;
+      final gate = SeerrAgeGate((type, id) async {
+        lookups++;
+        throw StateError('Seerr ne connaît pas ce titre');
+      }, paused: () => false);
+      addTearDown(gate.dispose);
+      final child = ParentalFilter.fromRatings(['12']);
+      gate.allows('movie', 7, filter: child);
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(minutes: 1));
+      }
+      expect(lookups, 4);
+      expect(gate.allows('movie', 7, filter: child), isNull);
+    });
+
+    testWidgets('pendant la pause de Seerr, aucun titre n\'est demandé pour rien', (tester) async {
+      var lookups = 0;
+      var paused = true;
+      final gate = SeerrAgeGate((type, id) async {
+        lookups++;
+        return (certification: 'U', genres: const <int>[]);
+      }, paused: () => paused);
+      addTearDown(gate.dispose);
+      final child = ParentalFilter.fromRatings(['12']);
+      for (var id = 1; id <= 20; id++) {
+        expect(gate.allows('movie', id, filter: child), isNull);
+      }
+      await tester.pump(const Duration(minutes: 1));
+      expect(lookups, 0);
+
+      paused = false;
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pump(const Duration(seconds: 1));
+      expect(lookups, 20);
+      expect(gate.allows('movie', 20, filter: child), isTrue);
+    });
+
     test('lets everything through with no rating blocked', () {
       final gate = SeerrAgeGate((_, _) => throw StateError('no lookup'));
       expect(gate.allows('movie', 7, filter: ParentalFilter.none), isTrue);

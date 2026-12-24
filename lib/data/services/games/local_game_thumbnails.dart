@@ -385,7 +385,9 @@ class LocalGameThumbnails {
       return await task();
     } finally {
       if (_waiters.isNotEmpty) {
-        _waiters.removeFirst().complete();
+        // The last one asked is the card on screen: after a long scroll, it
+        // must not wait for hundreds of cards already gone.
+        _waiters.removeLast().complete();
       } else {
         _activeRequests--;
       }

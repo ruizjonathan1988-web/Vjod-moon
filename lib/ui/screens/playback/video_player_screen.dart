@@ -110,6 +110,7 @@ import '../../../data/services/vjod/soundtrack.dart';
 import '../../widgets/vjod/second_screen_dialog.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../../../playback/server_film_rescue.dart';
+import '../../../playback/server_player_rules.dart';
 import '../../../util/vjod_log.dart';
 import 'playback_takeover.dart';
 import 'episode_browser.dart';
@@ -463,17 +464,17 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   void _cycleSleep() {
     _sleepStep = nextVideoSleepStep(_sleepStep);
     _sleepTimer?.cancel();
-    final delay = videoSleepDelay(_sleepStep, _state.position, _state.duration, speed: _state.playbackSpeed);
-    if (delay != null) {
-      _sleepTimer = Timer(delay - (_sleepStep == -1 ? const Duration(seconds: 2) : Duration.zero), () {
+    if (_sleepStep > 0) {
+      _sleepTimer = Timer(Duration(minutes: _sleepStep), () {
         if (!mounted) return;
-        // Pause, puis on referme : l'épisode suivant ne se lance pas.
+        // Pause, puis on referme, même si les commandes sont affichées.
         _manager.pause();
-        Navigator.of(context).maybePop();
+        unawaited(_exitPlayback());
       });
-    } else {
-      _sleepStep = 0;
     }
+    // « Fin de l'épisode » : c'est la vraie fin qui arrête, pas une durée
+    // calculée d'avance, qu'une pause ou un saut rendrait fausse.
+    _syncMediaQueuingPreference();
     if (mounted) setState(() {});
     _showControls();
   }
@@ -762,7 +763,16 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     }
     // Back from the mini player: take the HDR session it held, before the
     // presenter claim below, so the window is never torn down in between.
-    VideoMiniPlayerController.instance.playerScreenOpened(this);
+    final miniPlayer = VideoMiniPlayerController.instance;
+    // « Fin de l'épisode », choisi avant de réduire le lecteur, tient toujours.
+    // Pas pour un autre titre lancé entre-temps.
+    final stopAfter = miniPlayer.stopAfter;
+    miniPlayer.stopAfter = null;
+    if (stopAfter != null &&
+        identical(stopAfter, _manager.queueService.currentItem)) {
+      _sleepStep = -1;
+    }
+    miniPlayer.playerScreenOpened(this);
     final hdrBackend = _hdrBackend;
     if (hdrBackend != null) {
       // Engagement finishes at the tail of play(), after the last build, and
@@ -915,6 +925,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       _loadSegmentsForCurrentItem();
       _manager.suppressAutoNext = false;
       _consecutiveEpisodes++;
+      _updateVjodBackground();
       unawaited(_pushMedia3UiMetadata());
       _syncMedia3VolumeBoostLevel();
       unawaited(_syncAutoHdrSwitching());
@@ -1246,7 +1257,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // A provider's stream that stops answering is usually gone for good, so
     // instead of a passing error the viewer is offered to ask for the title.
     final current = _queue.currentItem;
-    if (current is AggregatedItem && current.isProviderStream) {
+    if (current is AggregatedItem &&
+        current.isProviderStream &&
+        !isNetworkFailure(error)) {
       if (_deadStreamShown) return;
       _deadStreamShown = true;
       unawaited(_onDeadProviderStream(current));
@@ -1266,7 +1279,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       );
       return;
     }
-    _showThrottledPlaybackError(error);
+    final message = playbackFailureMessage(error);
+    if (message != null) _showThrottledPlaybackError(message);
   }
 
   bool _deadStreamShown = false;
@@ -1548,6 +1562,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       if (PlatformDetection.isAndroid && !PlatformDetection.isTV) {
         _videoNeedsReattachAfterScreenOff = true;
       }
+      // VJOD 5.55 : avec « Lecture en arrière-plan », le son continue écran
+      // éteint, comme appli réduite.
+      if (VjodBackgroundPlayback.keepsPlaying) return;
       _positionBeforeScreenLock = _activeBackend?.position ?? _state.position;
       _wasPlayingBeforeScreenLock = _state.isPlaying;
       _isRestoringPosition = true;
@@ -1656,7 +1673,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         return;
       case 'skipBackward':
         _seekRelative(
-          -_prefs.get(UserPreferences.skipForwardLength),
+          -_prefs.get(UserPreferences.skipBackLength),
           showControls: false,
         );
         return;
@@ -2544,10 +2561,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       return;
     }
     // Un démarrage raté compte aussi : Ma TV a peut-être le film.
-    final waiting =
-        _isBringupInProgress(_bringupState.phase) ||
-        _bringupState.phase == PlaybackBringupPhase.failed ||
-        _state.isBuffering;
+    final waiting = isServerFilmWaiting(
+      starting: _isBringupInProgress(_bringupState.phase),
+      failed: _bringupState.phase == PlaybackBringupPhase.failed,
+      buffering: _state.isBuffering,
+      paused: _manager.isPausedOnPurpose,
+    );
     if (!_stuckWatch.observe(DateTime.now(), _state.position, waiting: waiting)) {
       return;
     }
@@ -2824,9 +2843,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   }
 
   void _syncMediaQueuingPreference() {
-    _manager.autoAdvanceEnabled = _prefs.get(
-      UserPreferences.autoplayNextEpisode,
-    );
+    _manager.autoAdvanceEnabled =
+        _sleepStep != -1 && _prefs.get(UserPreferences.autoplayNextEpisode);
   }
 
   void _onSyncPlayChanged() {
@@ -2946,6 +2964,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final nextUpBehavior = _prefs.get(UserPreferences.nextUpBehavior);
     if (_areSeekPromptsSuppressed() ||
         nextUpBehavior == NextUpBehavior.disabled ||
+        // The viewer asked to stop at the end of this one.
+        _sleepStep == -1 ||
         _nextUpDismissed ||
         _showNextUp) {
       return false;
@@ -3045,6 +3065,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   }
 
   void _handleNextUpDismiss() {
+    // The card often comes up in the last second, so the item can finish behind
+    // it. Going back to it would only show its last frame for good.
+    if (_manager.endedWhileSuppressed) {
+      _handleNextUpCancel();
+      return;
+    }
     _suppressBackNavigation(duration: const Duration(milliseconds: 500));
     _manager.suppressAutoNext = false;
     setState(() {
@@ -3260,7 +3286,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // Set before the awaits below: if the route goes away during them, the
     // dispose that skips the stop still leaves a bar to control playback.
     _isMinimizing = true;
-    VideoMiniPlayerController.instance.minimize(screen: this);
+    VideoMiniPlayerController.instance.minimize(
+      screen: this,
+      stopAfter: _sleepStep == -1 ? _manager.queueService.currentItem : null,
+    );
     // The next up card goes with the screen, and a pending card would keep
     // the manager from advancing on its own.
     _manager.suppressAutoNext = false;
@@ -3527,12 +3556,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   void _seekRelative(int ms, {bool showControls = true}) {
     _noteViewerActivity();
     _suppressSeekPrompts();
-    final target = _state.position + Duration(milliseconds: ms);
-    final clamped = Duration(
-      milliseconds: target.inMilliseconds.clamp(
-        0,
-        _state.duration.inMilliseconds,
-      ),
+    final clamped = clampSeek(
+      _state.position + Duration(milliseconds: ms),
+      _state.duration,
     );
     _prefetchTrickplayDirectional(clamped, forward: ms > 0);
     _seekDirect(clamped);
@@ -3605,12 +3631,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   // Purely visual - moves the frozen scrub target without touching the
   // backend; the session's one real seek fires in _commitPendingScrub.
   void _accumulateScrub(Duration target, {bool showControls = true}) {
-    final clamped = Duration(
-      milliseconds: target.inMilliseconds.clamp(
-        0,
-        _state.duration.inMilliseconds,
-      ),
-    );
+    final clamped = clampSeek(target, _state.duration);
     if (_pendingScrubSeekTarget == null) {
       _beginScrub();
     }
@@ -3706,15 +3727,25 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     await _manager.resume();
   }
 
-  void _startVjodBackground() {
+  /// What the background notification names: the series and its episode, or
+  /// the film.
+  ({String title, String text}) _vjodBackgroundLabel() {
     final item = _queue.currentItem;
-    var title = 'VJOD';
-    var text = '';
-    if (item is AggregatedItem) {
-      final series = item.seriesName ?? '';
-      title = series.isNotEmpty ? series : (item.name.isEmpty ? 'VJOD' : item.name);
-      text = series.isNotEmpty ? item.name : '';
-    }
+    if (item is! AggregatedItem) return (title: 'VJOD', text: '');
+    final series = item.seriesName ?? '';
+    if (series.isNotEmpty) return (title: series, text: item.name);
+    return (title: item.name.isEmpty ? 'VJOD' : item.name, text: '');
+  }
+
+  /// Another title plays: the notification must not keep the first one's name.
+  void _updateVjodBackground() {
+    if (_queue.currentItem == null || !VjodBackgroundPlayback.enabled) return;
+    final (:title, :text) = _vjodBackgroundLabel();
+    unawaited(VjodBackgroundPlayback.update(this, title: title, text: text));
+  }
+
+  void _startVjodBackground() {
+    final (:title, :text) = _vjodBackgroundLabel();
     unawaited(VjodBackgroundPlayback.start(
       this,
       title: title,
@@ -3726,7 +3757,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         } else if (cmd == 'pause') {
           if (_state.isPlaying) _manager.pause();
         } else if (cmd == 'stop') {
-          Navigator.of(context).maybePop();
+          // Pas comme la touche Retour, qui ferme d'abord les commandes.
+          unawaited(_exitPlayback());
         }
       },
     ));
@@ -8728,6 +8760,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       item: item,
       queueItems: queueItems.length > 1 ? queueItems : null,
       startPositionTicks: positionTicks,
+      mediaSourceId: _manager.currentResolution?.mediaSourceId,
       audioStreamIndex: _manager.audioStreamIndex,
       subtitleStreamIndex: _manager.subtitleStreamIndex,
     );
@@ -8781,6 +8814,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         item: item,
         queueItems: next.length > 1 ? next : null,
         startPositionTicks: _state.position.inMicroseconds * 10,
+        // The track numbers belong to this version of the film.
+        mediaSourceId: _manager.currentResolution?.mediaSourceId,
         audioStreamIndex: _manager.audioStreamIndex,
         subtitleStreamIndex: _manager.subtitleStreamIndex,
       );

@@ -70,3 +70,7 @@ String catchUpRateLabel(double rate) =>
 
 /// « 12 min de retard », « moins d'une minute de retard ».
 String catchUpBehind(Duration d) => d.inMinutes < 1 ? 'moins d’une minute de retard' : '${d.inMinutes} min de retard';
+
+/// À quelle distance du direct est l'image : en pause, elle s'en éloigne.
+Duration seekBase(Duration delay, DateTime? pausedAt, DateTime now) =>
+    pausedAt == null ? delay : delay + now.difference(pausedAt);

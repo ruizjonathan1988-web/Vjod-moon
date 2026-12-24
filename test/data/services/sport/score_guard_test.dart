@@ -52,6 +52,16 @@ void main() {
     expect(sportLiveLine(e, _kick), 'En direct · score caché');
   });
 
+  test('liste des enregistrements pas encore lue : le score attend', () {
+    MaTvRecorder.last = null;
+    addTearDown(() => MaTvRecorder.last = null);
+    expect(ScoreGuard.read().hides(_match()), isTrue);
+    expect(ScoreGuard.read().hides(_match(state: 'post')), isTrue);
+    expect(ScoreGuard.read().hides(_match(state: 'pre')), isFalse);
+    MaTvRecorder.last = const MaTvRecordings();
+    expect(ScoreGuard.read().hides(_match()), isFalse);
+  });
+
   test('sans enregistrement, ou réglage coupé : le score se montre', () {
     expect(const ScoreGuard().safe(_match()).scoreText, '2 – 1');
     expect(ScoreGuard(on: false, recordings: [_rec()]).hides(_match()), isFalse);

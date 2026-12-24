@@ -48,6 +48,12 @@ class VjodBackgroundPlayback {
   static bool _bound = false;
   static String _title = '';
   static String _text = '';
+  static bool _playing = true;
+  static bool _awake = false;
+
+  /// À la fin du texte : en pause, mais le téléphone doit rester éveillé
+  /// (invisible à l'écran ; lu par VjodPlaybackService).
+  static const _awakeMark = '\u200B';
 
   /// Whether this device may play on in the background (phone or tablet on
   /// Android; set per device, on by default).
@@ -125,13 +131,17 @@ class VjodBackgroundPlayback {
     await _send(playing: true);
   }
 
-  /// The channel changed, or the picture was paused.
-  static Future<void> update(Object owner, {String? title, String? text, bool playing = true}) async {
-    if (!identical(owner, _owner)) return;
-    final changed = (title != null && title != _title) || (text != null && text != _text);
+  /// The channel changed, or the picture was paused or resumed ([playing] left
+  /// out: no change). The service lets the processor and the Wi-Fi sleep while
+  /// paused, unless [awake] (a paused channel asks Ma TV to keep what follows).
+  static Future<void> update(Object owner, {String? title, String? text, bool? playing, bool awake = false}) async {
+    if (!identical(owner, _owner) || !enabled) return;
+    final changed = (title != null && title != _title) || (text != null && text != _text) ||
+        (playing != null && (playing != _playing || awake != _awake));
     _title = title ?? _title;
     _text = text ?? _text;
-    if (changed || !playing) await _send(playing: playing);
+    if (playing != null) _awake = awake;
+    if (changed) await _send(playing: playing ?? _playing);
   }
 
   /// The player closes.
@@ -143,8 +153,13 @@ class VjodBackgroundPlayback {
   }
 
   static Future<void> _send({required bool playing}) async {
+    _playing = playing;
     try {
-      await _channel.invokeMethod<bool>('start', {'title': _title, 'text': _text, 'playing': playing});
+      await _channel.invokeMethod<bool>('start', {
+        'title': _title,
+        'text': !playing && _awake ? '$_text$_awakeMark' : _text,
+        'playing': playing,
+      });
     } catch (_) {}
   }
 
@@ -164,6 +179,8 @@ class _Lifecycle with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.paused && state != AppLifecycleState.hidden) return;
     if (VjodBackgroundPlayback._owner == null || VjodBackgroundPlayback.allowsSoundNow) return;
-    VjodBackgroundPlayback._onCommand?.call('pause');
+    // Après tous les autres observateurs : un lecteur qui s'arrête lui-même
+    // (AppAway) doit l'avoir su d'abord, quel que soit l'ordre d'inscription.
+    scheduleMicrotask(() => VjodBackgroundPlayback._onCommand?.call('pause'));
   }
 }

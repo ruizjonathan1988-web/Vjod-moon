@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/data/services/sport/sport_hub.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart' show MaTvChannel, MaTvProgram;
 import 'package:moonfin/data/services/sport/sportarr_client.dart' as arr;
+import 'package:moonfin/data/services/vjod/ma_tv_recordings.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_sports.dart' as tv;
 
 tv.SportEvent match(String id, DateTime start, {String state = 'pre', List<tv.SportChannel> chans = const []}) =>
@@ -122,5 +123,85 @@ void main() {
     expect(sportBestChannel(chans, 'bein1', ['PSG', 'Marseille', 'Ligue 1']), 1);
     // Rien ne correspond : la chaîne annoncée.
     expect(sportBestChannel(chans, 'bein1', ['Lyon', 'Nantes', 'Coupe']), 0);
+  });
+
+  group('L’enregistrement d’un match', () {
+    final kick = DateTime(2026, 12, 14, 21);
+    const canal = [tv.SportChannel(id: 'canal', number: 4, name: 'Canal+')];
+    final live = match('m', kick, state: 'live', chans: canal);
+
+    MaTvRecording rec(String title, Duration from, Duration to, {String status = 'recording', String chan = 'canal'}) =>
+        MaTvRecording(
+          id: title,
+          channelId: chan,
+          channelName: chan,
+          title: title,
+          start: kick.add(from),
+          end: kick.add(to),
+          status: status,
+        );
+    MaTvRecording? of(MaTvRecording r) => sportRecordingOf(live, MaTvRecordings(items: [r]));
+
+    test('lancé dix minutes après le coup d’envoi, il est reconnu', () {
+      final r = rec('PSG – OM', const Duration(minutes: 10), const Duration(hours: 2));
+      expect(of(r), r);
+    });
+
+    test('prévu depuis le guide, il est reconnu aussi', () {
+      final r = rec('Football : Ligue 1', const Duration(minutes: -5), const Duration(hours: 2), status: 'scheduled');
+      expect(of(r), r);
+    });
+
+    test('jamais un enregistrement fini, ni une autre émission de la chaîne', () {
+      const from = Duration(minutes: 10), to = Duration(hours: 2);
+      expect(of(rec('PSG – OM', from, to, status: 'done')), isNull);
+      expect(of(rec('PSG – OM', from, to, status: 'partial')), isNull);
+      expect(of(rec('Le film du soir', from, to)), isNull);
+      expect(of(rec('PSG – OM', from, to, chan: 'tf1')), isNull);
+    });
+
+    test('le match d’avant sur la même chaîne n’est pas celui-ci', () {
+      final before = tv.SportEvent(
+        id: 'avant', sport: 'football', sportName: 'Football', competition: 'Ligue 1', country: 'France',
+        home: 'Lyon', away: 'Nice', start: kick.subtract(const Duration(hours: 2)), state: 'end', channels: canal,
+      );
+      final r = rec('Lyon – Nice', const Duration(hours: -2), const Duration(hours: 1, minutes: 30));
+      expect(sportRecordingOf(live, MaTvRecordings(items: [r]), day: [before, live]), isNull);
+      expect(sportRecordingOf(before, MaTvRecordings(items: [r]), day: [before, live]), r);
+    });
+
+    test('la marge de l’émission d’avant ne compte pas pour ce match', () {
+      expect(of(rec('Téléfoot', const Duration(hours: -1), const Duration(minutes: 10))), isNull);
+    });
+
+    test('un autre PSG – OM, des semaines plus tard, n’est pas celui-ci', () {
+      expect(of(rec('PSG – OM', const Duration(days: 30), const Duration(days: 30, hours: 2), status: 'scheduled')), isNull);
+    });
+
+    test('un match qui dure garde une heure devant lui ; sinon la durée du sport', () {
+      final planned = kick.add(sportRecordLength('football'));
+      expect(sportRecordEnd(live, kick.add(const Duration(minutes: 10))), planned);
+      final late = kick.add(const Duration(hours: 3));
+      expect(sportRecordEnd(live, late), late.add(const Duration(hours: 1)));
+      expect(sportRecordEnd(match('m', kick, chans: canal), kick.subtract(const Duration(hours: 5))), planned);
+    });
+  });
+
+  test('Recherche : une panne de Sportarr ne se lit pas « Rien trouvé »', () {
+    expect(sportSearchNote(query: 'ufc', error: 'Sportarr est injoignable.', found: false), 'Sportarr est injoignable.');
+    expect(sportSearchNote(query: 'ufc', error: null, found: false), 'Rien trouvé pour « ufc ».');
+    expect(sportSearchNote(query: 'ufc', error: null, found: true), isNull);
+    expect(sportSearchNote(query: null, error: null, found: false), startsWith('Tape le nom'));
+  });
+
+  test('la grille de Sport garde les lignes d’avant', () {
+    expect(sportCardLines(const [], 1000, 15), isEmpty);
+    expect(sportCardLines(List.filled(7, 300), 1152, 15), [3, 3, 1]);
+    // Juste la place : la carte reste sur la ligne.
+    expect(sportCardLines(List.filled(4, 300), 930, 15), [3, 1]);
+    // La petite carte « Tous les matchs du jour » complète la ligne.
+    expect(sportCardLines([300, 300, 300, 180], 1152, 15), [4]);
+    // Trop étroit : une carte par ligne quand même.
+    expect(sportCardLines(List.filled(2, 300), 200, 15), [1, 1]);
   });
 }

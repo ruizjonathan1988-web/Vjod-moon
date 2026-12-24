@@ -10,6 +10,7 @@ import 'package:get_it/get_it.dart';
 import '../../../preference/sport_preferences.dart';
 import '../../../preference/user_preferences.dart';
 import '../vjod/ma_tv.dart';
+import '../vjod/ma_tv_recordings.dart';
 import '../vjod/ma_tv_sports.dart' as tv;
 import 'sportarr_client.dart' as arr;
 
@@ -200,6 +201,54 @@ Duration sportRecordLength(String sport) => switch (sport.toLowerCase()) {
   _ => const Duration(hours: 3),
 };
 
+/// La fin à demander pour enregistrer [e]. Un match déjà en direct garde au
+/// moins une heure devant lui : tennis en cinq manches, prolongations.
+DateTime sportRecordEnd(tv.SportEvent e, DateTime now) {
+  final planned = e.start.add(sportRecordLength(e.sport));
+  final atLeast = now.add(const Duration(hours: 1));
+  return e.live && atLeast.isAfter(planned) ? atLeast : planned;
+}
+
+/// Le titre donné à l'enregistrement d'un match depuis Sport.
+String sportRecordTitle(tv.SportEvent e) => e.away.isEmpty ? e.home : '${e.home} – ${e.away}';
+
+/// L'enregistrement prévu ou en cours de [e], ou null. D'abord celui demandé
+/// depuis Sport, reconnu à son titre même lancé après le coup d'envoi ; sinon
+/// celui qui couvre la première heure sur sa chaîne (fait depuis le guide) :
+/// la marge de fin de l'émission d'avant ne compte pas.
+/// Jamais un enregistrement fini, ni celui d'un autre match du jour ([day])
+/// sur la même chaîne : « Annuler » efface ce que cette fonction rend.
+MaTvRecording? sportRecordingOf(
+  tv.SportEvent e,
+  MaTvRecordings? recordings, {
+  Iterable<tv.SportEvent> day = const [],
+}) {
+  if (recordings == null || e.channels.isEmpty) return null;
+  final title = sportRecordTitle(e);
+  final latest = sportRecordEnd(e, e.start).add(const Duration(hours: 4));
+  for (final r in recordings.items) {
+    if (!r.scheduled && !r.recording) continue;
+    if (r.title != title || !e.channels.any((c) => c.id == r.channelId)) continue;
+    if (r.end.isAfter(e.start) && r.start.isBefore(latest)) return r;
+  }
+  final others = {for (final o in day) if (o.id != e.id) sportRecordTitle(o)};
+  return recordings.items
+      .where((r) =>
+          (r.scheduled || r.recording) &&
+          r.covers(e.channels.first.id, e.start) &&
+          r.covers(e.channels.first.id, e.start.add(const Duration(minutes: 59))) &&
+          !others.contains(r.title))
+      .firstOrNull;
+}
+
+/// Ce que dit la recherche d'une compétition sous le champ, ou null quand
+/// les résultats parlent d'eux-mêmes. Une panne n'est pas « Rien trouvé ».
+String? sportSearchNote({required String? query, required String? error, required bool found}) {
+  if (query == null) return 'Tape le nom d’une compétition, puis valide.';
+  if (error != null) return error;
+  return found ? null : 'Rien trouvé pour « $query ».';
+}
+
 /// VJOD 5.43 : la chaîne à ouvrir pour un match. Ma TV donne les chaînes
 /// annoncées, mais la première n'est pas toujours celle qui passe le match
 /// (beIN Sports 1 au lieu de 3) : on prend celle dont le programme en cours
@@ -238,4 +287,22 @@ int sportBestChannel(List<MaTvChannel> chans, String firstId, List<String> names
     }
   }
   return best;
+}
+
+/// Les lignes de la grille « Sport » : combien de cartes sur chacune, chaque
+/// ligne prenant tout ce qui tient dans [wide], comme un `Wrap`.
+List<int> sportCardLines(List<double> widths, double wide, double gap) {
+  final lines = <int>[];
+  var used = 0.0;
+  for (final w in widths) {
+    // La même tolérance que Flutter, pour des lignes identiques.
+    if (lines.isEmpty || used + gap + w - wide > 1e-10) {
+      lines.add(1);
+      used = w;
+    } else {
+      lines.last++;
+      used += gap + w;
+    }
+  }
+  return lines;
 }

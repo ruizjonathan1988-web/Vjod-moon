@@ -8,7 +8,9 @@ import 'package:gamepads/gamepads.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:moonfin/preference/user_preferences.dart';
+import 'package:moonfin/util/focus/gamepad/android_gamepad_channel.dart';
 import 'package:moonfin/util/focus/gamepad/gamepad_navigation_scope.dart';
+import 'package:moonfin/util/focus/gamepad/gamepad_suppressor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 NormalizedGamepadEvent _button(GamepadButton button, {required bool pressed}) =>
@@ -241,6 +243,25 @@ void main() {
         );
         await unmount(tester);
       });
+    });
+
+    testWidgets('un joystick tenu au lancement d\'un jeu est relâché', (
+      tester,
+    ) async {
+      final stick = AndroidStickNavigator();
+      stick.handle(axis: 'v', direction: 'down');
+      expect(downs(), [LogicalKeyboardKey.arrowDown]);
+      expect(ups(), isEmpty);
+
+      // Le jeu lit la manette avant l'appli : le retour au centre n'arrivera
+      // jamais ici.
+      GamepadSuppressor.push();
+      addTearDown(GamepadSuppressor.pop);
+      expect(ups(), [LogicalKeyboardKey.arrowDown]);
+
+      seen.clear();
+      await tester.pump(const Duration(seconds: 2));
+      expect(seen, isEmpty, reason: 'plus rien ne défile tout seul');
     });
   });
 }

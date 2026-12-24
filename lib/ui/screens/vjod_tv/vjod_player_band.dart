@@ -19,7 +19,19 @@ class VjodPlayerAction {
   /// Rouge (Enregistrer) ou mis en avant (Revenir au direct).
   final bool accent;
 
-  const VjodPlayerAction(this.icon, this.label, this.onTap, {this.accent = false});
+  /// Ce que fait le bouton, quel que soit son dessin du moment : le cadre de
+  /// la télécommande suit le bouton, pas sa place dans la rangée.
+  final String id;
+
+  const VjodPlayerAction(this.icon, this.label, this.onTap, {this.accent = false, this.id = ''});
+}
+
+/// La place du bouton [id] dans [actions] ; « Chaînes » quand il n'y est plus.
+int vjodBandIndex(List<VjodPlayerAction> actions, String id) {
+  final at = actions.indexWhere((a) => a.id == id);
+  if (at >= 0) return at;
+  final list = actions.indexWhere((a) => a.id == 'list');
+  return list < 0 ? 0 : list;
 }
 
 const _ink = Color(0xFFF2F2F2);

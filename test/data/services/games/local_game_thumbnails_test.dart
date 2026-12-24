@@ -233,6 +233,26 @@ void main() {
       expect(requests, hasLength(5 * 6));
     });
 
+    test('la carte à l\'écran passe devant celles déjà dépassées', () async {
+      final gate = Completer<void>();
+      final thumbs = service((_) async {
+        await gate.future;
+        return _png;
+      });
+      final all = <Future<File?>>[];
+      for (final name in ['A', 'B', 'C', 'D']) {
+        all.add(thumbs.thumbnailFor('snes', name));
+        // Le temps de regarder le cache, puis de faire la queue.
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      gate.complete();
+      await Future.wait(all);
+      expect(
+        [for (final url in requests) url.pathSegments.last],
+        ['A.png', 'B.png', 'D.png', 'C.png'],
+      );
+    });
+
     test('deux demandes simultanées pour le même jeu partagent le travail', () async {
       final thumbs = service((_) async => _png);
       final results = await Future.wait([

@@ -75,6 +75,7 @@ class MediaBarRepository {
 
     final allParentIds = <String>{};
     final allParentItemTypes = <String, List<String>>{};
+    Object? viewsError;
 
     try {
       final viewsResponse = await _client.userViewsApi.getUserViews().timeout(
@@ -113,7 +114,8 @@ class MediaBarRepository {
       if (allParentIds.isEmpty) {
         allParentIds.addAll(validLibraryIds);
       }
-    } catch (_) {
+    } catch (e) {
+      viewsError = e;
       // The views lookup failed, so fall back to what the user picked. Those
       // saved ids can name a library access has since been revoked for, so
       // drop what the policy no longer allows before trusting them.
@@ -123,11 +125,17 @@ class MediaBarRepository {
       allParentIds.addAll(collectionIds);
     }
 
+    // Whether every library that was asked answered.
+    var allAnswered = viewsError == null;
     try {
       final allItems = <Map<String, dynamic>>[];
 
       if (allParentIds.isEmpty) {
-        return const MediaBarDisabled();
+        // A server that didn't answer isn't a bar turned off: what was on
+        // screen stays, and the next load tries again.
+        return viewsError == null
+            ? const MediaBarDisabled()
+            : MediaBarError(viewsError);
       } else {
         for (final parentId in allParentIds) {
           if (!GetIt.instance.isRegistered<MediaBarRepository>() ||
@@ -144,6 +152,7 @@ class MediaBarRepository {
             allItems.addAll(batch);
           } catch (_) {
             // Keep fetching remaining libraries if one fails
+            allAnswered = false;
           }
         }
       }
@@ -187,6 +196,11 @@ class MediaBarRepository {
       }
 
       if (selected.isEmpty) {
+        // Nothing failed: what was drawn isn't for the age allowed here, and
+        // Home starts with its rows.
+        if (allAnswered && allItems.any(activeParentalFilter.isBlockedRaw)) {
+          return const MediaBarDisabled();
+        }
         return const MediaBarError('No items with backdrop images found');
       }
 

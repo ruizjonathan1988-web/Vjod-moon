@@ -250,6 +250,27 @@ void main() {
     test('a film with no dates gets the benefit of the doubt', () {
       expect(isOutAtHome(const [], now), isTrue);
     });
+
+    test('la première date de chaque sorte suffit à le dire', () {
+      FilmRelease out(int type, int month, int day) =>
+          (type: type, date: DateTime(2026, month, day));
+      expect(
+        firstOfEachKind([out(3, 9, 3), out(4, 12, 1), out(3, 6, 1)]),
+        unorderedEquals([out(3, 6, 1), out(4, 12, 1)]),
+      );
+      for (final releases in [
+        [out(3, 9, 3), out(3, 6, 1)],
+        [out(3, 9, 3), out(4, 12, 1), out(4, 10, 1)],
+        [out(3, 9, 3), out(4, 12, 1)],
+        [out(1, 1, 5), out(2, 10, 2)],
+        <FilmRelease>[],
+      ]) {
+        expect(
+          isOutAtHome(firstOfEachKind(releases), now),
+          isOutAtHome(releases, now),
+        );
+      }
+    });
   });
 
   group('isWellRated', () {
