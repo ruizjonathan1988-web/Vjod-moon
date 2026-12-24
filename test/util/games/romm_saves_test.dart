@@ -563,6 +563,42 @@ void main() {
     expect(romm.parties.containsKey(autre), isFalse);
   });
 
+  test('appareil plein pendant un envoi : la dernière partie reprend, quel que '
+      'soit le moment où cet envoi finit', () async {
+    for (final (i, attente) in [50, 0, 1, 4].indexed) {
+      final jeu = 'lr-snes-${50 + i}';
+      final api = ouvrir();
+      final copie = File(
+        localGameSaveFilePath(
+          (await RommGamesApi.deviceSaves())!.saveDirPath,
+          '$jeu--jon1',
+        ),
+      );
+      final barriere = Completer<void>();
+      romm.barriere = barriere.future;
+      final premier = api.putSave(jeu, [1]);
+      while (!copie.existsSync()) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      // Un dossier à la place du fichier provisoire : la copie ne s'écrit plus.
+      final bouchon = Directory('${copie.path}.tmp');
+      await bouchon.create();
+      final second = api.putSave(jeu, [2]);
+      if (attente > 0) {
+        await Future<void>.delayed(Duration(milliseconds: attente));
+      }
+      barriere.complete();
+      await Future.wait([premier, second]);
+      await bouchon.delete();
+
+      expect(await copie.readAsBytes(), [1], reason: '$attente ms');
+      await ouvrir().sendPendingSaves();
+      expect(await ouvrir().getSave(jeu), [2], reason: '$attente ms');
+      expect(romm.parties['$jeu--jon1.state']!.contenu, [2]);
+      expect(romm.parties.containsKey('$jeu--jon1--autre.state'), isFalse);
+    }
+  });
+
   test('une liste coupée en route n\'est pas « aucune partie »', () async {
     romm.pageDErreur = '[{"id": 1, "file_name": "lr-sn';
     await expectLater(ouvrir().getSave(cle), throwsA(isA<RommException>()));

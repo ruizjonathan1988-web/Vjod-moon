@@ -842,8 +842,25 @@ class RommGamesApi extends GamesApi {
     } catch (e) {
       debugPrint('[RomM] Copie sur l\'appareil impossible : $e');
       try {
-        // La copie d'avant est toujours là : sa note aussi.
-        await _writeNote(device, local, before);
+        // La copie d'avant est toujours là : sa note aussi, avec ce qu'un envoi
+        // fini entre-temps y a écrit.
+        final now = await _readNote(device, local);
+        if (now.pendingSince == since) {
+          final sent = now.seen != before.seen;
+          await _writeNote(
+            device,
+            local,
+            RommSaveNote(
+              key: gameId,
+              owner: owner,
+              seen: now.seen,
+              pendingSince: sent ? '' : before.pendingSince,
+              // Parti sans copie ici : celle d'ici est plus vieille que lui.
+              copyBehind: before.copyBehind || (sent && !before.pending),
+              aside: now.aside,
+            ),
+          );
+        }
       } catch (_) {}
     }
     try {
@@ -1022,9 +1039,13 @@ class RommGamesApi extends GamesApi {
       _unsure.remove(local);
     }
     lastSaveKeptHere = false;
-    // Une sauvegarde faite pendant l'envoi attend toujours son tour.
+    // Une sauvegarde faite pendant l'envoi attend toujours son tour. Celle que
+    // [data] remplace a pu partir avant : plus rien n'attend.
     final now = await _readNote(device, local);
-    final done = now.pendingSince == since || now.pendingSince == replaces;
+    final done =
+        !now.pending ||
+        now.pendingSince == since ||
+        now.pendingSince == replaces;
     await _writeNote(
       device,
       local,
