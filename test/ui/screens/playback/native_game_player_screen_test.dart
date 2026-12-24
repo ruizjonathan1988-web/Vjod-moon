@@ -26,6 +26,7 @@ import 'package:moonfin/util/core_input_descriptors.dart';
 import 'package:moonfin/util/focus/gamepad/gamepad_suppressor.dart';
 import 'package:moonfin/util/game_cores.dart';
 import 'package:moonfin/util/game_storage.dart';
+import 'package:moonfin/util/games/romm_service.dart';
 import 'package:moonfin/util/native_controller_mapping.dart';
 import 'package:moonfin/util/platform_detection.dart';
 // Transitive via path_provider; not worth promoting to a direct pubspec.yaml
@@ -176,7 +177,44 @@ class _FakeGamesApi extends GamesApi {
     String kind = 'state',
   }) async {
     if (settingsStall && kind == 'settings') await Completer<void>().future;
+    if (kind == 'state') await pendingPut?.future;
     saves[gameId] = data;
+  }
+
+  /// Serveur lent : la sauvegarde reste en route.
+  Completer<void>? pendingPut;
+}
+
+/// RomM coupé : il ne rend pas la partie, mais sait garder la nouvelle sur
+/// l'appareil (voir romm_saves_test.dart).
+class _SilentRomm extends RommGamesApi {
+  _SilentRomm() : super('https://romm.exemple', 'rmm_jeton');
+
+  final List<List<int>> kept = [];
+
+  @override
+  Future<GameDetail?> getGame(String libraryId, String gameId) =>
+      _FakeGamesApi().getGame(libraryId, gameId);
+
+  @override
+  Future<void> downloadRom(
+    String libraryId,
+    String gameId,
+    String destPath, {
+    void Function(int received, int total)? onProgress,
+  }) => _FakeGamesApi().downloadRom(libraryId, gameId, destPath);
+
+  @override
+  Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async =>
+      kind == 'state' ? throw RommException('RomM ne répond pas.') : null;
+
+  @override
+  Future<void> putSave(
+    String gameId,
+    List<int> data, {
+    String kind = 'state',
+  }) async {
+    if (kind == 'state') kept.add(data);
   }
 }
 
@@ -528,6 +566,13 @@ void main() {
     });
     return mark!;
   }
+
+  /// Le joueur sauvegarde dans le jeu, sans passer par VJOD.
+  Future<void> saveInGame(WidgetTester tester, List<int> pile) =>
+      tester.runAsync(() async {
+        final dir = (await GameStorage.saveDir()).path;
+        await File('$dir/game1.srm').writeAsBytes(pile);
+      });
 
   /// Menu › Quitter : les choix de sortie sont à l'écran.
   Future<void> openExitChoices(WidgetTester tester) async {
@@ -1344,6 +1389,144 @@ void main() {
         await tester.pump();
       }
       expect(await tester.runAsync(pile.changed), isFalse);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('« Celle du jeu » : la question ne revient que pour une autre '
+      'sauvegarde VJOD', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      await seedPile(tester, changed: true);
+
+      Future<void> open() async {
+        await openGame(tester);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> quit() async {
+        await letDiskWork(tester);
+        await openExitChoices(tester);
+        await tester.tap(find.text('Quitter sans sauvegarder'));
+        await tester.pumpAndSettle();
+        await letDiskWork(tester);
+        expect(find.text('home'), findsOneWidget);
+      }
+
+      await open();
+      await tester.tap(find.text('Celle du jeu'));
+      await tester.pumpAndSettle();
+      await quit();
+
+      for (var i = 0; i < 2; i++) {
+        await open();
+        expect(find.text('Celle du jeu'), findsNothing);
+        await quit();
+      }
+
+      // Il continue de sauvegarder dans son jeu : même réponse.
+      await saveInGame(tester, [7, 8, 9]);
+      await open();
+      expect(find.text('Celle du jeu'), findsNothing);
+      await quit();
+      expect(player.loadedStates, isEmpty);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+
+      // Une sauvegarde VJOD faite ailleurs depuis : à lui de choisir.
+      gamesApi.saves[key] = [5, 5, 5];
+      await open();
+      expect(find.text('Celle du jeu'), findsOneWidget);
+      expect(player.loadedStates, isEmpty);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('sauvegarde faite dans le jeu pendant un envoi qui traîne : elle '
+      'compte comme nouvelle', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      final pile = await seedPile(tester, changed: false);
+      await openGame(tester);
+      await letDiskWork(tester);
+
+      final sending = gamesApi.pendingPut = Completer<void>();
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sauvegarder la partie'));
+      await letDiskWork(tester);
+      await saveInGame(tester, [7, 8, 9]);
+      sending.complete();
+      await letDiskWork(tester, done: () => gamesApi.saves[key]!.first == 1);
+      await letDiskWork(tester);
+      expect(await tester.runAsync(pile.changed), isTrue);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('module muet au lancement : refusé tant qu\'il se tait, puis '
+      'l\'ancienne sauvegarde est mise de côté', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final key = gameStateKey('game1', 'snes');
+      gamesApi.saves[key] = [9, 9, 9];
+      gamesApi.statesUnreachable = true;
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      await letDiskWork(tester);
+
+      Future<void> save() async {
+        player.emitMenuPressed();
+        await tester.pumpAndSettle();
+        final row = find.text('Sauvegarder la partie');
+        await tester.tap(row);
+        await letDiskWork(tester, done: () => row.evaluate().isEmpty);
+      }
+
+      await save();
+      expect(player.saveStateCount, 1);
+      expect(gamesApi.saves[key], [9, 9, 9]);
+
+      gamesApi.statesUnreachable = false;
+      await save();
+      expect(gamesApi.saves[key], [1, 2, 3]);
+      player.emitMenuPressed();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Charger la sauvegarde d\'avant', skipOffstage: false),
+        findsOneWidget,
+      );
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('RomM muet au lancement : « Sauvegarder » lui confie quand même la '
+      'partie', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      final romm = _SilentRomm();
+      when(() => client.gamesApi).thenReturn(romm);
+      player.capturedState = Uint8List.fromList([1, 2, 3]);
+      await openGame(tester);
+      expect(find.textContaining('le jeu part du début'), findsWidgets);
+
+      await openExitChoices(tester);
+      await tester.tap(find.text('Sauvegarder et quitter'));
+      await letDiskWork(
+        tester,
+        done: () => find.text('home').evaluate().isNotEmpty,
+      );
+      expect(romm.kept, [
+        [1, 2, 3],
+      ]);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
