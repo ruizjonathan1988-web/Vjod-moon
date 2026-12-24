@@ -14,6 +14,7 @@ import 'package:moonfin/data/services/home_row_cache_store.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/row_data_source.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
+import 'package:moonfin/data/models/media_bar_slide_item.dart';
 import 'package:moonfin/data/viewmodels/media_bar_view_model.dart';
 import 'package:moonfin/preference/home_section_config.dart';
 import 'package:moonfin/preference/preference_constants.dart';
@@ -27,7 +28,10 @@ class _Client extends Mock implements MediaServerClient {}
 
 class _DataSource extends Mock implements RowDataSource {}
 
-class _MediaBar extends Mock implements MediaBarViewModel {}
+class _MediaBar extends Mock implements MediaBarViewModel {
+  @override
+  List<MediaBarSlideItem> get items => const [];
+}
 
 class _MultiServer extends Mock implements MultiServerRepository {}
 
@@ -215,6 +219,34 @@ void main() {
 
     expect(tv(vm), ['Le journal', 'Un film']);
     expect(seen..remove(''), {'resume vjod_tv_now nextUp'});
+  });
+
+  test('« Reprendre » passe dans la bannière, et revient dans les rangées sans elle', () async {
+    final vm = model();
+    await vm.load();
+    await until(vm, () => vm.rows.any((r) => r.id == 'nextUp' && r.items.isNotEmpty));
+    List<String> shown() => [for (final r in vm.homeRows) r.id];
+    expect(shown(), contains('resume'));
+    expect(vm.bannerRow, isNull);
+
+    var banner = true;
+    vm.bannerTakesRow = () => banner;
+    expect(vm.bannerRow?.id, 'resume');
+    expect(shown(), isNot(contains('resume')), reason: 'jamais deux fois à l’écran');
+
+    // « Ranger l'Accueil » la garde en tête : elle se masque, sans bouger.
+    expect(vm.homeRowsForArranging.first.id, 'resume');
+    await vm.moveHomeRow('resume', 1);
+    await vm.moveHomeRow('nextUp', -1);
+    expect(vm.homeRowsForArranging.first.id, 'resume');
+    await vm.hideHomeRow('resume');
+    expect(vm.bannerRow, isNull);
+    expect(shown(), isNot(contains('resume')));
+    await vm.showHomeRow('resume');
+
+    // La bannière ne se charge pas : la rangée reprend sa place.
+    banner = false;
+    expect(shown(), contains('resume'));
   });
 
   test('sans réponse, la place gardée ne reste pas à attendre', () async {

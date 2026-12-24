@@ -57,6 +57,7 @@ import 'mediabar/aya_media_bar.dart';
 import 'mediabar/gallery_coverflow.dart';
 import 'mediabar/gallery_layout.dart';
 import 'mediabar/media_bar_status_focus.dart';
+import 'mediabar/media_bar_shelf.dart';
 import 'mediabar/media_bar_title.dart';
 import 'rating_display.dart';
 import 'web_local_trailer.dart';
@@ -100,6 +101,10 @@ class MediaBar extends StatefulWidget {
   final VoidCallback? onNavigateLeft;
   final FocusNode? focusNode;
 
+  /// The row VJOD's banner carries under Tonight, on a television or a
+  /// computer. Null when Home keeps it among its own rows.
+  final MediaBarShelf? shelf;
+
   const MediaBar({
     super.key,
     required this.viewModel,
@@ -110,6 +115,7 @@ class MediaBar extends StatefulWidget {
     this.onNavigateUp,
     this.onNavigateLeft,
     this.focusNode,
+    this.shelf,
   });
 
   @override
@@ -915,40 +921,32 @@ class _MediaBarState extends State<MediaBar>
     if (_isVjodMode() && focused != _vjodFocused) {
       setState(() {
         _vjodFocused = focused;
-        // Coming back to the banner lands on its buttons.
-        if (focused) _vjodZone = _vjodZoneActions;
+        // Coming back lands on the buttons, or on the row under them when
+        // that's where the remote went down from.
+        if (focused) {
+          _vjodZone = _vjodLeftByRow ? _vjodZoneCards : _vjodZoneActions;
+          _vjodLeftByRow = false;
+        }
       });
     }
   }
 
   /// Where the remote is on the VJOD banner: the evening's Change chip, the
-  /// buttons, or the three ideas under them.
+  /// buttons, or the row under them.
   bool _vjodFocused = false;
   int _vjodZone = 1;
   int _vjodAction = 0;
-  int _vjodCard = 1;
+  int _vjodCard = 0;
+  bool _vjodLeftByRow = false;
 
   static const _vjodZoneChange = 0;
   static const _vjodZoneActions = 1;
   static const _vjodZoneCards = 2;
 
-  /// The three ideas under the banner, as slide indexes: what to resume, the
-  /// pick, and the one to request, topped up with other picks.
-  List<int> _vjodStrip(List<MediaBarSlideItem> items) {
-    int? find(String role) {
-      final i = items.indexWhere((e) => e.role == role);
-      return i < 0 ? null : i;
-    }
-
-    final resume = find(MediaBarSlideItem.roleResume);
-    final pick = find(MediaBarSlideItem.rolePick) ?? (items.isEmpty ? null : 0);
-    final request = find(MediaBarSlideItem.roleRequest);
-    final strip = <int>[?resume, ?pick, ?request];
-    for (var i = 0; i < items.length && strip.length < 3; i++) {
-      if (!strip.contains(i)) strip.add(i);
-    }
-    return strip;
-  }
+  /// The row under the banner, when it has cards to reach. A phone has no room
+  /// for it: there it stays the first row of Home.
+  MediaBarShelf? get _vjodShelf =>
+      PlatformDetection.useMobileUi ? null : widget.shelf;
 
   List<VjodHeroAction> _vjodActions(
     BuildContext context,
@@ -956,7 +954,8 @@ class _MediaBarState extends State<MediaBar>
   ) {
     final l10n = AppLocalizations.of(context);
     final item = items.elementAtOrNull(_currentIndex);
-    final role = item?.role;
+    if (item == null) return const [];
+    final role = item.role;
     return [
       VjodHeroAction(
         label: switch (role) {
@@ -972,16 +971,18 @@ class _MediaBarState extends State<MediaBar>
       if (items.length > 1)
         VjodHeroAction(
           label: l10n.vjodBarAnother,
+          icon: Icons.shuffle_rounded,
           onTap: () => _goToPage(_vjodNextIdea(items)),
         ),
       VjodHeroAction(
         label: l10n.vjodBarDetails,
+        icon: Icons.info_outline_rounded,
         onTap: () => _navigateToItem(context, items),
       ),
     ];
   }
 
-  /// Another idea skips what is there to resume: that has its own card.
+  /// Another idea skips what is there to resume: that has its own row.
   int _vjodNextIdea(List<MediaBarSlideItem> items) {
     for (var step = 1; step <= items.length; step++) {
       final i = (_currentIndex + step) % items.length;
@@ -999,10 +1000,11 @@ class _MediaBarState extends State<MediaBar>
   KeyEventResult _handleVjodKey(KeyEvent event, List<MediaBarSlideItem> items) {
     final key = event.logicalKey;
     final actions = _vjodActions(context, items);
-    final strip = PlatformDetection.useMobileUi
-        ? const <int>[]
-        : _vjodStrip(items);
-    final action = _vjodAction.clamp(0, actions.length - 1);
+    final shelf = _vjodShelf;
+    final cards = shelf?.count ?? 0;
+    final card = cards == 0 ? 0 : _vjodCard.clamp(0, cards - 1);
+    final action = actions.isEmpty ? 0 : _vjodAction.clamp(0, actions.length - 1);
+    final zone = _vjodZoneFor(items);
     if (key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.enter) {
       if (event is KeyDownEvent || event is KeyRepeatEvent) {
         _keyDownTime ??= DateTime.now();
@@ -1018,18 +1020,21 @@ class _MediaBarState extends State<MediaBar>
             now.difference(focusedAt) < _focusActivationGuardDuration) {
           return KeyEventResult.handled;
         }
-        if (downTime != null &&
-            now.difference(downTime) >= _keyLongPressThreshold) {
-          _navigateToItem(context, items);
-        } else if (_vjodZone == _vjodZoneChange) {
-          _vjodChangeEvening();
-        } else if (_vjodZone == _vjodZoneCards && strip.isNotEmpty) {
-          final target = strip[_vjodCard.clamp(0, strip.length - 1)];
-          if (target == _currentIndex) {
-            _navigateToItemAndPlay(context, items);
+        final held =
+            downTime != null &&
+            now.difference(downTime) >= _keyLongPressThreshold;
+        if (zone == _vjodZoneCards) {
+          if (cards == 0) return KeyEventResult.handled;
+          _cancelTrailerPreview();
+          if (held && shelf!.onLongPress != null) {
+            shelf.onLongPress!(card);
           } else {
-            _goToPage(target);
+            shelf!.onOpen(card);
           }
+        } else if (held) {
+          _navigateToItem(context, items);
+        } else if (zone == _vjodZoneChange) {
+          _vjodChangeEvening();
         } else {
           actions[action].onTap();
         }
@@ -1041,18 +1046,18 @@ class _MediaBarState extends State<MediaBar>
     if (key == LogicalKeyboardKey.arrowLeft ||
         key == LogicalKeyboardKey.arrowRight) {
       final step = ((key == LogicalKeyboardKey.arrowRight) != isRtl) ? 1 : -1;
-      if (_vjodZone == _vjodZoneActions) {
+      if (zone == _vjodZoneActions) {
         final next = action + step;
         if (next < 0) {
           widget.onNavigateLeft?.call();
         } else if (next < actions.length) {
           setState(() => _vjodAction = next);
         }
-      } else if (_vjodZone == _vjodZoneCards && strip.isNotEmpty) {
-        final next = _vjodCard.clamp(0, strip.length - 1) + step;
-        if (next >= 0 && next < strip.length) {
+      } else if (zone == _vjodZoneCards) {
+        final next = card + step;
+        if (next >= 0 && next < cards) {
           setState(() => _vjodCard = next);
-          _goToPage(strip[next]);
+          shelf!.onReached?.call(next);
         } else if (next < 0) {
           widget.onNavigateLeft?.call();
         }
@@ -1060,28 +1065,28 @@ class _MediaBarState extends State<MediaBar>
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
-      if (_vjodZone == _vjodZoneChange) {
+      if (zone == _vjodZoneChange) {
         setState(() => _vjodZone = _vjodZoneActions);
         return KeyEventResult.handled;
       }
-      if (_vjodZone == _vjodZoneActions && strip.isNotEmpty) {
+      if (zone == _vjodZoneActions && cards > 0) {
         setState(() {
           _vjodZone = _vjodZoneCards;
-          final here = strip.indexOf(_currentIndex);
-          _vjodCard = here < 0 ? 0 : here;
+          _vjodCard = card;
         });
         return KeyEventResult.handled;
       }
       if (widget.onNavigateDown != null) {
+        _vjodLeftByRow = zone == _vjodZoneCards && cards > 0;
         unawaited(widget.onNavigateDown!());
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
     }
     if (key == LogicalKeyboardKey.arrowUp) {
-      if (_vjodZone == _vjodZoneCards) {
+      if (zone == _vjodZoneCards && items.isNotEmpty) {
         setState(() => _vjodZone = _vjodZoneActions);
-      } else if (_vjodZone == _vjodZoneActions) {
+      } else if (zone == _vjodZoneActions) {
         setState(() => _vjodZone = _vjodZoneChange);
       } else {
         widget.onNavigateUp?.call();
@@ -1089,6 +1094,16 @@ class _MediaBarState extends State<MediaBar>
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
+  }
+
+  /// Where the remote is, among what the banner shows now: only the row while
+  /// the picks load, and never a row that has emptied.
+  int _vjodZoneFor(List<MediaBarSlideItem> items) {
+    if (items.isEmpty) return _vjodZoneCards;
+    if (_vjodZone == _vjodZoneCards && (_vjodShelf?.count ?? 0) == 0) {
+      return _vjodZoneActions;
+    }
+    return _vjodZone;
   }
 
   bool _isVjodMode() {
@@ -2093,6 +2108,9 @@ class _MediaBarState extends State<MediaBar>
     final useVjodStyle = mode == UserPreferences.mediaBarModeVjod;
 
     return switch (state) {
+      // What there is to resume doesn't wait for the evening's picks.
+      MediaBarLoading() when useVjodStyle && _vjodShelf != null =>
+        _buildVjodSlideshow(context, const []),
       MediaBarLoading() => _wrapStatusFocus(
           SizedBox(
             height: widget.height,
@@ -2392,13 +2410,6 @@ class _MediaBarState extends State<MediaBar>
   }
 
   /// "1 h 47", "47 min": the mock-up's way of writing a length.
-  static String _vjodLength(Duration d) {
-    final h = d.inHours;
-    final m = d.inMinutes.remainder(60);
-    if (h == 0) return '$m min';
-    return '$h h ${m.toString().padLeft(2, '0')}';
-  }
-
   String _vjodClock(DateTime t) {
     if (widget.prefs.get(UserPreferences.use24HourClock)) {
       return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
@@ -2417,18 +2428,9 @@ class _MediaBarState extends State<MediaBar>
     return l10n.mediaBarEndsAt(_vjodClock(DateTime.now().add(left)));
   }
 
-  /// Why the pick: who it suits, from the evening's first answer.
-  String _vjodReason(AppLocalizations l10n, List<String> answers) {
-    final who = answers.firstOrNull;
-    if (who == l10n.tonightWhoCouple) return l10n.vjodPickForTwo;
-    if (who == l10n.tonightWhoFamily) return l10n.vjodPickForFamily;
-    if (who == l10n.tonightWhoFriends) return l10n.vjodPickForFriends;
-    return l10n.vjodPickFor;
-  }
-
-  /// The VJOD banner, as in the mock-up: the evening's answers and Change,
-  /// why this pick, its title in big capitals, where it stands and when it
-  /// would end, the buttons, and under them three ideas to switch to.
+  /// The VJOD banner, as in the mock-up: the evening's answers and Change, the
+  /// title in big capitals, one line for where it stands and when it would
+  /// end, the buttons, and under them the row Home hands over ([_vjodShelf]).
   Widget _buildVjodSlideshow(
     BuildContext context,
     List<MediaBarSlideItem> items,
@@ -2475,32 +2477,10 @@ class _MediaBarState extends State<MediaBar>
             .toList();
     final tonightLabel = evening.firstOrNull ?? l10n.tonightTitle;
     final answers = evening.skip(1).toList();
-    final reason = _vjodReason(l10n, answers);
-
-    String labelFor(MediaBarSlideItem item) => switch (item.role) {
-      MediaBarSlideItem.roleResume => l10n.vjodResume,
-      MediaBarSlideItem.roleRequest => l10n.tonightNotHereYet,
-      _ when items.indexOf(item) ==
-          items.indexWhere((e) => e.role == MediaBarSlideItem.rolePick) =>
-        // VJOD 5.42 : « La bonne série pour vous » quand la Une propose une
-        // série.
-        item.itemType == 'Series'
-            ? reason.replaceFirst('Le bon film', 'La bonne série').replaceFirst('movie', 'show')
-            : reason,
-      _ => l10n.vjodBarAnother,
-    };
-
-    String? captionFor(MediaBarSlideItem item) => switch (item.role) {
-      MediaBarSlideItem.roleResume => item.caption,
-      MediaBarSlideItem.roleRequest => l10n.vjodRequestCaption,
-      _ => [
-        l10n.seerrTagReady,
-        ?_vjodEndsAt(l10n, item),
-      ].join(' · '),
-    };
 
     final actions = _vjodActions(context, items);
-    final strip = isMobile ? const <int>[] : _vjodStrip(items);
+    final shelf = _vjodShelf;
+    final zone = _vjodZoneFor(items);
     final remoteOn = _vjodFocused && !isMobile;
 
     Widget hero(MediaBarSlideItem item) {
@@ -2514,30 +2494,25 @@ class _MediaBarState extends State<MediaBar>
         answers: answers,
         changeLabel: l10n.vjodChange,
         onChange: _vjodChangeEvening,
-        changeFocused: remoteOn && _vjodZone == _vjodZoneChange,
-        kicker: isRequest
-            ? l10n.tonightNotHereYet
-            : isResume
-            ? l10n.vjodResume
-            : reason,
+        changeFocused: remoteOn && zone == _vjodZoneChange,
         title: item.title,
         statusLabel: isRequest ? l10n.seerrTagRequest : l10n.seerrTagReady,
         statusColor: isRequest
             ? AppColorScheme.accent
             : AppColorScheme.statusAvailable,
-        statusIcon: isRequest ? Icons.add_circle_rounded : Icons.play_arrow_rounded,
+        statusIcon: isRequest ? Icons.add_circle_rounded : Icons.play_circle_fill_rounded,
         meta: [
           ?item.displayGenres.firstOrNull,
           if (isResume && item.caption != null)
             item.caption!
-          else if (item.runtime != null && item.itemType != 'Series')
-            _vjodLength(item.runtime!),
+          else
+            ?item.lengthLabel,
           if (item.communityRating case final r? when r > 0)
             '★ ${r.toStringAsFixed(1).replaceAll('.', ',')}',
         ],
         endsAt: _vjodEndsAt(l10n, item),
         actions: actions,
-        activeAction: remoteOn && _vjodZone == _vjodZoneActions
+        activeAction: remoteOn && zone == _vjodZoneActions
             ? _vjodAction.clamp(0, actions.length - 1)
             : null,
       );
@@ -2570,12 +2545,12 @@ class _MediaBarState extends State<MediaBar>
               fit: StackFit.expand,
               children: [
                 // The picture takes the top two thirds, as in the mock-up,
-                // and the ideas sit on the page colour under it.
+                // and the row sits on the page colour under it.
                 Positioned(
                   left: 0,
                   right: 0,
                   top: 0,
-                  height: isMobile ? widget.height : widget.height * 0.72,
+                  height: shelf == null ? widget.height : widget.height * 0.72,
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -2634,7 +2609,13 @@ class _MediaBarState extends State<MediaBar>
                     ],
                   ),
                 ),
-                if (current != null)
+                if (current == null)
+                  Positioned(
+                    left: left,
+                    top: 220 * s,
+                    child: const CircularProgressIndicator(),
+                  )
+                else
                   Positioned(
                     left: left,
                     right: isMobile ? 16 : null,
@@ -2668,49 +2649,18 @@ class _MediaBarState extends State<MediaBar>
                       ),
                     ),
                   ),
-                if (strip.isNotEmpty)
+                if (shelf != null)
                   Positioned(
-                    left: left,
-                    top: 430 * s,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (final (i, index) in strip.indexed) ...[
-                          if (i > 0) SizedBox(width: 24 * s),
-                          Builder(
-                            builder: (context) {
-                              final item = items[index];
-                              final image =
-                                  item.backdropUrl ?? item.posterUrl;
-                              final ringed = remoteOn
-                                  ? _vjodZone == _vjodZoneCards &&
-                                        _vjodCard == i
-                                  : index == _currentIndex;
-                              return VjodPickCard(
-                                scale: s,
-                                label: labelFor(item),
-                                title: item.title,
-                                subtitle: captionFor(item),
-                                subtitleColor:
-                                    item.role == MediaBarSlideItem.rolePick
-                                    ? AppColorScheme.statusAvailable
-                                    : null,
-                                progress: item.progress,
-                                selected: ringed,
-                                image: image == null
-                                    ? null
-                                    : OfflineAwareImage(
-                                        imageUrl: image,
-                                        fit: BoxFit.cover,
-                                      ),
-                                onTap: () => index == _currentIndex
-                                    ? _navigateToItemAndPlay(context, items)
-                                    : _goToPage(index),
-                              );
-                            },
-                          ),
-                        ],
-                      ],
+                    left: left - 64 * s,
+                    right: 0,
+                    top: 452 * s,
+                    child: MediaBarShelfRow(
+                      shelf: shelf,
+                      selected: remoteOn && zone == _vjodZoneCards && shelf.count > 0
+                          ? _vjodCard.clamp(0, shelf.count - 1)
+                          : null,
+                      scale: s,
+                      inset: 64 * s,
                     ),
                   ),
               ],

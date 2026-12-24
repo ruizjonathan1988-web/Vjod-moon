@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/data/models/aggregated_item.dart';
 import 'package:moonfin/data/models/home_row.dart';
+import 'package:moonfin/data/models/media_bar_slide_item.dart';
 import 'package:moonfin/ui/screens/home/home_arrange.dart';
 
 HomeRow _row(String id, {HomeRowType type = HomeRowType.pluginDynamic}) =>
@@ -82,5 +84,66 @@ void main() {
 
   test('un Accueil vide reste vide', () {
     expect(arrangeHomeRows(const [], now: tuesdayNoon), isEmpty);
+  });
+
+  group('« Aussi pour ce soir »', () {
+    MediaBarSlideItem idea(String id, {String type = 'Movie', String? role = MediaBarSlideItem.rolePick}) =>
+        MediaBarSlideItem(
+          itemId: id,
+          serverId: role == MediaBarSlideItem.roleRequest ? 'seerr' : 'maison',
+          title: id,
+          itemType: type,
+          genres: const ['Comédie'],
+          runtime: const Duration(minutes: 95),
+          tmdbId: '42',
+          role: role,
+        );
+
+    test('les autres idées de la soirée, sans celle de « Ce soir » ni celle à reprendre', () {
+      final row = alsoTonightRow([
+        idea('film'),
+        idea('série', type: 'Series'),
+        idea('absent', role: MediaBarSlideItem.roleRequest),
+        idea('autre'),
+        idea('en cours', role: MediaBarSlideItem.roleResume),
+      ])!;
+      expect([for (final i in row.items) i.name], ['série', 'absent', 'autre']);
+      expect(row.items[0].rawData['VjodWhy'], 'La bonne série');
+      expect(row.items[1].rawData[homeAlsoRequestKey], isTrue);
+      expect(row.items[1].tmdbId, '42', reason: 'sa fiche s’ouvre par ce numéro');
+      expect(row.items[2].rawData['VjodWhy'], 'Comédie · 1 h 35');
+      expect(row.items[2].rawData[homeAlsoRequestKey], isNull);
+    });
+
+    test('rien quand la bannière montre autre chose que la soirée, ou une seule idée', () {
+      expect(alsoTonightRow([idea('a', role: null), idea('b', role: null)]), isNull);
+      expect(alsoTonightRow([idea('a')]), isNull);
+      expect(alsoTonightRow(const []), isNull);
+    });
+
+    test('elle passe sous Reprendre, avant ce qui remonte selon l’heure', () {
+      final also = _row(homeAlsoTonightId);
+      final out = arrangeHomeRows(withAlsoTonight(rows, also), now: tuesdayEvening, showAll: true);
+      expect(_ids(out).take(4), ['resume', homeAlsoTonightId, 'vjod_tv_now', 'vjod_sport_live']);
+      final alone = arrangeHomeRows(withAlsoTonight(rows.sublist(1), also), now: tuesdayEvening, showAll: true);
+      expect(_ids(alone).take(2), [homeAlsoTonightId, 'vjod_tv_now']);
+    });
+  });
+
+  test('la bannière porte Reprendre, sinon les idées, jamais une rangée masquée ou vide', () {
+    HomeRow full(String id, {bool loading = false}) => HomeRow(
+      id: id,
+      title: id,
+      rowType: HomeRowType.pluginDynamic,
+      isLoading: loading,
+      items: loading ? const [] : [AggregatedItem(id: id, serverId: 's', rawData: const {})],
+    );
+    final both = [full('a'), full('resume'), full(homeAlsoTonightId)];
+    expect(homeBannerRow(both)?.id, 'resume');
+    expect(homeBannerRow(both, hidden: {'resume'})?.id, homeAlsoTonightId);
+    expect(homeBannerRow(both, hidden: {'resume', homeAlsoTonightId}), isNull);
+    expect(homeBannerRow([_row('resume'), full(homeAlsoTonightId)])?.id, homeAlsoTonightId);
+    expect(homeBannerRow([full('resume', loading: true)])?.id, 'resume', reason: 'elle arrive');
+    expect(homeBannerRow([full('a')]), isNull);
   });
 }

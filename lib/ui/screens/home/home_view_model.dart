@@ -16,6 +16,7 @@ import 'package:collection/collection.dart';
 import '../../../data/models/aggregated_item.dart';
 import '../../../data/models/aggregated_library.dart';
 import '../../../data/models/home_row.dart';
+import '../../../data/models/media_bar_slide_item.dart';
 import '../../../data/repositories/mdblist_repository.dart';
 import '../../../data/repositories/multi_server_repository.dart';
 import '../../../data/repositories/user_views_repository.dart';
@@ -172,7 +173,43 @@ class HomeViewModel extends ChangeNotifier {
 
   /// Les rangées telles que l'Accueil les montre : [rows] rangés par
   /// [arrangeHomeRows] (heure, rangées masquées ou montées, « Plus d'idées »).
-  List<HomeRow> get homeRows => _arranged(rows);
+  /// Sans celle que porte la bannière ([bannerRow]).
+  List<HomeRow> get homeRows => _arranged(_allRows);
+
+  /// Dit si la bannière porte une rangée sous « Ce soir ». Posé par l'écran :
+  /// oui sur la télé et l'ordinateur, non au téléphone, où elle n'a pas la
+  /// place.
+  bool Function()? bannerTakesRow;
+
+  /// La rangée portée par la bannière, retirée de [homeRows].
+  HomeRow? get bannerRow => bannerTakesRow?.call() ?? false
+      ? homeBannerRow(_allRows, hidden: _hiddenRowIds)
+      : null;
+
+  Set<String> get _hiddenRowIds => {
+    for (final id in _prefs.get(UserPreferences.vjodHomeHidden).split('|'))
+      if (id.isNotEmpty) id,
+  };
+
+  /// [rows] et « Aussi pour ce soir ». Gardés tant que ni les rangées ni les
+  /// idées ne changent : l'écran compare les listes d'une image à l'autre.
+  List<HomeRow> get _allRows {
+    final source = rows;
+    final ideas = _mediaBarViewModel.items;
+    final cached = _withAlso;
+    if (cached != null &&
+        identical(_withAlsoSource, source) &&
+        identical(_withAlsoIdeas, ideas)) {
+      return cached;
+    }
+    _withAlsoSource = source;
+    _withAlsoIdeas = ideas;
+    return _withAlso = withAlsoTonight(source, alsoTonightRow(ideas));
+  }
+
+  List<HomeRow>? _withAlso;
+  List<HomeRow>? _withAlsoSource;
+  List<MediaBarSlideItem>? _withAlsoIdeas;
 
   // « Plus d'idées », rangées masquées ou montées, ordre selon l'heure.
   bool _allIdeas = false;
@@ -184,16 +221,17 @@ class HomeViewModel extends ChangeNotifier {
     final now = DateTime.now();
     final hidden = _prefs.get(UserPreferences.vjodHomeHidden);
     final raised = _prefs.get(UserPreferences.vjodHomeRaised);
-    final key = '${now.hour}|${now.weekday}|$_allIdeas|$hidden|$raised';
+    final banner = bannerRow?.id;
+    final key = '${now.hour}|${now.weekday}|$_allIdeas|$hidden|$raised|$banner';
     if (identical(_arrangeSource, tidy) && _arrangeKey == key && _arrangeRows != null) {
       return _arrangeRows!;
     }
     _arrangeSource = tidy;
     _arrangeKey = key;
     return _arrangeRows = arrangeHomeRows(
-      tidy,
+      banner == null ? tidy : [for (final r in tidy) if (r.id != banner) r],
       now: now,
-      hidden: {for (final id in hidden.split('|')) if (id.isNotEmpty) id},
+      hidden: _hiddenRowIds,
       order: _homeOrder,
       showAll: _allIdeas,
     );
@@ -228,7 +266,9 @@ class HomeViewModel extends ChangeNotifier {
     final ids = [for (final r in homeRowsForArranging) r.id];
     final from = ids.indexOf(id);
     final to = from + by;
-    if (from < 0 || to < 0 || to >= ids.length) return;
+    // La rangée de la bannière reste en tête : rien ne passe au-dessus.
+    final top = bannerRow == null ? 0 : 1;
+    if (from < top || to < top || to >= ids.length) return;
     ids
       ..removeAt(from)
       ..insert(to, id);
@@ -247,11 +287,16 @@ class HomeViewModel extends ChangeNotifier {
   }
 
   /// Toutes les rangées, dans l'ordre de l'Accueil, masquées et pas encore
-  /// chargées comprises : tout se choisit.
-  List<HomeRow> get homeRowsForArranging => [
-    for (final r in orderHomeRows(rows, now: DateTime.now(), order: _homeOrder))
-      if (r.id != homeMoreRowId) r,
-  ];
+  /// chargées comprises : tout se choisit. Celle de la bannière est en tête,
+  /// comme à l'écran.
+  List<HomeRow> get homeRowsForArranging {
+    final banner = bannerRow;
+    return [
+      ?banner,
+      for (final r in orderHomeRows(_allRows, now: DateTime.now(), order: _homeOrder))
+        if (r.id != homeMoreRowId && r.id != banner?.id) r,
+    ];
+  }
 
   bool isHomeRowHidden(String id) => _prefs.get(UserPreferences.vjodHomeHidden).split('|').contains(id);
 
@@ -1458,7 +1503,7 @@ class HomeViewModel extends ChangeNotifier {
   /// neither the count on that card nor « Ranger l'Accueil » changes, and it
   /// loads once it comes near the screen.
   void _leaveUnseenForLater(List<HomeSectionConfig> due) {
-    final shown = {for (final row in homeRows) row.id};
+    final shown = {?bannerRow?.id, for (final row in homeRows) row.id};
     final unseen = {
       for (final row in rows)
         if (row.items.isNotEmpty && !shown.contains(row.id)) row.id,
@@ -1485,7 +1530,7 @@ class HomeViewModel extends ChangeNotifier {
   ({List<HomeSectionConfig> seen, List<HomeSectionConfig> rest}) _seenFirst(
     List<HomeSectionConfig> due,
   ) {
-    final onScreen = homeRows;
+    final onScreen = [?bannerRow, ...homeRows];
     var last = -1;
     final ranked = <({HomeSectionConfig cfg, int rank, int at})>[];
     for (final (at, cfg) in due.indexed) {
