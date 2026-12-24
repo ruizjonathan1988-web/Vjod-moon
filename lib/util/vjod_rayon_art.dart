@@ -53,6 +53,7 @@ const _genres = <String, String>{
   'Romance': 'genre_verres',
   'Policier': 'mafia',
   'Thriller': 'couloir',
+  'Suspense': 'couloir',
   'Science-fiction': 'astronaute',
   'Fantastique': 'genre_epee',
   'Horreur': 'citrouille',
@@ -65,6 +66,10 @@ const _genres = <String, String>{
   'Musique': 'genre_violon',
   'Science': 'genre_lunette',
   'Voyage': 'genre_scaphandre',
+  // Les genres doubles des séries.
+  'Action et aventure': 'genre_helico',
+  'Science-fiction et fantastique': 'astronaute',
+  'Guerre et politique': 'genre_guerre',
 };
 
 /// La tuile « Tous les genres » d'Explorer.

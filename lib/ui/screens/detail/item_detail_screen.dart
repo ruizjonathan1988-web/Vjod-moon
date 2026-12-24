@@ -13326,8 +13326,10 @@ class _DetailActionButtonState extends State<_DetailActionButton>
         borderRadius: BorderRadius.circular(6 * u),
         boxShadow: showHighlight
             ? [
-                BoxShadow(color: page, spreadRadius: 2.5 * u),
+                // Le premier est peint dessous : dans l'autre sens, l'ivoire
+                // couvrait le noir et « Lire » semblait seulement plus gros.
                 BoxShadow(color: ink, spreadRadius: 5 * u),
+                BoxShadow(color: page, spreadRadius: 2.5 * u),
               ]
             : null,
       ),

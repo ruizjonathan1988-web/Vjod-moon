@@ -6239,6 +6239,17 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
       url = 'https://image.tmdb.org/t/p/w185$profilePath';
     }
     final d = 75.0 * u;
+    // Beaucoup de seconds rôles n'ont pas de portrait.
+    final blank = ColoredBox(
+      color: AppColorScheme.onSurface.withValues(alpha: 0.1),
+      child: Center(
+        child: Icon(
+          Icons.person_rounded,
+          size: 38 * u,
+          color: AppColorScheme.onSurface.withValues(alpha: 0.45),
+        ),
+      ),
+    );
     return Padding(
       padding: EdgeInsets.only(right: 12 * u),
       child: VjodFocusable(
@@ -6266,8 +6277,12 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: url == null
-                    ? null
-                    : OfflineAwareImage(imageUrl: url, fit: BoxFit.cover),
+                    ? blank
+                    : OfflineAwareImage(
+                        imageUrl: url,
+                        fit: BoxFit.cover,
+                        errorWidget: (_, _, _) => blank,
+                      ),
               ),
               SizedBox(height: 8 * u),
               Text(

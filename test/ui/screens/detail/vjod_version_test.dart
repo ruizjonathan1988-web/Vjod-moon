@@ -1,5 +1,6 @@
 // Le volet « Sources & langues » de la fiche : toucher une version du serveur
 // lance cette version-là, même si la fiche se recharge en la retenant.
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -231,6 +232,9 @@ void main() {
         'MediaSources': [version('a', 'Version courte'), version('b', 'Version longue')],
       },
     ));
+    when(() => vm.actors).thenReturn([
+      {'Name': 'A. Morel', 'Id': 'acteur-1'},
+    ]);
     final retenues = <String?>[];
     final recharge = ValueNotifier(false);
     addTearDown(recharge.dispose);
@@ -269,6 +273,26 @@ void main() {
 
     expect(find.text('Sources & langues'), findsOneWidget);
     expect(find.text('Version courte'), findsNothing, reason: 'déjà dit dans le volet');
+    // Un acteur sans portrait garde une silhouette.
+    expect(find.byIcon(Icons.person_rounded), findsOneWidget);
+    // La souris posée dessus dessine le même.
+    final souris = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await souris.addPointer(location: Offset.zero);
+    await souris.moveTo(tester.getCenter(find.text('Play')));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 200));
+    // L'anneau de la télécommande : le trait sombre passe par-dessus l'ivoire,
+    // sinon « Lire », ivoire lui aussi, semble seulement plus gros.
+    final anneaux = [
+      for (final w in tester.widgetList<AnimatedContainer>(find.byType(AnimatedContainer)))
+        if (w.decoration case BoxDecoration(boxShadow: [final dessous, final dessus]))
+          if (dessous.blurRadius == 0) (dessous.spreadRadius, dessus.spreadRadius),
+    ];
+    expect(anneaux, isNotEmpty);
+    await souris.removePointer();
+    for (final (dessous, dessus) in anneaux) {
+      expect(dessous, greaterThan(dessus));
+    }
     await tester.tap(find.text('Serveur · Version longue'));
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));

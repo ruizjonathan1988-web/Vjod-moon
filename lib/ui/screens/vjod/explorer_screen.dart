@@ -80,6 +80,10 @@ VjodCollection vjodRayonDuMoment(DateTime now) {
 class ExplorerScreen extends StatefulWidget {
   const ExplorerScreen({super.key});
 
+  /// L'adresse d'Explorer ouvert sur les rayons de [family].
+  static String routeFor(VjodFamily family) =>
+      '${Destinations.explorer}?rayon=${family.name}';
+
   @override
   State<ExplorerScreen> createState() => _ExplorerScreenState();
 }
@@ -89,12 +93,62 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
   @override
   void dispose() {
     _tabScroll.dispose();
+    _familyFocus.dispose();
     super.dispose();
   }
 
   late final ScrollController _tabScroll = TabScrollMemory.controller('explorer');
   List<AggregatedItem> _palmares = const [];
   List<AggregatedItem> _sagas = const [];
+
+  /// La famille demandée par l'adresse (`?rayon=studios`), où s'ouvrir.
+  VjodFamily? _family;
+  bool _addressRead = false;
+  final _familyKey = GlobalKey();
+  final _familyFocus = FocusNode(debugLabel: 'explorerFamily');
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_addressRead) return;
+    _addressRead = true;
+    final asked = GoRouterState.of(context).uri.queryParameters['rayon'];
+    for (final f in VjodFamily.values) {
+      // Les premiers rayons sont déjà en haut.
+      if (f.name == asked && f != VjodFamily.ready) _family = f;
+    }
+    if (_family == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_tabScroll.hasClients) return;
+      _tabScroll.jumpTo(0);
+      _revealFamily();
+    });
+  }
+
+  /// Descend d'un écran à la fois : la liste ne construit que ce qu'elle
+  /// montre, et la famille n'existe qu'une fois proche.
+  void _revealFamily() {
+    if (!mounted || !_tabScroll.hasClients) return;
+    final title = _familyKey.currentContext;
+    if (title != null) {
+      unawaited(Scrollable.ensureVisible(title));
+      // Ses rayons n'existent qu'à l'image suivante.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && PlatformDetection.isTV) _familyFocus.requestFocus();
+      });
+      WidgetsBinding.instance.scheduleFrame();
+      return;
+    }
+    final position = _tabScroll.position;
+    if (position.pixels >= position.maxScrollExtent) return;
+    _tabScroll.jumpTo(
+      (position.pixels + position.viewportDimension).clamp(
+        0.0,
+        position.maxScrollExtent,
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _revealFamily());
+  }
 
   /// Server sections opened in full with their Tout voir tile.
   final Set<String> _expanded = {};
@@ -214,7 +268,8 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
       child: child,
     );
 
-    Widget sectionTitle(String text) => Padding(
+    Widget sectionTitle(String text, {Key? key}) => Padding(
+      key: key,
       padding: EdgeInsets.fromLTRB(edge + ring, 22 * s, edge + ring, 6 * s),
       child: Text(
         text,
@@ -232,6 +287,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
       double? h,
       bool large = false,
       bool autofocus = false,
+      FocusNode? focusNode,
     }) => VjodRayonTile(
       width: w ?? tileW,
       height: h ?? tileH,
@@ -242,6 +298,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
       logoUrl: _logoFor(c),
       large: large,
       autofocus: autofocus,
+      focusNode: focusNode,
       onTap: () => _openCollection(c, french),
     );
 
@@ -262,7 +319,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
             w: w,
             h: h,
             large: true,
-            autofocus: PlatformDetection.isTV,
+            autofocus: PlatformDetection.isTV && _family == null,
           ),
           small: [
             // VJOD 5.45 : Bientôt n'a plus d'onglet nulle part ; son
@@ -295,7 +352,12 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
       final collections = of(family);
       if (collections.isEmpty) continue;
       children
-        ..add(sectionTitle(vjodFamilyTitle(family, french)))
+        ..add(
+          sectionTitle(
+            vjodFamilyTitle(family, french),
+            key: family == _family ? _familyKey : null,
+          ),
+        )
         ..add(
           SizedBox(
             height: tileH,
@@ -305,7 +367,10 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
               padding: EdgeInsets.symmetric(horizontal: edge),
               itemCount: collections.length,
               separatorBuilder: (_, _) => SizedBox(width: gap),
-              itemBuilder: (_, i) => collectionTile(collections[i]),
+              itemBuilder: (_, i) => collectionTile(
+                collections[i],
+                focusNode: i == 0 && family == _family ? _familyFocus : null,
+              ),
             ),
           ),
         );
