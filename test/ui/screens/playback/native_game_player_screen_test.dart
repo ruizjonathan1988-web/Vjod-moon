@@ -22,6 +22,7 @@ import 'package:moonfin/playback/game_pile_mark.dart';
 import 'package:moonfin/playback/native_game_player.dart';
 import 'package:moonfin/playback/phone_pad/phone_pad_hub.dart';
 import 'package:moonfin/playback/phone_pad/phone_pad_server.dart';
+import 'package:moonfin/ui/navigation/app_router.dart';
 import 'package:moonfin/ui/screens/playback/native_controller_mapping_screen.dart';
 import 'package:moonfin/ui/screens/playback/native_game_player_screen.dart';
 import 'package:moonfin/util/core_input_descriptors.dart';
