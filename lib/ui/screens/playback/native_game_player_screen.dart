@@ -20,6 +20,7 @@ import '../../../data/services/retro_artwork/retro_artwork_activity_gate.dart';
 import '../../../playback/arena/arena_broadcast.dart';
 import '../../../playback/arena/arena_native.dart';
 import '../../../playback/game_archive.dart';
+import '../../../playback/game_failure.dart';
 import '../../../auth/repositories/user_repository.dart';
 import '../../../playback/game_netplay.dart';
 import '../../../playback/game_pile_mark.dart';
@@ -37,6 +38,7 @@ import '../../../util/game_library.dart';
 import '../../../util/games/game_cleanup.dart';
 import '../../../util/games/game_download.dart';
 import '../../../util/games/game_keep.dart';
+import '../../../util/games/romm.dart' show isRommLibrary;
 import '../../../util/games/romm_service.dart';
 import '../../../util/touch_gamepad_layout.dart';
 import 'touch_gamepad.dart';
@@ -416,6 +418,23 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   }
 
   String? _error;
+
+  /// Ce que le moteur dit lui-même de son arrêt, sous la phrase.
+  String? _errorDetail;
+
+  /// Le moteur est en cause, pas la connexion : un autre lecteur peut y
+  /// arriver.
+  bool _engineAtFault = false;
+
+  /// Un lancement est en cours : un autre par-dessus ouvrirait deux jeux.
+  bool _preparing = false;
+  final FocusNode _retryFocus = FocusNode(debugLabel: 'Réessayer');
+
+  /// Rien n'a démarré : relancer repart de zéro. Un jeu arrêté en pleine partie
+  /// se relance depuis sa fiche, avec sa sauvegarde.
+  bool get _canRetry =>
+      _error != null && _textureId == null && !_preparing && !_sessionStopped;
+
   String _status = '';
   double? _progress;
   String? _coreMessage;
@@ -614,12 +633,15 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     claimGameAudio();
     _events = _player.events.listen(
       _onEvent,
-      onError: (Object error) => _setFatalError('Erreur de lecture : $error'),
+      onError: (Object error) {
+        _reportFailure('le moteur ne répond plus (${error.runtimeType})');
+        _setFatalError(gameStoppedMessage, engineAtFault: true);
+      },
     );
     if (_readsGamepadsInDart) {
       _gamepadEvents = Gamepads.normalizedEvents.listen(_onGamepadEvent);
     }
-    _prepare();
+    unawaited(_begin());
   }
 
   void _acquireGameplayArtworkBlock() {
@@ -681,6 +703,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     _gamepadEvents?.cancel();
     _startHoldTimer?.cancel();
     _coreMessageTimer?.cancel();
+    _retryFocus.dispose();
     _netplayTimer?.cancel();
     _netplayEndTimer?.cancel();
     _arenaBroadcast?.stop();
@@ -775,8 +798,29 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       case 'coreMessage':
         _showCoreMessage(event['message']?.toString());
       case 'error':
-        _setFatalError(event['message']?.toString() ?? 'Erreur');
+        _onEngineStopped(event['message']?.toString());
     }
+  }
+
+  void _onEngineStopped(String? message) {
+    final detail = gameStopDetail(message);
+    // Le moteur peut nommer le fichier du jeu, qui n'a rien à faire ailleurs.
+    final said = detail == null || _isLocalGame
+        ? ''
+        : ' : ${withoutPrivateNames(detail)}';
+    _reportFailure('le moteur s\'est arrêté$said');
+    _setFatalError(gameStoppedMessage, detail: detail, engineAtFault: true);
+  }
+
+  /// Personne ne peut réparer ça depuis son canapé : Ma TV le garde pour Jon.
+  void _reportFailure(String what) {
+    if (!mounted || _exiting) return;
+    reportGameFailure(
+      what,
+      system: widget.core,
+      engine: libretroCoreId(widget.core) ?? '',
+      title: _isLocalGame ? '' : widget.gameName ?? '',
+    );
   }
 
   // Shared by the in-band 'error' event and the event stream's own onError:
@@ -784,12 +828,18 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   // stops the core and drops it so the error message isn't shown floating
   // over a frozen game. Guarded against _sessionStopped so it never races the
   // stop() that the normal exit path already performs.
-  void _setFatalError(String message) {
+  void _setFatalError(
+    String message, {
+    String? detail,
+    bool engineAtFault = false,
+  }) {
     if (!mounted) return;
     _releaseGameplayArtworkBlock();
     final hadTexture = _textureId != null && !_sessionStopped;
     setState(() {
       _error = message;
+      _errorDetail = detail;
+      _engineAtFault = engineAtFault;
       if (hadTexture) _textureId = null;
     });
     if (hadTexture) {
@@ -1283,6 +1333,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   // drive it while open, and everything else feeds the RetroPad mask to the
   // core.
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    // Plus de jeu : le clavier sert aux boutons de l'écran d'erreur.
+    if (_error != null) return KeyEventResult.ignored;
     if (event is KeyDownEvent &&
         (event.logicalKey == LogicalKeyboardKey.escape ||
             event.logicalKey == LogicalKeyboardKey.backspace)) {
@@ -1389,6 +1441,24 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       _closeOverlay();
     }
   }
+
+  Future<void> _begin() async {
+    _preparing = true;
+    try {
+      await _prepare();
+    } finally {
+      _preparing = false;
+      if (mounted && _error != null) {
+        setState(() {});
+        _focusRetry();
+      }
+    }
+  }
+
+  /// À la télécommande, « Réessayer » est déjà choisi.
+  void _focusRetry() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted && _canRetry) _retryFocus.requestFocus();
+  });
 
   Future<void> _prepare() async {
     final local = widget.localGame;
@@ -1577,12 +1647,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       // thread and texture allocated behind the error screen. stop() is
       // idempotent, so calling it when nothing loaded is safe.
       await _player.stop();
-      if (mounted) {
-        setState(() => _error = _startFailureMessage(e));
-        if (GameLoadError.of(e) == GameLoadError.loadFailed) {
-          unawaited(_checkCoreOptionsAvailable());
-        }
-      }
+      _showStartFailure(e);
     }
   }
 
@@ -2139,12 +2204,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       _releaseGameplayArtworkBlock();
       // Same teardown as the server path: load() may have succeeded first.
       await _player.stop();
-      if (mounted) {
-        setState(() => _error = _startFailureMessage(e));
-        if (GameLoadError.of(e) == GameLoadError.loadFailed) {
-          unawaited(_checkCoreOptionsAvailable());
-        }
-      }
+      _showStartFailure(e);
     }
   }
 
@@ -2176,6 +2236,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       );
     } catch (e) {
       debugPrint('[NativeGamePlayerScreen] Core download failed: $e');
+      _reportFailure('moteur pas téléchargé (${gameFailureSummary(e)})');
       _releaseGameplayArtworkBlock();
       if (mounted) {
         setState(
@@ -2270,7 +2331,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
           if (mounted) setState(() => _progress = p);
         },
       );
-    } catch (_) {
+    } catch (e) {
+      _reportFailure('fichiers système pas installés (${gameFailureSummary(e)})');
       if (mounted) {
         setState(
           () => _error =
@@ -2283,7 +2345,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     return mounted;
   }
 
-  /// The message shown when the native session fails to start.
+  /// About the message for `load_failed` (see [gameFailureMessage]).
   ///
   /// `load_failed` is deliberately not reported as an error condition the user
   /// should try to interpret. It is the single code every native load failure
@@ -2299,6 +2361,11 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
   /// answers RETRO_ENVIRONMENT_SET_HW_RENDER with false, and cores with no
   /// software renderer (e.g. Nintendo 64's mupen64plus_next) fail their
   /// content load outright.
+  /// La fiche de ce jeu propose l'autre lecteur : seulement pour un jeu du
+  /// serveur. Ceux de RomM et de l'appareil n'ont que celui-ci.
+  bool get _hasOtherPlayer =>
+      emulatorJsAvailable && !_isLocalGame && !isRommLibrary(widget.libraryId);
+
   /// The core whose settings the error screen offers, if any.
   String? get _settingsCoreId => libretroCoreId(widget.core);
 
@@ -2321,7 +2388,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     } catch (_) {
       // Treated the same as "no settings": the button must not appear.
     }
-    if (mounted) setState(() => _coreOptionsAvailable = available);
+    if (mounted) {
+      setState(() => _coreOptionsAvailable = available);
+      _focusRetry();
+    }
   }
 
   Future<void> _openCoreSettings() async {
@@ -2341,26 +2411,36 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     );
   }
 
-  /// Clears the error and loads again, so a changed setting takes effect.
-  Future<void> _retryAfterSettings() async {
-    if (!mounted) return;
+  /// Clears the error and loads again: the connection may be back, or a
+  /// changed setting may take effect.
+  Future<void> _retry() async {
+    if (!mounted || !_canRetry) return;
     setState(() {
       _error = null;
+      _errorDetail = null;
+      _engineAtFault = false;
+      _coreOptionsAvailable = null;
+      _status = '';
       _progress = null;
     });
-    await _prepare();
+    await _begin();
   }
 
-  String _startFailureMessage(Object error) {
-    switch (GameLoadError.of(error)) {
-      case GameLoadError.coreMissing:
-        // TODO: Localize this.
-        return 'L\'émulateur de cette console n\'est pas inclus dans cette version de VJOD.';
-      case GameLoadError.loadFailed:
-        // TODO: Localize this.
-        return 'L\'émulateur de ce jeu ne démarre pas.';
-      case GameLoadError.unknown:
-        return 'Impossible de lancer ce jeu. ($error)';
+  /// Un lancement raté : la phrase à l'écran, le détail à Ma TV.
+  void _showStartFailure(Object error) {
+    if (!mounted) return;
+    final message = gameFailureMessage(error);
+    // Un appareil plein n'est pas une panne, et la personne sait quoi faire.
+    if (message != deviceFullMessage) {
+      _reportFailure('ne se lance pas (${gameFailureSummary(error)})');
+    }
+    final code = GameLoadError.of(error);
+    setState(() {
+      _error = message;
+      _engineAtFault = code != GameLoadError.unknown;
+    });
+    if (code == GameLoadError.loadFailed) {
+      unawaited(_checkCoreOptionsAvailable());
     }
   }
 
@@ -2397,6 +2477,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         removeArchive: removeArchive,
       );
     } on GameArchiveException catch (e) {
+      _reportFailure('archive illisible');
       _setFatalError(e.message);
       return null;
     }
@@ -3889,6 +3970,17 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.white, fontSize: 24),
                     ),
+                    if (_errorDetail != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        _errorDetail!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white54,
+                          fontSize: 16,
+                        ),
+                      ),
+                    ],
                     // TODO: Localize this.
                     if (_coreOptionsAvailable == true) ...[
                       const SizedBox(height: 16),
@@ -3898,39 +3990,10 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                         textAlign: TextAlign.center,
                         style: _errorAdviceStyle,
                       ),
-                      const SizedBox(height: 28),
-                      Wrap(
-                        spacing: 16,
-                        alignment: WrapAlignment.center,
-                        children: [
-                          FilledButton.icon(
-                            onPressed: _openCoreSettings,
-                            icon: const Icon(Icons.tune),
-                            label: const Text('Réglages de l\'émulateur'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: _retryAfterSettings,
-                            icon: const Icon(Icons.refresh),
-                            label: const Text('Réessayer'),
-                          ),
-                        ],
-                      ),
-                      // Settings only reach a core that needs a different
-                      // renderer, so content this core will never run still
-                      // needs the fallback.
-                      if (emulatorJsAvailable) ...[
-                        const SizedBox(height: 20),
-                        const Text(
-                          'Si ça ne suffit pas, ouvre la fiche du jeu '
-                          'et choisis « EmulatorJS (WebView) ».',
-                          textAlign: TextAlign.center,
-                          style: _errorAdviceStyle,
-                        ),
-                      ],
                     ] else if (_coreOptionsAvailable == false) ...[
                       const SizedBox(height: 16),
                       Text(
-                        emulatorJsAvailable
+                        _hasOtherPlayer
                             ? 'Les réglages de cet émulateur ne peuvent pas être changés sur cet '
                                 'appareil. Ouvre la fiche du jeu et '
                                 'choisis « EmulatorJS (WebView) ».'
@@ -3940,7 +4003,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                         textAlign: TextAlign.center,
                         style: _errorAdviceStyle,
                       ),
-                    ] else if (emulatorJsAvailable) ...[
+                    ] else if (_engineAtFault && _hasOtherPlayer) ...[
                       // Still unanswered: the probe is running, or it never
                       // ran because the core is missing rather than failing
                       // to load.
@@ -3948,6 +4011,43 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
                       const Text(
                         'Si ça continue d\'échouer, ouvre la fiche du jeu et '
                         'choisis « EmulatorJS (WebView) ».',
+                        textAlign: TextAlign.center,
+                        style: _errorAdviceStyle,
+                      ),
+                    ],
+                    if (_canRetry || _coreOptionsAvailable == true)
+                      Padding(
+                        key: const ValueKey('error-actions'),
+                        padding: const EdgeInsets.only(top: 28),
+                        child: Wrap(
+                          spacing: 16,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            if (_coreOptionsAvailable == true)
+                              FilledButton.icon(
+                                onPressed: _openCoreSettings,
+                                icon: const Icon(Icons.tune),
+                                label: const Text('Réglages de l\'émulateur'),
+                              ),
+                            if (_canRetry)
+                              OutlinedButton.icon(
+                                key: const ValueKey('error-retry'),
+                                focusNode: _retryFocus,
+                                onPressed: () => unawaited(_retry()),
+                                icon: const Icon(Icons.refresh),
+                                label: const Text('Réessayer'),
+                              ),
+                          ],
+                        ),
+                      ),
+                    // Settings only reach a core that needs a different
+                    // renderer, so content this core will never run still
+                    // needs the fallback.
+                    if (_coreOptionsAvailable == true && _hasOtherPlayer) ...[
+                      const SizedBox(height: 20),
+                      const Text(
+                        'Si ça ne suffit pas, ouvre la fiche du jeu '
+                        'et choisis « EmulatorJS (WebView) ».',
                         textAlign: TextAlign.center,
                         style: _errorAdviceStyle,
                       ),
