@@ -37,6 +37,7 @@ import '../../data/services/download_notification_service.dart';
 import '../../data/services/topshelf_service.dart';
 import '../../data/services/tv_channels_service.dart';
 import '../../data/services/watch_next_service.dart';
+import '../../data/services/kept_text.dart';
 import '../../data/services/media_server_client_factory.dart';
 import '../../data/services/achievements_service.dart';
 import '../../data/services/plugin_sync_service.dart';
@@ -60,6 +61,7 @@ import '../../preference/user_preferences.dart';
 import '../../syncplay/syncplay_manager.dart';
 import '../../util/fullscreen_helper.dart';
 import '../../util/platform_detection.dart';
+import '../../util/startup_timeline.dart';
 import '../../util/focus/gamepad/gamepad_key_synthesizer.dart';
 import '../store/authentication_preferences.dart';
 import '../store/authentication_store.dart';
@@ -437,6 +439,7 @@ class SessionRepository {
     }
 
     await _pluginSyncService.syncOnLogin(client, serverId: serverId);
+    StartupTimeline.mark('Réglages du serveur lus');
 
     // Register the FCM token now that a session exists, and push the current
     // notification prefs so defaults reach the plugin. Startup registration
@@ -456,6 +459,7 @@ class SessionRepository {
       username: username ?? user.name,
       password: password,
     );
+    if (_pluginSyncService.seerrAvailable) StartupTimeline.mark('Seerr prêt');
     if (seerrCameUp) {
       homeRefreshBus.requestNowOrAfterNavigation(newSectionsOnly: true);
     }
@@ -597,6 +601,11 @@ class SessionRepository {
       _clientFactory.removeClient(serverId);
       resetActiveStreamResolver();
       clearAutoDownloadForSignOut();
+    }
+    try {
+      await KeptText.clearBrowser();
+    } catch (e) {
+      _logger.w('What the browser kept of Home was not dropped: $e');
     }
 
     await _authPrefs.setLastServerId('');

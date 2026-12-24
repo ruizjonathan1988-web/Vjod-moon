@@ -174,6 +174,22 @@ void main() {
     expect(vm.hasDeferredSections, isTrue);
   });
 
+  test('les rangées à l’écran d’abord, les masquées une fois celles-ci arrivées', () async {
+    await prefs.set(UserPreferences.vjodHomeRaised, '${idOf(7)}|${idOf(0)}');
+    await prefs.set(UserPreferences.vjodHomeHidden, idOf(0));
+    gate = Completer<void>();
+    final vm = model();
+    final loading = vm.load();
+    await pumpEventQueue();
+    expect(loaded, [idOf(7), idOf(1), idOf(2)]);
+
+    gate!.complete();
+    await loading;
+    // Huit rangées se voient : la 7, les 8 à 11 qui la suivent et attendent
+    // qu'on défile, puis 1 à 3. Le reste est derrière « Plus d'idées ».
+    expect(loaded, [for (final n in [7, 1, 2, 3, 0, 4, 5, 6]) idOf(n)]);
+  });
+
   test('loads a deferred section once its row comes near', () async {
     final vm = model();
     await vm.load();

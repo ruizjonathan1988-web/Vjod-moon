@@ -1375,11 +1375,11 @@ class HomeViewModel extends ChangeNotifier {
       }
 
       _loadDeferredSection = loadConfigItem;
-      await mapBounded<HomeSectionConfig, void>(
-        sectionsToLoad,
-        3,
-        (cfg) => loadConfigItem(cfg),
-      );
+      final (:seen, :rest) = _seenFirst(sectionsToLoad);
+      await mapBounded<HomeSectionConfig, void>(seen, 3, loadConfigItem);
+      if (_disposedVjod) return;
+      if (rest.isNotEmpty) StartupTimeline.mark('Rangées à l’écran chargées');
+      await mapBounded<HomeSectionConfig, void>(rest, 3, loadConfigItem);
       if (_disposedVjod) return;
 
       // Otherwise these rows are the other side's, and a load follows.
@@ -1461,6 +1461,44 @@ class HomeViewModel extends ChangeNotifier {
       _deferredSections[held.single.id] = cfg;
       return true;
     });
+  }
+
+  /// [due] in the order Home shows their rows, split between those on screen
+  /// and the rest: behind « Plus d'idées », or hidden by the viewer. On a
+  /// first opening nothing is held back, and the twenty rows nobody sees
+  /// loaded alongside the eight that are waited for. A section with no row to
+  /// stand for it goes with the one it follows.
+  ({List<HomeSectionConfig> seen, List<HomeSectionConfig> rest}) _seenFirst(
+    List<HomeSectionConfig> due,
+  ) {
+    final onScreen = homeRows;
+    var last = -1;
+    final ranked = <({HomeSectionConfig cfg, int rank, int at})>[];
+    for (final (at, cfg) in due.indexed) {
+      // The banner claims rows it never builds.
+      if (cfg.type != HomeSectionType.mediaBar &&
+          _rows.any((row) => _rowBelongsToConfig(row, cfg))) {
+        final place = onScreen.indexWhere(
+          (row) => _rowBelongsToConfig(row, cfg),
+        );
+        last = place < 0 ? onScreen.length : place;
+      }
+      ranked.add((cfg: cfg, rank: last, at: at));
+    }
+    ranked.sort((a, b) {
+      final byRank = a.rank.compareTo(b.rank);
+      return byRank != 0 ? byRank : a.at.compareTo(b.at);
+    });
+    return (
+      seen: [
+        for (final r in ranked)
+          if (r.rank < onScreen.length) r.cfg,
+      ],
+      rest: [
+        for (final r in ranked)
+          if (r.rank >= onScreen.length) r.cfg,
+      ],
+    );
   }
 
   /// Sections that load whether or not their rows show. Some draw a row per

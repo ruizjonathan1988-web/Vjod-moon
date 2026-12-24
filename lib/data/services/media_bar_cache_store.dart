@@ -1,10 +1,9 @@
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
+import 'package:flutter/foundation.dart';
 
-import '../../util/platform_detection.dart';
 import '../models/media_bar_slide_item.dart';
+import 'kept_text.dart';
 
 /// Keeps the slides of the big banner at the top of home, so a cold start
 /// paints the last ones at once and swaps in the fresh ones when they arrive
@@ -17,18 +16,11 @@ class MediaBarCacheStore {
   static const _maxAge = Duration(days: 3);
   static const _format = 1;
 
-  Future<File> _file() async {
-    final dir = PlatformDetection.isAppleTV
-        ? await getApplicationCacheDirectory()
-        : await getApplicationSupportDirectory();
-    return File('${dir.path}/$_fileName');
-  }
-
   Future<List<MediaBarSlideItem>?> read(String key) async {
     try {
-      final file = await _file();
-      if (!file.existsSync()) return null;
-      final decoded = jsonDecode(await file.readAsString());
+      final kept = await KeptText.read(_fileName);
+      if (kept == null) return null;
+      final decoded = jsonDecode(kept);
       if (decoded is! Map) return null;
       if (decoded['key'] != key || decoded['format'] != _format) return null;
       final savedAt = decoded['savedAt'];
@@ -42,7 +34,8 @@ class MediaBarCacheStore {
           if (m is Map) ?slideFromJson(m.cast<String, dynamic>()),
       ];
       return items.isEmpty ? null : items;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[MediaBar] Kept banner not read: $e');
       return null;
     }
   }
@@ -56,8 +49,10 @@ class MediaBarCacheStore {
         'savedAt': DateTime.now().millisecondsSinceEpoch,
         'items': [for (final i in items) slideToJson(i)],
       });
-      await (await _file()).writeAsString(payload, flush: true);
-    } catch (_) {}
+      await KeptText.write(_fileName, payload);
+    } catch (e) {
+      debugPrint('[MediaBar] Banner not kept: $e');
+    }
   }
 
   static Map<String, dynamic> slideToJson(MediaBarSlideItem i) => {
