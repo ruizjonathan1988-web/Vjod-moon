@@ -1,0 +1,83 @@
+# VJOD ouvert pour de vrai sur une télé et un Fold simulés, avec un faux
+# serveur (titres inventés, aucun secret) : photos de chaque écran,
+# débordements, plantages, télécommande. Ne mesure pas la fluidité.
+name: Essais sur appareils simulés
+
+on:
+  workflow_dispatch:
+  # Une branche de travail les lance en changeant l'essai lui-même.
+  push:
+    branches: ['claude/**']
+    paths:
+      - 'integration_test/essais/**'
+      - 'tool/essais/**'
+      - '.github/workflows/essais-appareils.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: essais-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        appareil: [tele, fold]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Accélération de l'appareil simulé
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: '3.47.2'
+
+      - run: flutter pub get
+
+      # L'appli est construite avant de démarrer l'appareil, pour ne pas le
+      # laisser attendre.
+      - name: Construire l'appli d'essai
+        run: |
+          if [ "${{ matrix.appareil }}" = tele ]; then
+            options="--flavor androidTv --dart-define=MOONFIN_FORCE_TV=true"
+          else
+            options="--flavor mobile-beta"
+          fi
+          bash tool/retry_net.sh construction.txt flutter build apk --debug --target-platform android-x64 \
+            --target integration_test/essais/essais_test.dart --dart-define=VJOD_SERVEUR=http://localhost:8200 $options \
+            || { tail -60 construction.txt; exit 1; }
+
+      - name: Essais
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          cores: 4
+          ram-size: 3072M
+          disk-size: 6G
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tool/essais/lancer.sh ${{ matrix.appareil }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: essai-${{ matrix.appareil }}
+          path: essai-sortie
+          if-no-files-found: ignore
+          retention-days: 7
