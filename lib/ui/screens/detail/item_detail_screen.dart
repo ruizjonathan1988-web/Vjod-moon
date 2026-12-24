@@ -753,6 +753,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
       selectedMediaSourceId: _selectedMediaSourceId,
       initialFocusNode: _ensureInitialFocusNode(),
       onSelectedMediaSourceChanged: (id) {
+        if (!mounted) return;
         setState(() => _selectedMediaSourceId = id);
         _viewModel.load(mediaSourceId: id);
       },
@@ -782,6 +783,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
       selectedMediaSourceId: _selectedMediaSourceId,
       initialFocusNode: _ensureInitialFocusNode(),
       onSelectedMediaSourceChanged: (id) {
+        if (!mounted) return;
         setState(() => _selectedMediaSourceId = id);
         _viewModel.load(mediaSourceId: id);
       },
@@ -9491,12 +9493,15 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       viewModel.selectedSubtitleIndex = null;
       _versionToPlay = sourceId;
     }
+    // Pris avant : au retour d'un lecteur qui a tourné l'écran, ces boutons
+    // peuvent avoir été refaits, mais la fiche est toujours là.
+    final retenir = widget.onSelectedMediaSourceChanged;
     try {
       await _play(context, item, resume: resume);
     } finally {
       _versionToPlay = null;
     }
-    if (other && mounted) widget.onSelectedMediaSourceChanged(sourceId);
+    if (other) retenir(sourceId);
   }
 
   Future<void> _play(
@@ -10774,6 +10779,8 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       destination: isAudio
           ? Destinations.audioPlayer
           : Destinations.videoPlayer,
+      // Une version choisie dans le volet recharge la fiche elle-même.
+      reloadOnReturn: _versionToPlay == null,
       startPlayback: (session) {
         launchSession = session;
         return preparePlayback();
