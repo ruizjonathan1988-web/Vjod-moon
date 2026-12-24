@@ -4,6 +4,7 @@ import '../repositories/seerr_repository.dart';
 import '../services/seerr/seerr_api_models.dart';
 import '../services/vjod/vjod_collection_service.dart';
 import '../services/vjod/vjod_collections.dart';
+import '../../util/accent_folding.dart';
 
 enum SeerrBrowseFilter { all, available, requested }
 
@@ -210,12 +211,22 @@ class SeerrBrowseViewModel extends ChangeNotifier {
   /// cannot walk the whole library.
   static const _maxPagesPerScan = 6;
 
+  /// The ceiling while nothing at all has matched, for a rare letter.
+  static const _maxPagesWithoutMatch = 30;
+
   final SeerrRepository _repo;
   final String? filterId;
   final String mediaType;
   final String? filterType;
 
-  bool _requestLookupLoaded = false;
+  /// Counts the loads, so an answer to an earlier choice is dropped.
+  int _loads = 0;
+
+  /// Whether the viewer picked a sort, rather than the one shown by default: a
+  /// VJOD collection has its own until then.
+  bool _sortPicked = false;
+
+  Future<void>? _requestLookup;
   final Map<int, List<SeerrRequest>> _requestsByMediaId = {};
   final Map<int, List<SeerrRequest>> _requestsByTmdbId = {};
 
@@ -240,7 +251,14 @@ class SeerrBrowseViewModel extends ChangeNotifier {
     );
   }
 
+  @override
+  void dispose() {
+    _loads++;
+    super.dispose();
+  }
+
   Future<void> load() async {
+    final ticket = ++_loads;
     _state = SeerrBrowseState(
       isLoading: true,
       sortBy: _state.sortBy,
@@ -258,7 +276,8 @@ class SeerrBrowseViewModel extends ChangeNotifier {
 
     try {
       await _repo.ensureInitialized();
-      await _ensureRequestLookup();
+      await (_requestLookup ??= _loadRequestLookup());
+      if (ticket != _loads) return;
       var pageNum = 1;
       final matches = <SeerrDiscoverItem>[];
       late SeerrDiscoverPage lastPage;
@@ -266,8 +285,10 @@ class SeerrBrowseViewModel extends ChangeNotifier {
       // A letter or availability filter can reject a whole page, so keep
       // reading ahead until there is enough to fill the grid.
       while (matches.length < _minMatchesFor(first: true) &&
-          pageNum <= _maxPagesPerScan) {
+          pageNum <=
+              (matches.isEmpty ? _maxPagesWithoutMatch : _maxPagesPerScan)) {
         final page = await _fetchPage(pageNum);
+        if (ticket != _loads) return;
         lastPage = page;
         matches.addAll(_applyFilter(_attachRequesters(page.results)));
         if (page.page >= page.totalPages || page.results.isEmpty) {
@@ -284,27 +305,35 @@ class SeerrBrowseViewModel extends ChangeNotifier {
         totalPages: lastPage.totalPages,
       );
     } catch (e) {
+      if (ticket != _loads) return;
       _state = _state.copyWith(isLoading: false, error: e);
     }
     notifyListeners();
   }
 
   Future<void> loadMore() async {
-    if (!_state.canLoadMore) return;
+    if (_state.isLoading || !_state.canLoadMore) return;
+    final ticket = _loads;
 
     _state = _state.copyWith(isLoadingMore: true);
     notifyListeners();
 
     try {
-      await _ensureRequestLookup();
+      await (_requestLookup ??= _loadRequestLookup());
+      if (ticket != _loads) return;
       final startPage = _state.currentPage + 1;
       var pageNum = startPage;
       final matches = <SeerrDiscoverItem>[];
       late SeerrDiscoverPage lastPage;
 
       while (matches.length < _minMatchesFor(first: false) &&
-          pageNum < startPage + _maxPagesPerScan) {
+          pageNum <
+              startPage +
+                  (_state.items.isEmpty && matches.isEmpty
+                      ? _maxPagesWithoutMatch
+                      : _maxPagesPerScan)) {
         final page = await _fetchPage(pageNum);
+        if (ticket != _loads) return;
         lastPage = page;
         matches.addAll(_applyFilter(_attachRequesters(page.results)));
         if (page.page >= page.totalPages || page.results.isEmpty) {
@@ -323,13 +352,22 @@ class SeerrBrowseViewModel extends ChangeNotifier {
         totalPages: lastPage.totalPages,
       );
     } catch (e) {
-      _state = _state.copyWith(isLoadingMore: false);
+      if (ticket != _loads) return;
+      // With titles on screen they stay; with none there is only this to say.
+      _state = _state.copyWith(
+        isLoadingMore: false,
+        error: _state.items.isEmpty ? e : null,
+      );
     }
     notifyListeners();
   }
 
   void setSortBy(SeerrSortOption option) {
-    if (option.value == _state.sortBy.value) return;
+    // A VJOD collection keeps its own order until one is picked, even the one
+    // shown by default.
+    final sameAsShown = option.value == _state.sortBy.value;
+    if (sameAsShown && (_sortPicked || filterType != vjodFilterType)) return;
+    _sortPicked = true;
     _state = _state.copyWith(sortBy: option);
     load();
   }
@@ -439,21 +477,51 @@ class SeerrBrowseViewModel extends ChangeNotifier {
       filterType == vjodFilterType && first ? 40 : _minMatchesPerLoad;
 
   /// What you have first, then what is on its way, then the rest, within
-  /// each batch read, for a VJOD collection. Other browses keep Seerr's order.
+  /// each batch read, for a VJOD collection. Other browses, and a sort the
+  /// viewer picked, keep Seerr's order.
   List<SeerrDiscoverItem> _vjodOrder(List<SeerrDiscoverItem> items) =>
-      filterType == vjodFilterType
+      filterType == vjodFilterType && !_sortPicked
       ? VjodCollectionService.availableFirst(items)
       : items;
+
+  String? get _tvStatus => _state.tvStatuses.isEmpty
+      ? null
+      : _state.tvStatuses.map((s) => s.apiValue).join('|');
+
+  /// With a genre picked in a VJOD collection made of any of several genres,
+  /// these are what its titles need one of. Empty otherwise.
+  Set<int> get _collectionGenres {
+    if (filterType != vjodFilterType || _state.genreIds.isEmpty) return const {};
+    final collection = vjodCollectionById(filterId);
+    return collection == null
+        ? const {}
+        : VjodCollectionService.anyOfGenres(collection);
+  }
 
   Future<SeerrDiscoverPage> _fetchPage(int page) async {
     // A VJOD collection brings its own search.
     if (filterType == vjodFilterType) {
       final collection = vjodCollectionById(filterId);
       if (collection == null) return const SeerrDiscoverPage();
+      final narrowed = VjodCollectionService.narrowed(
+        collection,
+        sortBy: _sortPicked ? _state.sortBy.value : null,
+        genreIds: _state.genreIds,
+        language: _state.languageCode.isEmpty ? null : _state.languageCode,
+        status: _tvStatus,
+        voteAverageGte: _state.minRating.value,
+        voteCountGte: _state.minVotes.value,
+        runtimeGte: _state.runtime.gte,
+        runtimeLte: _state.runtime.lte,
+        dateGte: _state.released.dateGte,
+        dateLte: _state.released.dateLte,
+      );
+      if (narrowed == null) return const SeerrDiscoverPage();
       return await VjodCollectionService.fetchBrowsePage(
             _repo,
-            collection,
+            narrowed,
             page: page,
+            relax: _state.minVotes.value == null,
           ) ??
           const SeerrDiscoverPage();
     }
@@ -478,9 +546,7 @@ class SeerrBrowseViewModel extends ChangeNotifier {
         network: filterType == 'network' ? id : null,
         keywords: filterType == 'keyword' ? id : null,
         language: language,
-        status: _state.tvStatuses.isEmpty
-            ? null
-            : _state.tvStatuses.map((s) => s.apiValue).join('|'),
+        status: _tvStatus,
         voteAverageGte: voteAverageGte,
         voteCountGte: voteCountGte,
         withRuntimeGte: runtime.gte,
@@ -505,8 +571,7 @@ class SeerrBrowseViewModel extends ChangeNotifier {
     );
   }
 
-  Future<void> _ensureRequestLookup() async {
-    if (_requestLookupLoaded) return;
+  Future<void> _loadRequestLookup() async {
     try {
       final user = await _repo.getCurrentUser();
       const pageSize = 200;
@@ -542,10 +607,7 @@ class SeerrBrowseViewModel extends ChangeNotifier {
 
         offset += pageSize;
       }
-    } catch (_) {
-    } finally {
-      _requestLookupLoaded = true;
-    }
+    } catch (_) {}
   }
 
   List<SeerrDiscoverItem> _attachRequesters(List<SeerrDiscoverItem> items) {
@@ -609,8 +671,12 @@ class SeerrBrowseViewModel extends ChangeNotifier {
 
   List<SeerrDiscoverItem> _applyFilter(List<SeerrDiscoverItem> items) {
     final letterFilter = _state.letterFilter;
+    final genres = _collectionGenres;
     return items.where((item) {
       if (item.isBlacklisted) return false;
+      if (genres.isNotEmpty && !item.genreIds.any(genres.contains)) {
+        return false;
+      }
 
       final matchesStatus = switch (_state.filter) {
         SeerrBrowseFilter.available =>
@@ -633,7 +699,7 @@ class SeerrBrowseViewModel extends ChangeNotifier {
         return false;
       }
 
-      final first = title[0].toUpperCase();
+      final first = foldAccents(title[0]).toUpperCase();
       if (letterFilter == '#') {
         return !RegExp(r'[A-Z]').hasMatch(first);
       }

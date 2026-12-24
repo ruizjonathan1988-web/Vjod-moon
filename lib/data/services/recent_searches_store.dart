@@ -1,15 +1,39 @@
+import 'dart:async';
+
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 
 class RecentSearchesStore {
-  static const _storageKey = 'recent_searches_v1';
+  /// One list for the whole device, before each person had their own.
+  static const _sharedKey = 'recent_searches_v1';
   static const _maxEntries = 12;
 
   final PreferenceStore _store;
 
-  RecentSearchesStore(this._store);
+  /// Who is using the app now, null when nobody is signed in.
+  final String? Function() _userId;
+
+  RecentSearchesStore(this._store, this._userId);
+
+  String get _storageKey {
+    final user = _userId() ?? '';
+    return user.isEmpty ? _sharedKey : '${_sharedKey}_$user';
+  }
+
+  /// The shared list goes to the first person who opens the search, once.
+  List<String> _read() {
+    final key = _storageKey;
+    final own = _store.getStringList(key);
+    if (key == _sharedKey) return own ?? const [];
+    final shared = _store.getStringList(_sharedKey);
+    if (shared == null) return own ?? const [];
+    unawaited(_store.remove(_sharedKey));
+    if (own != null) return own;
+    unawaited(_store.setStringList(key, shared));
+    return shared;
+  }
 
   List<String> get recent {
-    final values = _store.getStringList(_storageKey) ?? const <String>[];
+    final values = _read();
     final normalized = <String>[];
     final seen = <String>{};
 

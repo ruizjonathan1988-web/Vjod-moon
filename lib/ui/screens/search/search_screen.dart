@@ -360,12 +360,15 @@ class _SearchScreenState extends State<SearchScreen>
     }
     if (_focusTabsAfterResults && _tabCount > 0) {
       _focusTabsAfterResults = false;
-      _selectedTab = _leadingTabCount;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _tabsFocusNode.canRequestFocus) {
-          _tabsFocusNode.requestFocus();
-        }
-      });
+      // The keyboard opened again to correct the text keeps the remote.
+      if (!CustomTVTextField.isKeyboardVisibleNotifier.value) {
+        _selectedTab = _leadingTabCount;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _tabsFocusNode.canRequestFocus) {
+            _tabsFocusNode.requestFocus();
+          }
+        });
+      }
     }
     _maybeBumpGridVersion();
     _keepFocusedAllCardInView();
@@ -433,6 +436,11 @@ class _SearchScreenState extends State<SearchScreen>
     if (!_applyingRemoteSearch && _searchController.text != _lastSearchText) {
       widget.remoteSearch?.close();
     }
+    // The text is being corrected: what the last search brings no longer takes
+    // the remote. A search sent off asks for it again after setting its text.
+    if (_searchController.text != _lastSearchText) {
+      _focusTabsAfterResults = false;
+    }
     _lastSearchText = _searchController.text;
     _vm.searchDebounced(_searchController.text);
     if (mounted) setState(() {});
@@ -486,8 +494,36 @@ class _SearchScreenState extends State<SearchScreen>
     }
   }
 
+  /// Listening under way whose end hasn't been told yet, and whether it heard
+  /// anything.
+  bool _voiceAwaited = false;
+  bool _voiceHeard = false;
+
   void _onVoiceControllerChanged() {
+    _sayVoiceFailure();
     if (mounted) setState(() {});
+  }
+
+  /// Listening stopped on an error: the mic says why and takes the remote
+  /// back. Some devices give the error after the end, others before.
+  void _sayVoiceFailure() {
+    final code = _voiceController.lastErrorCode;
+    if (!mounted ||
+        !_voiceAwaited ||
+        _voiceController.isListening ||
+        code == null) {
+      return;
+    }
+    _voiceAwaited = false;
+    // What it heard is already being searched.
+    if (_voiceHeard &&
+        (code.contains('no_match') || code.contains('speech_timeout'))) {
+      return;
+    }
+    _showVoiceSearchError(_voiceErrorMessage(AppLocalizations.of(context)));
+    if (PlatformDetection.isTV && _voiceFocus.context != null) {
+      _voiceFocus.requestFocus();
+    }
   }
 
   void _onFocusChanged() {
@@ -536,7 +572,11 @@ class _SearchScreenState extends State<SearchScreen>
     _maybeLaunchVoiceCommand();
   }
 
+  /// A search inside one library only answers with what it holds.
+  bool get _scoped => widget.scopedLibraryId?.isNotEmpty ?? false;
+
   Future<void> _fetchTvChannels() async {
+    if (_scoped) return;
     if (_userPreferences.get(UserPreferences.kidsModeEnabled)) return;
     try {
       if (!await ensureMaTvConfigured() || !await MaTvAccess.allowed()) return;
@@ -575,7 +615,7 @@ class _SearchScreenState extends State<SearchScreen>
   String _replayQuery = '';
 
   void _searchReplay(String q) {
-    if (q == _replayQuery) return;
+    if (_scoped || q == _replayQuery) return;
     _replayQuery = q;
     if (q.length < 3 || _userPreferences.get(UserPreferences.kidsModeEnabled)) {
       if (_replayHits.isNotEmpty) setState(() => _replayHits = const []);
@@ -861,10 +901,14 @@ class _SearchScreenState extends State<SearchScreen>
     }
 
     FocusManager.instance.primaryFocus?.unfocus();
+    _voiceAwaited = false;
+    _voiceHeard = false;
 
     final startResult = await _voiceController.startListening(
       localeCode: _voiceLocaleCode(context),
       onText: (text, {required isFinal}) {
+        _voiceHeard = true;
+        if (isFinal) _voiceAwaited = false;
         _applyVoiceSearchResult(text, isFinal: isFinal);
       },
     );
@@ -873,6 +917,8 @@ class _SearchScreenState extends State<SearchScreen>
 
     switch (startResult) {
       case VoiceSearchStartResult.listeningStarted:
+        _voiceAwaited = true;
+        _sayVoiceFailure();
         return;
       case VoiceSearchStartResult.permissionDeniedPermanently:
         _showVoiceSearchError(

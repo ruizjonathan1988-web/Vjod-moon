@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/repositories/seerr_repository.dart';
+import '../../../data/services/seerr/for_you_service.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
 import '../../../data/viewmodels/seerr_browse_view_model.dart';
 import '../../../preference/preference_constants.dart';
@@ -71,6 +72,7 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
     super.initState();
     _scrollController.addListener(_onScroll);
     _prefs.addListener(_onChanged);
+    ForYouService.instance.requestedChanges.addListener(_onChanged);
     _init();
   }
 
@@ -112,6 +114,7 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
     _vm?.removeListener(_onChanged);
     _vm?.dispose();
     _prefs.removeListener(_onChanged);
+    ForYouService.instance.requestedChanges.removeListener(_onChanged);
     _scrollController.dispose();
     super.dispose();
   }
@@ -178,7 +181,8 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
   Widget _buildBody() {
     final l10n = AppLocalizations.of(context);
     final vm = _vm;
-    if (_initializing || vm == null || (vm.state.isLoading && vm.state.items.isEmpty)) {
+    if (_initializing || vm == null || ((vm.state.isLoading || vm.state.isLoadingMore) &&
+            vm.state.items.isEmpty)) {
       final cardWidth = _cardWidth;
       return SkeletonLibraryGrid(
         cardWidth: cardWidth,
@@ -216,11 +220,30 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
     final l10n = AppLocalizations.of(context);
     if (s.items.isEmpty) {
       return Center(
-        child: Text(
-          l10n.noResults,
-          style: TextStyle(
-            color: AppColorScheme.onSurface.withValues(alpha: 0.7),
-          ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              l10n.noResults,
+              style: TextStyle(
+                color: AppColorScheme.onSurface.withValues(alpha: 0.7),
+              ),
+            ),
+            // Only so many pages are read in one go: the rest is a press away.
+            if (s.canLoadMore) ...[
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: () {
+                  // The button goes away while it reads.
+                  if (_allLetterFocusNode.context != null) {
+                    _allLetterFocusNode.requestFocus();
+                  }
+                  _vm?.loadMore();
+                },
+                child: Text(l10n.showMore),
+              ),
+            ],
+          ],
         ),
       );
     }
@@ -292,7 +315,7 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
                     width: double.infinity,
                     aspectRatio: 2 / 3,
                     seerrMediaType: item.mediaType,
-                    seerrStatus: item.mediaInfo?.status,
+                    seerrStatus: item.shownStatus,
                     focusColor: resolvedFocusColor,
                     cardFocusExpansion: cardExpansion,
                     suppressFocusGlow: suppressFocusGlow,
@@ -360,7 +383,7 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
     if (item.voteAverage != null && item.voteAverage! > 0) {
       parts.add('★ ${item.voteAverage!.toStringAsFixed(1)}');
     }
-    final status = item.mediaInfo?.status;
+    final status = item.shownStatus;
     if (status == 4 || status == 5) {
       parts.add(l10n?.seerrAvailableStatus ?? 'Available');
     } else if (status == 2 || status == 3) {
@@ -550,7 +573,7 @@ class _MetadataRow extends StatelessWidget {
       );
     }
 
-    final status = item.mediaInfo?.status;
+    final status = item.shownStatus;
     if (status == 4 || status == 5) {
       children.add(_statusBadge(l10n.seerrAvailableStatus, AppColorScheme.statusAvailable));
     } else if (status == 2 || status == 3) {

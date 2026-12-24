@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -96,6 +97,10 @@ class SeerrRequestsViewModel extends ChangeNotifier {
 
   Timer? _downloadPollTimer;
 
+  /// How far down Seerr's list was read, the hidden ones included, so a
+  /// refresh reads as far and the viewer finds their place again.
+  int _reached = 0;
+
   SeerrRequestsViewModel(this._repo, [this._prefs]);
 
   @override
@@ -187,9 +192,10 @@ class SeerrRequestsViewModel extends ChangeNotifier {
         filter: filter.apiValue,
         sort: _state.sort,
         requestedBy: user.canViewAllRequests ? null : user.id,
-        limit: _pageSize,
+        limit: isRefresh ? math.max(_pageSize, _reached) : _pageSize,
         offset: 0,
       );
+      _reached = response.results.length;
 
       _state = SeerrRequestsState(
         requests: _visibleRequests(response.results, filter),
@@ -229,13 +235,15 @@ class SeerrRequestsViewModel extends ChangeNotifier {
 
     try {
       final user = _state.currentUser!;
+      final offset = _state.requests.length;
       final response = await _repo.getRequests(
         filter: _state.filter.apiValue,
         sort: _state.sort,
         requestedBy: user.canViewAllRequests ? null : user.id,
         limit: _pageSize,
-        offset: _state.requests.length,
+        offset: offset,
       );
+      _reached = math.max(_reached, offset + response.results.length);
 
       final merged = [
         ..._state.requests,
@@ -337,16 +345,20 @@ class SeerrRequestsViewModel extends ChangeNotifier {
 
   Future<void> refresh() => load(isRefresh: true);
 
-  Future<void> approveRequest(int requestId) =>
+  /// Each action gives back what stopped it, null once done.
+  Future<Object?> approveRequest(int requestId) =>
       _runAction(requestId, () => _repo.approveRequest(requestId));
 
-  Future<void> declineRequest(int requestId) =>
+  Future<Object?> declineRequest(int requestId) =>
       _runAction(requestId, () => _repo.declineRequest(requestId));
 
-  Future<void> retryRequest(int requestId) =>
+  Future<Object?> retryRequest(int requestId) =>
       _runAction(requestId, () => _repo.retryRequest(requestId));
 
-  Future<void> _runAction(int requestId, Future<void> Function() action) async {
+  Future<Object?> _runAction(
+    int requestId,
+    Future<void> Function() action,
+  ) async {
     _state = _state.copyWith(actioningRequestId: requestId);
     notifyListeners();
 
@@ -356,9 +368,11 @@ class SeerrRequestsViewModel extends ChangeNotifier {
       _repo.invalidateBadgeCount();
       final user = _state.currentUser;
       if (user != null) await _loadCounts(user);
-    } catch (_) {
+      return null;
+    } catch (e) {
       _state = _state.copyWith(actioningRequestId: null);
       notifyListeners();
+      return e;
     }
   }
 
@@ -376,6 +390,7 @@ class SeerrRequestsViewModel extends ChangeNotifier {
       notifyListeners();
       _syncDownloadPolling();
     } catch (_) {
+      _state = _state.copyWith(actioningRequestId: null);
       await load(isRefresh: true);
     }
   }

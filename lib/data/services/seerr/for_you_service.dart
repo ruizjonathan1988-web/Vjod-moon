@@ -53,6 +53,23 @@ class ForYouService {
     }
   }
 
+  /// The request was cancelled and none is left on the title: it stops
+  /// showing as requested and may come back in For You.
+  void forgetRequested(String mediaType, int tmdbId) {
+    if (_requested.remove(forYouKey(mediaType, tmdbId))) {
+      requestedChanges.value++;
+    }
+  }
+
+  /// [status] as a card should show it: a title asked for since the list was
+  /// read is requested, whatever Seerr said then.
+  int? shownStatus(int? status, String mediaType, int tmdbId) =>
+      SeerrMediaStatus.hasDot(status) ||
+          status == SeerrMediaStatus.blocklisted ||
+          !_requested.contains(forYouKey(mediaType, tmdbId))
+      ? status
+      : SeerrMediaStatus.pending;
+
   void clearCache() => _cache.clear();
 
   /// Counts the profile changes, so a load begun for the last profile isn't
@@ -387,6 +404,16 @@ class ForYouService {
       strength: plays >= 2 ? 1.35 : 1,
     );
   }
+}
+
+extension SeerrShownStatus on SeerrDiscoverItem {
+  /// This title's status with what was asked for since it was read, see
+  /// [ForYouService.shownStatus].
+  int? get shownStatus => ForYouService.instance.shownStatus(
+    mediaInfo?.status,
+    mediaType ?? (title == null && name != null ? 'tv' : 'movie'),
+    id,
+  );
 }
 
 /// What one round of Seerr calls brought back, for every row built on it.
