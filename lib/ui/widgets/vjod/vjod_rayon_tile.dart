@@ -4,6 +4,10 @@ import 'package:moonfin_design/moonfin_design.dart';
 import '../offline_aware_image.dart';
 import 'vjod_widgets.dart';
 
+/// Les dessins et la lueur sont ceux du thème VJOD : les autres thèmes gardent
+/// les images du serveur et leur fond.
+bool get vjodRayonsDrawn => ThemeRegistry.active.id == ThemeRegistry.vjodId;
+
 /// La lueur bleu nuit derrière Explorer et les genres : la couleur de la
 /// rubrique, en haut de l'écran seulement. Un dégradé fixe, sans flou ni
 /// animation. Les autres thèmes gardent leur fond.
@@ -14,7 +18,7 @@ class VjodExplorerGlow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (ThemeRegistry.active.id != ThemeRegistry.vjodId) return const SizedBox.shrink();
+    if (!vjodRayonsDrawn) return const SizedBox.shrink();
     return IgnorePointer(
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -123,6 +127,10 @@ class VjodRayonTile extends StatelessWidget {
                             child: OfflineAwareImage(
                               imageUrl: logo,
                               fit: BoxFit.contain,
+                              placeholder: (_, _) => Align(
+                                alignment: Alignment.bottomLeft,
+                                child: _name(),
+                              ),
                               errorWidget: (_, _, _) => Align(
                                 alignment: Alignment.bottomLeft,
                                 child: _name(),
@@ -151,7 +159,10 @@ class VjodRayonTile extends StatelessWidget {
             dessin,
             fit: BoxFit.cover,
             cacheWidth: pixels > 864 ? null : pixels,
-            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            errorBuilder: (_, e, _) {
+              debugPrint('[Explorer] Dessin illisible $dessin : $e');
+              return const SizedBox.shrink();
+            },
           )
         else if (icon != null)
           Align(

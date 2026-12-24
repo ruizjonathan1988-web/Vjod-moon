@@ -20,6 +20,7 @@ import '../../widgets/fullscreen_backdrop_switcher.dart';
 import '../../widgets/genre_grid_card.dart';
 import '../../widgets/focus/context_menu_sheet.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
+import '../../widgets/vjod/vjod_rayon_tile.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../util/genre_fr.dart';
 import '../../../util/vjod_rayon_art.dart';
@@ -105,7 +106,9 @@ class _LibraryGenresScreenState extends State<LibraryGenresScreen> {
   /// Le dessin de ce genre, quand les tuiles sont larges : il est livré avec
   /// l'appli, donc rien à demander au serveur pour l'image.
   String? _artOf(GenreCardData genre) =>
-      _collectionType != 'music' && _imageType == ImageType.thumb
+      vjodRayonsDrawn &&
+          _collectionType != 'music' &&
+          _imageType == ImageType.thumb
       ? vjodGenreArt(genre.name)
       : null;
 

@@ -90,10 +90,15 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   List<ReplayItem>? _tvReplay;
   Map<String, String> _tvReplayNames = const {};
   bool _tvLoading = false;
+  bool _tvFailed = false;
 
   // « Bientôt »: what comes out, the Bientôt tab's calendar for this kind.
   List<SeerrDiscoverItem>? _upcoming;
   bool _upcomingLoading = false;
+  bool _upcomingFailed = false;
+
+  // « Voir plus » n'a rien ramené parce que la demande a échoué.
+  bool _moreFailed = false;
 
   // A weak device (old Fire TV) loads one page at a time: fewer posters to
   // fetch and decode at once.
@@ -110,7 +115,24 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   void _onIptvAnswers() {
     _iptvRedraw ??= Timer(const Duration(milliseconds: 900), () {
       _iptvRedraw = null;
-      if (mounted) setState(() {});
+      if (mounted) _regroup();
+    });
+  }
+
+  // Une sélection par film, et non par place : quand Ma TV répond, un film
+  // change de rangée et la télécommande doit rester sur lui, pas sur celui
+  // qui prend sa place.
+  final Map<int, FocusNode> _posters = {};
+
+  FocusNode _posterNode(int id) =>
+      _posters[id] ??= FocusNode(debugLabel: 'affiche $id');
+
+  void _regroup() {
+    final held = [for (final n in _posters.values) if (n.hasFocus) n].firstOrNull;
+    setState(() {});
+    if (held == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !held.hasFocus && held.context != null) held.requestFocus();
     });
   }
 
@@ -164,7 +186,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       });
     } catch (e) {
       debugPrint('[Catalogue] Télé et replay : $e');
-      if (mounted) setState(() => _tvReplay = const []);
+      if (mounted) setState(() => _tvFailed = true);
     } finally {
       _tvLoading = false;
     }
@@ -189,7 +211,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       if (mounted) setState(() => _upcoming = list);
     } catch (e) {
       debugPrint('[Catalogue] Bientôt : $e');
-      if (mounted) setState(() => _upcoming = const []);
+      if (mounted) setState(() => _upcomingFailed = true);
     } finally {
       _upcomingLoading = false;
     }
@@ -260,6 +282,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   @override
   void dispose() {
     _tabScroll.dispose();
+    for (final n in _posters.values) {
+      n.dispose();
+    }
     XtreamCatalog.loaded.removeListener(_onIptvAnswers);
     _iptvRedraw?.cancel();
     super.dispose();
@@ -272,7 +297,10 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
 
   Future<void> _load(int pages) async {
     if (_loading || _end) return;
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _moreFailed = false;
+    });
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
@@ -302,6 +330,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         setState(() {
           _loading = false;
           _failed = _items.isEmpty;
+          _moreFailed = !_failed;
         });
       }
     }
@@ -392,6 +421,37 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       ),
     );
   }
+
+  /// Une demande a échoué : on le dit, et on propose de réessayer.
+  Widget _failure(
+    AppLocalizations l10n,
+    double s,
+    VoidCallback retry, {
+    String? message,
+    CrossAxisAlignment align = CrossAxisAlignment.start,
+  }) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: align,
+    children: [
+      Text(
+        message ?? l10n.enRouteFailed,
+        style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 16 * s),
+      ),
+      SizedBox(height: 14 * s),
+      VjodFocusable(
+        autofocus: PlatformDetection.isTV,
+        onTap: retry,
+        builder: (context, focused) => VjodButton(
+          label: l10n.retry,
+          icon: Icons.refresh_rounded,
+          compact: true,
+          ringed: focused,
+          scale: s,
+          onTap: retry,
+        ),
+      ),
+    ],
+  );
 
   Widget _buildBody(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -487,24 +547,11 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       // de réessayer au lieu de laisser la page vide.
       content = _failed
           ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(l10n.enRouteFailed, style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 16 * s)),
-                  SizedBox(height: 14 * s),
-                  VjodFocusable(
-                    autofocus: PlatformDetection.isTV,
-                    onTap: _retry,
-                    builder: (context, focused) => VjodButton(
-                      label: l10n.retry,
-                      icon: Icons.refresh_rounded,
-                      compact: true,
-                      ringed: focused,
-                      scale: s,
-                      onTap: _retry,
-                    ),
-                  ),
-                ],
+              child: _failure(
+                l10n,
+                s,
+                _retry,
+                align: CrossAxisAlignment.center,
               ),
             )
           : const Center(child: CircularProgressIndicator());
@@ -551,6 +598,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
                   action: simple ? _SimpleActionLabel(action: simpleActionFor(a), scale: s) : null,
                   width: cardW,
                   scale: s,
+                  focusNode: _posterNode(item.id),
                   autofocus: first && from + i == 0 && PlatformDetection.isTV,
                   onTap: () => _tap(item, a),
                   onFocus: onFocus,
@@ -587,7 +635,12 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         if (cards.isEmpty) {
           children.add(Padding(
             padding: EdgeInsets.only(top: 24 * s),
-            child: _tvReplay == null
+            child: _tvFailed
+                ? _failure(l10n, s, () {
+                    setState(() => _tvFailed = false);
+                    unawaited(_loadTv());
+                  }, message: vjodText(context, fr: 'Impossible de joindre Ma TV pour le moment.', en: 'Ma TV can’t be reached right now.', ru: 'Ma TV сейчас недоступна.', zh: '目前无法连接 Ma TV。'))
+                : _tvReplay == null
                 ? const CircularProgressIndicator()
                 : Text(
                     vjodText(
@@ -605,7 +658,15 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         }
       } else if (_filter == _soonFilter) {
         final soon = _upcoming;
-        if (soon == null) {
+        if (_upcomingFailed) {
+          children.add(Padding(
+            padding: EdgeInsets.only(top: 24 * s),
+            child: _failure(l10n, s, () {
+              setState(() => _upcomingFailed = false);
+              unawaited(_loadUpcoming());
+            }),
+          ));
+        } else if (soon == null) {
           children.add(Padding(padding: EdgeInsets.only(top: 24 * s), child: const CircularProgressIndicator()));
         } else {
           children.addAll(shelves([for (final item in soon) (item, _availabilityOf(item))], first: true, labels: true));
@@ -683,6 +744,8 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             alignment: Alignment.centerLeft,
             child: _loading
                 ? const CircularProgressIndicator()
+                : _moreFailed
+                ? _failure(l10n, s, () => unawaited(_load(_morePages)))
                 : VjodFocusable(
                     onTap: () => unawaited(_load(_morePages)),
                     builder: (context, focused) => VjodButton(

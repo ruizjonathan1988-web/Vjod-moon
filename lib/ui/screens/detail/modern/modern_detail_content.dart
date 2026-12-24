@@ -66,6 +66,7 @@ import '../play_episode.dart';
 import '../playlist_sort_filter_bar.dart';
 import '../item_detail_screen.dart'
     show
+        vjodFicheAllowed,
         DetailActionButtons,
         DetailCastRow,
         DetailChaptersRow,
@@ -5515,7 +5516,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
   bool _sourcesFit(BuildContext context, AggregatedItem item) =>
       _landscape &&
       _vjodBelow(item) &&
-      !vjodSimpleMode() &&
+      vjodFicheAllowed(widget.prefs) &&
       MediaQuery.sizeOf(context).width >= 1000;
 
   bool _sourcesBeside(BuildContext context, AggregatedItem item) =>
@@ -6499,7 +6500,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
             mainAxisSize: MainAxisSize.min,
             children: [
               _vjodSectionTitle(l10n.vjodSameSpirit),
-              _vjodRow(top: top == null, sameTiles),
+              _vjodRow(top: top == null && cast == null, sameTiles),
             ],
           );
     Widget? pair;

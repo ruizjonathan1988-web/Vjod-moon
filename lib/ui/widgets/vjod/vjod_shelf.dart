@@ -257,6 +257,7 @@ class VjodShelfPoster extends StatelessWidget {
   final double width;
   final double scale;
   final bool autofocus;
+  final FocusNode? focusNode;
   final VoidCallback onTap;
   final ValueChanged<bool>? onFocus;
 
@@ -274,6 +275,7 @@ class VjodShelfPoster extends StatelessWidget {
     this.labelColor,
     this.action,
     this.autofocus = false,
+    this.focusNode,
     this.onFocus,
   });
 
@@ -306,6 +308,7 @@ class VjodShelfPoster extends StatelessWidget {
       label: [title, ?label].join(', '),
       child: VjodFocusable(
         autofocus: autofocus,
+        focusNode: focusNode,
         onTap: onTap,
         onFocusChange: onFocus,
         builder: (context, focused) {

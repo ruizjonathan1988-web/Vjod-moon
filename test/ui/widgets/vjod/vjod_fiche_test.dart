@@ -138,6 +138,17 @@ void main() {
       expect(log, ['gauche', 'fermer', 'haut']);
     });
 
+    testWidgets('maintenir OK ouvre les options, sans lancer le choix', (tester) async {
+      final first = await pump(tester);
+      first.requestFocus();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.select);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(log, ['long Serveur · 4K · FR / EN']);
+    });
+
     for (final w in [230.0, 320.0]) {
       testWidgets('rien ne déborde à ${w.toInt()} px, au doigt aussi', (tester) async {
         await pump(tester, width: w, framed: w < 300);

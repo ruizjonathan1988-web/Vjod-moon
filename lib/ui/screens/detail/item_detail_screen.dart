@@ -4678,6 +4678,14 @@ class DetailMetadataRow extends StatelessWidget {
   }
 }
 
+/// La fiche de la maquette laisse la place aux boutons habituels en mode
+/// simple, en mode enfant, et quand on a rangé ses boutons soi-même.
+bool vjodFicheAllowed(UserPreferences prefs) =>
+    !vjodSimpleMode() &&
+    !prefs.get(UserPreferences.kidsModeEnabled) &&
+    prefs.get(detailButtonLayout.orderPreference).isEmpty &&
+    prefs.get(UserPreferences.detailButtonsMaxVisible) == 0;
+
 class DetailActionButtons extends StatefulWidget {
   final ItemDetailViewModel viewModel;
   final String? itemId;
@@ -8534,10 +8542,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
   bool _usesVjodFiche(UserPreferences prefs) =>
       widget.vjodFiche &&
       _DetailActionButtonState._vjodButtons &&
-      !vjodSimpleMode() &&
-      !prefs.get(UserPreferences.kidsModeEnabled) &&
-      prefs.get(detailButtonLayout.orderPreference).isEmpty &&
-      prefs.get(UserPreferences.detailButtonsMaxVisible) == 0;
+      vjodFicheAllowed(prefs);
 
   /// Ce que la bibliothèque a : une ligne par version du fichier, avec sa
   /// qualité et ses langues.
@@ -8576,15 +8581,9 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
               'Serveur · ${s['Name'] as String? ?? AppLocalizations.of(context).versionNumber(i + 1)}',
           color: VjodHeroSource.server.color,
           selected: identical(s, selected) || s['Id'] == selected?['Id'],
-          onTap: () {
-            widget.onSelectedMediaSourceChanged(s['Id']?.toString());
-            // La lecture part une fois la version choisie connue de la fiche.
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) {
-                unawaited(_play(this.context, item, resume: resume));
-              }
-            });
-          },
+          onTap: () => unawaited(
+            _playVersion(item, s['Id']?.toString(), resume: resume),
+          ),
         ),
     ];
   }
@@ -9329,7 +9328,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     return shouldForceTranscodeForDolbyVisionQueue(
       context,
       queue,
-      mediaSourceId: mediaSourceId ?? widget.selectedMediaSourceId,
+      mediaSourceId: mediaSourceId ?? _playSourceId,
     );
   }
 
@@ -9467,6 +9466,37 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         }).toList(),
       ),
     );
+  }
+
+  /// La version choisie dans le volet, le temps de la lancer. La fiche ne la
+  /// retient qu'au retour : elle se recharge alors, et ces boutons avec elle.
+  String? _versionToPlay;
+
+  String? get _playSourceId => _versionToPlay ?? widget.selectedMediaSourceId;
+
+  Future<void> _playVersion(
+    AggregatedItem item,
+    String? sourceId, {
+    required bool resume,
+  }) async {
+    if (_playLaunchInFlight) return;
+    final current = selectedMediaSourceForItem(
+      item,
+      widget.selectedMediaSourceId,
+    )?['Id']?.toString();
+    final other = sourceId != null && sourceId != current;
+    if (other) {
+      // Les numéros de piste sont propres à chaque fichier.
+      viewModel.selectedAudioIndex = null;
+      viewModel.selectedSubtitleIndex = null;
+      _versionToPlay = sourceId;
+    }
+    try {
+      await _play(context, item, resume: resume);
+    } finally {
+      _versionToPlay = null;
+    }
+    if (other && mounted) widget.onSelectedMediaSourceChanged(sourceId);
   }
 
   Future<void> _play(
@@ -10400,7 +10430,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
                   context.mounted &&
                   await _shouldForceTranscodeForDolbyVision(context, [
                     selectedEpisode,
-                  ], mediaSourceId: widget.selectedMediaSourceId);
+                  ], mediaSourceId: _playSourceId);
               final directAllowed = !dvForceTranscode && !forceTranscode;
               await _playQueueWithPrerolls(
                 manager,
@@ -10412,7 +10442,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
                 startPosition: startPosition,
                 audioStreamIndex: audioStreamIndex,
                 subtitleStreamIndex: subtitleStreamIndex,
-                mediaSourceId: widget.selectedMediaSourceId,
+                mediaSourceId: _playSourceId,
                 audioSelectionExplicit: viewModel.selectedAudioIndex != null,
                 subtitleSelectionExplicit:
                     viewModel.selectedSubtitleIndex != null,
@@ -10705,7 +10735,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
               useExternalPlayer: useExternalPlayer,
             );
             ensureLaunchStillWanted(launchSession);
-            final selectedMediaSourceId = widget.selectedMediaSourceId;
+            final selectedMediaSourceId = _playSourceId;
             final dvForceTranscode =
                 !isAudio &&
                 context.mounted &&
@@ -10930,10 +10960,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
   List<Map<String, dynamic>> _mediaStreamsForCurrentSelection(
     AggregatedItem item,
   ) {
-    final selectedSource = selectedMediaSourceForItem(
-      item,
-      widget.selectedMediaSourceId,
-    );
+    final selectedSource = selectedMediaSourceForItem(item, _playSourceId);
     return mediaStreamsForItem(item, selectedSource);
   }
 
@@ -13878,6 +13905,7 @@ class _SpotlightOverflowTile extends StatefulWidget {
 
 class _SpotlightOverflowTileState extends State<_SpotlightOverflowTile> {
   final _focusNode = FocusNode();
+  final _hold = LongPressSelectKeyHandler();
   bool _isFocused = false;
   bool _isHovered = false;
 
@@ -13906,6 +13934,7 @@ class _SpotlightOverflowTileState extends State<_SpotlightOverflowTile> {
 
   @override
   void dispose() {
+    _hold.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -13952,6 +13981,14 @@ class _SpotlightOverflowTileState extends State<_SpotlightOverflowTile> {
       autofocus: widget.autofocus,
       onKeyEvent: (_, event) {
         if (!event.logicalKey.isSelectKey) return KeyEventResult.ignored;
+        final long = widget.onLongPress;
+        if (long != null) {
+          return _hold.handleKeyEvent(
+            event,
+            onTap: widget.onTap,
+            onLongPress: long,
+          );
+        }
         if (event is KeyDownEvent) {
           widget.onTap();
           return KeyEventResult.handled;

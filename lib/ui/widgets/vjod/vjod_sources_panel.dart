@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
+import '../../../util/focus/dpad_keys.dart';
+import '../../../util/focus/key_event_utils.dart';
 import 'vjod_widgets.dart';
 
 /// Une façon de regarder le titre (serveur, IPTV) ou une demande possible.
@@ -68,6 +72,9 @@ class _VjodSourcesPanelState extends State<VjodSourcesPanel> {
   final List<FocusNode> _own = [];
   final FocusNode _close = FocusNode(debugLabel: 'vjodSourcesClose');
 
+  /// Un par choix : l'appui long de la télécommande ouvre les options.
+  final Map<int, LongPressSelectKeyHandler> _holds = {};
+
   int get _count => widget.ready.length + widget.asks.length;
 
   FocusNode _node(int i) {
@@ -82,6 +89,9 @@ class _VjodSourcesPanelState extends State<VjodSourcesPanel> {
   void dispose() {
     for (final n in _own) {
       n.dispose();
+    }
+    for (final h in _holds.values) {
+      h.dispose();
     }
     _close.dispose();
     super.dispose();
@@ -125,6 +135,20 @@ class _VjodSourcesPanelState extends State<VjodSourcesPanel> {
       default:
         return KeyEventResult.ignored;
     }
+  }
+
+  /// Un choix plus bas que l'écran y remonte, sans bouger ce qui se voit déjà.
+  void _reveal(int i) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final at = _node(i).context;
+      if (!mounted || at == null || !at.mounted) return;
+      for (final policy in const [
+        ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      ]) {
+        unawaited(Scrollable.ensureVisible(at, alignmentPolicy: policy));
+      }
+    });
   }
 
   @override
@@ -218,7 +242,17 @@ class _VjodSourcesPanelState extends State<VjodSourcesPanel> {
             focusNode: _node(i),
             autofocus: i == 0 && !widget.framed,
             onTap: s.onTap,
-            onKeyEvent: (_, e) => _keys(i, e),
+            onFocusChange: (on) {
+              if (on) _reveal(i);
+            },
+            onKeyEvent: (_, e) {
+              final long = s.onLongPress;
+              if (long != null && e.logicalKey.isSelectKey) {
+                return (_holds[i] ??= LongPressSelectKeyHandler())
+                    .handleKeyEvent(e, onTap: s.onTap, onLongPress: long);
+              }
+              return _keys(i, e);
+            },
             builder: (context, focused) => Semantics(
               button: true,
               selected: s.selected,
