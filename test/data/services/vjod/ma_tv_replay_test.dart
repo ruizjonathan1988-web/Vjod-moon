@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:moonfin/data/services/vjod/iptv_progress.dart';
+import 'package:moonfin/data/services/vjod/ma_tv.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_replay.dart';
 import 'package:moonfin/data/services/vjod/tv_sources.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -233,5 +234,66 @@ void main() {
     expect(p.rows.first.items.single.isNew, isTrue);
     expect(p.channels.single.name, 'France 2');
     expect(p.isEmpty, isFalse);
+  });
+
+  group('les logos et la rangée « En direct »', () {
+    // La grille de Ma TV : identifiant, numéro, nom, logo.
+    const lineup = [
+      ('tf1', 1, 'TF1', 'https://img/tf1.png'),
+      ('france2', 2, 'France 2', 'https://img/f2.png'),
+      ('arte', 7, 'Arte', ''),
+      ('bfmtv', 13, 'BFM TV', 'https://img/bfm.png'),
+      ('fr-arte-4k', 52, 'Arte 4K', 'https://img/arte4k.png'),
+      ('fr-culturebox', 310, 'Culturebox', 'https://img/cb.png'),
+      ('fr-tf1-4k', 311, 'TF1 4K', 'https://img/tf14k.png'),
+    ];
+
+    test('viennent des chaînes du replay seulement, jamais de toute la grille', () async {
+      final asked = <Uri>[];
+      final maTv = MaTvClient(
+        server: _server,
+        httpClient: MockClient((req) async {
+          asked.add(req.url);
+          final ids = req.url.queryParameters['ids']?.split(',');
+          return http.Response(
+            jsonEncode({
+              'chans': [
+                for (final (id, num, name, logo) in lineup)
+                  if (ids == null || ids.contains(id)) {'id': id, 'num': num, 'name': name, 'logo': logo},
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+
+      final live = await replayLiveChannels(
+        [_c('france-2'), _c('slash'), _c('culturebox'), _c('arte'), _c('tf1'), _c('fr-tf1-4k')],
+        clientForTest: maTv,
+      );
+
+      expect(asked.single.path, '/iptv/tv/api/chans');
+      expect(asked.single.queryParameters, isNot(contains('cat')));
+      expect(asked.single.queryParameters['ids']!.split(','), isNot(contains('bfmtv')));
+      expect(replayLogos(live), {
+        'france-2': 'https://img/f2.png',
+        'culturebox': 'https://img/cb.png',
+        'arte': 'https://img/arte4k.png',
+        'tf1': 'https://img/tf1.png',
+        'fr-tf1-4k': 'https://img/tf14k.png',
+      });
+      // Dans l'ordre de la grille, une seule fois TF1.
+      expect(replayLiveRow(live).map((c) => c.name), ['TF1', 'France 2', 'Arte', 'Culturebox']);
+    });
+
+    test('Ma TV muette : la page garde les noms, sans erreur', () async {
+      final maTv = MaTvClient(
+        server: _server,
+        httpClient: MockClient((_) async => http.Response('', 503)),
+      );
+      final live = await replayLiveChannels([_c('france-2')], clientForTest: maTv);
+      expect(replayLogos(live), isEmpty);
+      expect(replayLiveRow(live), isEmpty);
+    });
   });
 }

@@ -682,7 +682,6 @@ String replayNameKey(String s) {
   return k.replaceFirst(RegExp(r'(uhd|fhd|hd|sd|4k)$'), '');
 }
 
-/// The logo Ma TV already has for each replay channel, by its replay id.
 /// A children's channel, for Kids Mode (France 4 and Okoo, Gulli, Tiji,
 /// Canal J, Piwi+, Boomerang, Disney, Nickelodeon, Cartoon…).
 bool replayIsKidsChannel(String name) => RegExp(
@@ -690,20 +689,52 @@ bool replayIsKidsChannel(String name) => RegExp(
   caseSensitive: false,
 ).hasMatch(name);
 
-Future<Map<String, String>> replayLogos(List<ReplayChannel> channels) async {
-  final all = await MaTvClient().allChannels().timeout(const Duration(seconds: 6), onTimeout: () => null).catchError((_) => null);
-  if (all == null) return const {};
-  final byName = <String, String>{};
-  for (final c in all) {
-    if (c.logo.isEmpty) continue;
-    byName.putIfAbsent(replayNameKey(c.name), () => c.logo);
-  }
-  return {
-    for (final c in channels)
-      if (byName[replayNameKey(c.name)] ?? byName[replayNameKey(c.chan)] case final logo?) c.chan: logo,
-  };
+/// Ma TV's ids for a replay channel, the likeliest first. A channel the
+/// provider records goes by Ma TV's own id; the others have a word of their
+/// own: « france-2 » is `france2`, « culturebox » is `fr-culturebox`.
+Set<String> _maTvIds(String chan) {
+  final key = replayNameKey(chan);
+  return {chan, key, 'fr-$key', 'fr-$key-4k'};
 }
 
+/// Ma TV's live channels for each replay channel, the likeliest first, by
+/// replay id. Only these are asked for: the whole lineup (12 000 channels, 5
+/// to 10 MB) froze a box each time the Replay page opened.
+Future<Map<String, List<MaTvChannel>>> replayLiveChannels(
+  List<ReplayChannel> channels, {
+  @visibleForTesting MaTvClient? clientForTest,
+}) async {
+  final ids = {for (final c in channels) c.chan: _maTvIds(c.chan)};
+  // The sure ids first: Ma TV answers 300 at most.
+  final found = await (clientForTest ?? MaTvClient())
+      .channelsByIds({...ids.keys, for (final guesses in ids.values) ...guesses}.toList())
+      .timeout(const Duration(seconds: 6), onTimeout: () => null)
+      .catchError((_) => null);
+  final byId = {for (final c in found ?? const <MaTvChannel>[]) c.id: c};
+  final live = {
+    for (final MapEntry(key: chan, value: guesses) in ids.entries)
+      chan: [for (final id in guesses) ?byId[id]],
+  };
+  return live..removeWhere((_, found) => found.isEmpty);
+}
+
+/// The logo Ma TV already has for each replay channel, by its replay id.
+Map<String, String> replayLogos(Map<String, List<MaTvChannel>> live) => {
+  for (final MapEntry(key: chan, value: found) in live.entries)
+    for (final c in found.where((c) => c.logo.isNotEmpty).take(1)) chan: c.logo,
+};
+
+/// « En direct » on the Replay page: the replay's channels, live in Ma TV
+/// now, in the lineup's order, each once.
+List<MaTvChannel> replayLiveRow(Map<String, List<MaTvChannel>> live) {
+  final row = [for (final found in live.values) found.first]
+    ..sort((a, b) => a.number.compareTo(b.number));
+  final seen = <String>{};
+  return [
+    for (final c in row)
+      if (seen.add(replayNameKey(c.name))) c,
+  ];
+}
 
 /// True when [ReplayItem.aired] is the time the episode went out on air, so
 /// the IPTV recording of the channel at that time is this episode: only for

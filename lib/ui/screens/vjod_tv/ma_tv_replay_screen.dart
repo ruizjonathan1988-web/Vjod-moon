@@ -21,7 +21,7 @@ import '../../widgets/vjod/vjod_widgets.dart';
 import 'ma_tv_open.dart' show sayMaTvSilent;
 import 'ma_tv_widgets.dart';
 import 'ma_tv_player_screen.dart' show MaTvPlayerScreen;
-import '../../../data/services/vjod/ma_tv.dart' show MaTvClient, MaTvChannel;
+import '../../../data/services/vjod/ma_tv.dart' show MaTvChannel;
 
 // The palette of the rest of Ma TV.
 const _ink = MaTvColors.ink;
@@ -1053,19 +1053,12 @@ class _MaTvReplayPageScreenState extends State<MaTvReplayPageScreen> {
       _loading = false;
     });
     if (p == null || p.channels.isEmpty) return;
-    final logos = await replayLogos(p.channels);
-    if (mounted) setState(() => _logos = logos);
-    // « En direct »: the replay's channels, live in Ma TV now.
-    try {
-      final all = await MaTvClient().allChannels().timeout(const Duration(seconds: 8));
-      if (all == null || !mounted) return;
-      final want = {for (final c in p.channels) replayNameKey(c.name)};
-      final seen = <String>{};
-      setState(() => _liveChans = [
-            for (final c in all)
-              if (want.contains(replayNameKey(c.name)) && seen.add(replayNameKey(c.name))) c,
-          ]);
-    } catch (_) {}
+    final live = await replayLiveChannels(p.channels);
+    if (!mounted) return;
+    setState(() {
+      _logos = replayLogos(live);
+      _liveChans = replayLiveRow(live);
+    });
   }
 
   String _chanName(String chan) {
