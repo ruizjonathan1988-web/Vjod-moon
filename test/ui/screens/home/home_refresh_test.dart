@@ -45,6 +45,20 @@ void main() {
     expect(bus.consumeNewMediaBar(), isFalse);
   });
 
+  test('une demande faite sans l\'Accueil attend son retour, la plus complète l\'emporte', () {
+    final bus = HomeRefreshBus();
+    expect(bus.consumePending(), isNull);
+
+    bus.requestNowOrAfterNavigation(newSectionsOnly: true);
+    expect(bus.consumePending(), (newSectionsOnly: true));
+    expect(bus.consumePending(), isNull);
+
+    bus.requestNowOrAfterNavigation(newSectionsOnly: true);
+    bus.requestNowOrAfterNavigation();
+    bus.requestNowOrAfterNavigation(newSectionsOnly: true);
+    expect(bus.consumePending(), (newSectionsOnly: false));
+  });
+
   group('HomeViewModel.refresh', () {
     late _MockMediaBar mediaBar;
     late HomeViewModel model;

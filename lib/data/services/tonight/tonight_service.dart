@@ -7,6 +7,7 @@ import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../../preference/seerr_preferences.dart';
+import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
 import '../../models/aggregated_item.dart';
 import '../../repositories/seerr_repository.dart';
@@ -48,12 +49,16 @@ class TonightView {
   /// without a time limit, or when nothing on the server fits.
   final List<TonightPlan> plans;
 
+  /// The server didn't answer: an empty [result] says nothing of the answers.
+  final bool serverSilent;
+
   const TonightView({
     required this.result,
     required this.answers,
     this.precision,
     this.stalled,
     this.plans = const [],
+    this.serverSilent = false,
   });
 }
 
@@ -125,6 +130,10 @@ class TonightService {
       {};
   final Map<String, ({DateTime at, List<TonightCandidate> items})> _discover =
       {};
+
+  /// What is being asked right now. The banner ranks twice at once, for the
+  /// library and for what it could add, from the same lists.
+  final Map<String, Future<List<TonightCandidate>>> _asking = {};
   final Map<int, int> _movieRuntimes = {};
 
   /// Films already looked up in the IPTV catalogue in use, not to be waited
@@ -135,6 +144,10 @@ class TonightService {
 
   /// The last evening's picks and the one launched, to learn from.
   _Session? _session;
+
+  /// Counts the profile changes, so what was asked for the last profile isn't
+  /// kept, or written down, for the next one.
+  int _profile = 0;
 
   TonightDevice get device =>
       PlatformDetection.isTV ? TonightDevice.tv : TonightDevice.phone;
@@ -151,8 +164,10 @@ class TonightService {
   /// habits don't start from nothing.
   Future<void> ensureBackfilled(RowDataSource source, String serverId) async {
     if (_prefs.tonightBackfilled) return;
+    final profile = _profile;
     try {
       final history = await source.loadTasteHistory(serverId);
+      if (profile != _profile) return;
       final past = <JournalEntry>[];
       for (final item in history.recent) {
         final played = _lastPlayed(item);
@@ -407,6 +422,7 @@ class TonightService {
     bool requestableOnly = false,
   }) async {
     final answers = libraryOnly || requestableOnly ? asked.broad : asked;
+    final asker = _profile;
     final client = GetIt.instance<MediaServerClient>();
     final serverId = client.baseUrl;
     final source = RowDataSource(client);
@@ -418,11 +434,18 @@ class TonightService {
     final feedback = TasteFeedback.decode(_prefs.tasteFeedbackJson);
     final blockAdult = _prefs.blockNsfw;
 
+    // Kids Mode keeps to the library: nothing says the age of what Seerr
+    // would add.
+    final kidsMode =
+        GetIt.instance.isRegistered<UserPreferences>() &&
+        GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled);
     SeerrRepository? repo;
     try {
-      final r = await GetIt.instance.getAsync<SeerrRepository>();
-      await r.ensureInitialized();
-      if (r.isAvailable) repo = r;
+      if (!kidsMode) {
+        final r = await GetIt.instance.getAsync<SeerrRepository>();
+        await r.ensureInitialized();
+        if (r.isAvailable) repo = r;
+      }
     } catch (e) {
       debugPrint('[Tonight] Seerr unavailable: $e');
     }
@@ -443,6 +466,7 @@ class TonightService {
       return _discoverCandidates(seerr, answers, forceRefresh);
     }
 
+    var serverSilent = false;
     Future<Object?> libraryPool() async {
       try {
         return await _libraryCandidates(
@@ -453,6 +477,7 @@ class TonightService {
         );
       } catch (e) {
         debugPrint('[Tonight] Library failed: $e');
+        serverSilent = true;
         return const <TonightCandidate>[];
       }
     }
@@ -600,23 +625,26 @@ class TonightService {
       debugPrint('[Tonight] Self check failed: $e');
     }
 
-    _session = _Session(
-      at: now,
-      shown: [
-        for (final pick in result.picks)
-          _Shown(key: pick.candidate.key, features: pick.features),
-      ],
-      launched: (_session ?? _Session.decode(_prefs.tonightSessionJson))
-          ?.launched,
-    );
-    unawaited(_prefs.setTonightSessionJson(_session!.encode()));
+    if (asker == _profile) {
+      _session = _Session(
+        at: now,
+        shown: [
+          for (final pick in result.picks)
+            _Shown(key: pick.candidate.key, features: pick.features),
+        ],
+        launched: (_session ?? _Session.decode(_prefs.tonightSessionJson))
+            ?.launched,
+      );
+      unawaited(_prefs.setTonightSessionJson(_session!.encode()));
+    }
 
     return TonightView(
       result: result,
       answers: answers,
       precision: precision,
       plans: plans,
-      stalled: await _stalledRequest(source, serverId),
+      serverSilent: serverSilent,
+      stalled: kidsMode ? null : await _stalledRequest(source, serverId),
     );
   }
 
@@ -723,6 +751,22 @@ class TonightService {
     return runtime == null ? c : c.copyWith(runtimeMinutes: runtime);
   }
 
+  /// The answer to [ask], shared with whoever asked for the same [what] and
+  /// is still waiting.
+  Future<List<TonightCandidate>> _askOnce(
+    String what,
+    Future<List<TonightCandidate>> Function() ask,
+  ) {
+    final asked = _asking[what];
+    if (asked != null) return asked;
+    late final Future<List<TonightCandidate>> mine;
+    mine = ask().whenComplete(() {
+      // The next profile may be asking for the same by now.
+      if (identical(_asking[what], mine)) _asking.remove(what);
+    });
+    return _asking[what] = mine;
+  }
+
   Future<List<TonightCandidate>> _libraryCandidates(
     RowDataSource source,
     String serverId,
@@ -735,7 +779,20 @@ class TonightService {
         DateTime.now().difference(cached.at) < _libraryLifetime) {
       return cached.items;
     }
+    return _askOnce(
+      'library|$serverId',
+      () => _drawLibrary(source, serverId, images),
+    );
+  }
+
+  Future<List<TonightCandidate>> _drawLibrary(
+    RowDataSource source,
+    String serverId,
+    ImageApi images,
+  ) async {
+    final profile = _profile;
     final lib = await source.loadTonightLibrary(serverId);
+    if (!lib.answered) throw StateError('no answer from the server');
     final items = <TonightCandidate>[
       for (final next in lib.nextUp)
         _fromLibrary(next.series, images, episode: next.episode),
@@ -744,7 +801,10 @@ class TonightService {
       for (final favorite in lib.favorites)
         if (_isPlayed(favorite)) _fromLibrary(favorite, images, rewatch: true),
     ];
-    _library[serverId] = (at: DateTime.now(), items: items);
+    // Nothing at all is most likely a server that didn't answer.
+    if (profile == _profile && items.isNotEmpty) {
+      _library[serverId] = (at: DateTime.now(), items: items);
+    }
     return items;
   }
 
@@ -797,6 +857,20 @@ class TonightService {
         DateTime.now().difference(cached.at) < _discoverLifetime) {
       return cached.items;
     }
+    return _askOnce(
+      'discover|$cacheKey',
+      () => _askSeerr(repo, answers, budget, family, cacheKey),
+    );
+  }
+
+  Future<List<TonightCandidate>> _askSeerr(
+    SeerrRepository repo,
+    TonightAnswers answers,
+    int? budget,
+    bool family,
+    String cacheKey,
+  ) async {
+    final profile = _profile;
 
     var (movieGenres, tvGenres) = _moodQueries[answers.mood]!;
     if (family) {
@@ -855,7 +929,9 @@ class TonightService {
       ),
     ]);
     final items = [for (final list in lists) ...list];
-    _discover[cacheKey] = (at: DateTime.now(), items: items);
+    if (profile == _profile && items.isNotEmpty) {
+      _discover[cacheKey] = (at: DateTime.now(), items: items);
+    }
     return items;
   }
 
@@ -1199,10 +1275,13 @@ class TonightService {
     return stalled;
   }
 
-  @visibleForTesting
+  /// Forgets everything kept in memory, for a change of profile: the next
+  /// one has its own library, its own evening and its own habits.
   void reset() {
+    _profile++;
     _library.clear();
     _discover.clear();
+    _asking.clear();
     _movieRuntimes.clear();
     _iptvAsked.clear();
     _iptvCatalog = null;

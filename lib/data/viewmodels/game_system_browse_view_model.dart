@@ -5,7 +5,10 @@ import 'package:server_core/server_core.dart';
 
 import '../../util/game_browse_filter.dart';
 import '../../util/game_library.dart';
+import '../../util/games/game_lists.dart';
 import '../../util/games/merged_game_library.dart';
+import '../../util/games/romm.dart';
+import '../../util/games/romm_service.dart';
 import '../services/games/local_game_thumbnails.dart';
 import '../services/games/local_games.dart';
 
@@ -50,7 +53,7 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
   static const backdropDebounceDuration = Duration(milliseconds: 650);
   static const detailCacheCapacity = 128; // max limit for LRU cache. Semi-arbitrary and tunable if issues arise
 
-  final GamesApi? _gamesApi;
+  GamesApi? _gamesApi;
   final String libraryId;
   final String systemId;
   final String? _providedSystemName;
@@ -65,6 +68,13 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
 
   bool loading = true;
   GameSystemBrowseError? error;
+
+  /// Le serveur (ou RomM) n'a pas répondu : [games] n'a que les jeux de
+  /// l'appareil. L'écran le dit, sinon les autres semblent effacés.
+  bool serverMissing = false;
+
+  /// Nouvel essai en cours, la liste déjà là restant à l'écran.
+  bool retrying = false;
   String selectedLetter = '';
   String appliedSearchQuery = '';
   String? resolvedSystemName;
@@ -128,7 +138,10 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
   }
 
   Future<void> load() async {
-    loading = true;
+    if (retrying) return;
+    // « Réessayer » garde la liste et reste sous la télécommande.
+    retrying = serverMissing;
+    loading = !retrying;
     error = null;
     _notify();
 
@@ -137,11 +150,19 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
         await LocalGamesStore.instance.load();
       } catch (_) {}
     }
+    if (_gamesApi == null && isRommLibrary(libraryId)) {
+      // Ouverte avant que RomM soit branché, ou « Réessayer » après une panne.
+      RommStore.forgetMaTvProbe();
+      await RommStore.load();
+      _gamesApi = gamesApiForLibrary(libraryId);
+    }
     final deviceGames = await _deviceGamesOfSystem();
     final localOnly = isLocalGamesLibrary(libraryId);
     final api = localOnly ? null : _gamesApi;
     if (api == null && !localOnly && deviceGames.isEmpty) {
       loading = false;
+      retrying = false;
+      serverMissing = false;
       error = GameSystemBrowseError.unsupported;
       _notify();
       return;
@@ -153,12 +174,15 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
           ? null
           : _resolveSystemName(api);
       var serverGames = const <GameSummary>[];
+      // Une console de RomM, et RomM pas joint du tout.
+      var missing = api == null && isRommLibrary(libraryId);
       if (api != null) {
         try {
-          serverGames = await api.getGames(libraryId, system: systemId);
+          serverGames = await GameLists.all(api, libraryId, systemId);
         } catch (exception) {
           // Offline: the device games still play.
           if (deviceGames.isEmpty) rethrow;
+          missing = true;
           debugPrint(
             '[GameSystemBrowseViewModel] Server games unavailable, showing '
             'device games: $exception',
@@ -200,6 +224,8 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
       hudGame = null;
       backdropGame = null;
       loading = false;
+      retrying = false;
+      serverMissing = missing;
       _rebuildVisibleGames();
       _notify();
     } catch (exception) {
@@ -207,6 +233,8 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
         '[GameSystemBrowseViewModel] Failed to load games: $exception',
       );
       loading = false;
+      retrying = false;
+      serverMissing = false;
       error = GameSystemBrowseError.loadFailed;
       _notify();
     }
@@ -280,7 +308,9 @@ class GameSystemBrowseViewModel extends ChangeNotifier {
 
   void _rebuildVisibleGames() {
     final queryWords = gameBrowseQueryWords(appliedSearchQuery);
-    final filter = originFilter;
+    // Le choix est gardé d'une console à l'autre. Sans les deux provenances, son
+    // bouton n'est pas là pour en sortir : il ne cache rien.
+    final filter = hasBothOrigins ? originFilter : GameOriginFilter.all;
     visibleGames = games
         .where(
           (game) =>

@@ -28,6 +28,16 @@ class HomeRowCacheStore {
   static bool isTimeBound(HomeRowType rowType) =>
       rowType == HomeRowType.liveTvOnNow;
 
+  /// VJOD's own live rows, which share their type with rows that keep. A match
+  /// is over by the next launch; what is on television changes, but the row is
+  /// there at every one, so its place is kept without its programmes and
+  /// nothing slides when they arrive.
+  static const _sportLiveRowId = 'vjod_sport_live';
+  static const _tvNowRowId = 'vjod_tv_now';
+
+  static bool _keeps(HomeRow row) =>
+      !isTimeBound(row.rowType) && row.id != _sportLiveRowId;
+
   Future<File> _file() async {
     final dir = PlatformDetection.isAppleTV
         ? await getApplicationCacheDirectory()
@@ -48,11 +58,10 @@ class HomeRowCacheStore {
       if (decoded['key'] != cacheKey || decoded['format'] != _format) {
         return null;
       }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      bool tooOld(int at) => at > now || now - at > _maxAge.inMilliseconds;
       final savedAt = decoded['savedAt'];
-      if (savedAt is int) {
-        final age = DateTime.now().millisecondsSinceEpoch - savedAt;
-        if (age < 0 || age > _maxAge.inMilliseconds) return null;
-      }
+      if (savedAt is int && tooOld(savedAt)) return null;
       final rawRows = decoded['rows'];
       if (rawRows is! List) return null;
       final rows = <HomeRow>[];
@@ -60,7 +69,16 @@ class HomeRowCacheStore {
         if (raw is! Map) continue;
         final row = _rowFromJson(raw.cast<String, dynamic>());
         // Drop time-bound rows a build before this one may have written.
-        if (row != null && !isTimeBound(row.rowType)) rows.add(row);
+        if (row == null || !_keeps(row)) continue;
+        // Home is saved again at each launch: a row whose source stays silent
+        // ages by its own date.
+        final at = row.fetchedAt;
+        if (at != null && tooOld(at.millisecondsSinceEpoch)) continue;
+        rows.add(
+          row.id == _tvNowRowId
+              ? row.copyWith(items: const [], isLoading: true, totalCount: 0)
+              : row,
+        );
       }
       return rows.isEmpty ? null : rows;
     } catch (_) {
@@ -79,7 +97,9 @@ class HomeRowCacheStore {
   Future<void> write(String cacheKey, List<HomeRow> rows) {
     final serializable = rows
         .where(
-          (r) => !r.isLoading && r.items.isNotEmpty && !isTimeBound(r.rowType),
+          (r) =>
+              r.id == _tvNowRowId ||
+              (!r.isLoading && r.items.isNotEmpty && _keeps(r)),
         )
         .map(_rowToJson)
         .toList(growable: false);
@@ -117,9 +137,12 @@ class HomeRowCacheStore {
     'title': row.title,
     'rowType': row.rowType.name,
     'totalCount': row.totalCount,
-    'items': row.items
-        .map((i) => {'id': i.id, 'serverId': i.serverId, 'rawData': i.rawData})
-        .toList(growable: false),
+    'at': (row.fetchedAt ?? DateTime.now()).millisecondsSinceEpoch,
+    'items': [
+      if (row.id != _tvNowRowId)
+        for (final i in row.items)
+          {'id': i.id, 'serverId': i.serverId, 'rawData': i.rawData},
+    ],
   };
 
   HomeRow? _rowFromJson(Map<String, dynamic> json) {
@@ -157,6 +180,7 @@ class HomeRowCacheStore {
       }
     }
 
+    final at = json['at'];
     return HomeRow(
       id: id,
       title: title,
@@ -164,6 +188,7 @@ class HomeRowCacheStore {
       rowType: rowType,
       totalCount: (json['totalCount'] as num?)?.toInt() ?? items.length,
       isLoading: false,
+      fetchedAt: at is int ? DateTime.fromMillisecondsSinceEpoch(at) : null,
     );
   }
 }

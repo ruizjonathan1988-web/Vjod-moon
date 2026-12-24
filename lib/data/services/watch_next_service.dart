@@ -28,6 +28,10 @@ class WatchNextService {
     _debounce = Timer(_debounceDelay, () => unawaited(_publish(rows)));
   }
 
+  /// Drops the publish still waiting, whose rows belong to a profile that is
+  /// leaving.
+  void cancelPending() => _debounce?.cancel();
+
   void clear() {
     if (!_enabled) return;
     _debounce?.cancel();
@@ -259,15 +263,25 @@ class WatchNextService {
     return null;
   }
 
-  void startDeepLinkListener(void Function(String route) onRoute) {
-    if (!_enabled) return;
+  /// What Android hands over that isn't a plain link: the Assistant's « mets
+  /// Coco sur VJOD », the « VJOD TV » icon, a shared playlist, a launcher card.
+  /// Only the cards belong to the television; the rest reaches phones too.
+  /// [onUnknown] hears about what VJOD can't read.
+  void startDeepLinkListener(
+    void Function(String route) onRoute, {
+    void Function()? onUnknown,
+  }) {
+    if (!PlatformDetection.isAndroid) return;
 
     void dispatch(String? url) {
       if (url == null) return;
       final uri = Uri.tryParse(url);
-      if (uri == null) return;
-      final route = DeepLinkService.routeForDeepLink(uri);
-      if (route != null) onRoute(route);
+      final route = uri == null ? null : DeepLinkService.routeForDeepLink(uri);
+      if (route != null) {
+        onRoute(route);
+      } else {
+        onUnknown?.call();
+      }
     }
 
     _channel.setMethodCallHandler((call) async {

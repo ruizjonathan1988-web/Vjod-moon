@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin_design/moonfin_design.dart';
@@ -6,13 +7,16 @@ import 'package:server_core/server_core.dart' hide ImageType;
 import '../../../data/models/aggregated_library.dart';
 import '../../../data/repositories/user_views_repository.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../navigation/app_router.dart';
 import '../../navigation/home_refresh_bus.dart';
 import '../../widgets/adaptive/adaptive_list_section.dart';
+import '../../widgets/floating_notification.dart';
 import '../../widgets/settings/clean_settings_typography.dart';
 import '../../widgets/settings/preference_tiles.dart';
 import 'settings_app_bar.dart';
 import '../../widgets/focus/request_initial_focus.dart';
 import '../../../util/platform_detection.dart';
+import '../../../util/vjod_text.dart';
 
 class LibraryVisibilityScreen extends StatefulWidget {
   const LibraryVisibilityScreen({super.key});
@@ -27,6 +31,9 @@ class _LibraryVisibilityScreenState extends State<LibraryVisibilityScreen> {
 
   List<AggregatedLibrary>? _libraries;
   UserConfiguration? _config;
+
+  /// What the server holds, to go back to when it refuses a change.
+  UserConfiguration? _saved;
   bool _isLoading = true;
   bool _loadFailed = false;
   Future<void> _saveQueue = Future.value();
@@ -63,7 +70,7 @@ class _LibraryVisibilityScreenState extends State<LibraryVisibilityScreen> {
       if (!mounted) return;
       setState(() {
         _libraries = results[0] as List<AggregatedLibrary>;
-        _config = results[1] as UserConfiguration;
+        _config = _saved = results[1] as UserConfiguration;
         _isLoading = false;
 
         _firstLibraryFocusNode?.dispose();
@@ -111,13 +118,57 @@ class _LibraryVisibilityScreenState extends State<LibraryVisibilityScreen> {
     _saveQueue = _saveQueue.then((_) async {
       try {
         await _viewsRepo.updateUserConfiguration(updated);
-        homeRefreshBus.requestAfterNavigation();
-      } catch (_) {
-        if (!mounted || opId != _lastQueuedOpId) return;
-        setState(() => _config = config);
+        _saved = updated;
+        homeRefreshBus.requestNowOrAfterNavigation();
+      } catch (e) {
+        // The change that follows carries this one too.
+        if (opId != _lastQueuedOpId) return;
+        // The page may be closed by now: said over whatever is on screen.
+        final messenger = mounted
+            ? context
+            : appRouter.routerDelegate.navigatorKey.currentContext;
+        if (messenger != null && messenger.mounted) {
+          FloatingNotification.show(
+            messenger,
+            AppLocalizations.of(messenger).libraryVisibility,
+            _notSaved(messenger, e),
+            null,
+            icon: Icons.cloud_off_rounded,
+          );
+        }
+        if (mounted) setState(() => _config = _saved);
       }
     });
     return _saveQueue;
+  }
+
+  /// A server that says no isn't one that keeps silent: trying again would
+  /// change nothing.
+  static String _notSaved(BuildContext context, Object error) {
+    final status = error is DioException ? error.response?.statusCode : null;
+    return switch (status) {
+      null => vjodText(
+        context,
+        fr: 'Réglage pas enregistré : le serveur ne répond pas. Réessaie.',
+        en: 'Setting not saved: the server isn\'t answering. Try again.',
+        ru: 'Настройка не сохранена: сервер не отвечает. Попробуй ещё раз.',
+        zh: '设置未保存：服务器没有响应。请重试。',
+      ),
+      401 || 403 => vjodText(
+        context,
+        fr: 'Réglage pas enregistré : ton compte n\'a pas le droit de le changer.',
+        en: 'Setting not saved: your account isn\'t allowed to change it.',
+        ru: 'Настройка не сохранена: твоему аккаунту нельзя её менять.',
+        zh: '设置未保存：你的账户无权更改。',
+      ),
+      _ => vjodText(
+        context,
+        fr: 'Réglage pas enregistré : le serveur a répondu une erreur ($status).',
+        en: 'Setting not saved: the server answered with an error ($status).',
+        ru: 'Настройка не сохранена: сервер ответил ошибкой ($status).',
+        zh: '设置未保存：服务器返回错误（$status）。',
+      ),
+    };
   }
 
   @override

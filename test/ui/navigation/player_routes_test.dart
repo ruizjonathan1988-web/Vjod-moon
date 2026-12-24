@@ -51,6 +51,37 @@ void main() {
     });
   });
 
+  group('la touche Retour', () {
+    test('propose de quitter depuis l\'Accueil et les écrans d\'avant', () {
+      for (final path in [
+        Destinations.home,
+        Destinations.startup,
+        Destinations.serverSelect,
+        Destinations.server,
+        Destinations.login,
+        Destinations.setup,
+      ]) {
+        expect(Destinations.backMayQuit(path), isTrue, reason: path);
+      }
+    });
+
+    test('ramène à l\'Accueil depuis une page ouverte par un lien ou une notification', () {
+      for (final path in [
+        Destinations.direct,
+        Destinations.replay,
+        Destinations.liveTvGuide,
+        Destinations.sport,
+        Destinations.bientot,
+        Destinations.admin,
+        Destinations.adminUsers,
+        '/item/item1',
+        '/seerr/media/603',
+      ]) {
+        expect(Destinations.backMayQuit(path), isFalse, reason: path);
+      }
+    });
+  });
+
   group('the shared playback manager', () {
     test('plays the video, audio, external and live TV players', () {
       for (final path in [

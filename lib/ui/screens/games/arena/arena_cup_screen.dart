@@ -116,13 +116,16 @@ class _ArenaCupScreenState extends State<ArenaCupScreen> {
 
   // ------------------------------------------------------------- les matchs
 
-  List<ArenaAction> _actionsOf(ArenaCup cup, ArenaMatch m) => arenaActions(
-    cup,
-    m,
-    _me,
-    canPlay: usesNativeGameBackendFor(cup.game.core),
-    canOnline: netplaySupportedFor(cup.game.core) && usesNativeGameBackendFor(cup.game.core),
-  );
+  List<ArenaAction> _actionsOf(ArenaCup cup, ArenaMatch m) {
+    final canPlay = nativeGameCanStart(cup.game.core);
+    return arenaActions(
+      cup,
+      m,
+      _me,
+      canPlay: canPlay,
+      canOnline: canPlay && netplaySupportedFor(cup.game.core),
+    );
+  }
 
   Future<void> _open(ArenaCup cup, ArenaMatch m) async {
     final actions = _actionsOf(cup, m);
@@ -130,7 +133,9 @@ class _ArenaCupScreenState extends State<ArenaCupScreen> {
     final id = await showVjodActionSheet(
       context,
       title: '${m.a} contre ${m.b}',
-      subtitle: '${m.roundName} · ${cup.game.title}',
+      subtitle: m.awaits(_me) && m.openingAt(DateTime.now())
+          ? '${m.host} ouvre la partie : « Rejoindre » arrive ici dans un instant.'
+          : '${m.roundName} · ${cup.game.title}',
       actions: [
         for (final a in actions)
           switch (a) {
@@ -215,6 +220,20 @@ class _ArenaCupScreenState extends State<ArenaCupScreen> {
     );
     if (name == null || arenaName(name).isEmpty || !mounted) return;
     await _act('inscrire', {'nom': arenaName(name)});
+  }
+
+  /// Une fois lancé, plus personne ne peut entrer : ça se confirme.
+  Future<void> _start(ArenaCup cup) async {
+    final id = await showVjodActionSheet(
+      context,
+      title: 'Lancer avec ${cup.players.length} joueurs ?',
+      subtitle: 'Plus personne ne pourra s’inscrire ensuite.',
+      actions: const [
+        VjodSheetAction('oui', Icons.play_arrow_rounded, 'Lancer', accent: true),
+        VjodSheetAction('non', Icons.more_time_rounded, 'Attendre encore'),
+      ],
+    );
+    if (id == 'oui' && mounted) await _act('lancer');
   }
 
   Future<void> _removePlayer(String name) async {
@@ -341,15 +360,6 @@ class _ArenaCupScreenState extends State<ArenaCupScreen> {
     );
     return [
       chips([
-        if (owner && missing <= 0)
-          ArenaButton(
-            label: 'Lancer le tournoi',
-            icon: Icons.play_arrow_rounded,
-            lead: true,
-            autofocus: true,
-            scale: s,
-            onTap: () => unawaited(_act('lancer')),
-          ),
         if (!cup.isPlayer(_me) && !cup.isFull)
           ArenaButton(
             label: 'M’inscrire',
@@ -366,6 +376,18 @@ class _ArenaCupScreenState extends State<ArenaCupScreen> {
             autofocus: missing > 0 && cup.isPlayer(_me),
             scale: s,
             onTap: () => unawaited(_addPlayer()),
+          ),
+        // En dernier, et à lui : il apparaît au deuxième inscrit, et prenait la
+        // place d'« Ajouter un joueur » sous le doigt ou la télécommande.
+        if (owner && missing <= 0)
+          ArenaButton(
+            key: const ValueKey('lancer'),
+            label: 'Lancer le tournoi',
+            icon: Icons.play_arrow_rounded,
+            lead: true,
+            autofocus: true,
+            scale: s,
+            onTap: () => unawaited(_start(cup)),
           ),
       ]),
       Padding(

@@ -55,6 +55,24 @@ List<HomeRowPrefetchTarget> homeRowPrefetchTargets({
   return targets;
 }
 
+/// The cards beside the focused one whose wide image is worth having ready.
+///
+/// A small device only gets the one the remote is heading for: the card on the
+/// other side was the focused one a moment ago. [previous] is the card focused
+/// before in the same row, null when the row was just entered.
+List<int> neighborsToPrefetch({
+  required int focused,
+  required int? previous,
+  required int itemCount,
+  required bool light,
+}) {
+  final ahead = previous != null && focused < previous ? -1 : 1;
+  return [
+    for (final step in light ? [ahead] : const [1, -1])
+      if (focused + step >= 0 && focused + step < itemCount) focused + step,
+  ];
+}
+
 int visibleCardsFor({
   required double viewportWidth,
   required double cardWidth,

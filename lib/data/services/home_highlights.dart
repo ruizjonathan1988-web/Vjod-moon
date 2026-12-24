@@ -134,6 +134,19 @@ List<FilmRelease> parseFilmReleases(Map<String, dynamic> details) {
   ];
 }
 
+/// The earliest of [releases] for each kind. Nothing else decides whether a
+/// film is out, and TMDB lists hundreds of dates for some.
+List<FilmRelease> firstOfEachKind(List<FilmRelease> releases) {
+  final first = <int, FilmRelease>{};
+  for (final release in releases) {
+    final known = first[release.type];
+    if (known == null || release.date.isBefore(known.date)) {
+      first[release.type] = release;
+    }
+  }
+  return first.values.toList();
+}
+
 /// How long after cinemas a film can be watched at home in France, when
 /// TMDB has no digital date for it.
 const cinemaToHome = Duration(days: 120);

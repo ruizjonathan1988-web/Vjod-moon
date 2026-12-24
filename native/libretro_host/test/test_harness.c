@@ -16,15 +16,18 @@
 #include <windows.h>
 static void msleep(int ms) { Sleep(ms); }
 static int make_dir(const char *path) { return _mkdir(path); }
+static int remove_dir(const char *path) { return _rmdir(path); }
 #else
 #include <pthread.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 static void msleep(int ms) {
   struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
   nanosleep(&ts, NULL);
 }
 static int make_dir(const char *path) { return mkdir(path, 0755); }
+static int remove_dir(const char *path) { return rmdir(path); }
 #endif
 
 static int g_failures;
@@ -1761,16 +1764,15 @@ static void test_option_value_outlives_set_option(const char *core_path,
 }
 
 // ---------------------------------------------------------------------------
-// Regression test for the truncated-SRAM-file fix: sram_load used to ignore
-// fread's return value, so a .srm shorter than the core's declared SAVE_RAM
-// size silently left the tail of the buffer at whatever retro_init put
-// there instead of reporting anything. It now logs a warning through
-// cb.log_message on a short read (and stays silent on a full one).
+// A .srm shorter than the SAVE_RAM size the core declares is ordinary:
+// Genesis Plus GX and mGBA announce the largest size they support until the
+// first frame runs. cb.message is what the player reads on screen, so a short
+// read belongs in the log only.
 // ---------------------------------------------------------------------------
 
 // The core's own load path (SET_ROTATION, etc.) logs unconditionally, so the
-// signal to look for is specifically the sram_load warning, not "was
-// log_message called at all".
+// signal to look for is specifically the sram_load line, not "was message
+// called at all".
 static int g_saw_sram_warning;
 
 static void on_log_message(void *user, const char *message) {
@@ -1780,10 +1782,10 @@ static void on_log_message(void *user, const char *message) {
   }
 }
 
-static void test_truncated_sram_warns(const char *core_path,
-                                      const char *rom_path,
-                                      const char *work_dir) {
-  printf("truncated SRAM file logs a warning:\n");
+static void test_short_sram_is_quiet(const char *core_path,
+                                     const char *rom_path,
+                                     const char *work_dir) {
+  printf("a short SRAM file does not bother the player:\n");
 
   // The stub core's SAVE_RAM is 64 bytes (see stub_core.c); write far fewer
   // so sram_load's fread comes back short.
@@ -1805,7 +1807,7 @@ static void test_truncated_sram_warns(const char *core_path,
   int rc = lh_load(host, core_path, rom_path, work_dir, work_dir,
                    "sramtruncgame", NULL, NULL, 0, &av);
   CHECK(rc == 0, "core loads with a truncated SRAM file present");
-  CHECK(g_saw_sram_warning, "a short SRAM read is logged");
+  CHECK(!g_saw_sram_warning, "a short SRAM read is not shown on screen");
   lh_destroy(host);
 
   // A full-length file must load quietly - no false positives on the
@@ -1824,6 +1826,239 @@ static void test_truncated_sram_warns(const char *core_path,
   CHECK(rc == 0, "core loads with a full-length SRAM file present");
   CHECK(!g_saw_sram_warning, "a full-length SRAM read stays quiet");
   lh_destroy(host2);
+}
+
+// ---------------------------------------------------------------------------
+// La pile du jeu (.srm) : rangée dès la pause, jamais à moitié écrite, jamais
+// réécrite pour rien. Quand le nom du jeu contient « pile », le cœur d'essai
+// avance le premier octet de la sienne à chaque appui sur START.
+// ---------------------------------------------------------------------------
+
+static atomic_int g_sram_not_written;
+static atomic_int g_sram_not_read;
+
+static void on_sram_message(void *user, const char *message) {
+  (void)user;
+  if (!message) return;
+  if (strstr(message, "n'a pas pu être enregistrée")) g_sram_not_written++;
+  if (strstr(message, "n'a pas pu être lue")) g_sram_not_read++;
+}
+
+static int srm_first_byte(const char *path) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return -1;
+  int c = fgetc(f);
+  fclose(f);
+  return c;
+}
+
+static void tap_start(lh_host *host) {
+  lh_set_input(host, 0, 1 << RETRO_DEVICE_ID_JOYPAD_START);
+  msleep(100);
+  lh_set_input(host, 0, 0);
+  msleep(100);
+}
+
+// La pause que pose le menu, le temps que la pile soit rangée.
+static void open_menu(lh_host *host) {
+  lh_pause(host);
+  msleep(200);
+}
+
+static void close_menu(lh_host *host) {
+  lh_resume(host);
+  msleep(50);
+}
+
+// Le jeu annonce une nouvelle cadence en route : sans la suivre, il tournerait
+// trop vite ou trop lentement jusqu'à la fin de la partie.
+static void test_timing_change_is_followed(const char *core_path,
+                                           const char *work_dir) {
+  printf("un changement de cadence en plein jeu est suivi:\n");
+  char rom[1024];
+  snprintf(rom, sizeof(rom), "%s/jeu_cadence.rom", work_dir);
+  write_rom(rom, "cadence");
+  lh_host *host = lh_create(LH_FORMAT_RGBA8888, make_callbacks());
+  lh_av_info av;
+  CHECK(lh_load(host, core_path, rom, work_dir, work_dir, "cadencegame", NULL,
+                NULL, 0, &av) == 0,
+        "le jeu se charge");
+  CHECK(av.fps > 59.0, "il annonce 60 images par seconde");
+  lh_start(host);
+  msleep(500);
+  g_frames_ready = 0;
+  msleep(1000);
+  const int frames = g_frames_ready;
+  CHECK(frames > 5 && frames < 30, "puis tourne à la cadence demandée ensuite");
+  lh_speed_info speed;
+  CHECK(lh_speed_stats(host, &speed) == 0 && speed.fps == 15.0,
+        "la mesure de vitesse juge sur cette cadence");
+  lh_destroy(host);
+}
+
+static void test_sram_is_kept(const char *core_path, const char *work_dir) {
+  printf("la pile du jeu est rangée sans jamais risquer l'ancienne:\n");
+  char rom[1024];
+  char srm[1024];
+  char tmp[1032];
+  snprintf(rom, sizeof(rom), "%s/jeu_pile.rom", work_dir);
+  snprintf(srm, sizeof(srm), "%s/pilegame.srm", work_dir);
+  snprintf(tmp, sizeof(tmp), "%s.tmp", srm);
+  write_rom(rom, "pile");
+  remove(srm);
+  remove_dir(tmp);
+
+  lh_callbacks cb = make_callbacks();
+  cb.message = on_sram_message;
+  lh_host *host = lh_create(LH_FORMAT_RGBA8888, cb);
+  lh_av_info av;
+  CHECK(lh_load(host, core_path, rom, work_dir, work_dir, "pilegame", NULL,
+                NULL, 0, &av) == 0,
+        "le jeu à pile se charge");
+  lh_start(host);
+  tap_start(host);
+  open_menu(host);
+  CHECK(srm_first_byte(srm) == 1, "ouvrir le menu range la pile");
+
+  // Reprendre une sauvegarde VJOD remet aussi sa pile, tout de suite.
+  uint8_t state[256];
+  const size_t state_size = lh_serialize_size(host);
+  CHECK(state_size <= sizeof(state) &&
+            lh_serialize(host, state, state_size) == 0,
+        "la partie est sauvegardée avec sa pile");
+  close_menu(host);
+  tap_start(host);
+  open_menu(host);
+  CHECK(srm_first_byte(srm) == 2, "le joueur sauvegarde ensuite dans le jeu");
+  CHECK(lh_unserialize(host, state, state_size) == 0, "il reprend la première");
+  CHECK(srm_first_byte(srm) == 1, "la pile de cette sauvegarde est rangée");
+
+  // Une marque dans le fichier montre s'il est réécrit.
+  FILE *f = fopen(srm, "wb");
+  if (f) {
+    fputc(77, f);
+    fclose(f);
+  }
+  close_menu(host);
+  open_menu(host);
+  CHECK(srm_first_byte(srm) == 77, "une pile inchangée n'est pas réécrite");
+
+  // Plus moyen d'écrire : un dossier a pris le nom du fichier provisoire.
+  CHECK(make_dir(tmp) == 0, "l'écriture est rendue impossible");
+  close_menu(host);
+  tap_start(host);
+  open_menu(host);
+  CHECK(srm_first_byte(srm) == 77, "une écriture ratée laisse l'ancienne pile");
+  CHECK(g_sram_not_written == 1, "le joueur est prévenu, une seule fois");
+  // Il rouvre le menu pour quitter : c'est là qu'il faut le lui redire.
+  close_menu(host);
+  open_menu(host);
+  CHECK(g_sram_not_written == 2, "et de nouveau au menu suivant");
+
+  remove_dir(tmp);
+  lh_stop(host);
+  lh_destroy(host);
+  CHECK(srm_first_byte(srm) == 2, "quitter range ce que la pause n'a pas pu");
+  remove(srm);
+
+  // Une pile qu'on n'a pas pu lire n'est pas remplacée par une neuve.
+  CHECK(make_dir(srm) == 0, "la pile est rendue illisible");
+  host = lh_create(LH_FORMAT_RGBA8888, cb);
+  CHECK(lh_load(host, core_path, rom, work_dir, work_dir, "pilegame", NULL,
+                NULL, 0, &av) == 0,
+        "le jeu se charge quand même");
+  CHECK(g_sram_not_read == 1, "le joueur sait que sa pile n'a pas été lue");
+  lh_start(host);
+  tap_start(host);
+  lh_stop(host);
+  lh_destroy(host);
+  CHECK(g_sram_not_written == 2, "et rien n'essaie de la remplacer");
+  remove_dir(srm);
+  remove(rom);
+}
+
+static long file_size(const char *path) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return -1;
+  fseek(f, 0, SEEK_END);
+  const long size = ftell(f);
+  fclose(f);
+  return size;
+}
+
+// Avant la première image, un cœur comme Genesis Plus GX annonce la plus grande
+// pile possible. La ranger alors ferait croire, au lancement suivant, que le
+// joueur a sauvegardé dans le jeu.
+static void test_sram_waits_for_first_frame(const char *core_path,
+                                            const char *work_dir) {
+  printf("la pile attend la première image:\n");
+  char rom[1024];
+  char srm[1024];
+  snprintf(rom, sizeof(rom), "%s/jeu_pilevariable.rom", work_dir);
+  snprintf(srm, sizeof(srm), "%s/varpile.srm", work_dir);
+  write_rom(rom, "pile");
+  lh_callbacks cb = make_callbacks();
+  lh_av_info av;
+
+  // Jamais joué : démarré, mis en pause aussitôt, puis quitté. Si une image a
+  // eu le temps de tourner, la pile a déjà sa vraie taille : c'est bon aussi.
+  remove(srm);
+  lh_host *host = lh_create(LH_FORMAT_RGBA8888, cb);
+  CHECK(lh_load(host, core_path, rom, work_dir, work_dir, "varpile", NULL,
+                NULL, 0, &av) == 0,
+        "le jeu se charge");
+  lh_start(host);
+  lh_pause(host);
+  msleep(200);
+  CHECK(file_size(srm) <= 8, "Accueil pendant le chargement n'écrit pas de "
+                             "remplissage");
+  lh_destroy(host);
+  CHECK(file_size(srm) <= 8, "quitter sans jouer non plus");
+  remove(srm);
+  host = lh_create(LH_FORMAT_RGBA8888, cb);
+  lh_load(host, core_path, rom, work_dir, work_dir, "varpile", NULL, NULL, 0,
+          &av);
+  lh_destroy(host);
+  CHECK(file_size(srm) == -1, "chargé sans démarrer, rien n'est écrit");
+
+  // Joué une première fois : la pile prend sa vraie taille.
+  host = lh_create(LH_FORMAT_RGBA8888, cb);
+  lh_load(host, core_path, rom, work_dir, work_dir, "varpile", NULL, NULL, 0,
+          &av);
+  lh_start(host);
+  tap_start(host);
+  open_menu(host);
+  CHECK(file_size(srm) == 8 && srm_first_byte(srm) == 1,
+        "en jeu, la pile est rangée à sa vraie taille");
+  uint8_t state[256];
+  const size_t state_size = lh_serialize_size(host);
+  CHECK(state_size <= sizeof(state) &&
+            lh_serialize(host, state, state_size) == 0,
+        "la partie est sauvegardée");
+  close_menu(host);
+  tap_start(host);
+  lh_destroy(host);
+  CHECK(file_size(srm) == 8 && srm_first_byte(srm) == 2,
+        "le joueur sauvegarde ensuite dans le jeu");
+
+  // Relancé, Accueil avant la première image : le fichier reste le même.
+  host = lh_create(LH_FORMAT_RGBA8888, cb);
+  lh_load(host, core_path, rom, work_dir, work_dir, "varpile", NULL, NULL, 0,
+          &av);
+  lh_start(host);
+  lh_pause(host);
+  msleep(200);
+  CHECK(file_size(srm) == 8 && srm_first_byte(srm) == 2,
+        "Accueil pendant le chargement ne change pas la pile");
+  // La sauvegarde VJOD reprise à ce moment-là apporte bien la sienne.
+  CHECK(lh_unserialize(host, state, state_size) == 0, "la partie est reprise");
+  CHECK(file_size(srm) == 8 && srm_first_byte(srm) == 1,
+        "sa pile est rangée, sans remplissage");
+  lh_destroy(host);
+  CHECK(file_size(srm) == 8 && srm_first_byte(srm) == 1,
+        "et quitter n'y ajoute rien");
+  remove(srm);
+  remove(rom);
 }
 
 // Hardware-render backend stubs.
@@ -1989,6 +2224,8 @@ int main(int argc, char **argv) {
                   vals, 1, &av) == 0,
           "a core requesting a GLES3 context loads");
 
+    CHECK(strstr(g_last_message, "Hardware rendering") == NULL,
+          "the hardware request is not shown to the player");
     CHECK(atomic_load(&g_hw_creates) == 0,
           "no context is created before lh_start");
     CHECK(lh_hw_active(hw) == 0, "lh_hw_active is 0 before the loop starts");
@@ -2697,7 +2934,12 @@ int main(int argc, char **argv) {
   test_rejects_bad_frame(core_path, rom_path, work_dir, "stub_bad_pitch",
                         "badpitchgame", "undersized pitch frame rejected");
 
-  test_truncated_sram_warns(core_path, rom_path, work_dir);
+  test_short_sram_is_quiet(core_path, rom_path, work_dir);
+
+  test_sram_is_kept(core_path, work_dir);
+  test_sram_waits_for_first_frame(core_path, work_dir);
+
+  test_timing_change_is_followed(core_path, work_dir);
 
   // Regression test for the SRAM path traversal fix: game_id flows straight
   // into sram_path (save_dir/game_id.srm), and ultimately originates from a

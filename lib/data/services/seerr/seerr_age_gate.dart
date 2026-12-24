@@ -6,6 +6,7 @@ import '../../../util/parental_filter.dart';
 import '../../models/aggregated_item.dart';
 import '../../models/home_row.dart';
 import '../../utils/blocked_ratings.dart';
+import 'seerr_http_client.dart' show seerrPause;
 
 /// How old a viewer must be for a Seerr title, as TMDB knows it.
 typedef AgeInfo = ({String? certification, List<int> genres});
@@ -69,9 +70,13 @@ bool ageAllows(ParentalFilter filter, AgeInfo info) {
 /// viewer blocked: their rating is looked up once, and until it is known
 /// the title stays hidden.
 class SeerrAgeGate extends ChangeNotifier {
-  SeerrAgeGate(this._lookup);
+  SeerrAgeGate(this._lookup, {bool Function()? paused})
+    : _paused = paused ?? (() => seerrPause.paused(DateTime.now()));
 
   final Future<AgeInfo> Function(String mediaType, int tmdbId) _lookup;
+
+  /// Whether Seerr is being left alone for having been too slow.
+  final bool Function() _paused;
 
   final Map<String, AgeInfo> _known = {};
   final Set<String> _pending = {};
@@ -103,21 +108,60 @@ class SeerrAgeGate extends ChangeNotifier {
 
   void _drain() {
     while (_running < _concurrency && _queue.isNotEmpty) {
+      // Asked now, every title still waiting would fail within the second.
+      if (_paused()) {
+        _resume ??= Timer(const Duration(seconds: 30), () {
+          _resume = null;
+          _drain();
+        });
+        return;
+      }
       final (mediaType, tmdbId) = _queue.removeAt(0);
       _running++;
       _lookup(mediaType, tmdbId)
-          .then((info) => _known['$mediaType:$tmdbId'] = info)
-          .catchError((Object e) {
-            // Left hidden for the session rather than asked about forever.
-            debugPrint('[AgeGate] No rating for $mediaType $tmdbId: $e');
-            return (certification: null, genres: const <int>[]);
-          })
+          .then<void>(
+            (info) => _known['$mediaType:$tmdbId'] = info,
+            onError: (Object e) {
+              debugPrint('[AgeGate] No rating for $mediaType $tmdbId: $e');
+              _askAgainLater(mediaType, tmdbId);
+            },
+          )
           .whenComplete(() {
             _running--;
             _settled();
             _drain();
           });
     }
+  }
+
+  Timer? _resume;
+
+  /// How long a title whose lookup failed waits before each new try. Seerr
+  /// is slow for a moment far more often than for good, and until it answers
+  /// the title stays hidden; past the last one it does for the session,
+  /// rather than being asked about forever.
+  static const _retryAfter = [
+    Duration(seconds: 30),
+    Duration(minutes: 2),
+    Duration(minutes: 10),
+  ];
+  final Map<String, int> _failures = {};
+
+  /// The titles waiting for a new try, by the wait they share.
+  final Map<int, List<(String, int)>> _waiting = {};
+  final Map<int, Timer> _retries = {};
+
+  void _askAgainLater(String mediaType, int tmdbId) {
+    final key = '$mediaType:$tmdbId';
+    final failures = _failures[key] ?? 0;
+    if (failures >= _retryAfter.length) return;
+    _failures[key] = failures + 1;
+    (_waiting[failures] ??= []).add((mediaType, tmdbId));
+    _retries[failures] ??= Timer(_retryAfter[failures], () {
+      _retries.remove(failures);
+      _queue.addAll(_waiting.remove(failures) ?? const []);
+      _drain();
+    });
   }
 
   Timer? _notify;
@@ -134,6 +178,10 @@ class SeerrAgeGate extends ChangeNotifier {
   @override
   void dispose() {
     _notify?.cancel();
+    _resume?.cancel();
+    for (final timer in _retries.values) {
+      timer.cancel();
+    }
     super.dispose();
   }
 }

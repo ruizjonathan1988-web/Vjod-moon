@@ -1,5 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moonfin/data/services/games/local_games.dart';
 import 'package:moonfin/data/viewmodels/game_system_browse_view_model.dart';
+import 'package:moonfin/util/games/game_lists.dart';
+import 'package:moonfin/util/games/merged_game_library.dart';
 import 'package:server_core/server_core.dart';
 
 // Added on top of the view model's own debounce durations so a wait is
@@ -194,6 +197,98 @@ void main() {
     );
   });
 
+  // R-SILENCE-JEUX-12 : une liste plus courte, comme si les autres jeux
+  // avaient été effacés.
+  test('serveur muet : les jeux de l\'appareil restent, et ça se sait', () async {
+    GameLists.clear();
+    final muet = _FakeGamesApi()..down = true;
+    final vm = GameSystemBrowseViewModel(
+      gamesApi: muet,
+      libraryId: 'retro',
+      systemId: 'atari2600',
+      localGames: () async => [
+        LocalGame(
+          id: 'local:1',
+          path: '/jeux/atari2600/Pitfall.a26',
+          title: 'Pitfall',
+          fileName: 'Pitfall.a26',
+          system: 'atari2600',
+          sizeBytes: 1,
+          modified: DateTime(2026),
+        ),
+      ],
+    );
+    addTearDown(vm.dispose);
+
+    await vm.load();
+    expect(vm.error, isNull);
+    expect(vm.visibleGames.map((game) => game.title), ['Pitfall']);
+    expect(vm.serverMissing, isTrue);
+
+    // « Réessayer » : la liste ne laisse pas la place à une roue.
+    final again = vm.load();
+    expect(vm.loading, isFalse);
+    expect(vm.retrying, isTrue);
+    await again;
+    expect(vm.serverMissing, isTrue);
+    expect(vm.retrying, isFalse);
+
+    muet.down = false;
+    await vm.load();
+    expect(vm.serverMissing, isFalse);
+    expect(vm.visibleGames, hasLength(3));
+  });
+
+  // B-JEUX-01 : la console s'ouvrait vide, sans le bouton pour en sortir.
+  test('« Appareil » gardé d\'une autre console : une console sans jeu de '
+      'l\'appareil s\'ouvre pleine', () async {
+    GameLists.clear();
+    final local = LocalGame(
+      id: 'local:1',
+      path: '/jeux/atari2600/Pitfall.a26',
+      title: 'Pitfall',
+      fileName: 'Pitfall.a26',
+      system: 'atari2600',
+      sizeBytes: 1,
+      modified: DateTime(2026),
+    );
+    final serverOnly = GameSystemBrowseViewModel(
+      gamesApi: _FakeGamesApi(),
+      libraryId: 'retro',
+      systemId: 'atari2600',
+      localGames: () async => const [],
+      originFilter: GameOriginFilter.device,
+    );
+    addTearDown(serverOnly.dispose);
+    await serverOnly.load();
+    expect(serverOnly.hasBothOrigins, isFalse);
+    expect(serverOnly.visibleGames, hasLength(2));
+
+    // Avec les deux, le choix gardé vaut toujours.
+    final both = GameSystemBrowseViewModel(
+      gamesApi: _FakeGamesApi(),
+      libraryId: 'retro',
+      systemId: 'atari2600',
+      localGames: () async => [local],
+      originFilter: GameOriginFilter.device,
+    );
+    addTearDown(both.dispose);
+    await both.load();
+    expect(both.visibleGames.map((game) => game.title), ['Pitfall']);
+
+    // « Serveur », et il ne répond plus : les jeux de l'appareil restent.
+    final offline = GameSystemBrowseViewModel(
+      gamesApi: _FakeGamesApi()..down = true,
+      libraryId: 'retro',
+      systemId: 'atari2600',
+      localGames: () async => [local],
+      originFilter: GameOriginFilter.server,
+    );
+    addTearDown(offline.dispose);
+    await offline.load();
+    expect(offline.visibleGames.map((game) => game.title), ['Pitfall']);
+  });
+
   test('unsupported servers expose a stable error state', () async {
     final unsupported = GameSystemBrowseViewModel(
       gamesApi: null,
@@ -213,6 +308,7 @@ class _FakeGamesApi extends GamesApi {
   _FakeGamesApi({List<GameSummary>? games}) : games = games ?? _defaultGames;
 
   int detailRequests = 0;
+  bool down = false;
   final List<GameSummary> games;
 
   static const _defaultGames = [
@@ -236,12 +332,14 @@ class _FakeGamesApi extends GamesApi {
   Future<List<GameSummary>> getGames(
     String libraryId, {
     String? system,
-  }) async =>
-      // Unmodifiable, not a growable spread copy: the view model's defensive
-      // copy (List<GameSummary>.of(...)) has no regression coverage
-      // otherwise, since a growable list here would silently tolerate a
-      // caller that mutated or held onto the API result directly.
-      List.unmodifiable(games);
+  }) async {
+    if (down) throw StateError('coupé');
+    // Unmodifiable, not a growable spread copy: the view model's defensive
+    // copy (List<GameSummary>.of(...)) has no regression coverage
+    // otherwise, since a growable list here would silently tolerate a
+    // caller that mutated or held onto the API result directly.
+    return List.unmodifiable(games);
+  }
 
   @override
   Future<List<GameSystem>> getSystems(String libraryId) async => [

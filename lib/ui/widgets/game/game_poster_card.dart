@@ -52,6 +52,7 @@ class GamePosterCard extends StatefulWidget {
     this.artwork,
     this.onArtworkError,
     this.badge,
+    this.dimmed = false,
   });
 
   final String? imageUrl;
@@ -90,6 +91,10 @@ class GamePosterCard extends StatefulWidget {
   /// Small widget pinned to the top right corner of the art (VJOD: the
   /// « Serveur » / « Appareil » origin badge).
   final Widget? badge;
+
+  /// VJOD : un jeu qu'on n'a pas encore, estompé. Un voile de la couleur du
+  /// fond donne le même gris qu'un `Opacity`, sans un calque par carte.
+  final bool dimmed;
 
   @override
   State<GamePosterCard> createState() => _GamePosterCardState();
@@ -192,8 +197,9 @@ class _GamePosterCardState extends State<GamePosterCard> {
     final baseTextStyle =
         Theme.of(context).textTheme.bodySmall ?? const TextStyle(fontSize: 12);
     final isNeon = ThemeRegistry.active.id == ThemeRegistry.neonPulseId;
+    final titleColor = isNeon ? AppColorScheme.accent : baseTextStyle.color;
     final titleStyle = baseTextStyle.copyWith(
-      color: isNeon ? AppColorScheme.accent : baseTextStyle.color,
+      color: widget.dimmed ? titleColor?.withValues(alpha: 0.62) : titleColor,
       fontWeight: FontWeight.bold,
       fontSize: (baseTextStyle.fontSize ?? 12) + 1,
       shadows: const [Shadow(blurRadius: 4, color: Colors.black54)],
@@ -242,6 +248,12 @@ class _GamePosterCardState extends State<GamePosterCard> {
                             widget.onArtworkError?.call(error);
                             return const SizedBox.shrink();
                           },
+                        ),
+                      if (widget.dimmed)
+                        ColoredBox(
+                          color: AppColorScheme.background.withValues(
+                            alpha: 0.38,
+                          ),
                         ),
                     ],
                   ),

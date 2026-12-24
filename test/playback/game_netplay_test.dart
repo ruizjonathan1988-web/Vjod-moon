@@ -2,8 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/playback/game_netplay.dart';
+import 'package:moonfin/playback/game_netplay_relay.dart';
 import 'package:moonfin/ui/navigation/destinations.dart';
 import 'package:moonfin/ui/screens/games/netplay_sheet.dart';
+
+/// Ma TV : ce que rend la liste des parties, demande après demande.
+class _Rooms extends NetplayRelayApi {
+  _Rooms(this.answers);
+
+  final List<List<NetplayRoom>> answers;
+  int asked = 0;
+
+  @override
+  Future<List<NetplayRoom>?> list() async => answers[asked++];
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -386,6 +398,41 @@ void main() {
       await tester.tap(find.text('Rejoindre'));
       await tester.pumpAndSettle();
       expect(result, const NetplaySetup.join('100.1.2.3', port: 6000));
+    });
+
+    testWidgets('clavier ouvert, écran couché : le champ reste visible',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 360);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+      addTearDown(tester.view.reset);
+      await open(tester);
+      final field = find.byType(TextField);
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(field).bottom, lessThanOrEqualTo(160));
+      expect(tester.getRect(field).top, greaterThanOrEqualTo(0));
+    });
+
+    testWidgets('rejoindre : une partie créée entre-temps est trouvée',
+        (tester) async {
+      final api = _Rooms([
+        const [],
+        const [NetplayRoom(code: '4827', title: 'Course', who: 'Sam')],
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: JoinRoomsSheet(api: api))),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Aucune partie ouverte'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '4827');
+      await tester.tap(find.text('Rejoindre'));
+      await tester.pumpAndSettle();
+      expect(api.asked, 2);
+      // Trouvée : ce jeu-là est sur l'appareil de l'ami, VJOD dit quoi faire.
+      expect(find.textContaining('sur l\'appareil de Sam'), findsOneWidget);
+      expect(find.textContaining('Aucune partie avec ce code'), findsNothing);
     });
 
     testWidgets('un code illisible est signalé et la fenêtre reste',

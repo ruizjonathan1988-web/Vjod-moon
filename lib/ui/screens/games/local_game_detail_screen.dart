@@ -128,7 +128,7 @@ class _LocalGameDetailScreenState extends State<LocalGameDetailScreen> {
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            'Ce jeu n\'est plus sur l\'appareil. Relancez la recherche des '
+            'Ce jeu n\'est plus sur l\'appareil. Relance la recherche des '
             'jeux dans les réglages.',
             textAlign: TextAlign.center,
           ),
