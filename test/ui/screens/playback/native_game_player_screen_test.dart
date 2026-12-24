@@ -1286,7 +1286,7 @@ void main() {
       await tester.tap(find.text('Réglages de l\'émulateur'));
       await tester.pumpAndSettle();
       player.emitButton(7, true); // Droite : la valeur suivante.
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.textContaining('Alternate'), findsOneWidget);
       // Retour deux fois : le menu, puis le jeu.
       player.emitButton(8, true);
@@ -1639,7 +1639,7 @@ void main() {
       player.emitMenuPressed();
       await tester.pumpAndSettle();
       player.emitCoreMessage(avis);
-      await tester.pump();
+      await tester.pumpAndSettle();
       // Dessiné après le menu dans la même pile, donc devant son voile.
       final ordre = tester.allElements.toList();
       expect(

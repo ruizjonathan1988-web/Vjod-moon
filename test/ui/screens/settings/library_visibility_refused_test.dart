@@ -43,6 +43,8 @@ class _Views extends Fake implements UserViewsRepository {
 /// Médiathèque masquée pendant que le serveur ne répond pas : l'interrupteur
 /// revient en arrière, et l'appli dit pourquoi, page fermée comprise.
 void main() {
+  // `appRouter`, lu plus bas, en créerait un vrai à la place.
+  TestWidgetsFlutterBinding.ensureInitialized();
   const refused =
       'Réglage pas enregistré : le serveur ne répond pas. Réessaie.';
   late _Views views;
