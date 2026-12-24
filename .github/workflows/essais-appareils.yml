@@ -56,6 +56,17 @@ jobs:
       - if: steps.appli.outputs.cache-hit != 'true'
         run: flutter pub get
 
+      # Maven refuse les machines qui lui demandent trop : ce qui a déjà été
+      # téléchargé resserve.
+      - if: steps.appli.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-essai-${{ matrix.appareil }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
+          restore-keys: gradle-essai-
+
       # L'appli est construite avant de démarrer l'appareil, pour ne pas le
       # laisser attendre.
       - name: Construire l'appli d'essai
