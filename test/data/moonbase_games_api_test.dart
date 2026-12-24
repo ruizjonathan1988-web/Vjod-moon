@@ -292,12 +292,16 @@ void main() {
       List.generate(10 * _SlowLine.pieceSize, (i) => i % 251),
     );
 
-    MoonbaseGamesApi over(_SlowLine line) => MoonbaseGamesApi(
-      Dio()..httpClientAdapter = line,
-      () => 'http://redstar.example:8101',
-      () => 'test-token',
-      ServerType.jellyfin,
-    );
+    MoonbaseGamesApi over(_SlowLine line) {
+      final dio = Dio()..httpClientAdapter = line;
+      dio.interceptors.add(redirectInterceptor(dio));
+      return MoonbaseGamesApi(
+        dio,
+        () => 'http://redstar.example:8101',
+        () => 'test-token',
+        ServerType.jellyfin,
+      );
+    }
 
     test('it dies half way: given up a minute later, not a quarter of an '
         'hour', () {
@@ -340,16 +344,34 @@ void main() {
         expect(line.dropped, isFalse);
       });
     });
+
+    test('the server has moved: the save sent on to its new address makes it '
+        'too', () {
+      fakeAsync((async) {
+        final line = _SlowLine(movedTo: 'https://redstar.example/save');
+        var saved = false;
+        unawaited(
+          over(line).putSave('zelda', save).then((_) => saved = true),
+        );
+        async.elapse(const Duration(minutes: 2));
+        expect(saved, isTrue);
+        expect(line.received.toBytes(), save);
+        expect(line.dropped, isFalse);
+      });
+    });
   });
 }
 
 /// A line that carries 8 KB a second, until it dies for good.
 class _SlowLine implements HttpClientAdapter {
-  _SlowLine({this.diesAt});
+  _SlowLine({this.diesAt, this.movedTo});
 
   static const pieceSize = 64 * 1024;
 
   final int? diesAt;
+
+  /// Where the first request is told to go instead.
+  String? movedTo;
   final received = BytesBuilder();
   bool dropped = false;
 
@@ -370,6 +392,17 @@ class _SlowLine implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     unawaited(cancelFuture?.then((_) => dropped = true));
+    if (movedTo case final address?) {
+      movedTo = null;
+      await requestStream!.drain<void>();
+      return ResponseBody.fromString(
+        '',
+        308,
+        headers: {
+          'location': [address],
+        },
+      );
+    }
     // The only limit Dio's own adapter puts on this part.
     final limit = options.sendTimeout;
     final carried = _carry(requestStream!);
