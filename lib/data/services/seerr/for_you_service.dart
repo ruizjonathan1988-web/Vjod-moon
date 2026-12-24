@@ -45,10 +45,20 @@ class ForYouService {
   /// The titles requested this session, as [forYouKey] keys.
   Set<String> get requestedKeys => Set.unmodifiable(_requested);
 
+  bool isRequested(String mediaType, int tmdbId) =>
+      _requested.contains(forYouKey(mediaType, tmdbId));
+
   /// Remembers a request so the title stays out of For You and shows as
   /// requested on the cards already drawn.
   void markRequested(String mediaType, int tmdbId) {
     if (_requested.add(forYouKey(mediaType, tmdbId))) {
+      requestedChanges.value++;
+    }
+  }
+
+  /// The request was taken back: the title can be asked for again.
+  void unmarkRequested(String mediaType, int tmdbId) {
+    if (_requested.remove(forYouKey(mediaType, tmdbId))) {
       requestedChanges.value++;
     }
   }

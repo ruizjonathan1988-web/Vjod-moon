@@ -6,12 +6,14 @@ import 'package:get_it/get_it.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
+import 'package:moonfin/data/services/seerr/for_you_service.dart';
 import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/seerr_preferences.dart';
 import 'package:moonfin/ui/screens/seerr/bientot_screen.dart';
 import 'package:moonfin/ui/screens/vjod/catalogue_screen.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_shelf.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_widgets.dart';
 import 'package:server_core/server_core.dart';
 
@@ -123,6 +125,7 @@ void main() {
       () async => seerr,
     );
     MaTvClient.forgetCache();
+    ForYouService.instance.reset();
     maTvDown = false;
     channels = [];
     replayDown = false;
@@ -295,6 +298,35 @@ void main() {
     await settle(tester);
     expect(find.text('Réessayer'), findsNothing);
     expect(find.text('Film de la suite'), findsWidgets);
+  }, () => MockClient(maTv)));
+
+  testWidgets('une demande faite sur la fiche se voit sur l’affiche au retour', (
+    tester,
+  ) => http.runWithClient(() async {
+    await open(tester);
+    await pick(tester, 'Bientôt');
+    Finder on(String label) => find.descendant(
+      of: find.byType(VjodShelfPoster),
+      matching: find.text(label),
+    );
+    expect(on('À demander'), findsOneWidget);
+
+    // La fiche s'ouvre par-dessus, le film y est demandé, puis Retour.
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+    navigator.push(
+      MaterialPageRoute<void>(builder: (_) => const SizedBox.expand()),
+    );
+    await settle(tester);
+    ForYouService.instance.markRequested('movie', 2);
+    navigator.pop();
+    await settle(tester);
+    expect(on('Demandé'), findsOneWidget);
+    expect(on('À demander'), findsNothing);
+
+    // Demande annulée : de nouveau à demander.
+    ForYouService.instance.unmarkRequested('movie', 2);
+    await settle(tester);
+    expect(on('À demander'), findsOneWidget);
   }, () => MockClient(maTv)));
 
   testWidgets('la télé du moment est relue, sans un mot si Ma TV se tait', (

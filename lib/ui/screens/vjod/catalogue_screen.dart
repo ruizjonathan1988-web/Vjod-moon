@@ -13,6 +13,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
+import '../../../data/services/seerr/for_you_service.dart';
 import '../../../data/services/vjod/catalogue_availability.dart';
 import '../../../data/services/vjod/direct_hub.dart';
 import '../../../data/services/vjod/ma_tv.dart';
@@ -167,6 +168,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   void initState() {
     super.initState();
     XtreamCatalog.loaded.addListener(_onIptvAnswers);
+    ForYouService.instance.requestedChanges.addListener(_regroup);
     unawaited(_load(_firstPages));
     unawaited(_loadTv());
     _whileSeen.every(const Duration(minutes: 4), _refreshTv);
@@ -378,6 +380,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       n.dispose();
     }
     XtreamCatalog.loaded.removeListener(_onIptvAnswers);
+    ForYouService.instance.requestedChanges.removeListener(_regroup);
     _iptvRedraw?.cancel();
     super.dispose();
   }
@@ -450,6 +453,8 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   CatalogueAvailability _availabilityOf(SeerrDiscoverItem item) => catalogueAvailability(
     seerrStatus: item.mediaInfo?.status,
     hasIptv: providerCopyNow(series: widget.isTv, tmdbId: '${item.id}') != null,
+    // La liste, chargée avant, ignore encore ce qui vient d'être demandé.
+    askedHere: ForYouService.instance.isRequested(_mediaType, item.id),
   );
 
   /// Simple mode: « Regarder » on an IPTV film plays it at once; anything

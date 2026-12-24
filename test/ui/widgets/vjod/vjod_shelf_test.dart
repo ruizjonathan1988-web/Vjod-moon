@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/ui/screens/vjod/catalogue_screen.dart' show cataloguePills;
+import 'package:moonfin/ui/widgets/vjod/vjod_card_lines.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_shelf.dart';
 
 void main() {
@@ -168,6 +169,64 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     }
     expect(tapped, ['c', 'c']);
+  });
+
+  // Un bouton sous cent affiches : construit d'avance, il attirerait la
+  // sélection si l'étagère suivante n'existait pas encore.
+  testWidgets('seules les étagères proches existent, et la flèche gardée appuyée n’en saute aucune', (tester) async {
+    final nodes = [for (var i = 0; i < 100; i++) FocusNode()];
+    final scroll = ScrollController();
+    addTearDown(() {
+      scroll.dispose();
+      for (final n in nodes) {
+        n.dispose();
+      }
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VjodCardPage(
+            controller: scroll,
+            margin: 20,
+            cacheExtent: 500,
+            parts: [
+              VjodShelves(
+                kind: VjodShelfKind.series,
+                width: 760,
+                cardWidth: 150,
+                minGap: 26,
+                scale: 1,
+                lit: true,
+                nodes: nodes,
+                card: (i) => VjodShelfPoster(
+                  kind: VjodShelfKind.series,
+                  imageUrl: null,
+                  title: 'Titre $i',
+                  width: 150,
+                  scale: 1,
+                  focusNode: nodes[i],
+                  autofocus: i == 0,
+                  onTap: () {},
+                ),
+              ),
+              TextButton(onPressed: () {}, child: const Text('Voir plus')),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(VjodShelfPoster, skipOffstage: false).evaluate().length, lessThan(30));
+    final columns = tester.widget<VjodShelfLine>(find.byType(VjodShelfLine).first).count;
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+    for (var line = 1; line < (100 / columns).ceil(); line++) {
+      for (var i = 0; i < 4; i++) {
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowDown);
+      }
+      expect(nodes.indexWhere((n) => n.hasFocus), line * columns, reason: 'une étagère par image');
+      await tester.pump();
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
   });
 
   testWidgets('sans sélection, seul ce qui n’est pas prêt porte un mot', (tester) async {
