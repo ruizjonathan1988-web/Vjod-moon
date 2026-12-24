@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/repositories/seerr_repository.dart';
+import '../../../data/services/seerr/for_you_service.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
 import '../../../data/viewmodels/seerr_browse_view_model.dart';
 import '../../../preference/preference_constants.dart';
@@ -59,6 +60,13 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
   final _prefs = GetIt.instance<UserPreferences>();
   SeerrDiscoverItem? _focusedItem;
 
+  /// How many times the rest was read without being asked for, to fill a grid
+  /// too short to scroll. Past [_maxAutoMore], or once a read fails, a button
+  /// under the grid takes over until the next list.
+  int _autoMore = 0;
+  static const _maxAutoMore = 5;
+  bool _moreByHand = false;
+
   double get _cardWidth {
     final size = _prefs.resolveScreenPosterSize(UserPreferences.seerrPosterSize);
     return size.portraitHeight * (2 / 3);
@@ -71,6 +79,7 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
     super.initState();
     _scrollController.addListener(_onScroll);
     _prefs.addListener(_onChanged);
+    ForYouService.instance.requestedChanges.addListener(_onChanged);
     _init();
   }
 
@@ -99,7 +108,8 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
 
   void _onScroll() {
     final vm = _vm;
-    if (vm == null) return;
+    // After a failure, « Réessayer » reads on.
+    if (vm == null || vm.state.moreError != null) return;
     final pos = _scrollController.position;
     if (pos.pixels >= pos.maxScrollExtent - 600) {
       vm.loadMore();
@@ -112,17 +122,26 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
     _vm?.removeListener(_onChanged);
     _vm?.dispose();
     _prefs.removeListener(_onChanged);
+    ForYouService.instance.requestedChanges.removeListener(_onChanged);
     _scrollController.dispose();
     super.dispose();
   }
 
   void _onChanged() {
     if (mounted) {
+      final state = _vm?.state;
+      if (state != null && state.isLoading) {
+        _autoMore = 0;
+        _moreByHand = false;
+      } else if (state?.moreError != null) {
+        _moreByHand = true;
+      }
       setState(() {});
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final vm = _vm;
         if (vm == null ||
+            _moreByHand ||
             vm.state.isLoading ||
             vm.state.isLoadingMore ||
             !vm.state.canLoadMore) {
@@ -130,9 +149,13 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
         }
         if (!_scrollController.hasClients) return;
         final pos = _scrollController.position;
-        if (pos.maxScrollExtent <= 0) {
-          vm.loadMore();
+        if (pos.maxScrollExtent > 0) return;
+        if (_autoMore >= _maxAutoMore) {
+          setState(() => _moreByHand = true);
+          return;
         }
+        _autoMore++;
+        vm.loadMore();
       });
     }
   }
@@ -178,7 +201,8 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
   Widget _buildBody() {
     final l10n = AppLocalizations.of(context);
     final vm = _vm;
-    if (_initializing || vm == null || (vm.state.isLoading && vm.state.items.isEmpty)) {
+    if (_initializing || vm == null || ((vm.state.isLoading || vm.state.isLoadingMore) &&
+            vm.state.items.isEmpty)) {
       final cardWidth = _cardWidth;
       return SkeletonLibraryGrid(
         cardWidth: cardWidth,
@@ -216,11 +240,30 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
     final l10n = AppLocalizations.of(context);
     if (s.items.isEmpty) {
       return Center(
-        child: Text(
-          l10n.noResults,
-          style: TextStyle(
-            color: AppColorScheme.onSurface.withValues(alpha: 0.7),
-          ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              l10n.noResults,
+              style: TextStyle(
+                color: AppColorScheme.onSurface.withValues(alpha: 0.7),
+              ),
+            ),
+            // Only so many pages are read in one go: the rest is a press away.
+            if (s.canLoadMore) ...[
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: () {
+                  // The button goes away while it reads.
+                  if (_allLetterFocusNode.context != null) {
+                    _allLetterFocusNode.requestFocus();
+                  }
+                  _vm?.loadMore();
+                },
+                child: Text(l10n.showMore),
+              ),
+            ],
+          ],
         ),
       );
     }
@@ -292,7 +335,7 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
                     width: double.infinity,
                     aspectRatio: 2 / 3,
                     seerrMediaType: item.mediaType,
-                    seerrStatus: item.mediaInfo?.status,
+                    seerrStatus: item.shownStatus,
                     focusColor: resolvedFocusColor,
                     cardFocusExpansion: cardExpansion,
                     suppressFocusGlow: suppressFocusGlow,
@@ -313,7 +356,8 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
                         ? null
                         : () {
                             setState(() => _focusedItem = item);
-                            if (index >= s.items.length - 8) {
+                            if (index >= s.items.length - 8 &&
+                                s.moreError == null) {
                               _vm?.loadMore();
                             }
                           },
@@ -347,6 +391,35 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
                   ),
                 ),
               ),
+            // Stays while it reads, so a remote keeps its place on it.
+            if (_moreByHand && s.currentPage < s.totalPages)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  child: Column(
+                    children: [
+                      if (s.moreError case final error?) ...[
+                        Text(
+                          describeError(error, l10n),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: AppColorScheme.onSurface.withValues(
+                              alpha: 0.7,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      ElevatedButton(
+                        onPressed: () => _vm?.loadMore(),
+                        child: Text(
+                          s.moreError != null ? l10n.retry : l10n.showMore,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
           ],
         );
       },
@@ -360,7 +433,7 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
     if (item.voteAverage != null && item.voteAverage! > 0) {
       parts.add('★ ${item.voteAverage!.toStringAsFixed(1)}');
     }
-    final status = item.mediaInfo?.status;
+    final status = item.shownStatus;
     if (status == 4 || status == 5) {
       parts.add(l10n?.seerrAvailableStatus ?? 'Available');
     } else if (status == 2 || status == 3) {
@@ -550,7 +623,7 @@ class _MetadataRow extends StatelessWidget {
       );
     }
 
-    final status = item.mediaInfo?.status;
+    final status = item.shownStatus;
     if (status == 4 || status == 5) {
       children.add(_statusBadge(l10n.seerrAvailableStatus, AppColorScheme.statusAvailable));
     } else if (status == 2 || status == 3) {
@@ -1028,7 +1101,8 @@ class _SeerrSortDialogState extends State<_SeerrSortDialog> {
             Divider(color: AppColorScheme.onSurface.withAlpha(20)),
             ...vm.sortOptions.map((option) {
               final base = option.value.split('.').first;
-              final isSelected = s.sortBy.value.split('.').first == base;
+              final isSelected =
+                  vm.sortApplies && s.sortBy.value.split('.').first == base;
               final isAsc = s.sortBy.value.endsWith('.asc');
               return _radioTile(
                 label: option.label,

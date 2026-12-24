@@ -38,15 +38,22 @@ class ForYouService {
   /// requested soon enough, but until the next fetch they'd come back.
   final Set<String> _requested = {};
 
+  /// Titles whose last request was cancelled or declined this session: a list
+  /// read before still calls them requested.
+  final Set<String> _unrequested = {};
+
   /// Seerr's own number for each of those requests, and its title.
   final Map<int, String> _requestIds = {};
 
-  /// Counts the requests made this session, for the home screen to mark
+  /// Counts the requests made or dropped this session, for the home screen to mark
   /// the cards it already shows.
   final ValueNotifier<int> requestedChanges = ValueNotifier(0);
 
   /// The titles requested this session, as [forYouKey] keys.
   Set<String> get requestedKeys => Set.unmodifiable(_requested);
+
+  /// The titles no longer requested, as [forYouKey] keys.
+  Set<String> get unrequestedKeys => Set.unmodifiable(_unrequested);
 
   bool isRequested(String mediaType, int tmdbId) =>
       _requested.contains(forYouKey(mediaType, tmdbId));
@@ -56,9 +63,42 @@ class ForYouService {
   void markRequested(String mediaType, int tmdbId, {int? requestId}) {
     final key = forYouKey(mediaType, tmdbId);
     if (requestId != null) _requestIds[requestId] = key;
-    if (_requested.add(key)) {
+    final dropped = _unrequested.remove(key);
+    if (_requested.add(key) || dropped) requestedChanges.value++;
+  }
+
+  /// The request was cancelled or declined and none is left on the title: it stops
+  /// showing as requested and may come back in For You.
+  void forgetRequested(String mediaType, int tmdbId) {
+    final key = forYouKey(mediaType, tmdbId);
+    _requestIds.removeWhere((_, title) => title == key);
+    final marked = _requested.remove(key);
+    if (_unrequested.add(key) || marked) requestedChanges.value++;
+  }
+
+  /// Seerr still counts a request on the title, read since: what it says shows
+  /// again.
+  void noteStillRequested(String mediaType, int tmdbId) {
+    if (_unrequested.remove(forYouKey(mediaType, tmdbId))) {
       requestedChanges.value++;
     }
+  }
+
+  /// [status] as a card should show it: a title asked for since the list was
+  /// read is requested, one whose request was dropped since no longer is,
+  /// whatever Seerr said then.
+  int? shownStatus(int? status, String mediaType, int tmdbId) {
+    final key = forYouKey(mediaType, tmdbId);
+    if (_unrequested.contains(key) &&
+        (status == SeerrMediaStatus.pending ||
+            status == SeerrMediaStatus.processing)) {
+      return null;
+    }
+    return SeerrMediaStatus.hasDot(status) ||
+            status == SeerrMediaStatus.blocklisted ||
+            !_requested.contains(key)
+        ? status
+        : SeerrMediaStatus.pending;
   }
 
   /// A request was cancelled or declined: its title can be asked for again,
@@ -82,6 +122,7 @@ class ForYouService {
     _cache.clear();
     _inflight.clear();
     _requested.clear();
+    _unrequested.clear();
     _requestIds.clear();
   }
 
@@ -404,6 +445,16 @@ class ForYouService {
       strength: plays >= 2 ? 1.35 : 1,
     );
   }
+}
+
+extension SeerrShownStatus on SeerrDiscoverItem {
+  /// This title's status with what was asked for since it was read, see
+  /// [ForYouService.shownStatus].
+  int? get shownStatus => ForYouService.instance.shownStatus(
+    mediaInfo?.status,
+    mediaType ?? (title == null && name != null ? 'tv' : 'movie'),
+    id,
+  );
 }
 
 /// What one round of Seerr calls brought back, for every row built on it.

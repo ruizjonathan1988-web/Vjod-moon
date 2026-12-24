@@ -31,13 +31,15 @@ abstract final class VjodCollectionService {
   /// (Séries Disney+ stopped near 50 titles: only those with 100 votes or
   /// more), the same search goes on without the vote threshold, so the whole
   /// catalogue follows, the best known first. Titles already shown are left
-  /// to the caller to skip.
+  /// to the caller to skip. Without [relax] it stops there: the viewer chose
+  /// how many votes a title needs.
   static Future<SeerrDiscoverPage?> fetchBrowsePage(
     SeerrRepository repo,
     VjodCollection collection, {
     int page = 1,
+    bool relax = true,
   }) async {
-    final rest = relaxedCollection(collection);
+    final rest = relax ? relaxedCollection(collection) : null;
     if (rest == null) return fetchPage(repo, collection, page: page);
     final first = await fetchPage(repo, collection, page: 1);
     final strictPages = first == null ? 0 : (first.results.isEmpty ? 0 : first.totalPages);
@@ -61,6 +63,93 @@ abstract final class VjodCollectionService {
       totalResults: more.totalResults,
     );
   }
+
+  /// [collection] narrowed by what the viewer picked under « Trier et
+  /// filtrer », or null when the two rule each other out (French only, among
+  /// the Korean series). What isn't picked stays as the collection has it.
+  ///
+  /// TMDB can't ask for « any of these genres, and that one »: a collection
+  /// made of any of several genres only sends the picked ones, and the caller
+  /// keeps the titles of the collection ([anyOfGenres]).
+  static VjodCollection? narrowed(
+    VjodCollection collection, {
+    String? sortBy,
+    Set<int> genreIds = const {},
+    String? language,
+    String? status,
+    int? voteAverageGte,
+    int? voteCountGte,
+    int? runtimeGte,
+    int? runtimeLte,
+    String? dateGte,
+    String? dateLte,
+  }) {
+    final choices = <Object?>[
+      sortBy, ([...genreIds]..sort()).join(','), language, status,
+      voteAverageGte, voteCountGte, runtimeGte, runtimeLte, dateGte, dateLte,
+    ];
+    if (choices.every((c) => c == null || c == '')) return collection;
+    final q = collection.query;
+    if (language != null && q.language != null && language != q.language) {
+      return null;
+    }
+    if (status != null &&
+        q.status != null &&
+        !status.split('|').contains(q.status)) {
+      return null;
+    }
+    T? later<T extends Comparable<Object>>(T? a, T? b) =>
+        a == null || (b != null && b.compareTo(a) > 0) ? b : a;
+    T? sooner<T extends Comparable<Object>>(T? a, T? b) =>
+        a == null || (b != null && b.compareTo(a) < 0) ? b : a;
+    // Sorted by title or date, the whole catalogue comes in one go rather than
+    // the well known titles first. By rating, titles with a handful of votes
+    // would lead: they still come after.
+    final votes = q.voteCountGte;
+    final wholeCatalogue =
+        sortBy != null &&
+        !sortBy.startsWith('vote_average') &&
+        (votes ?? 0) > relaxedVoteCount;
+    return VjodCollection(
+      id: '${collection.id}~choix:${choices.map((c) => c ?? '').join(';')}',
+      family: collection.family,
+      titleFr: collection.titleFr,
+      titleEn: collection.titleEn,
+      query: VjodQuery(
+        mediaType: q.mediaType,
+        genre: genreIds.isEmpty
+            ? q.genre
+            : {
+                if (q.genre != null && anyOfGenres(collection).isEmpty)
+                  ...q.genre!.split(','),
+                for (final id in genreIds) '$id',
+              }.join(','),
+        keyword: q.keyword,
+        studio: q.studio,
+        network: q.network,
+        language: language ?? q.language,
+        voteAverageGte: later<num>(
+          q.voteAverageGte,
+          voteAverageGte,
+        )?.toDouble(),
+        voteCountGte:
+            voteCountGte ?? (wholeCatalogue ? relaxedVoteCount : votes),
+        runtimeGte: later<num>(q.runtimeGte, runtimeGte)?.toInt(),
+        runtimeLte: sooner<num>(q.runtimeLte, runtimeLte)?.toInt(),
+        dateGte: later<String>(q.dateGte, dateGte),
+        dateLte: sooner<String>(q.dateLte, dateLte),
+        status: q.status ?? status,
+        sortBy: sortBy ?? q.sortBy,
+      ),
+    );
+  }
+
+  /// The genres of which [collection] takes any one, empty when it asks for
+  /// all of its genres or for none.
+  static Set<int> anyOfGenres(VjodCollection collection) => {
+    if (collection.query.genre case final genre? when genre.contains('|'))
+      for (final id in genre.split('|')) int.parse(id),
+  };
 
   /// [collection] without its threshold on the number of votes (a few still
   /// asked, to leave out empty pages), or null when it has none to drop. A
