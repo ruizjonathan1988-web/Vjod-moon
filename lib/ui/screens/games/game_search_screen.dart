@@ -119,7 +119,12 @@ class _GameSearchScreenState extends State<GameSearchScreen> {
     // la plus lente ait répondu.
     final read = await VjodGameShelvesLoader.searchItems(
       sources,
-      onProgress: (items, left) => show(items, left: left),
+      // La dernière console finie n'est pas la fin : seul le retour dit s'il en
+      // manque. Le prendre pour une réussite retirait « Réessayer » un instant
+      // et envoyait la sélection sur les jeux après un nouvel échec.
+      onProgress: (items, left) {
+        if (left > 0) show(items, left: left);
+      },
     );
     show(read.items, missing: read.missing);
   }
