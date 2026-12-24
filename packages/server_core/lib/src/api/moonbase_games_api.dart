@@ -330,8 +330,15 @@ class MoonbaseGamesApi implements GamesApi {
     return '$_base/Moonfin/EmulatorJS/player.html?$query';
   }
 
+  /// The saves still on their way, by game.
+  final Map<String, Future<void>> _landing = {};
+
   @override
   Future<List<int>?> getSave(String gameId, {String kind = 'state'}) async {
+    // A game reopened before its save has landed would resume the one before.
+    while (kind == 'state' && _landing.containsKey(gameId)) {
+      await _landing[gameId];
+    }
     try {
       final response = await _dio.get<List<int>>(
         '/Moonfin/Games/Saves/${Uri.encodeComponent(gameId)}',
@@ -353,6 +360,17 @@ class MoonbaseGamesApi implements GamesApi {
     List<int> data, {
     String kind = 'state',
   }) async {
+    final sending = _send(gameId, data, kind);
+    if (kind != 'state') return sending;
+    final landed = _landing[gameId] = sending.then((_) {}, onError: (_) {});
+    try {
+      await sending;
+    } finally {
+      if (identical(_landing[gameId], landed)) _landing.remove(gameId);
+    }
+  }
+
+  Future<void> _send(String gameId, List<int> data, String kind) async {
     await uploadWhileMoving(
       data,
       (upload) => _dio.put(
