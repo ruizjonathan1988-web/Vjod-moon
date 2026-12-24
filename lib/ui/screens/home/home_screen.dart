@@ -115,6 +115,7 @@ import '../../../data/services/vjod/iptv_progress.dart';
 import '../../../util/startup_timeline.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart' show currentProviderCatalog;
 import '../../widgets/vjod/vjod_whats_new.dart';
+import '../vjod/noel_screen.dart' show maybeShowNoel;
 import '../vjod/vjod_year_screen.dart' show maybeShowVjodYear;
 import '../vjod_tv/ma_tv_replay_screen.dart' show openReplayCard, resumeReplay;
 import '../vjod_tv/ma_tv_open.dart';
@@ -274,6 +275,8 @@ class _HomeShellState extends State<_HomeShell>
           await maybeShowVjodWhatsNew(context);
           // De mi-décembre à mi-janvier : « Ton année VJOD est prête ! ».
           if (mounted) await maybeShowVjodYear(context);
+          // Pendant les fêtes, une fois par jour : « Joyeux Noël ».
+          if (mounted) await maybeShowNoel(context);
         }());
       }
     });
