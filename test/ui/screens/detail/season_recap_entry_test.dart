@@ -29,6 +29,8 @@ class MockItemDetailViewModel extends Mock implements ItemDetailViewModel {
   // No IPTV copies of the title.
   @override
   List<XtreamTitle> get providerCopies => const [];
+  @override
+  int get libraryHeight => 0;
 }
 class MockPluginSyncService extends Mock implements PluginSyncService {}
 class MockSeerrPreferences extends Mock implements SeerrPreferences {}
