@@ -25,6 +25,13 @@ class _MockSeerrRepository extends Mock implements SeerrRepository {}
 /// Le module du serveur : [status] tant qu'il ne répond pas (404 : absent).
 class _Plugin implements HttpClientAdapter {
   int? status;
+
+  /// Le profil gardé par le serveur ; [profileStatus] quand il ne se lit pas.
+  Map<String, dynamic> profile = {};
+  int? profileStatus;
+
+  /// Les profils envoyés par l'appareil.
+  final sentProfiles = <Map<String, dynamic>>[];
   final requests = <String>[];
 
   @override
@@ -40,9 +47,18 @@ class _Plugin implements HttpClientAdapter {
     if (path.endsWith('/Moonfin/Settings/Stream')) {
       return Completer<ResponseBody>().future;
     }
+    if (path.contains('/Settings/Resolved/') && profileStatus != null) {
+      return ResponseBody.fromString('', profileStatus!);
+    }
+    if (options.method == 'POST' && path.contains('/Settings/Profile/')) {
+      final sent = jsonDecode(jsonEncode(options.data)) as Map<String, dynamic>;
+      sentProfiles.add(sent['profile'] as Map<String, dynamic>);
+    }
     final Map<String, dynamic> body;
     if (path.endsWith('/Moonfin/Ping')) {
       body = {'installed': true, 'settingsSyncEnabled': true};
+    } else if (path.contains('/Settings/Resolved/')) {
+      body = profile;
     } else if (path.contains('/Moonfin/Settings/')) {
       body = {};
     } else {
@@ -156,6 +172,83 @@ void main() {
     plugin.requests.clear();
     expect(await service.askAgain(client), isFalse);
     expect(plugin.requests, isEmpty);
+  });
+
+  test('un réglage changé pendant le silence est gardé, puis envoyé', () async {
+    final before = prefs.homeSectionsConfig;
+    // Un autre appareil a changé la mise au point des cartes.
+    plugin.profile = {
+      'fullScreenRows': false,
+      'cardFocusExpansion': false,
+      'homeSections': [for (final c in before) c.toJson()],
+    };
+    final hidden = before.firstWhere((c) => c.enabled).stableId;
+    await prefs.set(UserPreferences.fullScreenRows, true);
+    await prefs.setHomeSectionsConfig([
+      for (final c in before)
+        c.stableId == hidden ? c.copyWith(enabled: false) : c,
+    ]);
+
+    plugin.status = null;
+    await service.askAgain(client);
+    await pumpEventQueue();
+
+    expect(prefs.get(UserPreferences.fullScreenRows), isTrue);
+    expect(
+      prefs.homeSectionsConfig.firstWhere((c) => c.stableId == hidden).enabled,
+      isFalse,
+    );
+    // Le reste vient du serveur, et rien de vieux ne lui est renvoyé.
+    expect(prefs.get(UserPreferences.cardFocusExpansion), isFalse);
+    expect(sent(), greaterThan(read()));
+    expect(read(), greaterThanOrEqualTo(0));
+    for (final profile in plugin.sentProfiles) {
+      expect(profile['fullScreenRows'], isTrue);
+      expect(profile['cardFocusExpansion'], isFalse);
+    }
+  });
+
+  test('sans changement ici, le profil du serveur s’applique', () async {
+    plugin.profile = {'fullScreenRows': true, 'cardFocusExpansion': false};
+    plugin.status = null;
+    await service.askAgain(client);
+
+    expect(prefs.get(UserPreferences.fullScreenRows), isTrue);
+    expect(prefs.get(UserPreferences.cardFocusExpansion), isFalse);
+  });
+
+  test('un profil illisible part dans les signalements, une fois', () async {
+    plugin
+      ..status = null
+      ..profileStatus = 500;
+    Future<List<MaTvReport>> reports() async {
+      await pumpEventQueue();
+      return MaTvReports.instance.pending();
+    }
+
+    for (var ask = 1; ask < 5; ask++) {
+      await service.askAgain(client);
+    }
+    expect(await reports(), isEmpty);
+    for (var ask = 5; ask < 12; ask++) {
+      await service.askAgain(client);
+    }
+    expect((await reports()).single.message, contains('illisibles : 500'));
+    expect(sent(), -1, reason: 'rien ne part avant d’avoir lu');
+  });
+
+  test('un serveur qui n’a jamais eu le module n’est pas signalé', () async {
+    await prefs.set(
+      UserPreferences.pluginSyncInitializedForServer('srv1'),
+      false,
+    );
+    plugin.status = 500;
+    for (var ask = 0; ask < 5; ask++) {
+      await service.askAgain(client);
+    }
+    expect(service.answeredAt, isNotNull);
+    await pumpEventQueue();
+    expect(await MaTvReports.instance.pending(), isEmpty);
   });
 
   test('la connexion à Seerr n’envoie pas les réglages d’avant', () async {

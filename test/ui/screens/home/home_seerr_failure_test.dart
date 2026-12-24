@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -14,6 +15,7 @@ import 'package:moonfin/data/services/home_row_cache_store.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/row_data_source.dart';
 import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
+import 'package:moonfin/data/services/vjod/ma_tv_reports.dart';
 import 'package:moonfin/data/viewmodels/media_bar_view_model.dart';
 import 'package:moonfin/preference/home_section_config.dart';
 import 'package:moonfin/preference/preference_constants.dart';
@@ -70,6 +72,10 @@ class _Seerr extends Fake implements SeerrRepository {
 
   @override
   bool isAvailable = true;
+
+  /// Seerr est réglé sur le serveur, même si ce compte n'y a pas accès.
+  @override
+  bool serverReportsEnabled = false;
 
   @override
   Future<void> ensureInitialized({bool force = false}) async {}
@@ -199,6 +205,24 @@ void main() {
       ..isAvailable = false;
     await vm.load(preserveExisting: true);
     expect(shown(), unorderedEquals(_seerrRows));
+  });
+
+  test('un compte sans accès à Seerr : un seul signalement, qui dit la vraie raison', () {
+    fakeAsync((async) {
+      seerr
+        ..isAvailable = false
+        ..serverReportsEnabled = true;
+      unawaited(vm.load());
+      async.elapse(const Duration(minutes: 13));
+
+      var reports = const <MaTvReport>[];
+      unawaited(MaTvReports.instance.pending().then((r) => reports = r));
+      async.flushMicrotasks();
+      expect(
+        reports.single.message,
+        'Seerr : ce compte n\'est pas connecté',
+      );
+    });
   });
 
   test('elles partent quand Seerr répond qu\'il n\'y a plus rien', () async {

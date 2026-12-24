@@ -117,6 +117,34 @@ void main() {
     expect(seerr.asked, hasLength(3));
   });
 
+  test('un serveur muet ne passe pas pour une envie qui ne donne rien', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final store = PreferenceStore();
+    await store.init();
+    final items = _Items()..down = true;
+    GetIt.instance
+      ..registerSingleton<UserPreferences>(UserPreferences(store))
+      ..registerSingleton<SeerrPreferences>(SeerrPreferences(store, _Session()))
+      ..registerSingleton<MediaServerClient>(_Client(items))
+      ..registerLazySingletonAsync<SeerrRepository>(() async => _Seerr());
+    final evening = TonightAnswers(
+      company: TonightCompany.alone,
+      time: TonightTime.evening,
+      mood: TonightMood.laugh,
+      at: DateTime.now(),
+    );
+
+    final silent = await TonightService.instance.load(evening);
+    expect(silent.result.picks, isEmpty);
+    expect(silent.serverSilent, isTrue);
+
+    // Une médiathèque vide a répondu, elle.
+    items.down = false;
+    final empty = await TonightService.instance.load(evening);
+    expect(empty.result.picks, isEmpty);
+    expect(empty.serverSilent, isFalse);
+  });
+
   group('ce que la personne a regardé', () {
     late _Items items;
     setUp(() => items = _Items());

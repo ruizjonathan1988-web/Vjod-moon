@@ -769,40 +769,58 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _noteFailure(HomeSectionConfig cfg, Object error) {
-    _gaveNothing[cfg.stableId] = cfg;
-    _retryEmptySectionsSoon();
+  /// Whether the source known as [key], which just gave nothing, hasn't given
+  /// anything for [_failingTooLong].
+  bool _silentTooLong(String key) {
     // With no server at all, the app says so itself.
     if (GetIt.instance.isRegistered<ConnectivityService>() &&
         !GetIt.instance<ConnectivityService>().canReachServer) {
-      _failingSince.remove(cfg.stableId);
-      return;
+      _failingSince.remove(key);
+      return false;
     }
-    final since = _failingSince.putIfAbsent(cfg.stableId, clock.now);
-    if (clock.now().difference(since) < _failingTooLong) return;
-    final rows = _rowsForConfig(
-      _rows,
-      cfg,
-    ).where((r) => r.items.isNotEmpty).toList();
+    final since = _failingSince.putIfAbsent(key, clock.now);
+    return clock.now().difference(since) >= _failingTooLong;
+  }
+
+  void _markOutdated(Iterable<HomeRow> rows) {
+    final known = _outdatedRowIds.length;
+    _outdatedRowIds.addAll([
+      for (final row in rows)
+        if (row.items.isNotEmpty) row.id,
+    ]);
+    if (_outdatedRowIds.length != known) notifyListeners();
+  }
+
+  void _noteFailure(HomeSectionConfig cfg, Object error) {
+    _gaveNothing[cfg.stableId] = cfg;
+    _retryEmptySectionsSoon();
+    if (!_silentTooLong(cfg.stableId)) return;
+    final rows = _rowsForConfig(_rows, cfg).toList();
+    // One word for all the rows of Seerr: it answers, it has no way in.
+    final notConnected = error is _SeerrNotConnected;
     final name =
-        rows.firstOrNull?.title ??
-        cfg.pluginDisplayText ??
+        rows.firstWhereOrNull((r) => r.items.isNotEmpty)?.title ??
+        _placeholderForConfig(cfg)?.title ??
         cfg.type.serializedName;
     final reason = error.toString().replaceAll(
-      RegExp(r'https?://\S+'),
+      RegExp(
+        r"https?://\S+|(?<=host lookup: )'[^']*'|(?<=address = )[^,\s]+",
+      ),
       '(adresse)',
     );
     MaTvReports.instance.report(
       MaTvReport(
         kind: 'error',
         where: 'accueil',
-        message: '« $name » : pas de réponse depuis plus de 10 min\n$reason',
+        message: notConnected
+            ? 'Seerr : ce compte n\'est pas connecté'
+            : '« $name » : pas de réponse depuis plus de 10 min\n$reason',
       ),
-      key: 'accueil|${cfg.stableId}',
+      key: notConnected
+          ? 'accueil|seerr-connexion'
+          : 'accueil|${cfg.stableId}',
     );
-    final known = _outdatedRowIds.length;
-    _outdatedRowIds.addAll([for (final row in rows) row.id]);
-    if (_outdatedRowIds.length != known) notifyListeners();
+    _markOutdated(rows);
   }
 
   /// Whether a freshly fetched row gives way to the one already on screen.
@@ -1161,7 +1179,6 @@ class HomeViewModel extends ChangeNotifier {
         try {
           sectionRows = await _loadConfig(cfg, forceRefresh: forceRefresh);
           if (_disposedVjod || _kidsMode != kids) return;
-          _noteAnswer(cfg);
         } catch (e) {
           if (_disposedVjod || _kidsMode != kids) return;
           failed = true;
@@ -1183,12 +1200,16 @@ class HomeViewModel extends ChangeNotifier {
         // An empty answer from a discovery row that was showing titles is
         // most likely a source that didn't answer: the row stays, and the
         // section is asked again shortly.
-        if (!failed && sectionRows.every((r) => r.items.isEmpty)) {
-          final keepsRow = keepsRowsOnEmpty(
-            type: cfg.type,
-            hasVisibleRow: _rowsForConfig(_rows, cfg)
-                .any((r) => !r.isLoading && r.items.isNotEmpty),
-          );
+        final empty = !failed && sectionRows.every((r) => r.items.isEmpty);
+        final keepsRow =
+            empty &&
+            keepsRowsOnEmpty(
+              type: cfg.type,
+              hasVisibleRow: _rowsForConfig(_rows, cfg)
+                  .any((r) => !r.isLoading && r.items.isNotEmpty),
+            );
+        if (!failed && !keepsRow) _noteAnswer(cfg);
+        if (empty) {
           // The banner is drawn elsewhere: its section never has a row.
           if (!_emptyIsMeaningful.contains(cfg.type) &&
               cfg.type != HomeSectionType.mediaBar) {
@@ -1197,7 +1218,13 @@ class HomeViewModel extends ChangeNotifier {
               _retryEmptySectionsSoon();
             }
           }
-          if (keepsRow) return;
+          if (keepsRow) {
+            // Nothing proves a failure: the row says it, the reports don't.
+            if (_silentTooLong(cfg.stableId)) {
+              _markOutdated(_rowsForConfig(_rows, cfg));
+            }
+            return;
+          }
         }
         final currentConfigs = _prefs.activeHomeSectionConfigs;
         final isStillActive = currentConfigs.any((c) => c.stableId == cfg.stableId);
@@ -3965,7 +3992,14 @@ class HomeViewModel extends ChangeNotifier {
     final existing = _rows.firstWhereOrNull((r) => r.id == 'resume');
     _continueIncomplete = resumeRow == null || nextUpRow == null;
     if (_continueIncomplete) _retryEmptySectionsSoon();
+    if (resumeRow != null || nextUpRow != null) {
+      _failingSince.remove('resume');
+      if (_outdatedRowIds.remove('resume')) notifyListeners();
+    }
     if (resumeRow == null && nextUpRow == null) {
+      if (_silentTooLong('resume') && existing != null) {
+        _markOutdated([existing]);
+      }
       // A place that never had a title in it would spin until the next visit.
       if (existing != null && existing.items.isEmpty) {
         _rows = List.of(_rows)..remove(existing);
@@ -4150,6 +4184,13 @@ class HomeViewModel extends ChangeNotifier {
     );
   }
 
+  /// Seerr said that it is there but that this account has no way in, or it
+  /// said nothing at all.
+  static Never _seerrMissing(SeerrRepository repo) =>
+      throw repo.serverReportsEnabled
+      ? const _SeerrNotConnected()
+      : StateError('Seerr did not sign in');
+
   Future<List<HomeRow>> _loadSeerrRow(
     SeerrRowType type,
     String title,
@@ -4159,7 +4200,7 @@ class HomeViewModel extends ChangeNotifier {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       final seerrPrefs = GetIt.instance<SeerrPreferences>();
       await repo.ensureInitialized();
-      if (!repo.isAvailable) throw StateError('Seerr did not sign in');
+      if (!repo.isAvailable) _seerrMissing(repo);
 
       final blockNsfw = seerrPrefs.blockNsfw;
       final limit = seerrPrefs.fetchLimit.limit;
@@ -4959,7 +5000,7 @@ class HomeViewModel extends ChangeNotifier {
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
-      if (!repo.isAvailable) throw StateError('Seerr did not sign in');
+      if (!repo.isAvailable) _seerrMissing(repo);
       final seerrPrefs = GetIt.instance<SeerrPreferences>();
 
       final user = await repo.getCurrentUser();
@@ -7247,4 +7288,12 @@ Future<void> _loadLocalGamesQuickly() async {
       RommStore.preload(),
     ]).timeout(const Duration(seconds: 2));
   } catch (_) {}
+}
+
+/// Seerr is set up on the server, but not for this Jellyfin account.
+class _SeerrNotConnected implements Exception {
+  const _SeerrNotConnected();
+
+  @override
+  String toString() => 'Seerr : compte pas connecté';
 }

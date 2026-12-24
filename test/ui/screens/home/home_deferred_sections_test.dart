@@ -360,6 +360,36 @@ void main() {
     });
   });
 
+  test('une rangée gardée malgré des réponses vides dit qu\'elle n\'est pas à jour', () {
+    fakeAsync((async) {
+      silent = {idOf(2), idOf(4)};
+      final vm = model(
+        cached: [
+          for (var n = 0; n < 8; n++)
+            if (n != 4) populated(idOf(n)),
+        ],
+      );
+      HomeRow row() => vm.rows.firstWhere((r) => r.id == idOf(2));
+
+      unawaited(vm.load());
+      async.elapse(const Duration(minutes: 3));
+      expect(row().items, isNotEmpty);
+      expect(vm.isOutdated(row()), isFalse);
+
+      async.elapse(const Duration(minutes: 10));
+      expect(vm.isOutdated(row()), isTrue);
+      expect(
+        [for (final r in vm.rows) if (vm.isOutdated(r)) r.id],
+        [idOf(2)],
+        reason: 'une rangée qui n\'a rien à montrer ne dit rien',
+      );
+
+      silent.clear();
+      async.elapse(const Duration(minutes: 10));
+      expect(vm.isOutdated(row()), isFalse);
+    });
+  });
+
   test('rien n\'est redemandé tant que l\'Accueil est caché', () {
     fakeAsync((async) {
       broken.add(idOf(2));

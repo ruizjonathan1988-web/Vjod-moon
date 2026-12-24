@@ -21,6 +21,52 @@ class _Client extends Fake implements MediaServerClient {
   String? get userId => 'moi';
 }
 
+class _Views extends Fake implements UserViewsApi {
+  @override
+  Future<Map<String, dynamic>> getUserViews({bool includeHidden = false}) async =>
+      {
+        'Items': [
+          {'Id': 'films', 'Name': 'Films', 'CollectionType': 'movies'},
+        ],
+      };
+}
+
+/// Une médiathèque dont tous les films sont classés [rating].
+class _Films implements ItemsApi {
+  String rating = 'R';
+
+  @override
+  dynamic noSuchMethod(Invocation call) => Future<Map<String, dynamic>>.value({
+    'TotalRecordCount': 1,
+    'Items': [
+      {
+        'Id': 'film',
+        'Name': 'Film',
+        'Type': 'Movie',
+        'OfficialRating': rating,
+        'BackdropImageTags': ['fond'],
+      },
+    ],
+  });
+}
+
+class _Images implements ImageApi {
+  @override
+  dynamic noSuchMethod(Invocation call) => 'http://maison/image';
+}
+
+/// Un serveur en bonne santé.
+class _Healthy extends _Client {
+  @override
+  final UserViewsApi userViewsApi = _Views();
+
+  @override
+  final _Films itemsApi = _Films();
+
+  @override
+  final ImageApi imageApi = _Images();
+}
+
 class _Scope extends Fake implements LibraryScopeService {
   @override
   Future<List<String>> retainPermitted(Iterable<String> ids) async =>
@@ -59,6 +105,20 @@ void main() {
 
     await prefs.set(UserPreferences.mediaBarMode, UserPreferences.mediaBarModeOff);
     expect(await repository.loadItems(), isA<MediaBarDisabled>());
+  });
+
+  test('rien pour l’âge permis : pas de Une, et pas de panne annoncée', () async {
+    GetIt.instance.registerSingleton<UserPreferences>(prefs);
+    final server = _Healthy();
+    final repository = MediaBarRepository(server, prefs);
+    GetIt.instance.registerSingleton<MediaBarRepository>(repository);
+
+    await prefs.set(UserPreferences.blockedParentalRatings, 'R');
+    expect(await repository.loadItems(), isA<MediaBarDisabled>());
+
+    // Le même tirage, une fois permis, se montre.
+    await prefs.set(UserPreferences.blockedParentalRatings, '');
+    expect(await repository.loadItems(), isA<MediaBarReady>());
   });
 
   test('après une panne, la Une d’avant reste puis se remet à jour seule', () async {
