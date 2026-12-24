@@ -1,14 +1,12 @@
 import 'dart:convert';
-import 'dart:io';
-import 'dart:isolate';
 
-import 'package:path_provider/path_provider.dart';
+import 'package:flutter/foundation.dart';
 
-import '../../util/platform_detection.dart';
 import '../models/aggregated_item.dart';
 import '../models/home_row.dart';
+import 'kept_text.dart';
 
-/// Persists the home rows to a single JSON file so a cold start can paint
+/// Persists the home rows as a single JSON text so a cold start can paint
 /// cached content immediately, then revalidate in the background.
 ///
 /// Single-slot: only the last-written (server + section config) signature is
@@ -38,22 +36,15 @@ class HomeRowCacheStore {
   static bool _keeps(HomeRow row) =>
       !isTimeBound(row.rowType) && row.id != _sportLiveRowId;
 
-  Future<File> _file() async {
-    final dir = PlatformDetection.isAppleTV
-        ? await getApplicationCacheDirectory()
-        : await getApplicationSupportDirectory();
-    return File('${dir.path}/$_fileName');
-  }
-
   /// Returns the cached rows for [cacheKey], or null on any miss (no file,
   /// signature mismatch, another format, too old, corrupt, or empty).
   Future<List<HomeRow>?> read(String cacheKey) async {
     try {
-      final file = await _file();
-      if (!file.existsSync()) return null;
-      final raw = await file.readAsString();
-      // The cache file can be hundreds of KB; keep JSON off the UI isolate.
-      final decoded = await Isolate.run(() => jsonDecode(raw));
+      final raw = await KeptText.read(_fileName);
+      if (raw == null) return null;
+      // The cache can be hundreds of KB; keep JSON off the UI isolate. A
+      // browser has no other isolate: there, `compute` runs it in place.
+      final decoded = await compute<String, Object?>(jsonDecode, raw);
       if (decoded is! Map<String, dynamic>) return null;
       if (decoded['key'] != cacheKey || decoded['format'] != _format) {
         return null;
@@ -81,7 +72,8 @@ class HomeRowCacheStore {
         );
       }
       return rows.isEmpty ? null : rows;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[Home] Kept rows not read: $e');
       return null;
     }
   }
@@ -120,16 +112,19 @@ class HomeRowCacheStore {
   Future<void> _clear(String cacheKey) async {
     try {
       if (await read(cacheKey) == null) return;
-      await (await _file()).delete();
-    } catch (_) {}
+      await KeptText.delete(_fileName);
+    } catch (e) {
+      debugPrint('[Home] Kept rows not dropped: $e');
+    }
   }
 
   Future<void> _writeEnvelope(Map<String, Object> envelope) async {
     try {
-      final payload = await Isolate.run(() => jsonEncode(envelope));
-      final file = await _file();
-      await file.writeAsString(payload, flush: true);
-    } catch (_) {}
+      final payload = await compute<Object?, String>(jsonEncode, envelope);
+      await KeptText.write(_fileName, payload);
+    } catch (e) {
+      debugPrint('[Home] Rows not kept: $e');
+    }
   }
 
   Map<String, dynamic> _rowToJson(HomeRow row) => {

@@ -37,6 +37,7 @@ import '../../data/services/download_notification_service.dart';
 import '../../data/services/topshelf_service.dart';
 import '../../data/services/tv_channels_service.dart';
 import '../../data/services/watch_next_service.dart';
+import '../../data/services/kept_text.dart';
 import '../../data/services/media_server_client_factory.dart';
 import '../../data/services/achievements_service.dart';
 import '../../data/services/plugin_sync_service.dart';
@@ -45,6 +46,7 @@ import '../../data/services/remote_search_session.dart';
 import '../../data/services/server_messages_service.dart';
 import '../../data/services/socket_handler.dart';
 import '../../data/services/user_data_sync.dart';
+import '../../data/services/vjod/ma_tv_reports.dart';
 import '../../di/modules/app_module.dart';
 import '../../di/modules/playback_module.dart';
 import '../../di/modules/server_module.dart';
@@ -60,6 +62,7 @@ import '../../preference/user_preferences.dart';
 import '../../syncplay/syncplay_manager.dart';
 import '../../util/fullscreen_helper.dart';
 import '../../util/platform_detection.dart';
+import '../../util/startup_timeline.dart';
 import '../../util/focus/gamepad/gamepad_key_synthesizer.dart';
 import '../store/authentication_preferences.dart';
 import '../store/authentication_store.dart';
@@ -319,6 +322,7 @@ class SessionRepository {
 
     setActiveServerClient(client);
     resetUserScopedSingletons();
+    KeptText.signedIn();
     setActiveStreamResolver(client);
     _cancelSocketIdleTimer();
     // A headless boot has no UI to serve, and car browse, playback, and
@@ -437,6 +441,7 @@ class SessionRepository {
     }
 
     await _pluginSyncService.syncOnLogin(client, serverId: serverId);
+    StartupTimeline.mark('Réglages du serveur lus');
 
     // Register the FCM token now that a session exists, and push the current
     // notification prefs so defaults reach the plugin. Startup registration
@@ -456,6 +461,7 @@ class SessionRepository {
       username: username ?? user.name,
       password: password,
     );
+    if (_pluginSyncService.seerrAvailable) StartupTimeline.mark('Seerr prêt');
     if (seerrCameUp) {
       homeRefreshBus.requestNowOrAfterNavigation(newSectionsOnly: true);
     }
@@ -551,6 +557,16 @@ class SessionRepository {
     _remoteSearch?.close();
     final serverId = _activeServerId;
     final userId = _activeUserId;
+    // First, so that nothing failing below leaves it undone.
+    final forgotten = KeptText.signedOut().then<void>(
+      (_) {},
+      onError: (Object e, StackTrace stack) => MaTvReports.instance.crash(
+        e,
+        stack,
+        where: 'web',
+        during: 'mémoire de l’Accueil non effacée à la déconnexion',
+      ),
+    );
 
     _cancelSocketIdleTimer();
     _socketSuspended = false;
@@ -598,6 +614,7 @@ class SessionRepository {
       resetActiveStreamResolver();
       clearAutoDownloadForSignOut();
     }
+    await forgotten;
 
     await _authPrefs.setLastServerId('');
     await _authPrefs.setLastUserId('');
