@@ -11,6 +11,7 @@ import 'package:moonfin/data/models/aggregated_item.dart';
 import 'package:moonfin/data/models/home_row.dart';
 import 'package:moonfin/data/repositories/multi_server_repository.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
+import 'package:moonfin/data/services/home_highlights.dart';
 import 'package:moonfin/data/services/home_row_cache_store.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/row_data_source.dart';
@@ -100,7 +101,28 @@ class _Seerr extends Fake implements SeerrRepository {
   @override
   Future<SeerrDiscoverPage> getWatchlist({int page = 1}) =>
       _answer(const SeerrDiscoverPage());
+
+  /// Les séries du Top 10, rendues quand le test le décide.
+  final series = Completer<SeerrDiscoverPage>();
+
+  @override
+  Future<List<FilmRelease>> getMovieReleases(int tmdbId) async => const [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => switch (invocation.memberName) {
+    #discoverMovies => Future<SeerrDiscoverPage>.value(_top),
+    #discoverTv => series.future,
+    _ => super.noSuchMethod(invocation),
+  };
 }
+
+const _top = SeerrDiscoverPage(
+  results: [
+    SeerrDiscoverItem(id: 1, title: 'Un', posterPath: '/1.jpg'),
+    SeerrDiscoverItem(id: 2, title: 'Deux', posterPath: '/2.jpg'),
+    SeerrDiscoverItem(id: 3, title: 'Trois', posterPath: '/3.jpg'),
+  ],
+);
 
 /// L'Accueil gardé de la dernière fois, avec les trois rangées de Seerr dont
 /// « vide » veut dire vide.
@@ -139,12 +161,14 @@ void main() {
   late _Seerr seerr;
   late _Cache cache;
   late HomeViewModel vm;
+  late UserPreferences prefs;
+  late SeerrPreferences seerrPrefs;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final store = PreferenceStore();
     await store.init();
-    final prefs = UserPreferences(store);
+    prefs = UserPreferences(store);
     await prefs.setHomeSectionsConfig([
       for (final cfg in HomeSectionConfig.defaults())
         cfg.copyWith(
@@ -159,7 +183,7 @@ void main() {
       UserPreferences.lastExternalRowsRefreshTime,
       DateTime.now().millisecondsSinceEpoch,
     );
-    final seerrPrefs = SeerrPreferences(store, _Session());
+    seerrPrefs = SeerrPreferences(store, _Session());
     await seerrPrefs.setEnabled(true);
 
     sync = _PluginSync();
@@ -228,6 +252,57 @@ void main() {
   test('elles partent quand Seerr répond qu\'il n\'y a plus rien', () async {
     await vm.load();
     expect(shown(), isEmpty);
+  });
+
+  group('Top 10, « Films » et « Séries » dans la même rangée', () {
+    setUp(() async {
+      cache.empty = true;
+      await prefs.setHomeSectionsConfig([
+        for (final cfg in HomeSectionConfig.defaults())
+          cfg.copyWith(enabled: cfg.type == HomeSectionType.top10Movies),
+      ]);
+      await seerrPrefs.setTop10YearBest(true);
+      await vm.load();
+    });
+
+    String? kind() => vm.rows
+        .where((row) => row.id == HomeViewModel.top10MoviesRowId)
+        .map((row) => row.items.last.type)
+        .firstOrNull;
+
+    test('le choix se voit tout de suite, un second appui ne le défait pas', () async {
+      expect(kind(), 'Movie');
+      var redrawn = 0;
+      vm.addListener(() => redrawn++);
+
+      final first = vm.showTop10(series: true);
+      expect(vm.top10ShowsSeries, isTrue);
+      expect(redrawn, 1);
+      final second = vm.showTop10(series: true);
+
+      seerr.series.complete(_top);
+      expect(await Future.wait([first, second]), [true, true]);
+      expect(vm.top10ShowsSeries, isTrue);
+      expect(kind(), 'Series');
+    });
+
+    test('des séries arrivées après un retour sur « Films » ne se posent pas', () async {
+      final series = vm.showTop10(series: true);
+      await vm.showTop10(series: false);
+      seerr.series.complete(_top);
+      await series;
+      expect(vm.top10ShowsSeries, isFalse);
+      expect(kind(), 'Movie');
+    });
+
+    test('sans réponse, le bouton revient sur « Films »', () async {
+      final series = vm.showTop10(series: true);
+      await pumpEventQueue();
+      seerr.series.completeError(TimeoutException('Seerr'));
+      expect(await series, isFalse);
+      expect(vm.top10ShowsSeries, isFalse);
+      expect(kind(), 'Movie');
+    });
   });
 
   // Connexion lente : l'Accueil se charge avant que le serveur ait dit s'il a

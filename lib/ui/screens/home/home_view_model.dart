@@ -4483,13 +4483,25 @@ class HomeViewModel extends ChangeNotifier {
       ThemeRegistry.active.id == ThemeRegistry.vjodId ||
       ThemeRegistry.active.id == ThemeRegistry.ecrinId;
 
-  /// Shows the Top 10 of the other kind in the films' row.
-  Future<void> toggleTop10() async {
-    _top10ShowsSeries = !_top10ShowsSeries;
-    final l10n = currentAppLocalizations();
-    final rows = await _loadTop10Row(l10n, 'movie');
-    if (rows.isNotEmpty) _replaceRowById(rows.single);
+  /// Shows the Top 10 series, or films, in the films' row. The choice shows
+  /// at once: the first time, its titles take a few seconds. False when none
+  /// came, and the row is back to what it was showing.
+  Future<bool> showTop10({required bool series}) async {
+    if (series == _top10ShowsSeries) return true;
+    _top10ShowsSeries = series;
+    notifyListeners();
+    final rows = await _loadTop10Row(currentAppLocalizations(), 'movie');
+    if (rows.isNotEmpty) {
+      _replaceRowById(rows.single);
+      return true;
+    }
+    // Pressed again since: that press answers for itself.
+    if (series != _top10ShowsSeries) return true;
+    _top10ShowsSeries = !series;
+    notifyListeners();
+    return false;
   }
+
   static const top10SeriesRowId = 'top10_series';
   static const surpriseRowId = 'surprise';
 
@@ -4512,9 +4524,30 @@ class HomeViewModel extends ChangeNotifier {
     String section, {
     bool forceRefresh = false,
   }) async {
+    final series = _top10ShowsSeries;
+    final rows = await _loadTop10Of(
+      l10n,
+      section,
+      series: series,
+      forceRefresh: forceRefresh,
+    );
+    // Switched while these were on their way: the row would contradict the
+    // button lit above it.
+    if (_top10Switches && section == 'movie' && series != _top10ShowsSeries) {
+      return _loadTop10Row(l10n, section);
+    }
+    return rows;
+  }
+
+  Future<List<HomeRow>> _loadTop10Of(
+    AppLocalizations l10n,
+    String section, {
+    required bool series,
+    required bool forceRefresh,
+  }) async {
     // The films' row takes the series' place when they share it.
     final switches = _top10Switches && section == 'movie';
-    final mediaType = switches && _top10ShowsSeries ? 'tv' : section;
+    final mediaType = switches && series ? 'tv' : section;
     final isTv = mediaType == 'tv';
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();

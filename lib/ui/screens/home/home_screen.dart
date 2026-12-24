@@ -6437,7 +6437,7 @@ class _ContentRowsState extends State<_ContentRows>
           } else if (item.rawData[HomeViewModel.surpriseFlag] == true) {
             _playSurprise(context, item);
           } else if (item.rawData[HomeViewModel.top10SwitchFlag] == true) {
-            widget.viewModel.toggleTop10();
+            unawaited(_showTop10(series: !widget.viewModel.top10ShowsSeries));
           } else if (item.rawData[HomeViewModel.iptvResumeKey] is Map) {
             _openIptvResume(context, item);
           } else if (item.rawData[HomeViewModel.replayKey] is Map) {
@@ -6935,6 +6935,31 @@ class _ContentRowsState extends State<_ContentRows>
     return left > 0 ? left : null;
   }
 
+  Future<void> _showTop10({required bool series}) async {
+    if (await widget.viewModel.showTop10(series: series) || !mounted) return;
+    FloatingNotification.show(
+      context,
+      'Top 10',
+      series
+          ? vjodText(
+              context,
+              fr: 'Pas de Top 10 des séries pour le moment. Réessaie plus tard.',
+              en: 'No Top 10 series right now. Try again later.',
+              ru: 'Топ-10 сериалов сейчас недоступен. Попробуй позже.',
+              zh: '暂时没有剧集十佳榜单，请稍后再试。',
+            )
+          : vjodText(
+              context,
+              fr: 'Pas de Top 10 des films pour le moment. Réessaie plus tard.',
+              en: 'No Top 10 films right now. Try again later.',
+              ru: 'Топ-10 фильмов сейчас недоступен. Попробуй позже.',
+              zh: '暂时没有电影十佳榜单，请稍后再试。',
+            ),
+      null,
+      icon: Icons.cloud_off_rounded,
+    );
+  }
+
   /// What the mock-up puts in a row's head: the Top 10's Films and Series.
   Widget? _vjodRowTrailing(int rowIndex) {
     final rows = widget.viewModel.homeRows;
@@ -6981,9 +7006,7 @@ class _ContentRowsState extends State<_ContentRows>
         options: [l10n.vjodTabMovies, l10n.vjodTabSeries],
         selected: series ? 1 : 0,
         focusNodes: _top10SwitchFocus,
-        onSelect: (i) {
-          if ((i == 1) != series) unawaited(widget.viewModel.toggleTop10());
-        },
+        onSelect: (i) => unawaited(_showTop10(series: i == 1)),
       ),
     );
   }
