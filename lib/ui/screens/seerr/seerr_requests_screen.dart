@@ -236,6 +236,7 @@ class _SeerrRequestsScreenState extends State<SeerrRequestsScreen>
   void _fillRequests() {
     final vm = _requestsVm;
     if (!mounted || vm == null || !vm.state.hasMore) return;
+    if (vm.state.error != null) return;
     final short = _requestsScroll.hasClients
         ? _requestsScroll.position.maxScrollExtent <= 0
         : vm.state.requests.isEmpty;

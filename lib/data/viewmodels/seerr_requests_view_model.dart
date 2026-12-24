@@ -180,7 +180,10 @@ class SeerrRequestsViewModel extends ChangeNotifier {
 
   Future<void> load({bool isRefresh = false}) async {
     final ticket = ++_loads;
+    if (!isRefresh) _reached = 0;
     _state = _state.copyWith(
+      // Nothing to read on from until the first page is in.
+      hasMore: isRefresh && _state.hasMore,
       isLoadingMore: false,
       isLoading: !isRefresh,
       isRefreshing: isRefresh,
@@ -234,6 +237,7 @@ class SeerrRequestsViewModel extends ChangeNotifier {
 
   Future<void> loadMore() async {
     if (_state.isLoading ||
+        _state.isRefreshing ||
         _state.isLoadingMore ||
         !_state.hasMore ||
         _state.currentUser == null) {

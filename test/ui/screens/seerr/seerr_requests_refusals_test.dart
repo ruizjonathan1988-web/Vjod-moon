@@ -252,6 +252,46 @@ void main() {
     expect(service.shownStatus(null, 'movie', 1), isNull);
   });
 
+  test('filtre changé, première page en panne : la suite n’est pas lue '
+      'sans elle', () async {
+    seerr.total = 75;
+    final vm = SeerrRequestsViewModel(seerr);
+    addTearDown(vm.dispose);
+    await vm.load();
+    await vm.loadMore();
+    seerr.hold = Completer<void>()..future.ignore();
+    seerr.hold!.completeError(StateError('coupure'));
+    await vm.setFilter(SeerrRequestFilter.approved);
+    seerr.hold = null;
+    expect(vm.state.error, isNotNull);
+
+    await vm.loadMore();
+    expect(vm.state.error, isNotNull);
+    expect(vm.state.requests, isEmpty);
+    await vm.load();
+    expect(vm.state.requests.first.id, 1);
+  });
+
+  test('défiler pendant une relecture : ni doublon ni trou', () async {
+    seerr.total = 75;
+    final vm = SeerrRequestsViewModel(seerr);
+    addTearDown(vm.dispose);
+    await vm.load();
+    final reread = seerr.hold = Completer<void>();
+    final refresh = vm.refresh();
+    await pumpEventQueue();
+    final late = seerr.hold = Completer<void>();
+    final first = vm.loadMore();
+    reread.complete();
+    await refresh;
+    final second = vm.loadMore();
+    late.complete();
+    await Future.wait([first, second]);
+    await vm.loadMore();
+    final ids = [for (final r in vm.state.requests) r.id];
+    expect(ids, [for (var i = 1; i <= ids.length; i++) i]);
+  });
+
   test('changer de filtre pendant la lecture : pas de mélange', () async {
     seerr.total = 75;
     final vm = SeerrRequestsViewModel(seerr);
