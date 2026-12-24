@@ -720,7 +720,11 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
         } else if (cmd == 'pause') {
           // VJOD 5.55 : écouteurs débranchés, ou son pas autorisé en fond
           // (là, [_away] s'en charge).
-          if (!_away.isAway) _setPlaying(false);
+          if (_inMultiview) {
+            MaTvMultiviewScreen.goAway();
+          } else if (!_away.isAway) {
+            _setPlaying(false);
+          }
         } else if (cmd == 'stop') {
           _leave();
         }
@@ -778,6 +782,8 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
     // Tout de suite : appli réduite, l'écran ne se ferme qu'au retour.
     _releaseHold();
     _stopEngine();
+    // Écran éteint, ses cases joueraient jusqu'au retour.
+    if (_inMultiview) MaTvMultiviewScreen.goAway();
     nav.popUntil((r) => r == mine || r.isFirst);
     if (mine.isCurrent && nav.canPop()) {
       // Écran éteint, [dispose] attend aussi : la notification et ce qui garde
@@ -1400,6 +1406,10 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
   /// PLAY/PAUSE: the picture stops; it starts again where it stopped, out of
   /// the buffer, so nothing is missed.
   void _playPause() {
+    if (_inMultiview) {
+      MaTvMultiviewScreen.comeBack();
+      return;
+    }
     if (_away.isAway) {
       // Depuis la notification, écran éteint. Sans le droit au son, la lecture
       // reprendra au retour ; des écouteurs branchés depuis le donnent.
@@ -2558,6 +2568,8 @@ class _MaTvPlayerScreenState extends State<MaTvPlayerScreen> with ImmersiveSyste
 
   // ---------------------------------------------------------------- layout
   Future<void> _readSports() async {
+    // Sans cette liste, les scores restent cachés : redemandée si elle a raté.
+    if (MaTvRecorder.last == null) unawaited(MaTvRecorder().list());
     final c = _sportsChoices;
     final data = await _client.sports(kinds: c.kinds, teams: sportServerTeams(c.teams, c.reminders), limit: 60);
     if (!mounted || data == null || _list.isEmpty) return;

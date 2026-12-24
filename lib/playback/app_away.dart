@@ -29,6 +29,15 @@ class AppAway with WidgetsBindingObserver {
     return true;
   }
 
+  /// Le son vient de perdre le droit de jouer, ou « Arrêter » est demandé, appli
+  /// déjà derrière : aucun changement d'état ne le dira.
+  void goAway() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (_away || (state != AppLifecycleState.paused && state != AppLifecycleState.hidden)) return;
+    _away = true;
+    onAway();
+  }
+
   void attach() => WidgetsBinding.instance.addObserver(this);
   void detach() => WidgetsBinding.instance.removeObserver(this);
 

@@ -55,15 +55,21 @@ class ScoreGuard {
   final Set<String> shown;
   final List<MaTvRecording> recordings;
 
-  const ScoreGuard({this.on = true, this.shown = const {}, this.recordings = const []});
+  /// Faux tant que Ma TV n'a pas dit ce qui est enregistré : par prudence, un
+  /// match commencé garde alors son score caché.
+  final bool known;
+
+  const ScoreGuard({this.on = true, this.shown = const {}, this.recordings = const [], this.known = true});
 
   /// Le réglage du profil et la dernière liste d'enregistrements connue.
   factory ScoreGuard.read({MaTvRecordings? recordings}) {
     final p = _prefs;
+    final list = recordings ?? MaTvRecorder.last;
     return ScoreGuard(
       on: p?.get(UserPreferences.vjodSportsHideScores) ?? true,
       shown: splitList(p?.get(UserPreferences.vjodSportsScoresShown) ?? '', '|').toSet(),
-      recordings: (recordings ?? MaTvRecorder.last)?.items ?? const [],
+      recordings: list?.items ?? const [],
+      known: list != null,
     );
   }
 
@@ -75,6 +81,7 @@ class ScoreGuard {
   /// Le score de [e] doit-il rester caché ?
   bool hides(SportEvent e) {
     if (!on || e.state == 'pre' || shown.contains(scoreShownKey(e))) return false;
+    if (!known) return true;
     final mine = [for (final r in recordings) if (recordingHoldsMatch(r, e)) r];
     return mine.isNotEmpty && !mine.any((r) => shown.contains(recordingSeenKey(r.id)));
   }

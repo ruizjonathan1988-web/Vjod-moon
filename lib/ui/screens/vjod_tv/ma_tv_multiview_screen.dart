@@ -6,11 +6,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:get_it/get_it.dart';
 
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_multiview.dart';
+import '../../../playback/app_away.dart';
 import '../../../util/vjod_light.dart';
 import '../../../util/vjod_log.dart';
+import '../../screensaver/screensaver_controller.dart';
 import 'ma_tv_search_screen.dart';
 import 'ma_tv_widgets.dart';
 import 'tv_engine.dart';
@@ -21,6 +24,9 @@ class _Tile {
   bool picture = false;
   String? problem;
   Timer? watchdog;
+
+  /// Un choix périme le précédent, encore en train de s'ouvrir.
+  int ticket = 0;
   final subs = <StreamSubscription<Object?>>[];
 }
 
@@ -30,6 +36,22 @@ class MaTvMultiviewScreen extends StatefulWidget {
   final MaTvChannel first;
   final int tiles;
 
+  /// Le moteur et le serveur des essais.
+  @visibleForTesting
+  static TvEngine Function()? engineForTest;
+  @visibleForTesting
+  static MaTvClient? clientForTest;
+
+  /// L'écran partagé ouvert : la notification est celle du lecteur dessous, qui
+  /// lui passe ses ordres.
+  static _MaTvMultiviewScreenState? _open;
+
+  /// Appli derrière : écouteurs débranchés, ou « Arrêter ».
+  static void goAway() => _open?._away.goAway();
+
+  /// « Lecture » dans la notification, le son étant de nouveau permis.
+  static void comeBack() => _open?._away.comeBack();
+
   const MaTvMultiviewScreen({super.key, required this.channels, required this.first, this.tiles = 2});
 
   @override
@@ -37,9 +59,10 @@ class MaTvMultiviewScreen extends StatefulWidget {
 }
 
 class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> with WidgetsBindingObserver {
-  final _client = MaTvClient();
+  final _client = MaTvMultiviewScreen.clientForTest ?? MaTvClient();
   late final List<_Tile> _tiles = [for (var i = 0; i < widget.tiles.clamp(2, 4); i++) _Tile()];
   int _heard = 0;
+  late final AppAway _away = AppAway(onAway: _onAway, onBack: _onBack);
 
   // VJOD 20/12 : si la multivue ne tient pas sur cet appareil.
   StreamSubscription<void>? _memorySub;
@@ -49,12 +72,42 @@ class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> with WidgetsB
   @override
   void initState() {
     super.initState();
+    _screensaver(true);
     unawaited(_put(0, widget.first));
     _memorySub = VjodLight.memoryPressure.stream.listen((_) {
       if (_several) _giveUp();
     });
     SchedulerBinding.instance.addTimingsCallback(_onTimings);
     WidgetsBinding.instance.addObserver(this);
+    _away.attach();
+    MaTvMultiviewScreen._open = this;
+  }
+
+  void _screensaver(bool on) {
+    final getIt = GetIt.instance;
+    if (!getIt.isRegistered<ScreensaverController>()) return;
+    final saver = getIt<ScreensaverController>();
+    on ? saver.holdPlayback(this) : saver.releasePlayback(this);
+  }
+
+  /// Veille ou appli réduite, sans son permis derrière : chaque case rend son
+  /// lecteur et sa connexion, puis reprend sa chaîne au retour.
+  void _onAway() {
+    _screensaver(false);
+    for (final t in _tiles) {
+      t.ticket++;
+      unawaited(_free(t));
+    }
+    _countTiles();
+  }
+
+  void _onBack() {
+    if (!mounted) return;
+    _screensaver(true);
+    for (var i = 0; i < _tiles.length; i++) {
+      final ch = _tiles[i].channel;
+      if (ch != null) unawaited(_put(i, ch));
+    }
   }
 
   // VJOD quitté pour une autre appli : Android peut alors le fermer sans que
@@ -73,6 +126,9 @@ class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> with WidgetsB
   void dispose() {
     SchedulerBinding.instance.removeTimingsCallback(_onTimings);
     WidgetsBinding.instance.removeObserver(this);
+    _away.detach();
+    if (identical(MaTvMultiviewScreen._open, this)) MaTvMultiviewScreen._open = null;
+    _screensaver(false);
     unawaited(_memorySub?.cancel());
     if (_several) unawaited(MaTvMultiview.setOpen(false));
     for (final t in _tiles) {
@@ -106,15 +162,24 @@ class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> with WidgetsB
     _gaveUp = true;
     unawaited(MaTvMultiview.tooHeavy());
     _several = false;
-    Navigator.of(context).maybePop<MaTvChannel>(_tiles[_heard].channel ?? widget.first);
+    final heard = _tiles[_heard].channel ?? widget.first;
+    final nav = Navigator.of(context);
+    final mine = ModalRoute.of(context);
+    if (mine == null || !mine.isActive) return;
+    // D'abord le menu ou la liste ouverts par-dessus : sinon ce sont eux qui
+    // recevraient la chaîne, pour en ouvrir une de plus.
+    nav.popUntil((r) => identical(r, mine));
+    nav.pop<MaTvChannel>(heard);
   }
 
-  TvEngine _newEngine() => WebTvEngine.wanted ? WebTvEngine() : MpvTvEngine();
+  TvEngine _newEngine() => MaTvMultiviewScreen.engineForTest?.call() ?? _realEngine();
+
+  TvEngine _realEngine() => WebTvEngine.wanted ? WebTvEngine() : MpvTvEngine();
 
   Future<void> _free(_Tile t) async {
     t.watchdog?.cancel();
     for (final s in t.subs) {
-      await s.cancel();
+      unawaited(s.cancel());
     }
     t.subs.clear();
     final e = t.engine;
@@ -130,9 +195,10 @@ class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> with WidgetsB
 
   Future<void> _put(int i, MaTvChannel ch) async {
     final t = _tiles[i];
+    final ticket = ++t.ticket;
     await _free(t);
     final uri = _client.liveUri(ch);
-    if (!mounted || uri == null) return;
+    if (!mounted || uri == null || ticket != t.ticket) return;
     final e = _newEngine();
     setState(() {
       t.channel = ch;
@@ -152,12 +218,13 @@ class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> with WidgetsB
       if (mounted && !t.picture) setState(() => t.problem = _refused);
     });
     await WidgetsBinding.instance.endOfFrame;
+    if (!identical(t.engine, e)) return;
     try {
       await e.setMuted(i != _heard);
       await e.open(uri.toString());
     } catch (err) {
       vjodLogError('Multiview : ouverture', err);
-      if (mounted) setState(() => t.problem = _refused);
+      if (mounted && identical(t.engine, e)) setState(() => t.problem = _refused);
     }
   }
 
@@ -210,6 +277,7 @@ class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> with WidgetsB
       case 'change':
         await _pick(i);
       case 'remove':
+        t.ticket++;
         await _free(t);
         _countTiles();
         if (mounted) {
@@ -229,7 +297,9 @@ class _MaTvMultiviewScreenState extends State<MaTvMultiviewScreen> with WidgetsB
       onFocusChange: (f) {
         if (f) _hear(i);
       },
-      onTap: () => unawaited(_tileMenu(i)),
+      // Au doigt, le premier appui choisit la case qu'on entend. À la
+      // télécommande, la case choisie s'entend déjà : OK ouvre le menu.
+      onTap: () => t.channel != null && !heard ? _hear(i) : unawaited(_tileMenu(i)),
       focusColor: Colors.transparent,
       child: Container(
         decoration: BoxDecoration(
