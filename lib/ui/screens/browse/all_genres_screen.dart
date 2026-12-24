@@ -431,6 +431,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
                   8,
                 ),
                 child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     FocusableToolbarButton(
                       icon: Icons.home,
@@ -439,23 +440,16 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
                       tooltip: AppLocalizations.of(context).home,
                       onTap: () => context.go(Destinations.home),
                     ),
-                    SizedBox(width: 12 * desktopScale),
-                    Expanded(
-                      child: Text(
-                        vjodRayonsDrawn
-                            ? AppLocalizations.of(context).genres.toUpperCase()
-                            : AppLocalizations.of(context).allGenres,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: vjodRayonsDrawn
-                            ? vjodDisplay(36 * desktopScale)
-                            : TextStyle(
-                                fontSize: 26 * desktopScale,
-                                fontWeight: FontWeight.w300,
-                                color: AppColorScheme.onSurface,
-                              ),
+                    SizedBox(width: (vjodRayonsDrawn ? 12 : 4) * desktopScale),
+                    if (vjodRayonsDrawn)
+                      Expanded(
+                        child: Text(
+                          AppLocalizations.of(context).genres.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: vjodDisplay(36 * desktopScale),
+                        ),
                       ),
-                    ),
                     FocusableToolbarButton(
                       icon: Icons.settings,
                       size: 42 * desktopScale,
@@ -463,6 +457,17 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
                       tooltip: AppLocalizations.of(context).displaySettings,
                       onTap: _showSettingsDialog,
                     ),
+                    if (!vjodRayonsDrawn) ...[
+                      SizedBox(width: 12 * desktopScale),
+                      Text(
+                        AppLocalizations.of(context).allGenres,
+                        style: TextStyle(
+                          fontSize: 26 * desktopScale,
+                          fontWeight: FontWeight.w300,
+                          color: AppColorScheme.onSurface,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
