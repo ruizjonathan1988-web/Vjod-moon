@@ -100,6 +100,20 @@ http.createServer((req, res) => {
     if (sp.startsWith('discover/') && !sp.includes('slider')) { const l = g('page') > 1 && u.search.length < 46 ? [] : all.sort((a, b) => order[T[a].s] - order[T[b].s]).map(di); { let hh = 0; for (const c of u.search) hh = (hh * 31 + c.charCodeAt(0)) >>> 0; if (u.search.length > 45) l.push(...l.splice(0, hh % l.length)); } return j({ page: 1, totalPages: 1, totalResults: l.length, results: l }); }
     return j({}, 404);
   }
+  // Le direct : des chaînes et des émissions inventées.
+  if (p.startsWith('/tv/api/')) {
+    const an = Math.floor(Date.now() / 1000), im = i => 'http://localhost:8200/Items/' + hx(i) + '/Images/Backdrop';
+    const pr = (t, i, d, f) => ({ t, i: i && im(i), s: an + d * 60, e: an + f * 60 });
+    const CH = [[6, 'Six Étoiles', 'Le Grand Quiz', 'plateau', -45, 32, 'Le film du mercredi', 'nuit'], [61, 'Canal Virage', 'Rallye des Pins', 'rallye', -50, 21, 'Tous sur la glace', 'lune'], [12, 'Terre Vive', 'Le peuple de la savane', 'savane', -60, 14, 'Les géants du delta', 'maree'], [15, 'Info Plein Jour', 'Le journal de 21 h 30', 'journal', -8, 22, 'La météo', 'orbite'], [18, 'Petit Dino', 'Dino Cueillette', 'bois', -20, 9, 'Bonne nuit Dino', 'comete'], [21, 'Chaîne sans image', 'Une émission sans image', '', -20, 40, 'La suite', '']]
+      .map(([num, name, t, i, d, f, t2, i2]) => ({ id: 'c' + num, num, name, theme: 'generales', q: 'HD', arc: 3, now: pr(t, i, d, f), next: pr(t2, i2, f, f + 90) }));
+    if (p === '/tv/api/cats') return j({ cats: [{ id: 'theme:generales', label: 'Générales', kind: 'theme', n: 6 }, { id: 'theme:sport', label: 'Sport', kind: 'theme', n: 6 }] });
+    if (p === '/tv/api/chans') return j({ chans: CH });
+    const re = ['voisins', 'phare', 'etage', 'cendres'].map((i, n) => ({ id: 'r' + n, kind: 'replay', chan: 'six', show: T[i].n, title: T[i].n, aired: an - 86400 * (n + 1), dur: 3000, desc: T[i].syn, img: im(i), genre: 'Divertissement' }));
+    if (p === '/tv/api/replay/home') return j({ mine: [], mine_new: 0, chans: [], featured: re, suggest: [] });
+    if (p === '/tv/api/replay/page') return j({ hero: re.slice(0, 2), selection: re, categories: ['Divertissement'], rows: [], chans: [] });
+    if (!seen.has(p)) { seen.add(p); fs.appendFileSync(JOURNAL, req.method + ' ' + req.url + '\n'); }
+    return j({}, 404);
+  }
   if (p === '/System/Ping') return j('Jellyfin Server');
   if (p === '/Users/Public') return j([user]);
   if (p === '/Users/AuthenticateByName') return j({ User: user, SessionInfo: { Id: 's1', UserId: U, DeviceId: 'd', Client: 'VJOD' }, AccessToken: 'maquette', ServerId: SV });
