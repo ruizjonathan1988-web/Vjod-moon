@@ -21,6 +21,7 @@ import '../../../util/while_seen.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
+import '../../widgets/vjod/vjod_retry.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 
 const _tmdbPoster = 'https://image.tmdb.org/t/p/w342';
@@ -325,7 +326,19 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
     Widget content;
     if (entries == null) {
       content = _failed
-          ? _Message(text: l10n.enRouteFailed)
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: VjodRetry(
+                  message: l10n.enRouteFailed,
+                  autofocus: isTv,
+                  onRetry: () {
+                    setState(() => _failed = false);
+                    unawaited(_load());
+                  },
+                ),
+              ),
+            )
           : const Center(child: CircularProgressIndicator());
     } else if (entries.isEmpty) {
       content = _Message(text: l10n.enRouteEmpty);

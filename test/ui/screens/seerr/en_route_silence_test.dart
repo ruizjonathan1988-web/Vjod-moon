@@ -106,4 +106,34 @@ void main() {
     expect(silent, findsNothing);
     expect(find.text('Film attendu'), findsOneWidget);
   });
+
+  testWidgets('Seerr muet dès l’ouverture : « Réessayer » redemande la liste', (tester) async {
+    usePhoneView(tester);
+    seerr.down = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('fr'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const EnRouteScreen(),
+      ),
+    );
+    Future<void> settle() async {
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await settle();
+    expect(find.text('Impossible de joindre Seerr pour le moment.'), findsOneWidget);
+    await tester.tap(find.text('Réessayer'));
+    await settle();
+    expect(find.text('Réessayer'), findsOneWidget, reason: 'toujours muet');
+
+    seerr.down = false;
+    await tester.tap(find.text('Réessayer'));
+    await settle();
+    expect(find.text('Film attendu'), findsOneWidget);
+    expect(find.text('Réessayer'), findsNothing);
+  });
 }

@@ -5,6 +5,7 @@ import 'package:server_core/server_core.dart' hide ImageType;
 import '../../preference/preference_constants.dart';
 import '../../preference/user_preferences.dart';
 import '../../util/network_errors.dart';
+import '../../util/vjod_log.dart';
 import '../models/aggregated_item.dart';
 import '../repositories/mdblist_repository.dart';
 import '../services/user_data_sync.dart';
@@ -97,6 +98,10 @@ class FavoritesViewModel extends ChangeNotifier {
   int rowTotalCount(FavoriteTypeFilter type) =>
       _rowTotalCounts[type] ?? (_rowItems[type]?.length ?? 0);
 
+  /// Some kinds of favorites are missing: the server didn't send them.
+  bool _incomplete = false;
+  bool get incomplete => _incomplete;
+
   FavoritesViewModel({
     required MediaServerClient client,
     required UserPreferences prefs,
@@ -180,12 +185,22 @@ class FavoritesViewModel extends ChangeNotifier {
     _gridItems = const [];
     _gridTotalCount = 0;
     _gridFetchedCount = 0;
+    _incomplete = false;
     notifyListeners();
 
     try {
       if (_viewStyle == FavoritesViewStyle.home) {
+        Object? failure;
         final results = await Future.wait(
-          rowTypes.map((type) => _fetchRowItems(type, startIndex: 0)),
+          rowTypes.map((type) async {
+            try {
+              return await _fetchRowItems(type, startIndex: 0);
+            } catch (e) {
+              vjodLogError('Favoris : ${type.name}', e);
+              failure = e;
+              return (const <AggregatedItem>[], 0);
+            }
+          }),
         );
         final map = <FavoriteTypeFilter, List<AggregatedItem>>{};
         for (var i = 0; i < rowTypes.length; i++) {
@@ -194,12 +209,16 @@ class FavoritesViewModel extends ChangeNotifier {
             _rowTotalCounts[rowTypes[i]] = results[i].$2;
           }
         }
+        // Nothing to show and something missing: not « no favorites ».
+        if (failure != null && map.isEmpty) throw failure!;
+        _incomplete = failure != null;
         _rowItems = map;
       } else {
         await _fetchGridPage(0);
       }
       _state = FavoritesState.ready;
     } catch (e) {
+      vjodLogError('Favoris', e);
       _error = e;
       _isNetworkError = isNetworkException(e);
       _state = FavoritesState.error;
@@ -211,58 +230,54 @@ class FavoritesViewModel extends ChangeNotifier {
     FavoriteTypeFilter type, {
     int startIndex = 0,
   }) async {
+    final sortValue = _sortBy.apiValue;
+    final sortOrder = _sortDirection == SortDirection.ascending
+        ? 'Ascending'
+        : 'Descending';
+    Map<String, dynamic> response;
     try {
-      final sortValue = _sortBy.apiValue;
-      final sortOrder = _sortDirection == SortDirection.ascending
-          ? 'Ascending'
-          : 'Descending';
-      Map<String, dynamic> response;
-      try {
-        response = await _client.itemsApi.getItems(
-          sortBy: sortValue,
-          sortOrder: sortOrder,
-          startIndex: startIndex,
-          limit: _rowLimit,
-          recursive: true,
-          isFavorite: true,
-          includeItemTypes: type.itemTypes,
-          fields: _browseFields,
-        );
-      } on DioException catch (e) {
-        final statusCode = e.response?.statusCode ?? 0;
-        if (statusCode < 500) rethrow;
-        final fallbackSort = sortValue.toLowerCase().contains('isfolder')
-            ? 'SortName'
-            : sortValue;
-        response = await _client.itemsApi.getItems(
-          sortBy: fallbackSort,
-          sortOrder: sortOrder,
-          startIndex: startIndex,
-          limit: _rowLimit,
-          recursive: true,
-          isFavorite: true,
-          includeItemTypes: type.itemTypes,
-          fields: _browseFields,
-          enableTotalRecordCount: false,
-        );
-      }
-      final rawItems = (response['Items'] as List?) ?? [];
-      final items = rawItems
-          .cast<Map<String, dynamic>>()
-          .map(
-            (raw) => AggregatedItem(
-              id: raw['Id']?.toString() ?? '',
-              serverId: _client.baseUrl,
-              rawData: raw,
-            ),
-          )
-          .toList();
-      _rowFetchedCounts[type] = startIndex + rawItems.length;
-      final totalCount = response['TotalRecordCount'] as int? ?? items.length;
-      return (withoutBlockedItems(items), totalCount);
-    } catch (_) {
-      return (const <AggregatedItem>[], 0);
+      response = await _client.itemsApi.getItems(
+        sortBy: sortValue,
+        sortOrder: sortOrder,
+        startIndex: startIndex,
+        limit: _rowLimit,
+        recursive: true,
+        isFavorite: true,
+        includeItemTypes: type.itemTypes,
+        fields: _browseFields,
+      );
+    } on DioException catch (e) {
+      final statusCode = e.response?.statusCode ?? 0;
+      if (statusCode < 500) rethrow;
+      final fallbackSort = sortValue.toLowerCase().contains('isfolder')
+          ? 'SortName'
+          : sortValue;
+      response = await _client.itemsApi.getItems(
+        sortBy: fallbackSort,
+        sortOrder: sortOrder,
+        startIndex: startIndex,
+        limit: _rowLimit,
+        recursive: true,
+        isFavorite: true,
+        includeItemTypes: type.itemTypes,
+        fields: _browseFields,
+        enableTotalRecordCount: false,
+      );
     }
+    final rawItems = (response['Items'] as List?) ?? [];
+    final items = rawItems
+        .cast<Map<String, dynamic>>()
+        .map(
+          (raw) => AggregatedItem(
+            id: raw['Id']?.toString() ?? '',
+            serverId: _client.baseUrl,
+            rawData: raw,
+          ),
+        )
+        .toList();
+    _rowFetchedCounts[type] = startIndex + rawItems.length;
+    final totalCount = response['TotalRecordCount'] as int? ?? items.length;
+    return (withoutBlockedItems(items), totalCount);
   }
 
   Future<void> loadMoreForType(FavoriteTypeFilter type) async {
@@ -288,7 +303,8 @@ class FavoritesViewModel extends ChangeNotifier {
       } else {
         _rowTotalCounts[type] = items.length;
       }
-    } catch (_) {
+    } catch (e) {
+      vjodLogError('Favoris : suite de ${type.name}', e);
     } finally {
       _inFlightPagingRowTypes.remove(type);
     }

@@ -21,9 +21,11 @@ import '../../widgets/genre_grid_card.dart';
 import '../../widgets/focus/context_menu_sheet.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
 import '../../widgets/vjod/vjod_rayon_tile.dart';
+import '../../widgets/vjod/vjod_retry.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../util/genre_fr.dart';
 import '../../../util/vjod_rayon_art.dart';
+import '../../../util/vjod_text.dart';
 
 Color get _navyBackground => AppColorScheme.background;
 const _horizontalPadding = 60.0;
@@ -59,9 +61,24 @@ class _LibraryGenresScreenState extends State<LibraryGenresScreen> {
   String? _collectionType;
   bool _lastGroupCollections = false;
   final Set<String> _usedArtworkIds = {};
+  final _firstGenre = FocusNode(debugLabel: 'firstLibraryGenre');
 
   /// A grouping toggle starts a second load, so the first stops writing.
   int _loadToken = 0;
+
+  /// Le serveur n'a pas donné les genres : à ne pas confondre avec une
+  /// bibliothèque qui n'en a pas.
+  bool _failed = false;
+  final _retryFocus = FocusNode(debugLabel: 'genresRetry');
+
+  Future<void> _retry() async {
+    setState(() => _isLoading = true);
+    await _load();
+    if (!mounted || !PlatformDetection.isTV || _genres.isEmpty) return;
+    // Le bouton est parti avec la sélection.
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted && _firstGenre.context != null) _firstGenre.requestFocus();
+  }
 
   bool _disposed = false;
 
@@ -100,6 +117,8 @@ class _LibraryGenresScreenState extends State<LibraryGenresScreen> {
     _disposed = true;
     _backgroundSub?.cancel();
     _prefs.removeListener(_onChanged);
+    _firstGenre.dispose();
+    _retryFocus.dispose();
     super.dispose();
   }
 
@@ -114,6 +133,7 @@ class _LibraryGenresScreenState extends State<LibraryGenresScreen> {
 
   Future<void> _load() async {
     final token = ++_loadToken;
+    var failed = false;
     try {
       _usedArtworkIds.clear();
       final parentData = await _client.itemsApi.getItem(widget.libraryId);
@@ -167,8 +187,7 @@ class _LibraryGenresScreenState extends State<LibraryGenresScreen> {
         );
       }).toList();
     } catch (e) {
-      // The empty state looks the same as a library with no genres, so a
-      // refused request is logged.
+      failed = true;
       if (GetIt.instance.isRegistered<LogService>()) {
         GetIt.instance<LogService>().log(
           LogCategory.network,
@@ -181,7 +200,17 @@ class _LibraryGenresScreenState extends State<LibraryGenresScreen> {
 
     if (token != _loadToken) return;
     _isLoading = false;
-    if (!_disposed && mounted) setState(() {});
+    _failed = failed;
+    if (!_disposed && mounted) {
+      setState(() {});
+      if (failed && _genres.isEmpty && PlatformDetection.isTV) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
+            _retryFocus.requestFocus();
+          }
+        });
+      }
+    }
 
     _loadArtwork(token);
   }
@@ -454,6 +483,25 @@ class _LibraryGenresScreenState extends State<LibraryGenresScreen> {
       return const SkeletonLibraryGrid(aspectRatio: 16 / 9);
     }
 
+    if (_genres.isEmpty && _failed) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: VjodRetry(
+            message: vjodText(
+              context,
+              fr: 'Le serveur n’a pas donné les genres.',
+              en: 'The server did not send the genres.',
+              ru: 'Сервер не прислал жанры.',
+              zh: '服务器未返回类型列表。',
+            ),
+            focusNode: _retryFocus,
+            onRetry: _retry,
+          ),
+        ),
+      );
+    }
+
     if (_genres.isEmpty) {
       return Center(
         child: Text(
@@ -503,6 +551,7 @@ class _LibraryGenresScreenState extends State<LibraryGenresScreen> {
             return GenreGridCard(
               genre: genre,
               artAsset: _artOf(genre),
+              focusNode: index == 0 ? _firstGenre : null,
               cardFocusExpansion: _prefs.get(
                 UserPreferences.cardFocusExpansion,
               ),
