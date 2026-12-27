@@ -191,4 +191,37 @@ void main() {
       expect(follow(offset: 200, moved: -300), 0);
     });
   });
+
+  group('la place du panneau d’infos sous « Ce soir »', () {
+    test('aucun vide sous le bandeau, sauf à la télécommande', () {
+      bool keeps({bool vjod = true, bool remote = false, double bar = 480}) =>
+          homeKeepsInfoRoom(
+            underVjodBar: vjod,
+            remote: remote,
+            barHeight: bar,
+            bandBottom: 196,
+            transition: 96,
+          );
+      expect(keeps(), isFalse);
+      expect(keeps(remote: true), isTrue);
+      expect(keeps(vjod: false), isTrue);
+      expect(keeps(bar: 280), isTrue, reason: 'bandeau trop court');
+    });
+
+    test('le panneau reste quand la première rangée s’arrête dessous', () {
+      const bar = 480.0;
+      const band = 196.0;
+      // Là où le clavier amène la première rangée : son haut contre le bas du
+      // panneau.
+      const resting = bar - band;
+      double collapse({required bool keepsRoom}) => homeInfoCollapseOffset(
+        barHeight: bar,
+        bandBottom: band,
+        keepsRoom: keepsRoom,
+        transition: 96,
+      );
+      expect(collapse(keepsRoom: false), lessThan(resting));
+      expect(collapse(keepsRoom: true), bar - 48);
+    });
+  });
 }

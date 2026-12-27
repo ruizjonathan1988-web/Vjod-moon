@@ -5,7 +5,9 @@ import 'package:server_core/server_core.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../data/services/client_certificate_service.dart';
+import '../../data/services/kept_text.dart';
 import '../../data/services/media_server_client_factory.dart';
+import '../../data/services/vjod/ma_tv_reports.dart';
 import '../../util/server_url.dart';
 import '../models/server.dart';
 import '../models/server_addition_state.dart';
@@ -185,6 +187,16 @@ class ServerRepository {
     _servers.removeWhere((s) => s.id == serverId);
     _clientFactory.removeClient(serverId);
     await _authStore.removeServer(serverId);
+    try {
+      await KeptText.clearBrowser();
+    } catch (e, stack) {
+      MaTvReports.instance.crash(
+        e,
+        stack,
+        where: 'web',
+        during: 'mémoire de l’Accueil non effacée avec le serveur',
+      );
+    }
     final certStore = _certStore;
     if (removed == null || certStore == null) return;
     final host = Uri.tryParse(removed.address)?.host ?? '';

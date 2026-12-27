@@ -405,12 +405,17 @@ class HomeViewModel extends ChangeNotifier {
     return '$_serverId|$userId|$sections|$multiServer|$merge|$blocked|offline:$offline|fields:$shape$kids';
   }
 
+  /// A Home nothing was kept for is still loading the rows on screen. Saved
+  /// now, by « Reprendre » arriving first, it would open next time on that row
+  /// alone and take every other for an empty one.
+  bool _firstRowsPending = false;
+
   /// Called again when the resume and next up rows refresh on their own, or
   /// the next cold start paints the ones from before the last episode
   /// finished.
   void _saveRowCache() {
     // The store keeps one Home: the next profile's, once this one has left.
-    if (_disposedVjod) return;
+    if (_disposedVjod || _firstRowsPending) return;
     unawaited(_cacheStore.write(_homeCacheKey(), _rows));
   }
 
@@ -987,6 +992,7 @@ class HomeViewModel extends ChangeNotifier {
           StartupTimeline.mark('Rangées affichées (mémoire) : ${cached.length}');
           notifyListeners();
         }
+        _firstRowsPending = !hydratedFromCache;
       }
 
       final activeConfigs = _prefs.activeHomeSectionConfigs;
@@ -1376,11 +1382,17 @@ class HomeViewModel extends ChangeNotifier {
       }
 
       _loadDeferredSection = loadConfigItem;
-      await mapBounded<HomeSectionConfig, void>(
-        sectionsToLoad,
-        3,
-        (cfg) => loadConfigItem(cfg),
-      );
+      final (:seen, :rest) = _seenFirst(sectionsToLoad);
+      await mapBounded<HomeSectionConfig, void>(seen, 3, loadConfigItem);
+      if (_disposedVjod) return;
+      if (rest.isNotEmpty) StartupTimeline.mark('Rangées à l’écran chargées');
+      // Kept without waiting for the hidden rows: Home closed before them
+      // would start from nothing again.
+      if (_firstRowsPending) {
+        _firstRowsPending = false;
+        if (_kidsMode == kids) _saveRowCache();
+      }
+      await mapBounded<HomeSectionConfig, void>(rest, 3, loadConfigItem);
       if (_disposedVjod) return;
 
       // Otherwise these rows are the other side's, and a load follows.
@@ -1462,6 +1474,49 @@ class HomeViewModel extends ChangeNotifier {
       _deferredSections[held.single.id] = cfg;
       return true;
     });
+  }
+
+  /// [due] in the order Home shows their rows, split between those on screen
+  /// and the rest: behind « Plus d'idées », or hidden by the viewer. On a
+  /// first opening nothing is held back, and the twenty rows nobody sees
+  /// loaded alongside the eight that are waited for. A section with no row to
+  /// stand for it, or whose row waits unseen as it was empty last time, goes
+  /// with the one it follows.
+  ({List<HomeSectionConfig> seen, List<HomeSectionConfig> rest}) _seenFirst(
+    List<HomeSectionConfig> due,
+  ) {
+    final onScreen = homeRows;
+    var last = -1;
+    final ranked = <({HomeSectionConfig cfg, int rank, int at})>[];
+    for (final (at, cfg) in due.indexed) {
+      // The banner claims rows it never builds.
+      if (cfg.type != HomeSectionType.mediaBar &&
+          _rows.any(
+            (row) =>
+                _rowBelongsToConfig(row, cfg) &&
+                !_isEmptySectionPlaceholder(row),
+          )) {
+        final place = onScreen.indexWhere(
+          (row) => _rowBelongsToConfig(row, cfg),
+        );
+        last = place < 0 ? onScreen.length : place;
+      }
+      ranked.add((cfg: cfg, rank: last, at: at));
+    }
+    ranked.sort((a, b) {
+      final byRank = a.rank.compareTo(b.rank);
+      return byRank != 0 ? byRank : a.at.compareTo(b.at);
+    });
+    return (
+      seen: [
+        for (final r in ranked)
+          if (r.rank < onScreen.length) r.cfg,
+      ],
+      rest: [
+        for (final r in ranked)
+          if (r.rank >= onScreen.length) r.cfg,
+      ],
+    );
   }
 
   /// Sections that load whether or not their rows show. Some draw a row per

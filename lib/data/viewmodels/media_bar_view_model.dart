@@ -266,12 +266,14 @@ class MediaBarViewModel extends ChangeNotifier {
         }
       }
 
+      final key = _cacheKey();
       final nextState = await _repository.loadItems();
       if (loadGeneration != _loadGeneration) return;
       _failed = nextState is MediaBarError;
       StartupTimeline.mark('Bandeau à jour');
-      if (nextState is MediaBarReady) {
-        unawaited(_cache.write(_cacheKey(), nextState.items));
+      // Another key by now is another viewer's, or another kind of banner.
+      if (nextState is MediaBarReady && key == _cacheKey()) {
+        unawaited(_cache.write(key, nextState.items));
       }
       if (nextState is MediaBarError && fallback != null) {
         _state = fallback;
