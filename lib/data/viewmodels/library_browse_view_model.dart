@@ -9,6 +9,7 @@ import '../../preference/preference_constants.dart';
 import '../../preference/user_preferences.dart';
 import '../../util/accent_folding.dart';
 import '../../util/network_errors.dart';
+import '../../util/vjod_log.dart';
 import '../../util/parental_rating_severity.dart';
 import '../models/aggregated_item.dart';
 import '../utils/blocked_ratings.dart';
@@ -583,6 +584,13 @@ class LibraryBrowseViewModel extends ChangeNotifier {
 
   /// The first page is on its way: nothing to page further until it lands.
   bool _loadingFirstPage = false;
+  bool get loadingFirstPage => _loadingFirstPage;
+
+  /// The list on screen is the one kept on the device: the server gave no
+  /// fresh page. Stays true while a new try is on its way.
+  bool _showingOldList = false;
+  bool get showingOldList =>
+      _showingOldList && _state == LibraryBrowseState.ready;
 
   Future<bool> _showSaved(int generation) async {
     final key = _savedKey;
@@ -629,6 +637,7 @@ class LibraryBrowseViewModel extends ChangeNotifier {
     final shownSaved = await _showSaved(generation);
     if (!_isCurrentLoad(generation)) return;
     if (!shownSaved) {
+      _showingOldList = false;
       _state = LibraryBrowseState.loading;
       _items = const [];
       _totalCount = 0;
@@ -700,15 +709,17 @@ class LibraryBrowseViewModel extends ChangeNotifier {
       final key = _savedKey;
       if (!await _fetchPage(0, generation)) return;
       _state = LibraryBrowseState.ready;
+      _showingOldList = false;
       _saveFirstPage(key);
     } catch (e) {
       if (!_isCurrentLoad(generation)) return;
-      // The saved page stays up when the server can't be reached.
-      if (!shownSaved) {
-        _error = e;
-        _isNetworkError = isNetworkException(e);
-        _state = LibraryBrowseState.error;
-      }
+      vjodLogError('Bibliothèque : liste', e);
+      _error = e;
+      _isNetworkError = isNetworkException(e);
+      // The saved page stays up when the server can't be reached, and the
+      // screen says it is an old one.
+      _showingOldList = shownSaved;
+      if (!shownSaved) _state = LibraryBrowseState.error;
     }
     _loadingFirstPage = false;
     notifyListeners();
@@ -789,6 +800,8 @@ class LibraryBrowseViewModel extends ChangeNotifier {
         generation,
         pageSizeOverride: pageSizeOverride,
       );
+      // After a failed load the first page is still to come, and this was it.
+      if (applied) _showingOldList = false;
       // Stop on a page the server had nothing left for, not on one that only
       // repeated what is already shown, which a random sort does by chance.
       if (applied && _fetchedCount <= previouslyFetched) {
