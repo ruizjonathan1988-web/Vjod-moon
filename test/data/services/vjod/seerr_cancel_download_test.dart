@@ -53,7 +53,7 @@ void main() {
   group('version française et version russe', () {
     // Ma TV arrête le titre dans tous les Radarr / Sonarr : tant que l'autre
     // version se télécharge, on ne lui demande rien.
-    ({Map<String, Object?>? stop, bool leftRunning}) plan(
+    ({Map<String, Object?>? stop, bool leftRunning, bool started}) plan(
       List<SeerrRequest> all, {
       bool isMovie = true,
       bool hdHere = false,
@@ -69,8 +69,8 @@ void main() {
     const film = {'type': 'movie', 'tmdb': 42};
 
     test('film : annuler l’une n’arrête pas l’autre', () {
-      expect(plan([req(1, is4k: true), req(2)]), (stop: null, leftRunning: true));
-      expect(plan([req(1), req(2, is4k: true)]), (stop: null, leftRunning: true));
+      expect(plan([req(1, is4k: true), req(2)]), (stop: null, leftRunning: true, started: true));
+      expect(plan([req(1), req(2, is4k: true)]), (stop: null, leftRunning: true, started: true));
     });
 
     test('film : l’autre pas encore acceptée, ou déjà là, ne gêne pas', () {
@@ -86,7 +86,7 @@ void main() {
     test('film : annulée avant d’être acceptée, rien ne tourne', () {
       expect(
         plan([req(1, is4k: true, status: SeerrRequest.statusPending), req(2)]),
-        (stop: null, leftRunning: false),
+        (stop: null, leftRunning: false, started: false),
       );
     });
 
@@ -99,19 +99,28 @@ void main() {
       expect(apart.leftRunning, isFalse);
       expect(
         plan([req(1, seasons: [2]), req(2, seasons: [2], is4k: true)], isMovie: false),
-        (stop: null, leftRunning: true),
+        (stop: null, leftRunning: true, started: true),
         reason: 'jamais une liste vide : elle voudrait dire toute la série',
       );
+    });
+
+    test('série déjà là, nouvelle saison demandée des deux côtés : l’autre continue', () {
+      final all = [req(1, seasons: [3], is4k: true), req(2, seasons: [3])];
+      expect(plan(all, isMovie: false, hdHere: true), (stop: null, leftRunning: true, started: true));
+    });
+
+    test('épisodes spéciaux seuls : jamais pris pour toute la série', () {
+      expect(plan([req(1, seasons: [0])], isMovie: false).stop, isNull);
     });
 
     test('série entière d’un côté ou de l’autre : on ne touche à rien', () {
       expect(
         plan([req(1, seasons: []), req(2, seasons: [3], is4k: true)], isMovie: false),
-        (stop: null, leftRunning: true),
+        (stop: null, leftRunning: true, started: true),
       );
       expect(
         plan([req(1, seasons: [1]), req(2, seasons: [], is4k: true)], isMovie: false),
-        (stop: null, leftRunning: true),
+        (stop: null, leftRunning: true, started: true),
       );
     });
   });
@@ -121,6 +130,11 @@ void main() {
     SeerrCancelDownload.httpClient = MockClient((_) async => http.Response.bytes(
         utf8.encode('{"downloads":0,"removed":[],"kept":[],"notes":["Radarr injoignable"]}'), 200));
     expect(await SeerrCancelDownload.stop({'type': 'movie', 'tmdb': 42}), SeerrDownloadStop.failed);
+    // Une saison en un seul torrent : la première ligne retirée emporte les
+    // autres, et ce n'est pas une panne.
+    SeerrCancelDownload.httpClient = MockClient((_) async => http.Response.bytes(
+        utf8.encode('{"downloads":1,"notes":["Sonarr : téléchargement non retiré (HTTP Error 404: Not Found)"]}'), 200));
+    expect(await SeerrCancelDownload.stop({'type': 'tv', 'tmdb': 7}), SeerrDownloadStop.stopped);
     SeerrCancelDownload.httpClient = MockClient((_) async => http.Response('{"downloads":0,"notes":[]}', 200));
     expect(await SeerrCancelDownload.stop({'type': 'movie', 'tmdb': 42}), SeerrDownloadStop.nothing);
   });

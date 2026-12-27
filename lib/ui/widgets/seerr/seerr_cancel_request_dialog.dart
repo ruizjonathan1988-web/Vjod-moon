@@ -79,7 +79,7 @@ void showSeerrCancelOutcome(
       FloatingNotification.show(
         context,
         l10n.requestUndone,
-        'Le téléchargement n’a pas pu être arrêté : il peut continuer.',
+        'Le téléchargement n’a peut-être pas été arrêté : il peut continuer.',
         null,
         icon: Icons.warning_amber_rounded,
       );
@@ -87,7 +87,7 @@ void showSeerrCancelOutcome(
       FloatingNotification.show(
         context,
         l10n.requestUndone,
-        'L’autre version est encore demandée : le téléchargement n’a pas été arrêté, il peut continuer.',
+        'L’autre version est encore demandée : ce que les deux ont en commun n’a pas été arrêté et peut continuer.',
         null,
         icon: Icons.warning_amber_rounded,
       );

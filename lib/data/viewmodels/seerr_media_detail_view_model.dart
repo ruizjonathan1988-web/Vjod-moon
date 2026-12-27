@@ -774,7 +774,8 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
       );
       final stopFailed =
           plan.stop != null &&
-          await SeerrCancelDownload.stop(plan.stop!) == SeerrDownloadStop.failed;
+          await SeerrCancelDownload.stop(plan.stop!) == SeerrDownloadStop.failed &&
+          plan.started;
       if (refusal != null) {
         outcome = SeerrCancelOutcome.partlyCancelled;
       } else if (stopFailed) {
