@@ -1,4 +1,6 @@
 // Une saison supprimée quitte la fiche de sa série, épisodes compris.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -95,6 +97,18 @@ void main() {
     down = true;
     await vm.reloadAfterSeasonDeleted('s2');
     await pumpEventQueue();
+    expect(vm.seriesEpisodes.map((e) => e.id), ['e1']);
+  });
+
+  test('une lecture partie avant la suppression ne ramène pas la saison', () async {
+    final old = Completer<Map<String, dynamic>>();
+    when(() => items.getEpisodes(any(), fields: any(named: 'fields'))).thenAnswer((_) => old.future);
+    final late = vm.refreshSeriesEpisodes();
+    when(() => items.getEpisodes(any(), fields: any(named: 'fields')))
+        .thenAnswer((_) async => {'Items': [episode(1)]});
+    await vm.reloadAfterSeasonDeleted('s2');
+    old.complete({'Items': [episode(1), episode(2)]});
+    await late;
     expect(vm.seriesEpisodes.map((e) => e.id), ['e1']);
   });
 

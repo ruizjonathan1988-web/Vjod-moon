@@ -310,6 +310,7 @@ class ItemDetailViewModel extends ChangeNotifier {
 
   List<AggregatedItem> _seriesEpisodes = const [];
   bool _seriesEpisodesRequested = false;
+  int _seriesEpisodesAsk = 0;
   bool _seriesEpisodesLoaded = false;
 
   /// Whether [seriesEpisodes] has arrived. Unlike [seasonsLoaded] this only
@@ -1448,11 +1449,15 @@ class ItemDetailViewModel extends ChangeNotifier {
     if (_isSeerrOnly) return;
     if (_seriesEpisodesRequested) return;
     _seriesEpisodesRequested = true;
+    final ask = ++_seriesEpisodesAsk;
     try {
       final data = await _client.itemsApi.getEpisodes(
         seriesId,
         fields: _episodeOverviewFields,
       );
+      // Une lecture plus récente est partie : celle-ci peut dater d'avant une
+      // suppression.
+      if (_isDisposed || ask != _seriesEpisodesAsk) return;
       final items = (data['Items'] as List?) ?? [];
       _seriesEpisodes = _mapItems(
         items,
@@ -1464,7 +1469,7 @@ class ItemDetailViewModel extends ChangeNotifier {
       // Left unloaded and silent on purpose. The Modern layout calls this from
       // build, so the next rebuild gets another go, and notifying here would
       // turn that into a loop against a server that is down.
-      _seriesEpisodesRequested = false;
+      if (ask == _seriesEpisodesAsk) _seriesEpisodesRequested = false;
     }
   }
 
