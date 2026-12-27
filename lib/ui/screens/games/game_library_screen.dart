@@ -31,6 +31,7 @@ import '../../../preference/preference_constants.dart';
 import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
 import '../../navigation/route_lifecycle_observer.dart';
+import '../../widgets/bottom_nav/bottom_navbar.dart' show bottomNavContentPadding;
 import '../../widgets/game/game_system_card.dart';
 import '../../widgets/games/arena_card.dart';
 import '../../widgets/games/game_cartridge.dart';
@@ -114,12 +115,15 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   static GameFamily _familyOf(MergedGameSystem m) =>
       gameFamilyOfSystem(m.toGameSystem(GameOriginFilter.all));
 
-  /// Les familles qu'on a vraiment, dans l'ordre des filtres. Une seule :
+  /// Les familles qu'on a vraiment sous le filtre d'origine, dans l'ordre
+  /// des filtres : aucun choix ne mène à une page vide. Une seule :
   /// rien à filtrer.
   List<GameFamily> get _families {
     final have = {
-      for (final m in _merged) _familyOf(m),
-      for (final s in _shelves) gameFamilyOfSystem(s.system),
+      for (final m in _showFilter ? filterSystemsByOrigin(_merged, _filter) : _merged)
+        _familyOf(m),
+      if (!_deviceOnly)
+        for (final s in _shelves) gameFamilyOfSystem(s.system),
     };
     return have.length < 2
         ? const []
@@ -548,12 +552,15 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
 
   @override
   Widget build(BuildContext context) {
-    final page = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _header(context),
-        Expanded(child: _buildBody()),
-      ],
+    // Sous le menu : c'est lui qui dit la place prise par la barre du bas.
+    final page = Builder(
+      builder: (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _header(context),
+          Expanded(child: _buildBody(context)),
+        ],
+      ),
     );
     return Scaffold(
       backgroundColor: AppColorScheme.background,
@@ -581,7 +588,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     final menu = menuOnTop
         ? (PlatformDetection.isTV ? 95.0 : (isMobile ? 60.0 : 80.0))
         : 0.0;
-    final left = compact ? 16.0 : 48.0 * _prefs.get(UserPreferences.desktopUiScale).scaleFactor;
+    final left = _side;
     // Avec le menu, on sort par lui. Sans lui, le web ouvre l'écran sans rien
     // derrière : Retour ramène alors à l'Accueil.
     final back =
@@ -637,6 +644,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
 
   Widget _headerButton(String label, IconData icon, double s, VoidCallback onTap) =>
       VjodFocusable(
+        touchTarget: true,
         onTap: onTap,
         builder: (context, focused) => VjodButton(
           label: label,
@@ -655,7 +663,18 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     });
   }
 
-  Widget _buildBody() {
+  /// La marge de côté. Le menu posé à gauche garde sa place.
+  double get _side {
+    if (MediaQuery.sizeOf(context).width < 600) return 16;
+    final side = 48.0 * _prefs.get(UserPreferences.desktopUiScale).scaleFactor;
+    final menuOnLeft =
+        widget.withMenu &&
+        !PlatformDetection.useMobileUi &&
+        _prefs.get(UserPreferences.navbarPosition) == NavbarPosition.left;
+    return menuOnLeft ? math.max(side, 120.0) : side;
+  }
+
+  Widget _buildBody(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final recent = readRecentGames();
     // RomM, l'Arena, le PC de jeu… : là même quand le serveur est lent ou en
@@ -707,10 +726,10 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     final layoutScale = compact
         ? 1.0
         : _prefs.get(UserPreferences.desktopUiScale).scaleFactor;
-    final side = compact ? 16.0 : 48.0 * layoutScale;
+    final side = _side;
     // Pas de Clip.none ici : le contenu passerait sous l'en-tête.
     return ListView(
-      padding: EdgeInsets.zero,
+      padding: EdgeInsets.only(bottom: bottomNavContentPadding(context, 0)),
       // Une page d'avance de chaque côté : Bas trouve toujours la rangée
       // suivante, sans construire toutes les consoles d'un coup.
       scrollCacheExtent: const ScrollCacheExtent.viewport(1),
@@ -850,7 +869,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             .get(UserPreferences.desktopUiScale)
             .scaleFactor;
         final layoutScale = compact ? 1.0 : desktopScale;
-        final horizontalPadding = compact ? 16.0 : 48.0 * layoutScale;
+        final horizontalPadding = _side;
         final isNeon = ThemeRegistry.active.id == ThemeRegistry.neonPulseId;
         final focusColor = isNeon
             ? ThemeRegistry.active.borders.focusBorder.color
@@ -885,7 +904,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             horizontalPadding,
             topPadding,
             horizontalPadding,
-            32 * layoutScale,
+            inList ? 32 * layoutScale : bottomNavContentPadding(context, 32 * layoutScale),
           ),
           clipBehavior: Clip.none,
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(

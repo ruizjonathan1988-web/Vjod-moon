@@ -56,6 +56,7 @@ class GamePosterCard extends StatefulWidget {
     this.badge,
     this.dimmed = false,
     this.family,
+    this.caption,
   });
 
   final String? imageUrl;
@@ -102,6 +103,9 @@ class GamePosterCard extends StatefulWidget {
   /// VJOD : la jaquette devient l'étiquette d'une cartouche de cette famille.
   /// Sans jaquette, l'étiquette porte le nom du jeu.
   final GameFamily? family;
+
+  /// VJOD : une ligne sous le titre (la console), qui tient alors sur une.
+  final String? caption;
 
   @override
   State<GamePosterCard> createState() => _GamePosterCardState();
@@ -280,11 +284,21 @@ class _GamePosterCardState extends State<GamePosterCard> {
           width: widget.width,
           child: Text(
             gameDisplayTitle(widget.title, widget.fileName),
-            maxLines: 2,
+            maxLines: widget.caption == null ? 2 : 1,
             overflow: TextOverflow.ellipsis,
             style: titleStyle,
           ),
         ),
+        if (widget.caption case final caption?)
+          SizedBox(
+            width: widget.width,
+            child: Text(
+              caption,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: baseTextStyle.copyWith(color: vjodInk.withValues(alpha: 0.7)),
+            ),
+          ),
       ],
     );
   }
