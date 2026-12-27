@@ -19,6 +19,16 @@ const String gameServerRefusedMessage =
 const String gameWontStartMessage = 'Ce jeu ne démarre pas. Réessaie.';
 const String gameStoppedMessage = 'L\'émulateur s\'est arrêté. Relance le jeu.';
 
+const String gameSaveNotCopiedMessage =
+    'Ta sauvegarde n\'a pas pu être préparée : le jeu ne démarre pas, pour ne '
+    'pas repartir de zéro. Réessaie.';
+
+/// La sauvegarde du joueur n'a pas pu être copiée dans son dossier.
+class GameSaveCopyException implements Exception {
+  const GameSaveCopyException(this.cause);
+  final FileSystemException cause;
+}
+
 /// Les phrases en anglais que VJOD envoie lui-même quand un moteur s'arrête
 /// sans rien dire : elles n'apprennent rien à la personne.
 const Set<String> _saysNothing = {
@@ -44,6 +54,11 @@ String gameFailureMessage(Object error) {
       return 'L\'émulateur de ce jeu ne démarre pas.';
     case GameLoadError.unknown:
       break;
+  }
+  if (error is GameSaveCopyException) {
+    return _isDiskFull(error.cause)
+        ? deviceFullMessage
+        : gameSaveNotCopiedMessage;
   }
   if (error is RommException) return error.message;
   if (error is DioException) {
@@ -75,6 +90,9 @@ bool _isDiskFull(FileSystemException error) {
 /// contient souvent l'adresse du serveur ou le chemin du jeu, il reste ici.
 String gameFailureSummary(Object error) {
   if (error is PlatformException) return 'moteur, ${error.code}';
+  if (error is GameSaveCopyException) {
+    return 'copie de sauvegarde, ${gameFailureSummary(error.cause)}';
+  }
   if (error is RommException) return 'RomM, ${error.status ?? 'pas de réponse'}';
   if (error is DioException) {
     final cause = error.error;
