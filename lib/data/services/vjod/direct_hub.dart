@@ -6,7 +6,24 @@ import 'ma_tv.dart';
 import 'ma_tv_replay.dart';
 
 /// Les filtres en haut de Direct, dans l'ordre affiché.
-enum DirectFilter { all, now, catchUp, channels }
+enum DirectFilter {
+  all('Tout'),
+  now('En ce moment'),
+  catchUp('Rattraper'),
+  channels('Chaînes');
+
+  const DirectFilter(this.label);
+  final String label;
+}
+
+/// Les filtres en vue : « En ce moment » est dans « Plus », et ne s'ajoute à
+/// la suite que s'il est choisi.
+List<DirectFilter> directPills(DirectFilter chosen) => [
+  DirectFilter.all,
+  DirectFilter.catchUp,
+  DirectFilter.channels,
+  if (chosen == DirectFilter.now) DirectFilter.now,
+];
 
 /// Ce que montre chaque filtre.
 bool directShowsNow(DirectFilter f) => f == DirectFilter.all || f == DirectFilter.now;
