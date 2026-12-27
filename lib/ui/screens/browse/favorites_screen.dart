@@ -31,6 +31,7 @@ import '../../widgets/skeleton/skeleton_library_grid.dart';
 import '../detail/playlist_sort_filter_bar.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../util/error_message.dart';
+import '../../util/favorite_label.dart';
 
 Color get _navyBackground => AppColorScheme.background;
 const _horizontalPadding = 60.0;
@@ -490,7 +491,7 @@ class _FavoritesScreenState extends State<FavoritesScreen>
 
     final labels = [
       for (final type in visibleTypes)
-        '${type.displayName}: ${_vm.rowTotalCount(type)}',
+        '${favoriteTypeLabel(type, AppLocalizations.of(context))} (${_vm.rowTotalCount(type)})',
     ];
 
     final selectedType = visibleTypes[_selectedTab];
