@@ -5936,6 +5936,8 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
   void _onIptvPlaceSaved(void _) {
     if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
     unawaited(_readIptvProgress());
+    // Les épisodes d'une série Ma TV : « vu » et « où j'en suis ».
+    unawaited(viewModel.refreshIptvEpisodes());
   }
 
   /// Plays the title from the IPTV provider when it has it: a film at once,

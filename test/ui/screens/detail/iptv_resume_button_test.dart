@@ -184,6 +184,7 @@ void main() {
     when(() => vm.playlistIndexBuilding).thenReturn(false);
     when(() => vm.state).thenReturn(ItemDetailState.ready);
     when(() => vm.isSeerrOnly).thenReturn(true);
+    when(() => vm.refreshIptvEpisodes()).thenAnswer((_) async {});
     when(() => vm.readyNow).thenReturn([]);
     final catalog = XtreamCatalog.forPlaylists(const [
       TvPlaylist(
@@ -290,6 +291,12 @@ void main() {
     down = true;
     await watchUntil(tester, 'Reprendre (12 min)', const Duration(minutes: 40));
     expect(find.text('Reprendre (12 min)'), findsOneWidget);
+  });
+
+  testWidgets('série : les épisodes sont relus après le dernier enregistrement', (tester) async {
+    await open(tester);
+    await watchUntil(tester, 'Regarder', const Duration(minutes: 12));
+    verify(() => vm.refreshIptvEpisodes()).called(1);
   });
 
   testWidgets('pendant le film, la fiche ne redemande rien', (tester) async {
