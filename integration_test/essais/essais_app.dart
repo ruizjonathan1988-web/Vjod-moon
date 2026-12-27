@@ -38,10 +38,18 @@ final _ecrans = <String, String>{
   'fiche-film': Destinations.item(_id('phare')),
   'fiche-serie': Destinations.item(_id('elyria')),
   'en-route': Destinations.enRoute,
+  'jeux': '/games/jeux',
+  'direct': Destinations.direct,
+  'replay': Destinations.replay,
+  'recherche': Destinations.search,
+  'favoris': Destinations.allFavorites,
+  'bientot': Destinations.bientot,
 };
 
 /// Ce que chaque écran doit montrer pour compter comme ouvert.
 final _attendus = <String, RegExp>{
+  'accueil': RegExp('^ce soir', caseSensitive: false),
+  'jeux': RegExp('cosmo|gecko|super nintendo', caseSensitive: false),
   'explorer': RegExp('pépites', caseSensitive: false),
   'genres': RegExp('comédie', caseSensitive: false),
   'films': RegExp('phare|cendres|mamie|chemin|baobab|virage', caseSensitive: false),
@@ -54,7 +62,7 @@ final _attendus = <String, RegExp>{
 /// « En route ») : écrits au rapport, sans faire échouer l'essai. À vider
 /// quand ces écrans seront refaits.
 final _connus = RegExp(
-  r'vjod_widgets\.dart:278|home_screen\.dart:7059|(accueil|en-route) : la télécommande bouge à peine',
+  r'vjod_widgets\.dart:278|overflowed by 19 pixels.*home_screen\.dart|(accueil|en-route) : la télécommande bouge à peine',
 );
 
 /// Une taille de fenêtre, en points : l'écran simulé en a deux par point.
@@ -183,10 +191,12 @@ Future<void> _parcours() async {
     await tester.tap(alex.first, warnIfMissed: false);
     String adresse() => appRouter.routerDelegate.currentConfiguration.uri.path;
     // Un compte neuf passe par l'accueil de VJOD, puis viennent les fenêtres du
-    // jour (nouveautés, rappel du mois) : on les écarte.
+    // jour (nouveautés, rappel du mois, Noël) : on les écarte.
     final aEcarter = find.byWidgetPredicate(
       (w) => w.key == vjodWhatsNewOkKey ||
-          w is Text && const ['Ignorer la configuration', 'Skip setup', 'PLUS TARD'].contains(w.data),
+          w is Text && const ['Ignorer la configuration', 'Skip setup', 'PLUS TARD'].contains(w.data) ||
+          // Du 15 au 27 décembre, l'écran de Noël couvre l'Accueil.
+          w is Text && (w.data ?? '').startsWith('Aller à l’Accueil'),
     );
     Future<void> ecarte(int secondes) async {
       for (var i = 0; i < secondes; i++) {
@@ -219,6 +229,10 @@ Future<void> _parcours() async {
         final attendu = _attendus[e.key];
         if (attendu != null && !await guette(find.textContaining(attendu, findRichText: true), 20)) {
           defauts.add('$ici : « ${attendu.pattern} » ne s’affiche pas');
+        }
+        // Une fenêtre du jour par-dessus : ce n'est pas l'écran qu'on voit.
+        if (aEcarter.evaluate().isNotEmpty) {
+          defauts.add('$ici : une fenêtre couvre l’écran');
         }
         if (adresse() != Uri.parse(e.value).path) {
           defauts.add('$ici : l’écran montré est ${adresse()}');
