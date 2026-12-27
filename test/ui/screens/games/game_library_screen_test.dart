@@ -5,17 +5,23 @@ import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/services/games/local_games.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/preference/preference_constants.dart' hide AppTheme;
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/navigation/route_lifecycle_observer.dart';
 import 'package:moonfin/ui/screens/games/game_library_screen.dart';
 import 'package:moonfin/ui/theme/app_theme.dart';
+import 'package:moonfin/ui/widgets/bottom_nav/bottom_navbar.dart';
 import 'package:moonfin/ui/widgets/game/game_system_card.dart';
 import 'package:moonfin/ui/widgets/games/game_origin_filter_bar.dart';
 import 'package:moonfin/ui/widgets/games/vjod_game_shelves.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_widgets.dart';
 import 'package:moonfin/util/games/merged_game_library.dart';
+import 'package:moonfin/util/platform_detection.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../widgets/bottom_nav/bottom_nav_fakes.dart';
 
 class _MockMediaServerClient extends Mock implements MediaServerClient {}
 
@@ -384,6 +390,27 @@ void main() {
     expect(find.text('Reprendre'), findsOneWidget);
   });
 
+  testWidgets('une famille absente de l\'appareil : jamais de page vide', (
+    tester,
+  ) async {
+    bothOrigins();
+    await open(tester);
+    await tester.tap(find.text('8 bits'));
+    await tester.pump();
+    expect(find.byType(GameSystemCard), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('game-origin-filter-device')));
+    await tester.pump();
+    expect(find.byType(GameSystemCard), findsOneWidget);
+    expect(find.text('8 bits'), findsNothing);
+  });
+
+  testWidgets('« Reprendre » dit la console du jeu', (tester) async {
+    await twoFamilies();
+    await open(tester);
+    expect(find.text('snes'), findsOneWidget);
+  });
+
   testWidgets('« Plus » propose de demander un jeu et de régler RomM', (
     tester,
   ) async {
@@ -444,5 +471,79 @@ void main() {
       isFalse,
     );
     expect(find.byType(BackButton), findsOneWidget);
+  });
+
+  group('avec le menu de VJOD', () {
+    Future<void> openWithMenu(
+      WidgetTester tester,
+      NavbarPosition menu, {
+      required Size size,
+      bool tv = false,
+    }) async {
+      await GetIt.instance.reset();
+      final fakes = await setUpBottomNav();
+      addTearDown(tearDownBottomNav);
+      GetIt.instance.registerSingleton<MediaServerClient>(client);
+      await fakes.prefs.set(UserPreferences.navbarPosition, menu);
+      if (tv) {
+        PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic);
+        PlatformDetection.setTvMode(true);
+        addTearDown(() => PlatformDetection.setTvMode(false));
+      }
+      await twoFamilies();
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.buildTheme(ThemeRegistry.active),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const GameLibraryScreen(libraryId: 'retro', withMenu: true),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 30));
+    }
+
+    testWidgets('barre du bas : la dernière console passe au-dessus', (
+      tester,
+    ) async {
+      await openWithMenu(tester, NavbarPosition.bottom, size: const Size(467, 737));
+      await tester.drag(find.byType(ListView).first, const Offset(0, -4000));
+      await tester.pump(const Duration(seconds: 1));
+      final last = tester.getRect(find.byType(GameSystemCard).last);
+      final bar = tester.getRect(find.byType(BottomNavbar));
+      expect(last.bottom, lessThanOrEqualTo(bar.top));
+      await close(tester);
+    });
+
+    testWidgets('menu à gauche sur la télé : il ne couvre pas le titre', (
+      tester,
+    ) async {
+      await openWithMenu(
+        tester,
+        NavbarPosition.left,
+        size: const Size(1150, 647),
+        tv: true,
+      );
+      expect(tester.getRect(find.text('JEUX')).left, greaterThan(100));
+      await close(tester);
+    });
+
+    testWidgets('au doigt, chaque bouton du haut fait 48', (tester) async {
+      await openWithMenu(tester, NavbarPosition.bottom, size: const Size(344, 882));
+      for (final text in ['Toutes', 'Portable', 'Chercher']) {
+        final target = find.ancestor(of: find.text(text), matching: find.byType(VjodFocusable));
+        expect(tester.getSize(target.first).height, greaterThanOrEqualTo(48), reason: text);
+      }
+      await close(tester);
+    });
   });
 }

@@ -84,6 +84,7 @@ class VjodRecentGames extends StatelessWidget {
           ? null
           : LocalGameCover(system: local.system, title: local.title, fileName: local.fileName),
       title: g.title,
+      caption: g.system.isEmpty ? null : g.system,
       fileName: '',
       seed: g.route,
       width: width,
