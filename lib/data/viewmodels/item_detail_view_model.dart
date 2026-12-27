@@ -643,16 +643,18 @@ class ItemDetailViewModel extends ChangeNotifier {
     bool Function()? stillWanted,
   }) async {
     try {
-      final (info, progress) = await (
+      final (info, place) = await (
         catalog.seriesInfo(series.id, quality: quality, source: source),
-        IptvProgressStore.get('series', series.id, tmdb: series.tmdbId),
+        IptvProgressStore.read('series', series.id, tmdb: series.tmdbId),
       ).wait;
       if (_isDisposed || !(stillWanted?.call() ?? true)) return false;
+      // Relus sans savoir où on en est, les épisodes perdraient leurs « vu ».
+      if (stillWanted != null && !place.answered) return false;
       final backdrop = state?.backdropPath;
       final items = iptvEpisodeItems(
         info,
         series: series,
-        progress: progress,
+        progress: place.progress,
         backdrop: backdrop == null || backdrop.isEmpty ? '' : 'https://image.tmdb.org/t/p/w780$backdrop',
       );
       if (items.isEmpty) return false;
