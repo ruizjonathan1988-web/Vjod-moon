@@ -41,6 +41,7 @@ import '../../../util/platform_detection.dart';
 import '../../../util/playback_time_label.dart';
 import '../../../util/app_beta.dart';
 import '../../../util/vjod_build.dart';
+import '../../../util/settings_words.dart';
 import '../../../util/vjod_changes.dart';
 import '../../../util/vjod_text.dart';
 import '../../../util/app_distribution.dart';
@@ -52,6 +53,10 @@ import '../../widgets/pin_entry_dialog.dart';
 import '../../widgets/app_update_dialog.dart';
 import '../../widgets/vjod/report_problem.dart';
 import '../../widgets/vjod/vjod_intro.dart';
+import '../../widgets/vjod/vjod_widgets.dart';
+import '../vjod_tv/ma_tv_sports_screen.dart' show MaTvSportsScreen;
+import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
+import '../../../data/services/vjod/ma_tv.dart' show MaTvClient;
 
 import '../../../auth/store/authentication_preferences.dart';
 import '../../../auth/store/client_certificate_store.dart';
@@ -141,6 +146,7 @@ import '../../widgets/vjod/aura_drawer.dart';
 import 'package:moonfin/util/state_mounted.dart';
 
 part 'panel/settings_panel_infra.dart';
+part 'panel/settings_families.dart';
 part 'panel/settings_search_field.dart';
 part 'panel/settings_search_index.dart';
 part 'panel/account_screen.dart';
@@ -348,76 +354,7 @@ class _SettingsSidePanelState extends ConsumerState<SettingsSidePanel> {
               onTap: () => unawaited(_exitKidsMode(context)),
             ),
           ]
-        : <_PanelEntry>[
-            if (showAdmin)
-              _PanelEntry(
-                icon: Icons.admin_panel_settings,
-                title: l10n.administration,
-                subtitle: l10n.settingsAdministrationSubtitle,
-                focusNode: enablePanelAutofocus ? _firstFocusNode : null,
-                onTap: () {
-                  _closeSettingsPanel();
-                  context.navigateTopLevel(Destinations.admin);
-                },
-              ),
-            // The mock-up's first category: one choice for the whole look.
-            _PanelEntry(
-              icon: Icons.auto_awesome_rounded,
-              title: l10n.ambianceTitle,
-              subtitle: l10n.ambianceIntro,
-              onTap: () => context.pushSettingsScreen(const _AmbianceScreen()),
-            ),
-            _PanelEntry(
-              icon: Icons.lock,
-              title: l10n.account,
-              subtitle: l10n.settingsAccountSubtitle,
-              focusNode: (!showAdmin && enablePanelAutofocus)
-                  ? _firstFocusNode
-                  : null,
-              onTap: () => context.pushSettingsScreen(const _AccountScreen()),
-            ),
-            _PanelEntry(
-              icon: Icons.tune,
-              title: l10n.general,
-              subtitle: l10n.settingsGeneralSubtitle,
-              onTap: () => context.pushSettingsScreen(const _GeneralScreen()),
-            ),
-            _PanelEntry(
-              icon: Icons.palette,
-              title: l10n.appearance,
-              subtitle: l10n.settingsAppearanceSubtitle,
-              onTap: () => context.pushSettingsScreen(const _AppearanceScreen()),
-            ),
-            _PanelEntry(
-              icon: Icons.play_circle,
-              title: l10n.playback,
-              subtitle: l10n.settingsPlaybackSubtitle,
-              onTap: () =>
-                  context.pushSettingsScreen(const _PlaybackCategoryScreen()),
-            ),
-            // The image cache lives here, so the entry stays on every native
-            // platform. The download sections inside gate themselves.
-            if (!PlatformDetection.isWeb)
-              _PanelEntry(
-                icon: Icons.download_for_offline,
-                title: l10n.storageAndDownloads,
-                subtitle: l10n.settingsStorageSubtitle,
-                onTap: () =>
-                    context.pushSettingsScreen(const DownloadSettingsScreen()),
-              ),
-            _PanelEntry(
-              icon: Icons.hub,
-              title: l10n.integrations,
-              subtitle: l10n.settingsServicesSubtitle,
-              onTap: () => context.pushSettingsScreen(const _ServicesScreen()),
-            ),
-            _PanelEntry(
-              icon: Icons.info_outline,
-              title: l10n.aboutTitle,
-              subtitle: l10n.settingsAboutSubtitle,
-              onTap: () => context.pushSettingsScreen(const _AboutCategoryScreen()),
-            ),
-          ];
+        : const <_PanelEntry>[];
 
     return Scaffold(
       appBar: AppBar(
@@ -428,7 +365,14 @@ class _SettingsSidePanelState extends ConsumerState<SettingsSidePanel> {
                 icon: const Icon(Icons.close),
               ),
         automaticallyImplyLeading: false,
-        title: Text(l10n.settings),
+        title: Text(
+          vjodText(context,
+              fr: 'RÉGLAGES',
+              en: l10n.settings.toUpperCase(),
+              ru: l10n.settings.toUpperCase(),
+              zh: l10n.settings),
+          style: vjodDisplay(30),
+        ),
       ),
       body: Column(
         children: [
@@ -438,28 +382,18 @@ class _SettingsSidePanelState extends ConsumerState<SettingsSidePanel> {
               controller: _searchController,
               focusNode: _searchFieldFocus,
               tvFieldKey: _searchTvFieldKey,
-              hint: l10n.settingsSearchHint,
+              hint: vjodText(context,
+                  fr: 'Que veux-tu régler ?',
+                  en: l10n.settingsSearchHint,
+                  ru: l10n.settingsSearchHint,
+                  zh: l10n.settingsSearchHint),
               onClear: _searchController.clear,
             ),
           ),
           Expanded(
-            child: (_query.isEmpty || kidsMode)
+            child: kidsMode
                 ? ListView(
                     children: [
-                      // VJOD: the four settings people actually look for,
-                      // first; every category stays where it was below.
-                      if (!kidsMode) ...[
-                        _SectionHeader(vjodText(context,
-                            fr: 'L\'essentiel', en: 'Essentials', ru: 'Главное', zh: '常用')),
-                        adaptiveListSection(
-                          children: [
-                            for (final entry in _vjodEssentials(context, l10n))
-                              _PanelEntryTile(entry: entry),
-                          ],
-                        ),
-                        _SectionHeader(vjodText(context,
-                            fr: 'Tous les réglages', en: 'All settings', ru: 'Все настройки', zh: '全部设置')),
-                      ],
                       adaptiveListSection(
                         children: [
                           for (final entry in entries)
@@ -468,6 +402,16 @@ class _SettingsSidePanelState extends ConsumerState<SettingsSidePanel> {
                       ),
                     ],
                   )
+                : _query.isEmpty
+                ? _SettingsHome(
+                    families: _settingsFamilies(
+                      context,
+                      l10n,
+                      openAdmin: showAdmin ? _openAdmin : null,
+                      closePanel: _closeSettingsPanel,
+                    ),
+                    firstFocus: enablePanelAutofocus ? _firstFocusNode : null,
+                  )
                 : _buildSearchResults(context, l10n, showAdmin),
           ),
         ],
@@ -475,57 +419,9 @@ class _SettingsSidePanelState extends ConsumerState<SettingsSidePanel> {
     );
   }
 
-  /// Shortcuts to the screens that already hold these settings.
-  List<_PanelEntry> _vjodEssentials(BuildContext context, AppLocalizations l10n) {
-    final lang = GetIt.instance<UserPreferences>().get(UserPreferences.languageOverride);
-    final langName = switch (lang) {
-      'fr' => 'Français',
-      'en' => 'English',
-      'ru' => 'Русский',
-      'zh' => '中文',
-      'system' || '' => vjodText(context, fr: 'Celle du téléphone', en: 'Device language', ru: 'Язык устройства', zh: '跟随设备'),
-      _ => lang,
-    };
-    return [
-      _PanelEntry(
-        icon: Icons.language,
-        title: vjodText(context, fr: 'Langue', en: 'Language', ru: 'Язык', zh: '语言'),
-        subtitle: langName,
-        onTap: () => context.pushSettingsScreen(const _GeneralScreen()),
-      ),
-      _PanelEntry(
-        icon: Icons.closed_caption_outlined,
-        title: vjodText(context, fr: 'Sous-titres', en: 'Subtitles', ru: 'Субтитры', zh: '字幕'),
-        subtitle: vjodText(context,
-            fr: 'Quand les afficher, taille et couleur',
-            en: 'When to show them, size and colour',
-            ru: 'Когда показывать, размер и цвет',
-            zh: '何时显示、大小和颜色'),
-        onTap: () => context.pushSettingsScreen(const SubtitleSettingsScreen()),
-      ),
-      _PanelEntry(
-        icon: Icons.high_quality_outlined,
-        title: vjodText(context, fr: 'Qualité vidéo', en: 'Video quality', ru: 'Качество видео', zh: '画质'),
-        subtitle: vjodText(context,
-            fr: 'Qualité maximale, débit',
-            en: 'Maximum quality, bitrate',
-            ru: 'Максимальное качество, битрейт',
-            zh: '最高画质、码率'),
-        onTap: () => context.pushSettingsScreen(const _QualityDecodingScreen()),
-      ),
-      _PanelEntry(
-        icon: Icons.auto_awesome_rounded,
-        title: 'Aura, le jeu de cinéma',
-        subtitle: vjodAuraOn() ? 'Bouton Pop · proposer des films à la maison' : 'Coupé',
-        onTap: () => context.pushSettingsScreen(const AuraSettingsScreen()),
-      ),
-      _PanelEntry(
-        icon: Icons.family_restroom,
-        title: l10n.parentalControls,
-        subtitle: l10n.contentRatingRestrictions,
-        onTap: () => context.pushSettingsScreen(const ParentalSettingsScreen()),
-      ),
-    ];
+  void _openAdmin() {
+    _closeSettingsPanel();
+    context.navigateTopLevel(Destinations.admin);
   }
 
   Widget _buildSearchResults(
@@ -538,18 +434,28 @@ class _SettingsSidePanelState extends ConsumerState<SettingsSidePanel> {
       showAdmin: showAdmin,
       showThemeEditor: _showThemeEditorEntry,
       push: (screen) => context.pushSettingsScreen(screen),
-      openAdmin: () {
-        _closeSettingsPanel();
-        context.navigateTopLevel(Destinations.admin);
-      },
+      openAdmin: _openAdmin,
       openThemeEditor: () => unawaited(_openThemeEditor(context)),
     );
-    final results = _filterSettingsIndex(index, _query);
+    final results = rankSettings(
+      index,
+      _query,
+      title: (e) => e.titleFolded,
+      haystack: (e) => e.haystack,
+    );
     if (results.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(l10n.noResultsForQuery(_query)),
+          child: Text(
+            vjodText(context,
+                fr: 'Rien à ce nom. Essaie « gros texte », « heure » ou « enfants ».',
+                en: l10n.noResultsForQuery(_query),
+                ru: l10n.noResultsForQuery(_query),
+                zh: l10n.noResultsForQuery(_query)),
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 16, color: AppColorScheme.onSurface),
+          ),
         ),
       );
     }

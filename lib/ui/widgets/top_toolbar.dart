@@ -1644,7 +1644,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
             l10n.settings,
             simple
                 ? () => unawaited(_openSettingsWithPin(host))
-                : () => SettingsPanel.open(host, const SettingsSidePanel()),
+                : () => SettingsPanel.open(host, const SettingsSidePanel(), roomy: true),
           ),
         );
         final media = MediaQuery.of(dialogContext);
@@ -1686,7 +1686,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
       );
       if (!ok || !host.mounted) return;
     }
-    SettingsPanel.open(host, const SettingsSidePanel());
+    SettingsPanel.open(host, const SettingsSidePanel(), roomy: true);
   }
 
   Widget _buildStart() {
@@ -2172,6 +2172,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
                     await SettingsPanel.open(
                       context,
                       const SettingsSidePanel(),
+                      roomy: true,
                     );
                     if (mounted) _settingsFocus.requestFocus();
                   },
