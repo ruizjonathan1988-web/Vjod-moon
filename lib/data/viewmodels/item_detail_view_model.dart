@@ -21,6 +21,7 @@ import '../utils/blocked_ratings.dart';
 import '../utils/playlist_utils.dart';
 import '../../preference/seerr_preferences.dart';
 import '../../util/episode_playability.dart';
+import '../../util/vjod_log.dart';
 import '../services/plugin_sync_service.dart';
 import '../services/user_data_sync.dart';
 import '../services/seerr/seerr_api_models.dart';
@@ -1069,6 +1070,7 @@ class ItemDetailViewModel extends ChangeNotifier {
     final state = vm.state;
     if (state.error != null || state.tmdbId == 0) {
       _error = state.error ?? 'Media not found on Seerr';
+      vjodLogError('Fiche : ouverture', _error!);
       _state = ItemDetailState.error;
       notifyListeners();
       return;
@@ -1303,6 +1305,7 @@ class ItemDetailViewModel extends ChangeNotifier {
 
       _loadSecondary();
     } catch (e) {
+      vjodLogError('Fiche : ouverture', e);
       _error = e;
       _state = ItemDetailState.error;
       notifyListeners();
