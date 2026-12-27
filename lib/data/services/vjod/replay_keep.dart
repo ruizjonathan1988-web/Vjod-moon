@@ -141,10 +141,11 @@ class ReplayKeep {
   }
 
   /// The show in Seerr (TMDB), and the season to ask for: the episode's,
-  /// else the latest one.
+  /// else the latest one. Null when Seerr doesn't know it; throws when Seerr
+  /// didn't answer, which is not the same thing.
   static Future<({int tmdb, String name, int season})?> seerrMatch(ReplayItem e) async {
     final getIt = GetIt.instance;
-    if (!getIt.isRegistered<SeerrRepository>() || e.show.isEmpty) return null;
+    if (e.show.isEmpty) return null;
     try {
       final repo = await getIt.getAsync<SeerrRepository>();
       final page = await repo.search(e.show, mediaType: 'tv', limit: 10).timeout(const Duration(seconds: 10));
@@ -160,7 +161,10 @@ class ReplayKeep {
         }
         return (tmdb: t.id, name: t.name ?? t.title ?? e.show, season: season < 1 ? 1 : season);
       }
-    } catch (_) {}
+    } catch (e) {
+      vjodLogError('Garder : recherche dans Seerr', e);
+      rethrow;
+    }
     return null;
   }
 
