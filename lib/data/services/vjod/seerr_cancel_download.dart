@@ -49,19 +49,47 @@ class SeerrCancelDownload {
     if (!isMovie) 'seasons': (seasons.where((s) => s > 0).toSet().toList()..sort()),
   };
 
-  /// What to stop once [cancelled] are gone, or null when nothing should:
-  /// someone else still asks for the film, or for every cancelled season.
-  /// The download stays for them (same quality only: a 4K request is apart).
+  /// What to stop once [cancelled] are gone: see [plan].
   static Map<String, Object?>? forCancel({
     required List<SeerrRequest> all,
     required Set<int> cancelled,
     required bool isMovie,
     required int tmdbId,
     int? tvdbId,
+  }) => plan(
+    all: all,
+    cancelled: cancelled,
+    isMovie: isMovie,
+    tmdbId: tmdbId,
+    tvdbId: tvdbId,
+  ).stop;
+
+  /// What to stop once [cancelled] are gone. `stop` is null when nothing
+  /// should be: someone else still asks for the film, or for every cancelled
+  /// season, in the same version.
+  ///
+  /// The French and the Russian versions (HD and 4K for Seerr) each have their
+  /// own Radarr / Sonarr, but Ma TV can't be told which one: it stops the
+  /// title in both. So what the other version is still fetching is left alone,
+  /// and `leftRunning` says that the cancelled download may go on with it.
+  /// `started` is false when no cancelled request had been approved yet, so
+  /// that no download can be going on.
+  /// [hdHere] and [uhdHere]: that version is already in the library, and Ma TV
+  /// never touches what has a file. For a film only: a series stays
+  /// « available » while a new season is on its way.
+  static ({Map<String, Object?>? stop, bool leftRunning, bool started}) plan({
+    required List<SeerrRequest> all,
+    required Set<int> cancelled,
+    required bool isMovie,
+    required int tmdbId,
+    int? tvdbId,
+    bool hdHere = false,
+    bool uhdHere = false,
   }) {
-    if (tmdbId <= 0 && (tvdbId ?? 0) <= 0) return null;
+    const nothing = (stop: null, leftRunning: false, started: false);
+    if (tmdbId <= 0 && (tvdbId ?? 0) <= 0) return nothing;
     final gone = [for (final r in all) if (cancelled.contains(r.id)) r];
-    if (gone.isEmpty) return null;
+    if (gone.isEmpty) return nothing;
     final fourK = gone.first.is4k;
     final kept = [
       for (final r in all)
@@ -70,22 +98,60 @@ class SeerrCancelDownload {
             (r.status == SeerrRequest.statusPending || r.status == SeerrRequest.statusApproved))
           r,
     ];
+    // Only once approved does Radarr / Sonarr have it: one still waiting has
+    // nothing there to protect.
+    final other = [
+      for (final r in all)
+        if (!(isMovie && (fourK ? hdHere : uhdHere)) &&
+            !cancelled.contains(r.id) &&
+            r.is4k != fourK &&
+            r.status == SeerrRequest.statusApproved)
+          r,
+    ];
+    // Same the other way round: a cancelled request that was still waiting
+    // never started a download.
+    final started = gone.any((r) => r.status != SeerrRequest.statusPending);
     if (isMovie) {
-      if (kept.isNotEmpty) return null;
-      return payload(isMovie: true, tmdbId: tmdbId, tvdbId: tvdbId);
+      if (kept.isNotEmpty) return nothing;
+      if (other.isNotEmpty) return (stop: null, leftRunning: started, started: started);
+      return (
+        stop: payload(isMovie: true, tmdbId: tmdbId, tvdbId: tvdbId),
+        leftRunning: false,
+        started: started,
+      );
     }
     Set<int> seasonsOf(Iterable<SeerrRequest> rs) => {
       for (final r in rs)
         for (final s in r.seasons ?? const <SeerrSeasonRequest>[]) s.seasonNumber,
     };
     final keptSeasons = seasonsOf(kept);
-    final seasons = seasonsOf(gone).difference(keptSeasons);
+    // Without the specials, which Ma TV doesn't know: alone, they would leave
+    // an empty list, and that means the whole series.
+    final seasons = seasonsOf(gone).difference(keptSeasons)..removeWhere((s) => s <= 0);
     // A request without its seasons listed is the whole series: kept, it
     // keeps everything; cancelled, Ma TV stops every season without a file.
-    if (kept.any((r) => (r.seasons ?? const []).isEmpty)) return null;
-    if (seasons.isEmpty && gone.any((r) => (r.seasons ?? const []).isNotEmpty)) return null;
-    return payload(isMovie: false, tmdbId: tmdbId, tvdbId: tvdbId, seasons: seasons);
+    if (kept.any((r) => (r.seasons ?? const []).isEmpty)) return nothing;
+    if (seasons.isEmpty && gone.any((r) => (r.seasons ?? const []).isNotEmpty)) return nothing;
+    // The whole series on either side: the seasons can't be told apart.
+    if (other.isNotEmpty && (seasons.isEmpty || other.any((r) => (r.seasons ?? const []).isEmpty))) {
+      return (stop: null, leftRunning: started, started: started);
+    }
+    final free = seasons.difference(seasonsOf(other));
+    final leftRunning = started && free.length < seasons.length;
+    if (seasons.isNotEmpty && free.isEmpty) {
+      return (stop: null, leftRunning: leftRunning, started: started);
+    }
+    return (
+      stop: payload(isMovie: false, tmdbId: tmdbId, tvdbId: tvdbId, seasons: free),
+      leftRunning: leftRunning,
+      started: started,
+    );
   }
+
+  /// A season in one torrent has a queue line per episode: removing the first
+  /// takes them all away, and Sonarr answers 404 for the others.
+  static bool _alreadyGone(String note) =>
+      note.contains('non retiré') && note.contains('HTTP Error 404');
 
   static Future<SeerrDownloadStop> stop(Map<String, Object?> body) async {
     lastError = null;
@@ -108,6 +174,18 @@ class SeerrCancelDownload {
         return SeerrDownloadStop.failed;
       }
       final j = jsonDecode(utf8.decode(r.bodyBytes, allowMalformed: true));
+      // Ma TV answers 200 even when a Radarr / Sonarr was silent or kept the
+      // download: it says so in its notes.
+      final notes = [
+        if (j is Map && j['notes'] is List)
+          for (final n in j['notes'] as List)
+            if (!_alreadyGone('$n')) n,
+      ];
+      if (notes.isNotEmpty) {
+        lastError = notes.join(' · ');
+        vjodLogError('Annulation : arrêt du téléchargement', lastError!);
+        return SeerrDownloadStop.failed;
+      }
       final stopped = j is Map &&
           (((j['downloads'] as num?) ?? 0) > 0 || ((j['removed'] as List?)?.isNotEmpty ?? false));
       return stopped ? SeerrDownloadStop.stopped : SeerrDownloadStop.nothing;

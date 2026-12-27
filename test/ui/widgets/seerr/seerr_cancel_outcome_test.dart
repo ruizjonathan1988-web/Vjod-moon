@@ -26,15 +26,28 @@ class _FakeSeerr extends Fake implements SeerrRepository {
   /// Quelqu'un d'autre l'a demandé aussi.
   bool second = false;
 
+  /// La première demande est acceptée.
+  bool approved = false;
+
+  /// La version russe est demandée aussi.
+  bool russian = false;
+
+  /// Où en est chaque version.
+  int status = 2;
+  int? status4k;
+
   SeerrMovieDetails get _details => SeerrMovieDetails(
     id: 42,
     title: 'Dune',
     mediaInfo: SeerrMediaInfo(
-      status: 2,
+      status: status,
+      status4k: status4k,
       requests: [
-        const SeerrRequest(id: 7, status: SeerrRequest.statusPending, type: 'movie', is4k: false, requestedBy: SeerrUser(id: 1)),
+        SeerrRequest(id: 7, status: approved || russian ? SeerrRequest.statusApproved : SeerrRequest.statusPending, type: 'movie', is4k: false, requestedBy: const SeerrUser(id: 1)),
         if (second)
           const SeerrRequest(id: 8, status: SeerrRequest.statusApproved, type: 'movie', is4k: false, requestedBy: SeerrUser(id: 2)),
+        if (russian)
+          const SeerrRequest(id: 9, status: SeerrRequest.statusApproved, type: 'movie', is4k: true, requestedBy: SeerrUser(id: 1)),
       ],
     ),
   );
@@ -119,6 +132,7 @@ void main() {
   });
 
   testWidgets('le téléchargement n’a pas pu être arrêté : on le dit', (tester) async {
+    seerr.approved = true;
     SeerrCancelDownload.httpClient = MockClient((_) async => http.Response('erreur', 500));
     final vm = await cancel(tester);
     expect(find.text('Demande annulée'), findsOneWidget);
@@ -126,10 +140,60 @@ void main() {
     await finish(tester, vm);
   });
 
+  testWidgets('la version russe est encore demandée : Ma TV n’arrête rien, et on le dit', (tester) async {
+    seerr.russian = true;
+    var asked = 0;
+    SeerrCancelDownload.httpClient = MockClient((_) async {
+      asked++;
+      return http.Response('{"downloads":1}', 200);
+    });
+    final vm = await cancel(tester);
+    expect(asked, 0);
+    expect(find.text('Demande annulée'), findsOneWidget);
+    expect(find.textContaining('L’autre version est encore demandée'), findsOneWidget);
+    await finish(tester, vm);
+  });
+
   testWidgets('tout s’est bien passé : pas d’alerte', (tester) async {
     final vm = await cancel(tester);
     expect(find.textContaining('annulée'), findsNothing);
     await finish(tester, vm);
+  });
+
+  test('la version déjà là ne retient rien, celle annulée non plus', () async {
+    seerr.russian = true;
+    final asked = <Object?>[];
+    SeerrCancelDownload.httpClient = MockClient((r) async {
+      asked.add(r.body);
+      return http.Response('{"downloads":1}', 200);
+    });
+    Future<SeerrCancelOutcome> cancelled(int id, {int hd = 3, int uhd = 3}) async {
+      asked.clear();
+      seerr
+        ..status = hd
+        ..status4k = uhd;
+      final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
+      addTearDown(vm.dispose);
+      await vm.load('42', 'movie');
+      return vm.cancelRequests([id]);
+    }
+
+    // 7 : la française, 9 : la russe.
+    expect(await cancelled(9, hd: SeerrMediaStatus.available), SeerrCancelOutcome.cancelled);
+    expect(asked, hasLength(1));
+    expect(await cancelled(7, uhd: SeerrMediaStatus.available), SeerrCancelOutcome.cancelled);
+    expect(asked, hasLength(1));
+    expect(await cancelled(9, uhd: SeerrMediaStatus.available), SeerrCancelOutcome.otherVersionStillWanted);
+    expect(await cancelled(7, hd: SeerrMediaStatus.available), SeerrCancelOutcome.otherVersionStillWanted);
+    expect(asked, isEmpty);
+  });
+
+  test('annulée avant d’être acceptée : Ma TV en panne n’inquiète pas', () async {
+    SeerrCancelDownload.httpClient = MockClient((_) async => http.Response('erreur', 500));
+    final vm = SeerrMediaDetailViewModel(seerr, _FakePrefs());
+    addTearDown(vm.dispose);
+    await vm.load('42', 'movie');
+    expect(await vm.cancelRequests([7]), SeerrCancelOutcome.cancelled);
   });
 
   test('« Annuler » du message après une demande reçoit le vrai résultat', () async {
