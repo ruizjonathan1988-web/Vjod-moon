@@ -472,9 +472,20 @@ void main() {
         expect(h.places.saved.last, containsPair('dur', 0));
       });
 
-      testWidgets('dans la dernière minute : vu', (tester) async {
-        await leaveAt(tester, _m(119, 40));
+      // Ma TV enregistre trois minutes de plus que l'émission.
+      testWidgets('au générique, avant la marge : vu', (tester) async {
+        await leaveAt(tester, _m(117));
         expect(h.places.saved.last, containsPair('dur', _m(120).inSeconds));
+      });
+
+      testWidgets('on ne sait pas s\'il est fini : pas « vu »', (tester) async {
+        await h.start(tester);
+        await h.open(tester, url, watch: watch);
+        engine().show(_m(120));
+        await tester.pump();
+        await h.play(tester, _m(119, 30), _m(119, 40));
+        await h.leave(tester);
+        expect(h.places.saved.last, containsPair('dur', 0));
       });
 
       testWidgets('encore en cours : jamais « vu »', (tester) async {

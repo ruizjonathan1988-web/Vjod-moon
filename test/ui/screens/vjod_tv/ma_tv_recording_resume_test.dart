@@ -120,6 +120,13 @@ void main() {
         expect(IptvWatch.fromQuery(opened)?.id, 'rec-$_id');
       }));
 
+  testWidgets('« Effacer » emporte aussi la place', (tester) =>
+      run(tester, const MaTvRecordingsScreen(), () async {
+        await choose(tester, 'Effacer');
+        expect(places.single, containsPair('id', 'rec-$_id'));
+        expect(places.single, containsPair('remove', true));
+      }));
+
   group('« Reprendre »', () {
     final home = Scaffold(
       body: Builder(
@@ -167,11 +174,22 @@ void main() {
 
   test('l’Accueil écarte les enregistrements effacés, et eux seuls', () async {
     final list = [_place('rec-$_id'), _place('rec-ffffffffffff'), _place('ftv-0123456789')];
-    Future<List<String>> kept(MaTvRecordings? recs) async =>
-        [for (final p in await HomeViewModel.withoutDeletedRecordings(list, () async => recs)) p.id];
-    expect(await kept(MaTvRecordings(items: [_rec(_id)])), ['rec-$_id', 'ftv-0123456789']);
+    final forgotten = <String>[];
+    Future<List<String>> kept(MaTvRecordings? recs) async => [
+      for (final p in await HomeViewModel.withoutDeletedRecordings(
+        list,
+        () async => recs,
+        forget: (p) => forgotten.add(p.id),
+      ))
+        p.id,
+    ];
     // Sans réponse, on ne sait pas : tout reste.
     expect(await kept(null), hasLength(3));
+    // Une liste vide : cachés, mais pas oubliés.
+    expect(await kept(const MaTvRecordings()), ['ftv-0123456789']);
+    expect(forgotten, isEmpty);
+    expect(await kept(MaTvRecordings(items: [_rec(_id)])), ['rec-$_id', 'ftv-0123456789']);
+    expect(forgotten, ['rec-ffffffffffff']);
     // Rien à vérifier : Ma TV n'est pas dérangée.
     await HomeViewModel.withoutDeletedRecordings([_place('ftv-0123456789')], () => fail('demandé pour rien'));
   });

@@ -1973,15 +1973,24 @@ class HomeViewModel extends ChangeNotifier {
 
   /// Ma TV efface un enregistrement au bout de quelques jours, pas sa place :
   /// [list] sans ceux qui n'existent plus. [ask] n'est appelé que s'il y en
-  /// a ; sans réponse, tout reste.
+  /// a ; sans réponse rapide, tout reste. [forget] : ceux dont la place ne
+  /// sert plus, et prendrait celle d'un vrai titre dans la liste de Ma TV.
   @visibleForTesting
   static Future<List<IptvProgress>> withoutDeletedRecordings(
     List<IptvProgress> list,
-    Future<MaTvRecordings?> Function() ask,
-  ) async {
+    Future<MaTvRecordings?> Function() ask, {
+    void Function(IptvProgress place)? forget,
+  }) async {
     if (list.every((p) => p.recording == null)) return list;
-    final recs = await ask().timeout(const Duration(seconds: 4), onTimeout: () => null);
+    final recs = await ask().timeout(const Duration(milliseconds: 1500), onTimeout: () => null);
     if (recs == null) return list;
+    // Une liste vide peut être un accroc de Ma TV : rien n'est oublié.
+    if (recs.items.isNotEmpty) {
+      final known = {for (final r in recs.items) r.id};
+      for (final p in list) {
+        if (p.recording != null && !known.contains(p.recording)) forget?.call(p);
+      }
+    }
     final there = {for (final r in recs.items) if (r.playable) r.id};
     return [
       for (final p in list)
@@ -2008,7 +2017,11 @@ class HomeViewModel extends ChangeNotifier {
       );
       list = _prefs.get(UserPreferences.kidsModeEnabled)
           ? await _fitForKids(all)
-          : await withoutDeletedRecordings(all, () => MaTvRecorder().list());
+          : await withoutDeletedRecordings(
+              all,
+              () => MaTvRecorder().list(),
+              forget: (p) => unawaited(IptvProgressStore.remove(p.kind, p.id)),
+            );
     } catch (_) {
       return null;
     }
