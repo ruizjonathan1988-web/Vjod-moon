@@ -24,6 +24,17 @@ const Map<String, List<String>> settingsEverydayWords = {
   'fort': ['mode nuit'],
   'bruit': ['mode nuit'],
   'voix': ['mode nuit', 'audiodescription'],
+  'son': ['audio', 'volume', 'mode nuit'],
+  'volume': ['audio', 'mode nuit'],
+  'entend': ['audio', 'mode nuit', 'sme'],
+  'chaine': ['chaines', 'direct'],
+  'iptv': ['chaines'],
+  'demander': ['demandes'],
+  'police': ['taille des sous titres', 'personnalisation des sous titres'],
+  'menu': ['barre de navigation'],
+  'deconnexion': ['compte'],
+  'mise': ['mises a jour', 'a propos'],
+  'version': ['a propos'],
   'pub': ['segments'],
   'publicite': ['segments'],
   'generique': ['segments'],
@@ -45,9 +56,9 @@ const Map<String, List<String>> settingsEverydayWords = {
 
 /// Les petits mots qui n'aident pas à chercher.
 const _ignored = {
-  'a', 'au', 'aux', 'ce', 'd', 'dans', 'de', 'des', 'du', 'en', 'est', 'et',
+  'a', 'au', 'aux', 'ca', 'ce', 'd', 'dans', 'de', 'des', 'du', 'en', 'est', 'et',
   'l', 'la', 'le', 'les', 'ma', 'mes', 'mon', 'par', 'pas', 'plus', 'pour',
-  'sa', 'ses', 'son', 'sur', 'the', 'trop', 'un', 'une',
+  'sa', 'ses', 'sur', 'the', 'trop', 'un', 'une',
 };
 
 final _separators = RegExp(r'[^\p{L}\p{N}.+]+', unicode: true);
@@ -68,7 +79,7 @@ class SettingsQuery {
     final whole = settingsFold(query).trim();
     final all = [for (final w in whole.split(' ')) if (w.isNotEmpty) w];
     final useful = [for (final w in all) if (!_ignored.contains(w)) w];
-    // « son » ou « plus » tout seul reste une vraie recherche.
+    // « plus » tout seul reste une vraie recherche.
     return SettingsQuery._(whole, [
       for (final w in useful.isEmpty ? all : useful) (typed: w, meant: _meant(w)),
     ]);
@@ -96,8 +107,9 @@ class SettingsQuery {
   ({int matched, int score}) rate({required String title, required String haystack}) {
     var matched = 0, score = 0;
     for (final (:typed, :meant) in words) {
-      // Un ou deux signes : seulement en début de mot.
-      final needle = typed.length < 3 ? ' $typed' : typed;
+      // En début de mot : « son » n'est pas dans « saisonnier ». Au pluriel
+      // ou au singulier.
+      final needle = ' ${typed.length > 3 && typed.endsWith('s') ? typed.substring(0, typed.length - 1) : typed}';
       final inTitle = title.contains(needle);
       final meantInTitle = meant.where((m) => title.contains(' $m')).length;
       final found =
@@ -108,6 +120,8 @@ class SettingsQuery {
       if (!found) continue;
       matched++;
       score += (inTitle ? 3 : 0) + meantInTitle * 2;
+      // « le son » : la page « Audio » avant ses réglages un par un.
+      if (meant.any((m) => title == ' $m')) score += 10;
     }
     if (matched > 0 && whole.isNotEmpty) {
       if (title.startsWith(' $whole')) {

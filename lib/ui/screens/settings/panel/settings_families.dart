@@ -31,8 +31,6 @@ List<_SettingsFamily> _settingsFamilies(
         icon: icon,
         title: title,
         subtitle: subtitle,
-        // Le contexte de l'accueil des réglages : la liste d'une famille se
-        // referme avant d'ouvrir la page suivante, lui reste.
         onTap: () => context.pushSettingsScreen(screen()),
       );
   String t(String fr, String en, String ru, String zh) =>
@@ -180,7 +178,7 @@ List<_SettingsFamily> _settingsFamilies(
 /// L'accueil des réglages : « Souvent changés », puis les six familles, sur
 /// deux colonnes quand la place le permet.
 class _SettingsHome extends StatelessWidget {
-  final List<_SettingsFamily> families;
+  final List<_SettingsFamily> Function(BuildContext) families;
   final FocusNode? firstFocus;
 
   const _SettingsHome({required this.families, this.firstFocus});
@@ -188,6 +186,7 @@ class _SettingsHome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final list = families(context);
     final often = <(String, Widget Function())>[
       (l10n.subtitleSize, () => const SubtitleCustomizationScreen()),
       (l10n.defaultAudioLanguage, () => const _AudioPreferencesScreen()),
@@ -225,7 +224,7 @@ class _SettingsHome extends StatelessWidget {
               _title(vjodText(context,
                   fr: 'Tout régler', en: 'All settings', ru: 'Все настройки', zh: '全部设置')),
               // Deux tuiles côte à côte ont la même hauteur.
-              for (var i = 0; i < families.length; i += columns)
+              for (var i = 0; i < list.length; i += columns)
                 Padding(
                   padding: const EdgeInsets.only(bottom: gap),
                   child: IntrinsicHeight(
@@ -233,8 +232,8 @@ class _SettingsHome extends StatelessWidget {
                       spacing: gap,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        for (final f in families.skip(i).take(columns))
-                          Expanded(child: _FamilyTile(family: f)),
+                        for (final f in list.skip(i).take(columns))
+                          Expanded(child: _FamilyTile(family: f, families: families)),
                       ],
                     ),
                   ),
@@ -257,11 +256,12 @@ class _SettingsHome extends StatelessWidget {
 
 class _FamilyTile extends StatelessWidget {
   final _SettingsFamily family;
-  const _FamilyTile({required this.family});
+  final List<_SettingsFamily> Function(BuildContext) families;
+  const _FamilyTile({required this.family, required this.families});
 
   @override
   Widget build(BuildContext context) {
-    void open() => context.pushSettingsScreen(_FamilyScreen(family: family));
+    void open() => context.pushSettingsScreen(_FamilyScreen(id: family.id, families: families));
     return VjodFocusable(
       key: ValueKey('famille-${family.id}'),
       onTap: open,
@@ -306,20 +306,28 @@ class _FamilyTile extends StatelessWidget {
   }
 }
 
-/// Les pages d'une famille.
+/// Les pages d'une famille, relues à chaque réglage changé : la langue, ou
+/// un sous-titre qui dit l'état, suivent au retour.
 class _FamilyScreen extends StatelessWidget {
-  final _SettingsFamily family;
-  const _FamilyScreen({required this.family});
+  final String id;
+  final List<_SettingsFamily> Function(BuildContext) families;
+  const _FamilyScreen({required this.id, required this.families});
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: buildSettingsAppBar(context, Text(family.title)),
-    body: ListView(
-      children: [
-        adaptiveListSection(
-          children: [for (final p in family.pages) _PanelEntryTile(entry: p)],
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: GetIt.instance<UserPreferences>(),
+    builder: (context, _) {
+      final family = families(context).firstWhere((f) => f.id == id);
+      return Scaffold(
+        appBar: buildSettingsAppBar(context, Text(family.title)),
+        body: ListView(
+          children: [
+            adaptiveListSection(
+              children: [for (final p in family.pages) _PanelEntryTile(entry: p)],
+            ),
+          ],
         ),
-      ],
-    ),
+      );
+    },
   );
 }

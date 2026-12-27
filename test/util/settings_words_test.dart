@@ -46,6 +46,18 @@ void main() {
     expect(find('taille').take(2), settings.take(2));
   });
 
+  test('un petit mot n\'est pas cherché au milieu des autres', () {
+    List<String> among(String q) => rankSettings(
+      ['Effets saisonniers', 'Personnalisation des sous-titres', 'Audio', 'Toujours s\'authentifier'],
+      q,
+      title: settingsFold,
+      haystack: settingsFold,
+    );
+    expect(among('son'), ['Audio']);
+    expect(among('baisser le son'), ['Audio']);
+    expect(among('jour'), isEmpty);
+  });
+
   test('un mot inconnu n\'efface pas ce que l\'autre trouve', () {
     expect(find('horloge bleutée'), ['Affichage de l’horloge']);
   });

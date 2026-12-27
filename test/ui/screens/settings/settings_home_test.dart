@@ -164,6 +164,72 @@ void main() {
     expect(find.text('Bibliothèque de jeux'), findsOneWidget);
   });
 
+  // Le vrai index, et le premier résultat : un essai par mot de tous les jours.
+  for (final (word, setting) in const [
+    ('nouveautés', 'À propos et nouveautés'),
+    ('chaînes', 'Qualité des chaînes'),
+    ('iptv', 'Qualité des chaînes'),
+    ('demander un jeu', 'Demandes de jeux'),
+    ('ça rame', 'Performance'),
+    ('performances', 'Performance'),
+    ('police', 'Taille des sous-titres'),
+    ('menu', 'Barre de navigation'),
+    ('déconnexion', 'Compte'),
+    ('le son', 'Audio'),
+  ]) {
+    testWidgets('« $word » donne « $setting » en premier', (tester) async {
+      await open(tester);
+      await type(tester, word);
+      final top = tester
+          .widgetList<ListTile>(find.byType(ListTile))
+          .take(2)
+          .map((t) => find.descendant(of: find.byWidget(t), matching: find.text(setting)).evaluate().length);
+      expect(top, contains(1));
+    });
+  }
+
+  testWidgets('chaque page d\'une famille ouvre son écran', (tester) async {
+    await open(tester);
+    for (final (family, page, screen) in const [
+      ('Affichage', 'Ambiance', '_AmbianceScreen'),
+      ('Affichage', 'Écran d\'accueil', '_HomeScreenCategoryScreen'),
+      ('Affichage', 'Barre de navigation', '_NavigationCategoryScreen'),
+      ('Affichage', 'Apparence', '_AppearanceScreen'),
+      ('Affichage', 'Langue et horloge', '_GeneralScreen'),
+      ('Image et son', 'Lecture', '_PlaybackCategoryScreen'),
+      ('Image et son', 'Qualité et décodage', '_QualityDecodingScreen'),
+      ('Image et son', 'Audio', '_AudioPreferencesScreen'),
+      ('Image et son', 'Sous-titres', 'SubtitleSettingsScreen'),
+      ('Profils et enfants', 'Compte', '_AccountScreen'),
+      ('Aide et entretien', 'Demandes et services', '_ServicesScreen'),
+      ('Aide et entretien', 'À propos et nouveautés', '_AboutCategoryScreen'),
+    ]) {
+      await tester.ensureVisible(find.text(family));
+      await tester.tap(find.text(family));
+      await tester.pumpAndSettle();
+      final entry = tester.widget<ListTile>(
+        find.ancestor(of: find.text(page), matching: find.byType(ListTile)).first,
+      );
+      final navigator = Navigator.of(tester.element(find.text(page).first));
+      entry.onTap!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // Certains écrans demandent des services absents d'ici : seul compte
+      // celui qu'on a voulu ouvrir.
+      while (tester.takeException() != null) {}
+      expect(
+        find.byWidgetPredicate((w) => '${w.runtimeType}' == screen),
+        findsOneWidget,
+        reason: '$family › $page',
+      );
+      navigator.pop();
+      navigator.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      while (tester.takeException() != null) {}
+    }
+  });
+
   testWidgets('rien à ce nom : on propose des exemples', (tester) async {
     await open(tester);
     await type(tester, 'zzzz');

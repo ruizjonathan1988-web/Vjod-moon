@@ -229,6 +229,7 @@ class _SettingsSidePanelState extends ConsumerState<SettingsSidePanel> {
   final _searchFieldFocus = FocusNode(debugLabel: 'SettingsSearchField');
   final _searchTvFieldKey = GlobalKey<CustomTVTextFieldState>();
   String _query = '';
+  bool _showAdmin = false;
 
   /// Turns Kids Mode off once the PIN checks out. The PIN is the whole
   /// boundary, so a missing one leaves the mode on rather than opening it up.
@@ -335,7 +336,7 @@ class _SettingsSidePanelState extends ConsumerState<SettingsSidePanel> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final kidsMode = ref.watch(kidsModeProvider);
-    final showAdmin =
+    final showAdmin = _showAdmin =
         !kidsMode &&
         !PlatformDetection.isTV &&
         ref.watch(isAdminProvider) &&
@@ -404,12 +405,7 @@ class _SettingsSidePanelState extends ConsumerState<SettingsSidePanel> {
                   )
                 : _query.isEmpty
                 ? _SettingsHome(
-                    families: _settingsFamilies(
-                      context,
-                      l10n,
-                      openAdmin: showAdmin ? _openAdmin : null,
-                      closePanel: _closeSettingsPanel,
-                    ),
+                    families: _families,
                     firstFocus: enablePanelAutofocus ? _firstFocusNode : null,
                   )
                 : _buildSearchResults(context, l10n, showAdmin),
@@ -418,6 +414,13 @@ class _SettingsSidePanelState extends ConsumerState<SettingsSidePanel> {
       ),
     );
   }
+
+  List<_SettingsFamily> _families(BuildContext context) => _settingsFamilies(
+    context,
+    AppLocalizations.of(context),
+    openAdmin: _showAdmin ? _openAdmin : null,
+    closePanel: _closeSettingsPanel,
+  );
 
   void _openAdmin() {
     _closeSettingsPanel();
@@ -437,8 +440,24 @@ class _SettingsSidePanelState extends ConsumerState<SettingsSidePanel> {
       openAdmin: _openAdmin,
       openThemeEditor: () => unawaited(_openThemeEditor(context)),
     );
+    // Les pages des familles aussi, sous le nom qu'elles y portent : ce qu'on
+    // lit à l'écran se trouve toujours.
+    final known = {for (final e in index) e.titleFolded};
+    final pages = [
+      for (final f in _families(context))
+        for (final p in f.pages)
+          if (known.add(settingsFold(p.title)))
+            _SettingsSearchEntry(
+              id: 'famille-${f.id}-${p.title}',
+              title: p.title,
+              subtitle: f.title,
+              icon: p.icon,
+              onOpen: p.onTap,
+              matchText: '${p.title} ${p.subtitle} ${f.title}',
+            ),
+    ];
     final results = rankSettings(
-      index,
+      [...pages, ...index],
       _query,
       title: (e) => e.titleFolded,
       haystack: (e) => e.haystack,
