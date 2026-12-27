@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
+import '../../../util/platform_detection.dart';
 import '../../../util/clock_format.dart';
 import '../../../util/focus/input_mode_tracker.dart';
 import 'vjod_section.dart';
@@ -44,6 +45,10 @@ class VjodFocusable extends StatefulWidget {
   final KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent;
   final ValueChanged<bool>? onFocusChange;
 
+  /// Au doigt, au moins 48 de haut autour d'un dessin plus petit. Rien ne
+  /// change à la télécommande.
+  final bool touchTarget;
+
   const VjodFocusable({
     super.key,
     required this.builder,
@@ -52,6 +57,7 @@ class VjodFocusable extends StatefulWidget {
     this.autofocus = false,
     this.onKeyEvent,
     this.onFocusChange,
+    this.touchTarget = false,
   });
 
   @override
@@ -89,7 +95,16 @@ class _VjodFocusableState extends State<VjodFocusable> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          child: widget.builder(context, _focused),
+          child: widget.touchTarget && PlatformDetection.useMobileUi
+              ? ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: widget.builder(context, _focused),
+                  ),
+                )
+              : widget.builder(context, _focused),
         ),
       ),
     );
@@ -1389,7 +1404,10 @@ class VjodSegmented extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = scale;
     return Container(
-      padding: EdgeInsets.all(4 * s),
+      // Au doigt, chaque choix occupe déjà 48 de haut.
+      padding: PlatformDetection.useMobileUi
+          ? EdgeInsets.symmetric(horizontal: 4 * s)
+          : EdgeInsets.all(4 * s),
       decoration: BoxDecoration(
         color: AppColorScheme.surface,
         borderRadius: BorderRadius.circular(24 * s),
@@ -1401,6 +1419,7 @@ class VjodSegmented extends StatelessWidget {
         children: [
           for (final (i, o) in options.indexed)
             VjodFocusable(
+              touchTarget: true,
               focusNode: focusNodes?.elementAtOrNull(i),
               onTap: () => onSelect(i),
               builder: (context, focused) {

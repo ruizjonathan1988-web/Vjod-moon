@@ -18,6 +18,7 @@ import '../../../util/platform_detection.dart';
 import '../../../util/vjod_text.dart';
 import '../../../util/while_seen.dart';
 import '../../navigation/destinations.dart';
+import '../../widgets/bottom_nav/bottom_navbar.dart' show bottomNavContentPadding;
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
 import '../../widgets/vjod/vjod_journey_bar.dart';
@@ -419,7 +420,7 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
       ),
     );
     return ListView(
-      padding: const EdgeInsets.only(bottom: 32),
+      padding: EdgeInsets.only(bottom: bottomNavContentPadding(context, 32)),
       children: [
         if (ready.isNotEmpty) ...[
           title(
