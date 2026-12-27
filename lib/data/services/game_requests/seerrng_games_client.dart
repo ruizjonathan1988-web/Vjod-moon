@@ -103,11 +103,14 @@ class SeerrngGamesClient {
   }
 
   /// VJOD 5.59 : les populaires de toutes les consoles ouvertes aux demandes
-  /// (une requête par catégorie, sans console).
+  /// (une requête par catégorie, sans console). [onMissing] : une catégorie
+  /// n'a pas répondu, la liste rendue est incomplète.
   Future<List<CatalogGame>> popularEverywhere(
     List<GameSystem> systems, {
     int limit = 20,
+    void Function(GameRequestsException failure)? onMissing,
   }) => _everywhere(
+    onMissing: onMissing,
     systems,
     (group) => _get(
       '/request/software/catalog/popular',
@@ -138,8 +141,9 @@ class SeerrngGamesClient {
   /// l'autre ; l'erreur ne remonte que si toutes échouent.
   Future<List<CatalogGame>> _everywhere(
     List<GameSystem> systems,
-    Future<Map<dynamic, dynamic>> Function(String group) load,
-  ) async {
+    Future<Map<dynamic, dynamic>> Function(String group) load, {
+    void Function(GameRequestsException failure)? onMissing,
+  }) async {
     final groups = {for (final s in systems) s.group}.toList();
     if (groups.isEmpty) return const [];
     final known = {for (final s in systems) s.slug};
@@ -155,6 +159,7 @@ class SeerrngGamesClient {
         }),
     ]);
     if (failure != null && pages.every((p) => p.isEmpty)) throw failure!;
+    if (failure != null) onMissing?.call(failure!);
     final order = <int>[];
     final byId = <int, CatalogGame>{};
     for (final game in pages.expand((p) => p)) {

@@ -175,6 +175,87 @@ void main() {
     expect(pastille(4, 'À DEMANDER'), findsOneWidget);
   });
 
+  group('en panne', () {
+    const gba = GameSystem(slug: 'gba', name: 'Game Boy Advance', group: 'retro');
+    const snes = GameSystem(slug: 'snes', name: 'Super Nintendo', group: 'retro');
+    const panne = GameRequestsException('SeerrNG est injoignable.');
+    late _MockGamesApi games;
+    late _MockSeerr seerr;
+
+    Future<void> ouvrir(WidgetTester tester, String library) async {
+      await GetIt.instance.reset();
+      addTearDown(GetIt.instance.reset);
+      GameLists.clear();
+      ThemeRegistry.setActiveById(ThemeRegistry.moonfinId);
+      final server = _MockServer();
+      GetIt.instance.registerSingleton<core.MediaServerClient>(server);
+      GetIt.instance.registerSingleton<SeerrngGamesClient>(seerr);
+      when(() => server.gamesApi).thenReturn(games);
+      when(() => games.getGames(library, system: any(named: 'system'))).thenAnswer((_) async => const []);
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.buildTheme(ThemeRegistry.active),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: VjodRequestShelves(shelves: [
+              for (final id in ['gba', 'snes'])
+                VjodGameShelf(
+                  libraryId: library,
+                  system: core.GameSystem(id: id, name: id, core: id, gameCount: 1),
+                  games: const [],
+                ),
+            ]),
+          ),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    setUp(() {
+      games = _MockGamesApi();
+      seerr = _MockSeerr();
+      when(() => seerr.isConfigured).thenReturn(true);
+      when(() => seerr.requests()).thenAnswer((_) async => const []);
+      when(() => seerr.systems()).thenAnswer((_) async => const [gba, snes]);
+      when(() => seerr.popular(gba, limit: any(named: 'limit'))).thenAnswer((_) async => [_g('Metroid Fusion', 2)]);
+      when(() => seerr.popular(snes, limit: any(named: 'limit'))).thenAnswer((_) async => [_g('Chrono Trigger', 5)]);
+    });
+
+    testWidgets('SeerrNG absent : la page le dit, « Réessayer » ramène les jeux', (tester) async {
+      when(() => seerr.systems()).thenAnswer((_) async => throw panne);
+      await ouvrir(tester, 'panne-totale');
+      expect(find.text('Impossible de charger les jeux à demander. SeerrNG est injoignable.'), findsOneWidget);
+
+      when(() => seerr.systems()).thenAnswer((_) async => const [gba, snes]);
+      await tester.tap(find.text('Réessayer'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Metroid Fusion'), findsWidgets);
+      expect(find.text('Réessayer'), findsNothing);
+    });
+
+    testWidgets('une console en panne : les autres restent, et le manque se dit', (tester) async {
+      when(() => seerr.popular(snes, limit: any(named: 'limit'))).thenAnswer((_) async => throw panne);
+      await ouvrir(tester, 'panne-partielle');
+      expect(find.text('Metroid Fusion'), findsWidgets);
+      expect(find.text('Certains jeux à demander n’ont pas pu être chargés.'), findsOneWidget);
+
+      // Tout tombe au nouvel essai : la rangée déjà là ne disparaît pas.
+      when(() => seerr.systems()).thenAnswer((_) async => throw panne);
+      await tester.tap(find.text('Réessayer'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Metroid Fusion'), findsWidgets);
+      expect(find.text('Réessayer'), findsOneWidget);
+    });
+
+    testWidgets('SeerrNG pas relié : aucun message', (tester) async {
+      when(() => seerr.isConfigured).thenReturn(false);
+      await ouvrir(tester, 'pas-relie');
+      expect(find.text('Réessayer'), findsNothing);
+    });
+  });
+
   test('on ne propose ni un jeu qu\'on a, ni deux fois le même', () {
     final list = vjodRequestable(
       [_g('Golden Sun', 1), _g('Metroid Fusion', 2), _g('Metroid Fusion', 3), _g('Advance Wars', 4)],

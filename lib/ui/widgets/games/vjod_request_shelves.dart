@@ -46,6 +46,9 @@ List<req.CatalogGame> vjodRequestable(List<req.CatalogGame> popular, Set<String>
 
 typedef _RequestShelf = ({String title, req.GameSystem system, List<req.CatalogGame> games});
 
+/// Les rangées lues, et la panne s'il en manque (null : tout est là).
+typedef _RequestRead = ({List<_RequestShelf> rows, String? failure});
+
 class VjodRequestShelves extends StatefulWidget {
   const VjodRequestShelves({super.key, required this.shelves, this.scale = 1, this.side = 16});
 
@@ -68,12 +71,16 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
   static const int _maxRows = 4;
 
   /// La dernière lecture (en cours ou finie), et ce qu'elle a donné.
-  static Future<List<_RequestShelf>>? _reading;
+  static Future<_RequestRead>? _reading;
   static List<_RequestShelf>? _ready;
   static DateTime? _readyAt;
   static String _readKey = '';
 
   List<_RequestShelf> _rows = const [];
+
+  /// Pourquoi il manque des jeux à demander, et si on réessaie en ce moment.
+  String? _failure;
+  bool _retrying = false;
 
   /// Les demandes déjà faites : leur jaquette dit où elles en sont.
   List<req.GameRequest> _asked = const [];
@@ -103,10 +110,21 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
 
   Future<void> _load() async {
     final key = _keyOf(widget.shelves);
-    final rows = await _read(widget.shelves);
+    final read = await _read(widget.shelves);
     if (!mounted || key != _keyOf(widget.shelves)) return;
-    setState(() => _rows = rows);
-    if (rows.isNotEmpty) await _refreshAsked();
+    setState(() {
+      // Un nouvel essai raté ne retire pas les rangées déjà à l'écran.
+      if (read.failure == null || read.rows.length >= _rows.length) _rows = read.rows;
+      _failure = read.failure;
+      _retrying = false;
+    });
+    if (_rows.isNotEmpty) await _refreshAsked();
+  }
+
+  void _retry() {
+    if (_retrying) return;
+    setState(() => _retrying = true);
+    unawaited(_load());
   }
 
   /// Relues à part : les rangées, elles, sont gardées dix minutes.
@@ -123,9 +141,9 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
     }
   }
 
-  static Future<List<_RequestShelf>> _read(List<VjodGameShelf> shelves) {
+  static Future<_RequestRead> _read(List<VjodGameShelf> shelves) {
     final client = _client;
-    if (client == null) return Future.value(const []);
+    if (client == null) return Future.value((rows: const <_RequestShelf>[], failure: null));
     final key = _keyOf(shelves);
     final at = _readyAt;
     final running = _reading;
@@ -142,13 +160,13 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
         _ready = read.rows;
         _readyAt = DateTime.now();
         // Une console sans réponse sera redemandée à la prochaine visite.
-        if (!read.complete) _reading = null;
+        if (read.failure != null) _reading = null;
       }
-      return read.rows;
+      return read;
     });
   }
 
-  static Future<({List<_RequestShelf> rows, bool complete})> _ask(
+  static Future<_RequestRead> _ask(
     SeerrngGamesClient client,
     List<VjodGameShelf> shelves,
   ) async {
@@ -156,7 +174,7 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
     try {
       final systems = await client.systems();
       final used = <String>{};
-      var complete = true;
+      Object? missing;
       for (final shelf in shelves) {
         if (rows.length >= _maxRows) break;
         final title = vjodShelfTitle(shelf.system);
@@ -179,14 +197,23 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
           if (games.isNotEmpty) rows.add((title: title, system: system, games: games));
         } catch (e) {
           debugPrint('[À demander] $title : $e');
-          complete = false;
+          missing ??= e;
         }
       }
-      return (rows: rows, complete: complete);
+      if (missing == null) return (rows: rows, failure: null);
+      return (
+        rows: rows,
+        failure: rows.isEmpty ? _failureOf(missing) : 'Certains jeux à demander n’ont pas pu être chargés.',
+      );
     } catch (e) {
       debugPrint('[À demander] $e');
-      return (rows: rows, complete: false);
+      return (rows: rows, failure: _failureOf(e));
     }
+  }
+
+  static String _failureOf(Object error) {
+    const text = 'Impossible de charger les jeux à demander.';
+    return error is GameRequestsException ? '$text ${error.message}' : text;
   }
 
   Future<void> _open(_RequestShelf row, req.CatalogGame game) async {
@@ -201,7 +228,8 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
 
   @override
   Widget build(BuildContext context) {
-    if (_rows.isEmpty) return const SizedBox.shrink();
+    final failure = _failure;
+    if (_rows.isEmpty && failure == null) return const SizedBox.shrink();
     final s = widget.scale;
     final cardW = 128 * s;
     final imageH = cardW * RetroArtworkShape.portraitHeightRatio;
@@ -248,9 +276,34 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
             ),
           ),
         ],
+        if (failure != null) _notice(failure, s),
       ],
     );
   }
+
+  /// La panne, avec de quoi réessayer. Le bouton reste en place pendant
+  /// l'essai, pour ne pas perdre la sélection de la télécommande.
+  Widget _notice(String text, double s) => Padding(
+        padding: EdgeInsets.fromLTRB(widget.side, 18 * s, widget.side, 0),
+        child: Wrap(
+          spacing: 14 * s,
+          runSpacing: 8 * s,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(text, style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 16 * s)),
+            VjodFocusable(
+              onTap: _retry,
+              builder: (context, focused) => VjodButton(
+                label: _retrying ? 'Nouvel essai…' : 'Réessayer',
+                compact: true,
+                ringed: focused,
+                scale: s,
+                onTap: _retry,
+              ),
+            ),
+          ],
+        ),
+      );
 }
 
 /// « À DEMANDER », au même endroit et du même style que « PRÊT » ; une fois le

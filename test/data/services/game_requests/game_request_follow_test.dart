@@ -21,6 +21,12 @@ class _FakeSeerrng implements HttpClientAdapter {
   List<Map<String, Object?>>? requests = const [];
   int reads = 0;
 
+  /// Les populaires par catégorie ; une catégorie absente est en panne.
+  Map<String, List<Map<String, Object?>>> popular = {'retro': const [], 'modern': const []};
+  List<Map<String, Object?>> systems = [
+    {'slug': 'snes', 'name': 'Super Nintendo', 'group': 'retro'},
+  ];
+
   /// Retient la prochaine lecture des demandes.
   Completer<void>? hold;
 
@@ -36,11 +42,11 @@ class _FakeSeerrng implements HttpClientAdapter {
     } else if (options.method == 'POST') {
       body = _entry(9, 'pending');
     } else if (options.uri.path.endsWith('/catalog/systems')) {
-      body = {
-        'results': [
-          {'slug': 'snes', 'name': 'Super Nintendo', 'group': 'retro'},
-        ],
-      };
+      body = {'results': systems};
+    } else if (options.uri.path.endsWith('/catalog/popular')) {
+      final games = popular[options.uri.queryParameters['category']];
+      status = games == null ? 502 : 200;
+      body = {'results': games ?? const []};
     } else {
       body = {'results': const [], 'game': {'igdbId': 1103, 'title': 'Super Metroid'}};
     }
@@ -161,6 +167,59 @@ void main() {
     seerr.requests = [_entry(1, 'failed')];
     await open(tester, GameRequestsScreen(client: client));
     expect(find.text('Super Nintendo · Échec'), findsOneWidget);
+  });
+
+  const mario = {'igdbId': 7, 'title': 'Super Mario World', 'platforms': []};
+
+  testWidgets('populaires en panne : la page le dit, et « Réessayer » les ramène', (tester) async {
+    seerr.popular = {};
+    await open(tester, GameRequestsScreen(client: client));
+    expect(find.textContaining('Impossible de charger les jeux populaires.'), findsOneWidget);
+    expect(find.text('Cherche un jeu ci-dessus pour le demander.'), findsNothing);
+
+    // Toujours en panne : le message reste.
+    await tester.tap(find.text('Réessayer'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Impossible de charger les jeux populaires.'), findsOneWidget);
+
+    seerr.popular = {'retro': [mario]};
+    await tester.tap(find.text('Réessayer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Super Mario World'), findsWidgets);
+    expect(find.text('Réessayer'), findsNothing);
+  });
+
+  testWidgets('populaires en panne à côté des demandes : les deux se voient', (tester) async {
+    seerr
+      ..requests = [_entry(1, 'searching')]
+      ..popular = {};
+    await open(tester, GameRequestsScreen(client: client));
+    expect(find.text('Demandes'), findsOneWidget);
+    expect(find.textContaining('Impossible de charger les jeux populaires.'), findsOneWidget);
+  });
+
+  testWidgets('une seule catégorie en panne : ses jeux manquants se disent', (tester) async {
+    seerr
+      ..systems = [
+        {'slug': 'snes', 'name': 'Super Nintendo', 'group': 'retro'},
+        {'slug': 'pc', 'name': 'PC', 'group': 'modern'},
+      ]
+      ..popular = {'retro': [mario]};
+    await open(tester, GameRequestsScreen(client: client));
+    expect(find.text('Super Mario World'), findsWidgets);
+    expect(find.textContaining('Il manque des jeux populaires.'), findsOneWidget);
+
+    seerr.popular = {'retro': [mario], 'modern': const []};
+    await tester.tap(find.text('Réessayer'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Il manque des jeux populaires.'), findsNothing);
+    expect(find.text('Super Mario World'), findsWidgets);
+  });
+
+  testWidgets('aucun populaire, mais pas de panne : rien d’alarmant', (tester) async {
+    await open(tester, GameRequestsScreen(client: client));
+    expect(find.text('Cherche un jeu ci-dessus pour le demander.'), findsOneWidget);
+    expect(find.text('Réessayer'), findsNothing);
   });
 
   test('un échec redemandé depuis, ou retiré, ne se montre plus', () {
