@@ -91,6 +91,7 @@ import '../../../../preference/seerr_preferences.dart';
 import '../../../widgets/overlay_sheet.dart';
 import '../../../widgets/seerr/seerr_collection_banner.dart';
 import '../../../widgets/seerr/seerr_item_chips.dart';
+import '../../../widgets/seerr/seerr_request_action.dart';
 import '../../../widgets/seerr/seerr_request_dialog.dart';
 import '../../../widgets/seerr/seerr_item_status.dart';
 import '../../../widgets/seerr/seerr_status_pill.dart';
@@ -6328,11 +6329,16 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
         ? _vjodSeasonPick!
         : (fallback != null && keys.contains(fallback) ? fallback : keys.first);
     final seerrState = _vm.seerr?.state;
-    final total = seerrState?.numberOfSeasons ?? 0;
+    // Rien à proposer à un profil qui n'a pas le droit de demander.
     final missing = [
-      for (var n = 1; n <= total; n++)
-        if (!keys.contains(n)) n,
+      if (seerrState != null && (_vm.seerr?.canRequest ?? false))
+        for (final n in seerrSeasonNumbersOf(
+          seerrState.tv?.seasons ?? const [],
+          seerrState.numberOfSeasons ?? 0,
+        ))
+          if (!keys.contains(n)) n,
     ];
+    final asked = seerrState?.quality(is4k: false).requestedSeasons ?? const <int>{};
     final shown = groups[current]!;
     final nextUpId = iptvNext?.id ?? _vm.nextUp?.id;
     final focusIndex = shown.indexWhere((e) => e.id == nextUpId);
@@ -6377,20 +6383,14 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
             ),
           for (final n in missing)
             _vjodChip(
-              label: l10n.vjodSeasonToRequest(n),
+              label: asked.contains(n)
+                  ? '${l10n.vjodSeason(n)} · demandée'
+                  : l10n.vjodSeasonToRequest(n),
               selected: false,
               dot: AppColorScheme.accent,
-              onTap: () {
-                final tmdb = seerrState?.tmdbId ?? 0;
-                if (tmdb == 0) return;
-                context.push(
-                  Destinations.seerrMedia(
-                    '$tmdb',
-                    mediaType: 'tv',
-                    title: item.name,
-                  ),
-                );
-              },
+              // La demande s'ouvre ici, cette saison cochée. Ouvrir la fiche
+              // Seerr ramènerait à celle-ci : la série est sur le serveur.
+              onTap: () => _vjodRequestSeason(asked.contains(n) ? null : n),
             ),
           if (shown.where((e) => e.isPlayed).length case final seen when seen > 0)
             Padding(
@@ -6419,6 +6419,18 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
             ),
         ]),
       ],
+    );
+  }
+
+  void _vjodRequestSeason(int? season) {
+    final seerr = _vm.seerr;
+    if (seerr == null) return;
+    showSeerrRequestDialog(
+      context: context,
+      vm: seerr,
+      is4k: false,
+      qualityToggle: true,
+      season: season,
     );
   }
 

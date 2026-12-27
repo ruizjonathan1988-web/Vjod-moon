@@ -15492,7 +15492,11 @@ Future<void> _quickRequest(
 }) async {
   final l10n = AppLocalizations.of(context);
   await seerr.submitRequest(is4k: is4k);
-  if (!context.mounted || seerr.state.requestError != null) return;
+  if (!context.mounted) return;
+  if (seerr.state.requestError != null) {
+    showSeerrRequestFailure(context, seerr);
+    return;
+  }
   // A remote can't reach the card, but the page's own primary button turns
   // into Cancel Request, so the way back is still one press away there.
   final touch = PlatformDetection.useMobileUi;

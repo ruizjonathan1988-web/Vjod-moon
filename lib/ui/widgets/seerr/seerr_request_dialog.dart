@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/services/seerr/seerr_api_models.dart';
+import '../../../data/services/seerr/seerr_error.dart';
 import '../../../data/viewmodels/seerr_media_detail_view_model.dart';
 import '../../../l10n/app_localizations.dart';
 import 'seerr_advanced_request_options.dart';
@@ -9,6 +12,7 @@ import 'seerr_quota_row.dart';
 import 'seerr_request_action.dart';
 import 'seerr_status_dot.dart';
 import 'seerr_tv_controls.dart';
+import '../floating_notification.dart';
 import '../track_selector_dialog.dart';
 
 /// Whether the sheet can offer a choice of track. Nothing to switch between
@@ -50,7 +54,31 @@ void showSeerrRequestDialog({
       numberOfSeasons: s.numberOfSeasons ?? 0,
       season: season,
       isContinuing: isContinuing,
+      // La feuille est déjà fermée quand Seerr répond : c'est la page qui
+      // l'avait ouverte qui dit un refus.
+      onFailed: () {
+        if (context.mounted) showSeerrRequestFailure(context, vm);
+      },
     ),
+  );
+}
+
+/// Dit pourquoi la dernière demande de [vm] n'est pas partie.
+void showSeerrRequestFailure(BuildContext context, SeerrMediaDetailViewModel vm) {
+  final l10n = AppLocalizations.of(context);
+  FloatingNotification.show(
+    context,
+    l10n.seerrForYouRequestFailed,
+    switch (vm.state.requestErrorKind) {
+      SeerrRequestErrorKind.duplicate => l10n.requestErrorDuplicate,
+      SeerrRequestErrorKind.quotaExceeded => l10n.requestErrorQuota,
+      SeerrRequestErrorKind.blocklisted => l10n.requestErrorBlocklisted,
+      SeerrRequestErrorKind.noSeasonsAvailable => l10n.requestErrorNoSeasons,
+      SeerrRequestErrorKind.permission => l10n.requestErrorPermission,
+      _ => vm.state.displayTitle,
+    },
+    null,
+    icon: Icons.error_outline_rounded,
   );
 }
 
@@ -69,6 +97,9 @@ class SeerrRequestDialog extends StatefulWidget {
   /// than for the whole run.
   final int? season;
 
+  /// Appelé quand la demande envoyée a été refusée ou n'a pas pu partir.
+  final VoidCallback? onFailed;
+
   const SeerrRequestDialog({
     super.key,
     required this.vm,
@@ -79,6 +110,7 @@ class SeerrRequestDialog extends StatefulWidget {
     required this.numberOfSeasons,
     this.season,
     this.isContinuing = false,
+    this.onFailed,
   });
 
   @override
@@ -192,7 +224,9 @@ class _SeerrRequestDialogState extends State<SeerrRequestDialog> {
 
     _submitting = true;
 
-    widget.vm.submitRequest(
+    final vm = widget.vm;
+    final onFailed = widget.onFailed;
+    final sent = vm.submitRequest(
       is4k: _is4k,
       seasons: seasons,
       allSeasons: widget.isTv && _allSeasons,
@@ -200,6 +234,9 @@ class _SeerrRequestDialogState extends State<SeerrRequestDialog> {
       rootFolder: _advanced.effectiveRootFolderPath,
       serverId: _advanced.effectiveServerId,
     );
+    unawaited(sent.then((_) {
+      if (vm.state.requestError != null) onFailed?.call();
+    }));
 
     Navigator.of(context).pop();
   }
