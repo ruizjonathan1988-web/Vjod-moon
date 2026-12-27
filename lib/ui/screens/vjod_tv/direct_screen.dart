@@ -22,6 +22,7 @@ import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/while_seen.dart';
 import '../../navigation/destinations.dart';
+import '../../widgets/bottom_nav/bottom_navbar.dart' show bottomNavContentPadding;
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../../widgets/vjod/vjod_retry.dart';
@@ -370,7 +371,8 @@ class _DirectScreenState extends State<DirectScreen> {
     final width = box.maxWidth;
     final navbarIsTop = prefs.get(UserPreferences.navbarPosition) == NavbarPosition.top;
     final navbarHeight = navbarIsTop ? (PlatformDetection.isTV ? 95.0 : (isMobile ? 60.0 : 80.0)) : 0.0;
-    final left = isMobile ? 16.0 : 64 * s;
+    final navbarIsLeft = prefs.get(UserPreferences.navbarPosition) == NavbarPosition.left;
+    final left = isMobile ? 16.0 : (navbarIsLeft ? 120.0 : 64 * s);
     final top = MediaQuery.paddingOf(context).top + navbarHeight + 12;
     final now = DateTime.now();
     final hm = DateFormat.Hm();
@@ -403,6 +405,7 @@ class _DirectScreenState extends State<DirectScreen> {
             ),
           ),
           VjodFocusable(
+            touchTarget: true,
             onTap: () => context.navigateTopLevel(Destinations.liveTvGuide),
             builder: (context, focused) => VjodButton(
               label: 'Guide',
@@ -414,6 +417,7 @@ class _DirectScreenState extends State<DirectScreen> {
             ),
           ),
           VjodFocusable(
+            touchTarget: true,
             onTap: () => unawaited(_more()),
             builder: (context, focused) => VjodButton(
               label: AppLocalizations.of(context).more,
@@ -567,7 +571,7 @@ class _DirectScreenState extends State<DirectScreen> {
       final alone = _filter == DirectFilter.channels;
       if (!alone) rows.add(DirectRowTitle('Choisir une chaîne', scale: s, left: left));
       rows.add(SizedBox(
-        height: 64 * s,
+        height: isMobile ? 64 : 64 * s,
         child: ListView(
           scrollDirection: Axis.horizontal,
           clipBehavior: Clip.none,
@@ -577,6 +581,7 @@ class _DirectScreenState extends State<DirectScreen> {
               Padding(
                 padding: EdgeInsets.only(right: 10 * s),
                 child: VjodFocusable(
+                  touchTarget: true,
                   autofocus: i == 0 && takeFocus(),
                   onTap: () => unawaited(_openTheme(i)),
                   builder: (context, focused) => _Chip(
@@ -650,7 +655,7 @@ class _DirectScreenState extends State<DirectScreen> {
     } else {
       content = ListView(
         controller: _tabScroll,
-        padding: EdgeInsets.only(bottom: 40 * s),
+        padding: EdgeInsets.only(bottom: bottomNavContentPadding(context, 40 * s)),
         children: rows,
       );
     }
