@@ -23,6 +23,7 @@ import '../../../util/platform_detection.dart';
 import '../../../util/vjod_rayon_art.dart';
 import '../../layout/screen_form.dart';
 import '../../navigation/destinations.dart';
+import '../../widgets/bottom_nav/bottom_navbar.dart' show bottomNavContentPadding;
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../../widgets/vjod/vjod_rayon_tile.dart';
@@ -550,10 +551,12 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
           child: Text('EXPLORER', style: vjodDisplay(42 * s)),
         ),
         Expanded(
-          child: ListView(
-            controller: _tabScroll,
-            padding: const EdgeInsets.only(bottom: 48),
-            children: children,
+          child: Builder(
+            builder: (context) => ListView(
+              controller: _tabScroll,
+              padding: EdgeInsets.only(bottom: bottomNavContentPadding(context, 48)),
+              children: children,
+            ),
           ),
         ),
       ],
