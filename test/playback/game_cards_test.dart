@@ -34,7 +34,6 @@ void main() {
     String owner = 'alice',
     String gameId = 'jeu',
     String content = 'Mon jeu.v2.chd',
-    String? cardOption,
     bool fresh = false,
   }) => GamePilePlace.prepare(
     saveDir: saves,
@@ -43,7 +42,6 @@ void main() {
     owner: owner,
     coreId: coreId,
     contentPath: p.join('roms', content),
-    cardOption: cardOption,
     fresh: fresh,
   );
 
@@ -98,47 +96,63 @@ void main() {
   File mine(GamePilePlace at, [String port = 'A1']) =>
       File(p.join(at.saveDir, 'Mon jeu.v2.$port.bin'));
 
+  /// Ce que fait Flycast au lancement : la carte du disque, sinon celle au nom
+  /// du fichier, qu'il renomme, sinon une neuve.
+  Future<File> boot(
+    GamePilePlace at,
+    String disc, {
+    String content = 'Mon jeu.v2',
+  }) async {
+    final own = File(p.join(at.saveDir, '$disc.A1.bin'));
+    if (await own.exists()) return own;
+    final legacy = File(p.join(at.saveDir, '$content.A1.bin'));
+    if (!await legacy.exists()) return own.writeAsBytes([0, 1]);
+    await own.writeAsBytes(await legacy.readAsBytes());
+    await legacy.delete();
+    return own;
+  }
+
+  Future<void> saveInGame(File card, List<int> bytes) async {
+    await card.writeAsBytes(bytes);
+    // Deux écritures dans la même seconde se distinguent quand même.
+    await card.setLastModified(DateTime.now().add(const Duration(minutes: 1)));
+  }
+
   test('Dreamcast : une carte par profil et par jeu', () async {
     await write(shared().path, [1, 2]);
     await write(shared('B1').path, [3, 4]);
     final alice = await place('flycast');
     final bob = await place('flycast', owner: 'bob');
-    final other = await place('flycast', gameId: 'autre');
-    expect({alice.saveDir, bob.saveDir, other.saveDir}, hasLength(3));
-    for (final at in [alice, bob, other]) {
-      expect(await mine(at).readAsBytes(), [1, 2]);
-      expect(await mine(at, 'B1').readAsBytes(), [3, 4]);
-    }
+    expect(alice.saveDir, isNot(bob.saveDir));
+    expect(await mine(alice, 'B1').readAsBytes(), [3, 4]);
 
-    await mine(alice).writeAsBytes([9]);
-    await place('flycast');
-    expect(await mine(alice).readAsBytes(), [9]);
-    expect(await mine(bob).readAsBytes(), [1, 2]);
+    final hers = await boot(alice, 'T-1');
+    final his = await boot(bob, 'T-1');
+    await saveInGame(hers, [9]);
+    final other = await place('flycast', gameId: 'autre');
+    expect(await (await boot(other, 'T-2')).readAsBytes(), [1, 2]);
+    expect(await (await boot(await place('flycast'), 'T-1')).readAsBytes(), [9]);
+    expect(await his.readAsBytes(), [1, 2]);
     expect(await shared().readAsBytes(), [1, 2]);
   });
 
-  test('Dreamcast : renommée par l\'émulateur, la carte commune ne revient '
-      'pas', () async {
+  test('Dreamcast : le deuxième disque, ou le jeu rajouté au serveur, retrouve '
+      'la partie', () async {
     await write(shared().path, [1, 2]);
-    final alice = await place('flycast');
-    await mine(alice).rename(p.join(alice.saveDir, 'T-1234.A1.bin'));
-    await place('flycast');
-    expect(await mine(alice).exists(), isFalse);
-  });
-
-  test('Dreamcast : une copie interrompue se termine', () async {
-    await write(shared().path, [1, 2]);
-    await write(shared('A2').path, [3, 4]);
-    final dir = p.join(saves, 'cartes--alice', 'flycast', 'jeu');
-    await write(p.join(dir, 'Mon jeu.v2.A1.bin'), [1, 2]);
-    final alice = await place('flycast');
-    expect(await mine(alice, 'A2').readAsBytes(), [3, 4]);
+    await saveInGame(await boot(await place('flycast'), 'T-1'), [9]);
+    final again = await place(
+      'flycast',
+      gameId: 'nouveau-numero',
+      content: 'Mon jeu disque 2.chd',
+    );
+    final card = await boot(again, 'T-1', content: 'Mon jeu disque 2');
+    expect(await card.readAsBytes(), [9]);
   });
 
   test('Dreamcast : copie impossible, l\'erreur se voit et la suivante '
       'réessaie', () async {
     await write(shared().path, [1, 2]);
-    final dir = p.join(saves, 'cartes--alice', 'flycast', 'jeu');
+    final dir = p.join(saves, 'cartes--alice', 'flycast');
     final block = Directory(p.join(dir, 'Mon jeu.v2.A1.bin.tmp'));
     await block.create(recursive: true);
     await expectLater(place('flycast'), throwsA(isA<FileSystemException>()));
@@ -157,41 +171,42 @@ void main() {
     expect(await mine(match).exists(), isFalse);
   });
 
-  test('Dreamcast : les cartes « une par jeu » suivent si le réglage était '
-      'mis', () async {
+  test('Dreamcast : les cartes « une par jeu » d\'avant suivent', () async {
     await write(shared().path, [1]);
-    await write(shared('A2').path, [2]);
-    final own = await write(p.join(saves, 'T-1234.A1.bin'), [5]);
-    await write(p.join(saves, 'T-1234.A2.bin'), [6]);
-
-    final off = await place('flycast', cardOption: 'disabled');
-    expect(await File(p.join(off.saveDir, 'T-1234.A1.bin')).exists(), isFalse);
-
-    final one = await place('flycast', owner: 'bob', cardOption: 'VMU A1');
-    expect(await File(p.join(one.saveDir, 'T-1234.A1.bin')).readAsBytes(), [5]);
-    expect(await File(p.join(one.saveDir, 'T-1234.A2.bin')).exists(), isFalse);
-    expect(await mine(one, 'A2').readAsBytes(), [2]);
+    final own = await write(p.join(saves, 'T-1.A1.bin'), [5]);
+    final card = await boot(await place('flycast'), 'T-1');
+    expect(await card.readAsBytes(), [5]);
+    await saveInGame(card, [6]);
+    await place('flycast');
+    expect(await card.readAsBytes(), [6]);
     expect(await own.readAsBytes(), [5]);
   });
 
-  test('Dreamcast : sauvegarder dans le jeu se remarque, renommer non',
-      () async {
+  test('Dreamcast : sauvegarder dans le jeu se remarque, jouer à un autre '
+      'non', () async {
     await write(shared().path, [1, 2]);
-    final alice = await place('flycast');
+    var alice = await place('flycast');
     expect(await alice.mark.news(), GamePileNews.unknown);
+    final card = await boot(alice, 'T-1');
     await alice.mark.remember();
     expect(await alice.mark.news(), GamePileNews.none);
 
-    final renamed = await mine(
-      alice,
-    ).rename(p.join(alice.saveDir, 'T-1234.A1.bin'));
+    final other = await place('flycast', gameId: 'autre', content: 'B.chd');
+    await saveInGame(await boot(other, 'T-2', content: 'B'), [7, 8]);
+    alice = await place('flycast');
     expect(await alice.mark.news(), GamePileNews.none);
 
-    await renamed.writeAsBytes([1, 3]);
+    await saveInGame(card, [1, 3]);
     expect(await alice.mark.news(), GamePileNews.changed);
-    final save = Uint8List.fromList([9]);
-    await alice.mark.refuse(save);
-    expect(await alice.mark.hasRefused(save), isTrue);
+    alice = await place('flycast');
+    expect(await alice.mark.news(), GamePileNews.changed);
+  });
+
+  test('Dreamcast : reprise sur le deuxième disque, la partie faite sur le '
+      'premier mérite la question', () async {
+    await saveInGame(await boot(await place('flycast'), 'T-1'), [9, 1]);
+    final second = await place('flycast', gameId: 'disque-2');
+    expect(await second.mark.news(), GamePileNews.unknown);
   });
 
   test('Dreamcast : un réglage enregistré ne remet pas la carte commune', () {

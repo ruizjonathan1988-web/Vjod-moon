@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 /// Les cartes mémoire que l'émulateur range lui-même, sans passer par la pile
@@ -10,8 +9,9 @@ import 'package:path/path.dart' as p;
 /// Relevé dans leur code :
 /// - Flycast : `<système>/dc/vmu_save_A1.bin`, une carte pour tous les jeux,
 ///   sauf avec le réglage `reicast_per_content_vmus` : alors
-///   `<sauvegardes>/<numéro du disque>.A1.bin`, une par jeu. À défaut il prend
-///   `<nom du fichier>.A1.bin`, qu'il renomme.
+///   `<sauvegardes>/<numéro du disque>.A1.bin`, une par jeu, que les disques d'un
+///   même jeu partagent. À défaut il prend `<nom du fichier>.A1.bin`, qu'il
+///   renomme.
 /// - Dolphin : `<sauvegardes>/User/GC`.
 /// - PPSSPP : `<sauvegardes>/PSP/SAVEDATA`.
 const Map<String, String?> _cardFolders = {
@@ -27,21 +27,18 @@ bool keepsOwnCards(String coreId) => _cardFolders.containsKey(coreId);
 bool cardInSaveState(String coreId) => coreId == 'flycast';
 
 /// Une carte par prise : quatre manettes, deux emplacements.
-final _cardFile = RegExp(r'\.([A-D][12])\.bin$');
+final _cardFile = RegExp(r'\.[A-D][12]\.bin$');
 const _ports = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'D1', 'D2'];
 
-/// Le dossier de sauvegardes à donner à [coreId] : un par profil ([owner]), et
-/// un par jeu pour la Dreamcast. Ce qui était commun y est copié la première
-/// fois ; les originaux ne bougent pas. Un échec empêche de lancer le jeu, qui
-/// partirait sans la sauvegarde du joueur.
+/// Le dossier de sauvegardes à donner à [coreId] : un par profil ([owner]).
+/// Ce qui était commun y est copié ; les originaux ne bougent pas. Un échec
+/// empêche de lancer le jeu, qui partirait sans la sauvegarde du joueur.
 Future<String> prepareGameCards({
   required String saveDir,
-  required String gameId,
   required String owner,
   required String coreId,
   required String contentPath,
   String? systemDir,
-  String? cardOption,
   bool fresh = false,
 }) async {
   final folder = _cardFolders[coreId];
@@ -59,32 +56,22 @@ Future<String> prepareGameCards({
     return dir;
   }
 
-  // Un dossier par jeu : le nom que l'émulateur donne à la carte vient du
-  // disque, VJOD ne le connaît pas.
   final dir = p.join(
     saveDir,
     owner.isEmpty ? 'cartes' : 'cartes--$owner',
     coreId,
-    gameId,
   );
   await Directory(dir).create(recursive: true);
-  final done = File(p.join(dir, 'copie.faite'));
-  if (fresh || await done.exists()) return dir;
+  if (fresh) return dir;
 
-  // Le réglage « une carte par jeu » était déjà mis : ces cartes-là d'abord.
-  final perGame = switch (cardOption) {
-    'All VMUs' => _ports.toSet(),
-    'VMU A1' => {'A1'},
-    _ => const <String>{},
-  };
-  if (perGame.isNotEmpty) {
-    await for (final entry in Directory(saveDir).list(followLinks: false)) {
-      if (entry is! File) continue;
-      final name = p.basename(entry.path);
-      if (!perGame.contains(_cardFile.firstMatch(name)?.group(1))) continue;
-      await adoptSave(entry, File(p.join(dir, name)));
-    }
+  // Les cartes « une par jeu », si le réglage de l'émulateur était mis.
+  await for (final entry in Directory(saveDir).list(followLinks: false)) {
+    if (entry is! File || !_cardFile.hasMatch(entry.path)) continue;
+    await adoptSave(entry, File(p.join(dir, p.basename(entry.path))));
   }
+  // La carte commune, sous le nom du fichier du jeu : l'émulateur ne la prend
+  // que si ce jeu n'a pas encore la sienne. À chaque lancement, donc, sans
+  // risque : un autre jeu peut porter le même nom de fichier.
   if (systemDir != null) {
     final game = p.basenameWithoutExtension(contentPath);
     for (final port in _ports) {
@@ -94,27 +81,65 @@ Future<String> prepareGameCards({
       );
     }
   }
-  // En dernier : sans elle, tout se recopie.
-  await done.writeAsString('', flush: true);
   return dir;
 }
 
-/// Le contenu des cartes Dreamcast de [dir], null sans carte. Leur nom ne
-/// compte pas : l'émulateur les renomme au premier lancement.
-Future<Uint8List?> readGameCards(Directory dir) async {
-  if (!await dir.exists()) return null;
-  final cards = <String, Uint8List>{};
-  await for (final entry in dir.list(followLinks: false)) {
-    if (entry is! File || !_cardFile.hasMatch(entry.path)) continue;
-    final bytes = await entry.readAsBytes();
-    cards['${sha1.convert(bytes)}'] = bytes;
+/// Les cartes Dreamcast d'un jeu. Leur nom vient du disque, que VJOD ne lit pas :
+/// ce sont celles que l'émulateur crée ou écrit pendant que ce jeu tourne.
+/// Tant qu'on n'en a vu aucune, toutes celles du profil comptent : au pire, une
+/// question de trop.
+class GameCards {
+  GameCards._(this._dir, this._names, this._before);
+
+  final Directory _dir;
+
+  /// Les noms déjà reconnus, un par ligne.
+  final File _names;
+
+  /// Les cartes telles qu'elles étaient avant de lancer le jeu.
+  final Map<String, DateTime> _before;
+
+  /// À appeler avant de lancer le jeu.
+  static Future<GameCards> open(String dir, String id) async {
+    final folder = Directory(dir);
+    return GameCards._(
+      folder,
+      File(p.join(dir, '$id.cartes')),
+      await _dates(folder),
+    );
   }
-  if (cards.isEmpty) return null;
-  final all = BytesBuilder(copy: false);
-  for (final key in cards.keys.toList()..sort()) {
-    all.add(cards[key]!);
+
+  static Future<Map<String, DateTime>> _dates(Directory dir) async => {
+    await for (final entry in dir.list(followLinks: false))
+      if (entry is File && _cardFile.hasMatch(entry.path))
+        p.basename(entry.path): await entry.lastModified(),
+  };
+
+  /// Le contenu des cartes du jeu, null sans carte.
+  Future<Uint8List?> read() async {
+    final now = await _dates(_dir);
+    final known = await _names.exists()
+        ? (await _names.readAsLines()).toSet()
+        : <String>{};
+    final seen = {
+      ...known,
+      for (final MapEntry(:key, :value) in now.entries)
+        if (_before[key] != value) key,
+    };
+    if (seen.length > known.length) {
+      await _names.writeAsString(seen.join('\n'), flush: true);
+    }
+    final mine = [
+      for (final name in now.keys)
+        if (seen.isEmpty || seen.contains(name)) name,
+    ]..sort();
+    if (mine.isEmpty) return null;
+    final all = BytesBuilder(copy: false);
+    for (final name in mine) {
+      all.add(await File(p.join(_dir.path, name)).readAsBytes());
+    }
+    return all.takeBytes();
   }
-  return all.takeBytes();
 }
 
 /// Copiée à côté puis renommée : jamais une moitié de sauvegarde. Un échec

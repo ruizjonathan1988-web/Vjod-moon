@@ -1826,23 +1826,25 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       // managed to read is not, so writes stay disabled for this session.
       _coreOptionsReadable = false;
     }
-    // Avant qu'il soit imposé : il dit où la Dreamcast rangeait ses cartes.
-    final cardOption = settingsJson?[dreamcastCardOption];
     // Preserve stored values while filling missing options with app defaults.
     settingsJson = withCoreOptionDefaults(coreId, settingsJson);
     // Avant que le moteur n'y touche : il la réécrit pendant le jeu.
-    final place = await GamePilePlace.prepare(
-      saveDir: saveDir,
-      gameId: widget.gameId,
-      // Un jeu de l'appareil a une seule sauvegarde VJOD pour tous, et un match
-      // une pile à part.
-      owner: _isLocalGame || _isArena ? '' : rommOwnerTag(_jellyfinId()),
-      coreId: coreId,
-      contentPath: contentPath,
-      systemDir: systemDir,
-      cardOption: cardOption,
-      fresh: _isArena,
-    );
+    final GamePilePlace place;
+    try {
+      place = await GamePilePlace.prepare(
+        saveDir: saveDir,
+        gameId: widget.gameId,
+        // Un jeu de l'appareil a une seule sauvegarde VJOD pour tous, et un
+        // match une pile à part.
+        owner: _isLocalGame || _isArena ? '' : rommOwnerTag(_jellyfinId()),
+        coreId: coreId,
+        contentPath: contentPath,
+        systemDir: systemDir,
+        fresh: _isArena,
+      );
+    } on FileSystemException catch (e) {
+      throw GameSaveCopyException(e);
+    }
     _pileMark = place.mark;
     _pileNews = await place.mark.news();
     // Last check before starting the one-per-process native session: if the

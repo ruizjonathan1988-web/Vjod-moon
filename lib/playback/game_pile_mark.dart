@@ -37,8 +37,7 @@ class GamePilePlace {
   /// personne ne perd la sienne, ni ne répond deux fois à la même question.
   ///
   /// La Dreamcast, la GameCube et la PSP rangent leurs cartes elles-mêmes : voir
-  /// [prepareGameCards], qui a besoin de [systemDir] et, pour la Dreamcast, du
-  /// réglage [cardOption] enregistré jusqu'ici. [fresh] : un match, qui ne
+  /// [prepareGameCards], qui a besoin de [systemDir]. [fresh] : un match, qui ne
   /// reprend la carte de personne.
   static Future<GamePilePlace> prepare({
     required String saveDir,
@@ -47,7 +46,6 @@ class GamePilePlace {
     required String coreId,
     required String contentPath,
     String? systemDir,
-    String? cardOption,
     bool fresh = false,
   }) async {
     final own = writesOwnPile(coreId);
@@ -58,11 +56,9 @@ class GamePilePlace {
       final dir = await prepareGameCards(
         saveDir: saveDir,
         systemDir: systemDir,
-        gameId: gameId,
         owner: owner,
         coreId: coreId,
         contentPath: contentPath,
-        cardOption: cardOption,
         fresh: fresh,
       );
       final id = owner.isEmpty ? gameId : '$gameId--$owner';
@@ -71,7 +67,11 @@ class GamePilePlace {
         id,
         // Les sauvegardes VJOD de la GameCube et de la PSP ne touchent pas à la
         // carte : rien à comparer. Celles de la Dreamcast la contiennent.
-        GamePileMark(dir, id, cards: cardInSaveState(coreId)),
+        GamePileMark(
+          dir,
+          id,
+          cards: cardInSaveState(coreId) ? await GameCards.open(dir, id) : null,
+        ),
       );
     }
     if (owner.isEmpty || !safe) {
@@ -118,14 +118,14 @@ class GamePilePlace {
 class GamePileMark {
   /// [pile] : le fichier du jeu quand l'émulateur l'écrit lui-même (voir
   /// [writesOwnPile]), sinon celui que VJOD écrit pour lui. [cards] : la pile,
-  /// ce sont les cartes mémoire Dreamcast rangées dans [saveDir].
-  GamePileMark(String saveDir, String gameId, {File? pile, bool cards = false})
-    : _cards = cards ? Directory(saveDir) : null,
+  /// ce sont ces cartes mémoire Dreamcast.
+  GamePileMark(String saveDir, String gameId, {File? pile, GameCards? cards})
+    : _cards = cards,
       _pile = pile ?? File(p.join(saveDir, '$gameId.srm')),
       _mark = File(p.join(saveDir, '$gameId.srm.vu')),
       _refusal = File(p.join(saveDir, '$gameId.srm.non'));
 
-  final Directory? _cards;
+  final GameCards? _cards;
   final File _pile;
   final File _mark;
   final File _refusal;
@@ -219,7 +219,7 @@ class GamePileMark {
   /// Null quand le jeu n'a pas de pile.
   Future<Uint8List?> _read() async {
     final cards = _cards;
-    if (cards != null) return readGameCards(cards);
+    if (cards != null) return cards.read();
     return await _pile.exists() ? await _pile.readAsBytes() : null;
   }
 }
