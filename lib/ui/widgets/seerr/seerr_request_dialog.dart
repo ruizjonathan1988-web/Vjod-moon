@@ -38,6 +38,7 @@ void showSeerrRequestDialog({
   final s = vm.state;
   final l10n = AppLocalizations.of(context);
   final type = s.isTv ? l10n.series : l10n.movie;
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
   showStyledPlayerDialog<void>(
     context,
     // With a switch on the sheet the title stays neutral, since either track
@@ -54,28 +55,45 @@ void showSeerrRequestDialog({
       numberOfSeasons: s.numberOfSeasons ?? 0,
       season: season,
       isContinuing: isContinuing,
-      // La feuille est déjà fermée quand Seerr répond : c'est la page qui
-      // l'avait ouverte qui dit un refus.
-      onFailed: () {
-        if (context.mounted) showSeerrRequestFailure(context, vm);
+      // La feuille est déjà fermée quand Seerr répond.
+      onAnswered: (sent) {
+        if (overlay != null) showSeerrRequestOutcome(overlay, l10n, vm, sent: sent);
       },
     ),
   );
 }
 
-/// Dit pourquoi la dernière demande de [vm] n'est pas partie.
-void showSeerrRequestFailure(BuildContext context, SeerrMediaDetailViewModel vm) {
-  final l10n = AppLocalizations.of(context);
-  FloatingNotification.show(
-    context,
+/// Dit si la demande de [vm] est partie ([sent]), sinon pourquoi. [overlay] et
+/// [l10n] se prennent avant l'envoi : la page a pu être quittée entre-temps.
+void showSeerrRequestOutcome(
+  OverlayState overlay,
+  AppLocalizations l10n,
+  SeerrMediaDetailViewModel vm, {
+  required bool sent,
+}) {
+  final state = vm.state;
+  if (sent) {
+    FloatingNotification.showIn(
+      overlay,
+      l10n.requestSentTitle,
+      l10n.requestSentBody,
+      null,
+      icon: Icons.check_circle_outline_rounded,
+    );
+    return;
+  }
+  FloatingNotification.showIn(
+    overlay,
     l10n.seerrForYouRequestFailed,
-    switch (vm.state.requestErrorKind) {
+    switch (state.requestErrorKind) {
       SeerrRequestErrorKind.duplicate => l10n.requestErrorDuplicate,
       SeerrRequestErrorKind.quotaExceeded => l10n.requestErrorQuota,
       SeerrRequestErrorKind.blocklisted => l10n.requestErrorBlocklisted,
       SeerrRequestErrorKind.noSeasonsAvailable => l10n.requestErrorNoSeasons,
       SeerrRequestErrorKind.permission => l10n.requestErrorPermission,
-      _ => vm.state.displayTitle,
+      _ when state.requestError == null =>
+        'Une autre demande était en cours. Réessaie dans un instant.',
+      _ => 'Le service de demandes n’a pas répondu comme prévu. Réessaie dans un instant.',
     },
     null,
     icon: Icons.error_outline_rounded,
@@ -97,8 +115,8 @@ class SeerrRequestDialog extends StatefulWidget {
   /// than for the whole run.
   final int? season;
 
-  /// Appelé quand la demande envoyée a été refusée ou n'a pas pu partir.
-  final VoidCallback? onFailed;
+  /// Appelé après l'envoi : vrai si Seerr a accepté la demande.
+  final ValueChanged<bool>? onAnswered;
 
   const SeerrRequestDialog({
     super.key,
@@ -110,7 +128,7 @@ class SeerrRequestDialog extends StatefulWidget {
     required this.numberOfSeasons,
     this.season,
     this.isContinuing = false,
-    this.onFailed,
+    this.onAnswered,
   });
 
   @override
@@ -124,7 +142,12 @@ class _SeerrRequestDialogState extends State<SeerrRequestDialog> {
   bool _allSeasons = false;
   late bool _is4k = widget.is4k;
   bool _submitting = false;
-  late final Set<int> _selectedSeasons = {?widget.season};
+  // Une saison déjà là ou déjà demandée ne se coche pas : elle ne pourrait plus
+  // se décocher, et Seerr la refuserait.
+  late final Set<int> _selectedSeasons = {
+    if (widget.season case final n?)
+      if (!_quality.unavailableOrRequestedSeasons.contains(n)) n,
+  };
   late final SeerrAdvancedRequestController _advanced;
 
   /// The track being asked for, so flipping the switch redraws the sheet
@@ -225,7 +248,7 @@ class _SeerrRequestDialogState extends State<SeerrRequestDialog> {
     _submitting = true;
 
     final vm = widget.vm;
-    final onFailed = widget.onFailed;
+    final onAnswered = widget.onAnswered;
     final sent = vm.submitRequest(
       is4k: _is4k,
       seasons: seasons,
@@ -234,9 +257,7 @@ class _SeerrRequestDialogState extends State<SeerrRequestDialog> {
       rootFolder: _advanced.effectiveRootFolderPath,
       serverId: _advanced.effectiveServerId,
     );
-    unawaited(sent.then((_) {
-      if (vm.state.requestError != null) onFailed?.call();
-    }));
+    unawaited(sent.then((ok) => onAnswered?.call(ok)));
 
     Navigator.of(context).pop();
   }

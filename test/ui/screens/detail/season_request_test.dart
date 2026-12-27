@@ -1,5 +1,7 @@
 // « Saison N · Demander », sur la fiche d'une série du serveur, ouvre la
 // demande sur place ; un refus de Seerr se dit.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -235,8 +237,8 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   }
 
-  testWidgets('la demande s’ouvre sur la fiche, la saison déjà cochée', (tester) async {
-    when(() => repo.createRequest(
+  When<Future<SeerrRequest>> stubRequest() =>
+      when(() => repo.createRequest(
       mediaId: any(named: 'mediaId'),
       mediaType: any(named: 'mediaType'),
       seasons: any(named: 'seasons'),
@@ -245,7 +247,16 @@ void main() {
       profileId: any(named: 'profileId'),
       rootFolder: any(named: 'rootFolder'),
       serverId: any(named: 'serverId'),
-    )).thenThrow(const SeerrRequestException(SeerrRequestErrorKind.quotaExceeded));
+    ));
+
+  /// Laisse partir le message.
+  Future<void> goAway(WidgetTester tester) async {
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  testWidgets('la demande s’ouvre sur la fiche, la saison déjà cochée', (tester) async {
+    stubRequest().thenThrow(const SeerrRequestException(SeerrRequestErrorKind.quotaExceeded));
     await open(tester);
     await press(tester, find.text('Saison 2 · Demander'));
     expect(opened, isEmpty);
@@ -287,6 +298,41 @@ void main() {
     expect(find.text('Saison 3 · Demander'), findsOneWidget);
     await press(tester, find.text('Saison 2 · demandée'));
     expect(tester.widget<SeerrRequestDialog>(find.byType(SeerrRequestDialog)).season, isNull);
+  });
+
+  testWidgets('demande acceptée : la fiche le dit', (tester) async {
+    stubRequest().thenAnswer((_) async => SeerrRequest(id: 5, status: 1, type: 'tv'));
+    await open(tester);
+    await press(tester, find.text('Saison 2 · Demander'));
+    final l10n = AppLocalizations.of(tester.element(find.byType(SeerrRequestDialog)));
+    await press(tester, find.text(l10n.submitRequest));
+    expect(find.text(l10n.requestSentTitle), findsOneWidget);
+    await goAway(tester);
+  });
+
+  testWidgets('une demande pendant qu’une autre part : on le dit', (tester) async {
+    final first = Completer<SeerrRequest>();
+    stubRequest().thenAnswer((_) => first.future);
+    await open(tester);
+    for (final n in [2, 3]) {
+      await press(tester, find.text('Saison $n · Demander'));
+      final l10n = AppLocalizations.of(tester.element(find.byType(SeerrRequestDialog)));
+      await press(tester, find.text(l10n.submitRequest));
+    }
+    expect(find.textContaining('Une autre demande était en cours'), findsOneWidget);
+    first.complete(SeerrRequest(id: 5, status: 1, type: 'tv'));
+    await goAway(tester);
+  });
+
+  testWidgets('une saison que Seerr croit encore là n’est pas proposée', (tester) async {
+    await open(
+      tester,
+      info: const SeerrMediaInfo(status: 4, seasons: [
+        SeerrSeasonAvailability(seasonNumber: 2, status: 5),
+      ]),
+    );
+    expect(find.text('Saison 2 · Demander'), findsNothing);
+    expect(find.text('Saison 3 · Demander'), findsOneWidget);
   });
 
   testWidgets('sans le droit de demander, rien n’est proposé', (tester) async {

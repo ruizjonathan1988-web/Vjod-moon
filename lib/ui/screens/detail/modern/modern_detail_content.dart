@@ -6329,16 +6329,19 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
         ? _vjodSeasonPick!
         : (fallback != null && keys.contains(fallback) ? fallback : keys.first);
     final seerrState = _vm.seerr?.state;
-    // Rien à proposer à un profil qui n'a pas le droit de demander.
+    // Rien à proposer à un profil qui n'a pas le droit de demander, ni une
+    // saison que Seerr croit encore sur le serveur : il la refuserait.
+    final track = seerrState?.quality(is4k: false);
+    final onServer = track?.availableSeasons ?? const <int>{};
     final missing = [
       if (seerrState != null && (_vm.seerr?.canRequest ?? false))
         for (final n in seerrSeasonNumbersOf(
           seerrState.tv?.seasons ?? const [],
           seerrState.numberOfSeasons ?? 0,
         ))
-          if (!keys.contains(n)) n,
+          if (!keys.contains(n) && !onServer.contains(n)) n,
     ];
-    final asked = seerrState?.quality(is4k: false).requestedSeasons ?? const <int>{};
+    final asked = track?.requestedSeasons ?? const <int>{};
     final shown = groups[current]!;
     final nextUpId = iptvNext?.id ?? _vm.nextUp?.id;
     final focusIndex = shown.indexWhere((e) => e.id == nextUpId);
