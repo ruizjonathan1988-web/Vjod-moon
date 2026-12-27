@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/playback/game_pile_mark.dart';
@@ -198,6 +197,34 @@ void main() {
 
     await saveInGame(card, [1, 3]);
     expect(await alice.mark.news(), GamePileNews.changed);
+    alice = await place('flycast');
+    expect(await alice.mark.news(), GamePileNews.changed);
+  });
+
+  test('Dreamcast : une carte déjà là compte avec les autres prises du disque',
+      () async {
+    await write(p.join(saves, 'T-1.A1.bin'), [1, 2]);
+    var alice = await place('flycast');
+    // Au démarrage, seule la prise B1 est créée.
+    await write(p.join(alice.saveDir, 'T-1.B1.bin'), [0, 1]);
+    await alice.mark.remember();
+    await saveInGame(File(p.join(alice.saveDir, 'T-1.A1.bin')), [3, 4]);
+    alice = await place('flycast');
+    expect(await alice.mark.news(), GamePileNews.changed);
+  });
+
+  test('Dreamcast : écrite puis quittée sans qu\'on regarde, la carte est '
+      'quand même à ce jeu', () async {
+    await boot(await place('flycast'), 'T-1');
+    final other = await place('flycast', gameId: 'autre', content: 'B.chd');
+    await boot(other, 'T-2', content: 'B');
+    await other.mark.remember();
+
+    var alice = await place('flycast');
+    await alice.mark.remember();
+    // Le disque suivant porte un autre numéro.
+    await write(p.join(alice.saveDir, 'T-9.A1.bin'), [5, 6]);
+    await place('flycast', gameId: 'autre', content: 'B.chd');
     alice = await place('flycast');
     expect(await alice.mark.news(), GamePileNews.changed);
   });

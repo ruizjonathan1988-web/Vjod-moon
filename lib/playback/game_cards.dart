@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -63,6 +64,8 @@ Future<String> prepareGameCards({
   );
   await Directory(dir).create(recursive: true);
   if (fresh) return dir;
+  // Avant toute copie, qui passerait pour une sauvegarde du dernier jeu.
+  await GameCards.settleLastGame(dir);
 
   // Les cartes « une par jeu », si le réglage de l'émulateur était mis.
   await for (final entry in Directory(saveDir).list(followLinks: false)) {
@@ -85,58 +88,93 @@ Future<String> prepareGameCards({
 }
 
 /// Les cartes Dreamcast d'un jeu. Leur nom vient du disque, que VJOD ne lit pas :
-/// ce sont celles que l'émulateur crée ou écrit pendant que ce jeu tourne.
-/// Tant qu'on n'en a vu aucune, toutes celles du profil comptent : au pire, une
-/// question de trop.
+/// ce sont celles que l'émulateur crée ou écrit pendant que ce jeu tourne, et
+/// les autres prises du même disque. Tant qu'on n'en a vu aucune, toutes celles
+/// du profil comptent : au pire, une question de trop.
 class GameCards {
-  GameCards._(this._dir, this._names, this._before);
+  GameCards._(this._dir, this._id, this._before);
 
-  final Directory _dir;
-
-  /// Les noms déjà reconnus, un par ligne.
-  final File _names;
+  final String _dir;
+  final String _id;
 
   /// Les cartes telles qu'elles étaient avant de lancer le jeu.
-  final Map<String, DateTime> _before;
+  final Map<String, int> _before;
 
-  /// À appeler avant de lancer le jeu.
+  /// Le dernier jeu lancé et les cartes d'alors : ce qu'il a écrit ensuite est à
+  /// lui, même si l'appli s'est arrêtée sans qu'on regarde.
+  static File _lastGame(String dir) => File(p.join(dir, 'dernier.jeu'));
+
+  /// À appeler avant de lancer le jeu, une fois les copies faites.
   static Future<GameCards> open(String dir, String id) async {
-    final folder = Directory(dir);
-    return GameCards._(
-      folder,
-      File(p.join(dir, '$id.cartes')),
-      await _dates(folder),
+    final cards = GameCards._(dir, id, await _dates(dir));
+    await _lastGame(dir).writeAsString(
+      jsonEncode({'jeu': id, 'cartes': cards._before}),
+      flush: true,
     );
+    return cards;
   }
 
-  static Future<Map<String, DateTime>> _dates(Directory dir) async => {
-    await for (final entry in dir.list(followLinks: false))
+  static Future<void> settleLastGame(String dir) async {
+    final file = _lastGame(dir);
+    if (!await file.exists()) return;
+    final Object? last;
+    try {
+      last = jsonDecode(await file.readAsString());
+    } on FormatException {
+      return; // Coupée en pleine écriture : le jeu n'était pas encore lancé.
+    }
+    if (last case {
+      'jeu': final String id,
+      'cartes': final Map<String, dynamic> before,
+    }) {
+      await _discs(dir, id, before, await _dates(dir));
+    }
+  }
+
+  static Future<Map<String, int>> _dates(String dir) async => {
+    await for (final entry in Directory(dir).list(followLinks: false))
       if (entry is File && _cardFile.hasMatch(entry.path))
-        p.basename(entry.path): await entry.lastModified(),
+        p.basename(entry.path):
+            (await entry.lastModified()).microsecondsSinceEpoch,
   };
 
-  /// Le contenu des cartes du jeu, null sans carte.
-  Future<Uint8List?> read() async {
-    final now = await _dates(_dir);
-    final known = await _names.exists()
-        ? (await _names.readAsLines()).toSet()
+  static String _discOf(String card) => card.replaceFirst(_cardFile, '');
+
+  /// Les disques de ce jeu, un par ligne dans `<jeu>.cartes`, avec ceux dont une
+  /// carte a changé de [before] à [now].
+  static Future<Set<String>> _discs(
+    String dir,
+    String id,
+    Map<String, dynamic> before,
+    Map<String, int> now,
+  ) async {
+    final file = File(p.join(dir, '$id.cartes'));
+    final known = await file.exists()
+        ? (await file.readAsLines()).toSet()
         : <String>{};
     final seen = {
       ...known,
       for (final MapEntry(:key, :value) in now.entries)
-        if (_before[key] != value) key,
+        if (before[key] != value) _discOf(key),
     };
     if (seen.length > known.length) {
-      await _names.writeAsString(seen.join('\n'), flush: true);
+      await file.writeAsString(seen.join('\n'), flush: true);
     }
+    return seen;
+  }
+
+  /// Le contenu des cartes du jeu, null sans carte.
+  Future<Uint8List?> read() async {
+    final now = await _dates(_dir);
+    final discs = await _discs(_dir, _id, _before, now);
     final mine = [
-      for (final name in now.keys)
-        if (seen.isEmpty || seen.contains(name)) name,
+      for (final card in now.keys)
+        if (discs.isEmpty || discs.contains(_discOf(card))) card,
     ]..sort();
     if (mine.isEmpty) return null;
     final all = BytesBuilder(copy: false);
-    for (final name in mine) {
-      all.add(await File(p.join(_dir.path, name)).readAsBytes());
+    for (final card in mine) {
+      all.add(await File(p.join(_dir, card)).readAsBytes());
     }
     return all.takeBytes();
   }
