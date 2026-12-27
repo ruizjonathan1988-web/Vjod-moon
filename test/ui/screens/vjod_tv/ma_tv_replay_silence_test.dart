@@ -3,9 +3,12 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart' show DioException, RequestOptions, Response;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
@@ -24,11 +27,14 @@ const _json = {'content-type': 'application/json; charset=utf-8'};
 
 http.Response _ok(Object body) => http.Response(jsonEncode(body), 200, headers: _json);
 
-/// Un Seerr qui ne répond pas.
+/// Un Seerr qui ne donne rien : [problem] dit pourquoi.
 class _Seerr extends Fake implements SeerrRepository {
+  _Seerr(this.problem);
+  final Object problem;
+
   @override
   Future<SeerrDiscoverPage> search(String query, {String? mediaType, int limit = 20, int offset = 0}) async =>
-      throw TimeoutException('coupure');
+      throw problem;
 }
 
 void main() {
@@ -36,9 +42,13 @@ void main() {
   late Map<String, http.Response> answers;
   late List<Map<String, dynamic>> prefs;
 
+  /// Pour faire attendre une demande de page.
+  Future<http.Response>? Function()? slowPage;
+
   setUp(() async {
     answers = {};
     prefs = [];
+    slowPage = null;
     await setUpBottomNav();
     await GetIt.instance<SeerrPreferences>().setVjodTvSourcesJson(
       jsonEncode({'url': 'http://ma-tv.test', 'key': 'CLE-SECRETE'}),
@@ -51,6 +61,8 @@ void main() {
     if (request.method == 'POST' && request.url.path == '/tv/api/replay/pref') {
       prefs.add(jsonDecode(request.body) as Map<String, dynamic>);
     }
+    final slow = request.url.path == '/tv/api/replay/page' ? slowPage?.call() : null;
+    if (slow != null) return slow;
     return answers[request.url.path] ?? (throw http.ClientException('coupure', request.url));
   }
 
@@ -70,11 +82,14 @@ void main() {
   Future<void> run(WidgetTester tester, Widget screen, Future<void> Function() body) => http.runWithClient(() async {
     usePhoneView(tester);
     await tester.pumpWidget(
-      MaterialApp(
+      MaterialApp.router(
         locale: const Locale('fr'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: screen,
+        routerConfig: GoRouter(
+          routes: [GoRoute(path: '/', builder: (_, _) => screen)],
+          errorBuilder: (_, state) => Scaffold(body: Text('ouvert ${state.uri}')),
+        ),
       ),
     );
     await settle(tester);
@@ -142,6 +157,71 @@ void main() {
       expect(find.text('Cinéma'), findsOneWidget);
     }));
 
+    testWidgets('clé refusée : dit, sans promettre que ça reviendra', (tester) {
+      answers[path] = http.Response('Unauthorized', 401);
+      return run(tester, screen, () async {
+        expect(find.textContaining('refuse la clé'), findsOneWidget);
+        expect(silent, findsNothing);
+      });
+    });
+
+    testWidgets('rien à rattraper : c’est dit, sans panne', (tester) {
+      answers[path] = _ok({});
+      return run(tester, screen, () async {
+        expect(find.textContaining('Rien à rattraper'), findsOneWidget);
+        expect(silent, findsNothing);
+        expect(retry, findsOneWidget);
+      });
+    });
+
+    testWidgets('une vieille demande qui échoue ne cache pas une réussite', (tester) {
+      answers[path] = full;
+      return run(tester, screen, () async {
+        final old = Completer<http.Response>();
+        slowPage = () => old.future;
+        final refresh = tester.state<RefreshIndicatorState>(find.byType(RefreshIndicator)).widget.onRefresh;
+        unawaited(refresh());
+        await settle(tester);
+        slowPage = null;
+        unawaited(refresh());
+        await settle(tester);
+        old.complete(http.Response('', 500));
+        await settle(tester);
+        expect(silent, findsNothing);
+        expect(find.text('Cinéma'), findsOneWidget);
+      });
+    });
+
+    testWidgets('à la télécommande : la panne ne déplace pas la sélection, son retour non plus', (tester) {
+      answers[path] = full;
+      return run(tester, screen, () async {
+        bool on(String label) => Focus.of(tester.element(find.text(label))).hasFocus;
+        final refresh = tester.state<RefreshIndicatorState>(find.byType(RefreshIndicator)).widget.onRefresh;
+        Focus.of(tester.element(find.text('M6'))).requestFocus();
+        await settle(tester);
+        expect(on('M6'), isTrue);
+
+        answers.clear();
+        unawaited(refresh());
+        await settle(tester);
+        expect(silent, findsOneWidget);
+        expect(on('M6'), isTrue);
+
+        Focus.of(tester.element(retry)).requestFocus();
+        await settle(tester);
+        final waiting = Completer<http.Response>();
+        slowPage = () => waiting.future;
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await settle(tester);
+        expect(find.text('Nouvel essai…'), findsOneWidget);
+        expect(on('Nouvel essai…'), isTrue);
+        waiting.complete(full);
+        await settle(tester);
+        expect(silent, findsNothing);
+        expect(on('Cinéma'), isTrue);
+      });
+    });
+
     testWidgets('Ma TV trop ancien : la version est demandée', (tester) {
       answers[path] = http.Response('not found', 404);
       return run(tester, screen, () async {
@@ -185,6 +265,10 @@ void main() {
         expect(retry, findsOneWidget);
         // Rien n'a été vu : les « NOUVEAU » ne s'effacent pas.
         expect(prefs, isEmpty);
+        answers['/tv/api/replay/home'] = _ok({});
+        await tester.tap(retry);
+        await settle(tester);
+        expect(prefs.single['seen'], isTrue);
       }));
 
   group('la fiche d’un épisode', () {
@@ -211,6 +295,9 @@ void main() {
       expect(silent, findsOneWidget);
       expect(find.text('+ Suivre'), findsOneWidget);
       expect(changed, 0);
+      answers['/tv/api/replay/pref'] = http.Response('Unauthorized', 401);
+      await press(tester, '+ Suivre');
+      expect(find.textContaining('refuse la clé'), findsOneWidget);
       answers['/tv/api/replay/pref'] = _ok({});
       await press(tester, '+ Suivre');
       expect(find.text('✓ Suivi'), findsOneWidget);
@@ -235,15 +322,27 @@ void main() {
       expect(find.textContaining('n’a pas pu s’ouvrir'), findsOneWidget);
     }));
 
-    testWidgets('Seerr en panne : pas « ne la connaît pas »', (tester) {
-      GetIt.instance.registerLazySingletonAsync<SeerrRepository>(() async => _Seerr());
+    Future<void> keep(WidgetTester tester, Object problem, String said) {
+      GetIt.instance.registerLazySingletonAsync<SeerrRepository>(() async => _Seerr(problem));
       return run(tester, page, () async {
         await press(tester, 'ouvrir');
         await press(tester, 'Garder dans ma bibliothèque');
-        expect(find.textContaining('Seerr n’a pas pu chercher'), findsOneWidget);
-        expect(find.textContaining('pas de réponse à temps'), findsOneWidget);
+        expect(find.textContaining(said), findsWidgets);
         expect(find.textContaining('ne la connaît pas'), findsNothing);
+        expect(find.textContaining('ouvert /search'), findsOneWidget);
       });
+    }
+
+    testWidgets('Seerr en panne : pas « ne la connaît pas »', (tester) =>
+        keep(tester, TimeoutException('coupure'), 'Seerr ne répond pas (pas de réponse à temps)'));
+
+    testWidgets('Seerr refuse : pas une coupure', (tester) {
+      final request = RequestOptions(path: '/');
+      return keep(
+        tester,
+        DioException(requestOptions: request, response: Response(requestOptions: request, statusCode: 401)),
+        'Seerr refuse la recherche',
+      );
     });
   });
 }

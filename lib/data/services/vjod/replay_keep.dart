@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart' show DioException;
 import 'package:get_it/get_it.dart';
 import 'package:http/http.dart' as http;
 
@@ -166,6 +167,17 @@ class ReplayKeep {
       rethrow;
     }
     return null;
+  }
+
+  /// Pourquoi la recherche dans Seerr n'a rien donné : une réponse qui refuse
+  /// n'est pas une coupure.
+  static String seerrProblem(Object error) {
+    final code = error is DioException ? error.response?.statusCode : null;
+    return switch (code) {
+      null => 'Seerr ne répond pas (${vjodErrorText(error)})',
+      401 || 403 => 'Seerr refuse la recherche : reconnecte-le dans les réglages',
+      _ => 'Seerr a répondu par une erreur ($code)',
+    };
   }
 
   /// Asks Seerr for [m]'s season; the answer to show, in French.

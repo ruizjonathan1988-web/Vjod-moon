@@ -331,8 +331,17 @@ enum ReplayFailure {
   /// Ma TV répond, mais ne connaît pas encore cette page.
   tooOld,
 
+  /// Ma TV refuse la clé de cet appareil : réessayer n'y changera rien.
+  refused,
+
   /// Pas de réponse, ou une réponse illisible.
-  silent,
+  silent;
+
+  static ReplayFailure ofStatus(int code) => switch (code) {
+    401 || 403 => refused,
+    404 => tooOld,
+    _ => silent,
+  };
 }
 
 class MaTvReplay {
@@ -361,26 +370,27 @@ class MaTvReplay {
       failure = ReplayFailure.notSet;
       return null;
     }
-    failure = ReplayFailure.silent;
     try {
       final uri = s.endpoint(path, {...query, if (_user.isNotEmpty) 'u': _user});
       final r = await VjodTimings.time('Ma TV', (_http?.get(uri) ?? http.get(uri)).timeout(_timeout), what: path);
       if (r.statusCode != 200) {
         final body = utf8.decode(r.bodyBytes, allowMalformed: true);
-        if (r.statusCode == 404) failure = ReplayFailure.tooOld;
+        failure = ReplayFailure.ofStatus(r.statusCode);
         lastError = 'Ma TV a répondu ${r.statusCode} à $path${body.isEmpty ? '' : ' : ${body.length > 160 ? body.substring(0, 160) : body}'}';
         return null;
       }
       final j = jsonDecode(utf8.decode(r.bodyBytes));
       lastError = '';
-      if (j is Map) failure = null;
+      failure = j is Map ? null : ReplayFailure.silent;
       return j;
     } on TimeoutException {
       lastError = 'pas de réponse de Ma TV en ${_timeout.inSeconds} s à $path';
+      failure = ReplayFailure.silent;
       return null;
     } catch (e) {
       vjodLogError('Rattraper : $path', e);
       lastError = '$path : ${vjodErrorText(e)}';
+      failure = ReplayFailure.silent;
       return null;
     }
   }
@@ -466,10 +476,10 @@ class MaTvReplay {
   }
 
   /// « Suivre », « Pas pour nous », the news and weather shown again, or the
-  /// Home row seen (its badges reset). False when Ma TV didn't take it.
-  Future<bool> setPref({String? show, bool? follow, bool? hide, String? item, bool? showNoise, bool seen = false}) async {
+  /// Home row seen (its badges reset). Null when done, else why Ma TV didn't take it.
+  Future<ReplayFailure?> setPref({String? show, bool? follow, bool? hide, String? item, bool? showNoise, bool seen = false}) async {
     final s = server;
-    if (s == null) return false;
+    if (s == null) return ReplayFailure.notSet;
     try {
       final body = jsonEncode({
         'user': _user,
@@ -484,12 +494,13 @@ class MaTvReplay {
       final r = await (_http?.post(uri, headers: {'Content-Type': 'application/json'}, body: body) ??
               http.post(uri, headers: {'Content-Type': 'application/json'}, body: body))
           .timeout(_timeout);
-      if (r.statusCode == 200) return true;
+      if (r.statusCode == 200) return null;
       vjodLogError('Rattraper : choix du profil', 'réponse ${r.statusCode}');
+      return ReplayFailure.ofStatus(r.statusCode);
     } catch (e) {
       vjodLogError('Rattraper : choix du profil', e);
     }
-    return false;
+    return ReplayFailure.silent;
   }
 
   // ----------------------------------------------------------------- lecture
