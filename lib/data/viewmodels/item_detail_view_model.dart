@@ -1667,6 +1667,22 @@ class ItemDetailViewModel extends ChangeNotifier {
     jellyfinDelete: () => _client.itemsApi.deleteItem(id),
   );
 
+  /// Recharge la fiche de la série après la suppression de la saison
+  /// [seasonId]. Ses épisodes partent tout de suite, même si le serveur ne
+  /// répond pas à la relecture ; ceux de Ma TV, affichés à la place, restent.
+  Future<void> reloadAfterSeasonDeleted(String seasonId) async {
+    _seasons = [for (final s in _seasons) if (s.id != seasonId) s];
+    if (_iptvSeries == null) {
+      _seriesEpisodes = [
+        for (final e in _seriesEpisodes)
+          if (e.seasonId != seasonId) e,
+      ];
+    }
+    await load();
+    if (_isDisposed || _iptvSeries != null) return;
+    await refreshSeriesEpisodes();
+  }
+
   Future<DeleteItemFailure?> deleteItem() async {
     try {
       await _client.itemsApi.deleteItem(itemId);

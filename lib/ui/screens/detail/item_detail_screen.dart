@@ -9174,7 +9174,9 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     if (pick.leaves) appRouter.go(Destinations.home);
     final result = await viewModel.deleteFromServer(pick.id);
     if (result.ok) homeRefreshBus.requestNowOrAfterNavigation();
-    if (!pick.leaves && result.ok && mounted) unawaited(viewModel.load());
+    if (!pick.leaves && result.ok && mounted) {
+      unawaited(viewModel.reloadAfterSeasonDeleted(pick.id));
+    }
     final activeContext = appRouter.routerDelegate.navigatorKey.currentContext;
     if (activeContext == null || !activeContext.mounted) return;
     final out = ScaffoldMessenger.of(activeContext);
