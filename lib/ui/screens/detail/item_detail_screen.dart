@@ -5907,15 +5907,35 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
   /// says « Reprendre » and the player picks up there.
   IptvProgress? _iptvProgress;
   String? _iptvProgressFor;
+  String _iptvProgressTmdb = '';
+  int _iptvProgressAsk = 0;
+  StreamSubscription<void>? _iptvProgressSub;
 
   void _askIptvProgress(XtreamTitle copy) {
     if (copy.kind != XtreamKind.movie || _iptvProgressFor == copy.id) return;
-    final id = copy.id;
-    _iptvProgressFor = id;
+    _iptvProgressFor = copy.id;
+    _iptvProgressTmdb = copy.tmdbId;
     _iptvProgress = null;
-    unawaited(IptvProgressStore.get('movie', id, tmdb: copy.tmdbId).then((p) {
-      if (mounted && _iptvProgressFor == id && p != null) setState(() => _iptvProgress = p);
-    }));
+    unawaited(_readIptvProgress());
+  }
+
+  /// Demande à Ma TV où en est le film du bouton. Sans réponse, le bouton
+  /// garde ce qu'il disait.
+  Future<void> _readIptvProgress() async {
+    final id = _iptvProgressFor;
+    if (id == null) return;
+    final ask = ++_iptvProgressAsk;
+    final r = await IptvProgressStore.read('movie', id, tmdb: _iptvProgressTmdb);
+    // Une demande plus récente est partie : c'est elle qui dit vrai.
+    if (!mounted || ask != _iptvProgressAsk || !r.answered) return;
+    setState(() => _iptvProgress = r.progress);
+  }
+
+  /// Une place vient d'être enregistrée. Le lecteur envoie la dernière en se
+  /// fermant, donc après le retour ici ; pendant le film, rien à relire.
+  void _onIptvPlaceSaved(void _) {
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    unawaited(_readIptvProgress());
   }
 
   /// Plays the title from the IPTV provider when it has it: a film at once,
@@ -5977,12 +5997,17 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         );
       }));
     } else {
-      context.push(
-        Destinations.providerPlayer(
-          url: catalog.movieUrl(copy, quality: q, source: source),
-          title: providerPlayerTitle(copy, quality: quality),
-          watch: IptvWatch.movie(copy),
-        ),
+      unawaited(
+        context
+            .push(
+              Destinations.providerPlayer(
+                url: catalog.movieUrl(copy, quality: q, source: source),
+                title: providerPlayerTitle(copy, quality: quality),
+                watch: IptvWatch.movie(copy),
+              ),
+            )
+            // Une place enregistrée pendant le film a pu changer le bouton.
+            .then((_) => mounted ? _readIptvProgress() : null),
       );
     }
   }
@@ -6381,12 +6406,14 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       if (!mounted) return;
       setState(() {});
     });
+    _iptvProgressSub = IptvProgressStore.revision.stream.listen(_onIptvPlaceSaved);
     _checkOffline();
     _maybeTriggerAutoPlay();
   }
 
   @override
   void dispose() {
+    unawaited(_iptvProgressSub?.cancel());
     _downloadService?.removeListener(_onDownloadChanged);
     _userSub?.cancel();
     _localTvPlayFocusNode.dispose();
