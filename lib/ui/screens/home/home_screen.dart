@@ -117,6 +117,7 @@ import '../../../data/services/vjod/provider_catalog_access.dart' show currentPr
 import '../../widgets/vjod/vjod_whats_new.dart';
 import '../vjod/noel_screen.dart' show maybeShowNoel;
 import '../vjod/vjod_year_screen.dart' show maybeShowVjodYear;
+import '../vjod_tv/ma_tv_recordings_screen.dart' show recordingRoute, resumeRecording;
 import '../vjod_tv/ma_tv_replay_screen.dart' show openReplayCard, resumeReplay;
 import '../vjod_tv/ma_tv_open.dart';
 import '../vjod_tv/ma_tv_widgets.dart' show MaTvColors;
@@ -915,7 +916,7 @@ class _ContentRowsState extends State<_ContentRows>
     // VJOD 5.37 : une carte de « Mes enregistrements » lit l'enregistrement.
     final rec = '${r['rec'] ?? ''}';
     if (rec.isNotEmpty) {
-      unawaited(context.push(Destinations.providerPlayer(url: rec, title: '${r['title'] ?? item.name}')));
+      unawaited(context.push(recordingRoute(rec, '${r['title'] ?? item.name}')));
       return;
     }
     await openMaTvChannels(
@@ -936,6 +937,11 @@ class _ContentRowsState extends State<_ContentRows>
       return;
     }
     if (r is Map && r['kind'] == 'replay') {
+      final recording = IptvWatch.recordingOf('replay', '${r['id']}');
+      if (recording != null) {
+        unawaited(resumeRecording(context, recording));
+        return;
+      }
       // A channel's replay picks up where it was left, from its source again.
       unawaited(resumeReplay(context, '${r['id']}'));
       return;

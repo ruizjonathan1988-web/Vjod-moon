@@ -429,6 +429,60 @@ void main() {
       await h.leave(tester);
     });
 
+    group('enregistrement', () {
+      const url = 'https://exemple.test/tv/rec/0a1b2c3d4e5f.ts';
+      final watch = IptvWatch.recordingAt(url, name: 'Match')!;
+
+      Future<void> leaveAt(WidgetTester tester, Duration at, {String status = 'done'}) async {
+        final now = DateTime.now();
+        ProviderPlayerScreen.recordingsForTest = () async => MaTvRecordings(items: [
+          MaTvRecording(
+            id: '0a1b2c3d4e5f', channelId: '1', channelName: 'Chaîne', title: 'Match',
+            start: now.subtract(const Duration(hours: 3)), end: now, status: status,
+          ),
+        ]);
+        await h.start(tester);
+        await h.open(tester, url, watch: watch);
+        engine().show(_m(120));
+        await tester.pump();
+        await h.play(tester, at - const Duration(seconds: 10), at);
+        await h.leave(tester);
+      }
+
+      testWidgets('appli relancée ou autre appareil : il reprend à sa place', (tester) async {
+        h.places.remote(_m(47), kind: 'replay', id: watch.id);
+        await h.start(tester);
+        await h.open(tester, url, watch: watch);
+        // Cinq secondes plus tôt, comme pour un film.
+        expect(engine().opened.last.start, _m(46, 55));
+        await h.leave(tester);
+      });
+
+      testWidgets('au milieu : la place et la durée sont gardées', (tester) async {
+        await leaveAt(tester, _m(47));
+        expect(h.places.saved.last, containsPair('id', watch.id));
+        expect(h.places.saved.last, containsPair('pos', _m(47).inSeconds));
+        expect(h.places.saved.last, containsPair('dur', _m(120).inSeconds));
+      });
+
+      // 12 min avant la fin, Ma TV dirait « vu » et la place serait perdue.
+      testWidgets('vers la fin : pas encore vu', (tester) async {
+        await leaveAt(tester, _m(108));
+        expect(h.places.saved.last, containsPair('pos', _m(108).inSeconds));
+        expect(h.places.saved.last, containsPair('dur', 0));
+      });
+
+      testWidgets('dans la dernière minute : vu', (tester) async {
+        await leaveAt(tester, _m(119, 40));
+        expect(h.places.saved.last, containsPair('dur', _m(120).inSeconds));
+      });
+
+      testWidgets('encore en cours : jamais « vu »', (tester) async {
+        await leaveAt(tester, _m(119, 40), status: 'recording');
+        expect(h.places.saved.last, containsPair('dur', 0));
+      });
+    });
+
     testWidgets('au bout d\'un enregistrement en cours, la suite est rouverte', (tester) async {
       const url = 'https://exemple.test/tv/rec/abc.ts';
       final id = recordingIdOfUrl(url);

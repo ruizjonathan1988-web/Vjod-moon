@@ -783,7 +783,12 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     // En pause, la même place renvoyée effacerait l'avance prise ailleurs.
     if ((_pos - _savedPos).abs() < const Duration(seconds: 5)) return;
     final at = _pos;
-    unawaited(IptvProgressStore.save(w, at, _engine.durationKnown ? _dur : Duration.zero).then((ok) {
+    // Ma TV compte un replay vu à 85 % : une marge de fin d'enregistrement
+    // n'est pas un générique, et un enregistrement en cours n'a pas de fin.
+    // Sans la durée, elle garde la place telle quelle.
+    final notOver = w.isRecording &&
+        (_recGoing || (watchedToTheEnd('replay', at, _dur) && !watchedToTheEnd(null, at, _dur)));
+    unawaited(IptvProgressStore.save(w, at, _engine.durationKnown && !notOver ? _dur : Duration.zero).then((ok) {
       // Un envoi raté se refait au passage suivant.
       if (ok) _savedPos = at;
     }));
@@ -863,7 +868,11 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       DateTime.now(),
       finished: _engine.durationKnown &&
           !_recGoing &&
-          watchedToTheEnd(widget.watch?.kind ?? (_cu == null ? null : 'replay'), _pos, _dur),
+          watchedToTheEnd(
+            (widget.watch?.isRecording ?? false) ? null : widget.watch?.kind ?? (_cu == null ? null : 'replay'),
+            _pos,
+            _dur,
+          ),
       sure: _answered,
     );
   }
