@@ -951,9 +951,11 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
   bool get canRequest {
     final user = _state.currentUser;
     if (user == null) return false;
+    // Le droit de demander des films ne vaut pas pour les séries.
     return user.hasPermission(SeerrPermission.request) ||
-        user.hasPermission(SeerrPermission.requestMovie) ||
-        user.hasPermission(SeerrPermission.requestTv);
+        user.hasPermission(
+          _state.isTv ? SeerrPermission.requestTv : SeerrPermission.requestMovie,
+        );
   }
 
   bool get canRequest4k {

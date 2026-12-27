@@ -177,12 +177,12 @@ void main() {
 
   final opened = <String>[];
 
-  Future<void> open(WidgetTester tester, {bool allowed = true, SeerrMediaInfo? info}) async {
+  Future<void> open(WidgetTester tester, {int rights = SeerrPermission.request, SeerrMediaInfo? info}) async {
     opened.clear();
     when(() => repo.ensureInitialized()).thenAnswer((_) async {});
     when(() => repo.getPublicSettings()).thenAnswer((_) async => const {});
     when(() => repo.getCurrentUser()).thenAnswer(
-      (_) async => SeerrUser(id: 1, permissions: allowed ? SeerrPermission.request : 0),
+      (_) async => SeerrUser(id: 1, permissions: rights),
     );
     final details = SeerrTvDetails(
       id: 42,
@@ -335,8 +335,8 @@ void main() {
     expect(find.text('Saison 3 · Demander'), findsOneWidget);
   });
 
-  testWidgets('sans le droit de demander, rien n’est proposé', (tester) async {
-    await open(tester, allowed: false);
+  testWidgets('avec le seul droit de demander des films, rien n’est proposé', (tester) async {
+    await open(tester, rights: SeerrPermission.requestMovie);
     expect(find.textContaining('Demander'), findsNothing);
     expect(find.text('Saison 1'), findsWidgets);
   });

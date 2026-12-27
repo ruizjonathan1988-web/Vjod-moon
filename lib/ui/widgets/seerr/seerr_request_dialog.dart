@@ -307,6 +307,9 @@ class _SeerrRequestDialogState extends State<SeerrRequestDialog> {
           autofocus: true,
           onChanged: (v) => setState(() {
             _is4k = v;
+            // Déjà là ou demandée dans cette qualité : à décocher ici, sa
+            // pastille ne se touche plus.
+            _selectedSeasons.removeAll(_quality.unavailableOrRequestedSeasons);
             _applySavedPreferences();
           }),
         ),
