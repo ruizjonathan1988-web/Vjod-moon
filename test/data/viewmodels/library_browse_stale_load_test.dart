@@ -18,10 +18,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _FakeItemsApi implements ItemsApi {
   final asked = <({String sort, int start, List<String>? genres, Completer<Map<String, dynamic>> answer})>[];
 
+  /// La fiche de la bibliothèque ne répond pas.
+  bool libraryDown = false;
+
   @override
   dynamic noSuchMethod(Invocation invocation) {
     final named = invocation.namedArguments;
     if (invocation.memberName == #getItem) {
+      if (libraryDown) {
+        return Future<Map<String, dynamic>>.error(DioException(
+          requestOptions: RequestOptions(path: '/Items/films'),
+          type: DioExceptionType.connectionTimeout,
+        ));
+      }
       return Future<Map<String, dynamic>>.value({'Name': 'Films', 'CollectionType': 'movies'});
     }
     if (invocation.memberName == #getItems) {
@@ -262,6 +271,42 @@ void main() {
       await again;
       expect(vm.showingOldList, isFalse);
       expect(ids(vm), ['neuf', 'a', 'b']);
+    });
+
+    test('nouvel essai avec une recherche ou une lettre : la liste reste', () async {
+      final vm = await reopenedWhileDown();
+      var count = 2;
+      for (final choose in [() => vm.setSearchQuery('a'), () => vm.setLetterFilter('B')]) {
+        choose();
+        final again = vm.retry();
+        await asked(++count);
+        expect(vm.state, LibraryBrowseState.ready);
+        api.asked.last.answer.completeError(const SocketException('coupure'));
+        await again;
+        expect(vm.state, LibraryBrowseState.ready);
+        expect(vm.totalCount, 4);
+        expect(vm.showingOldList, isTrue);
+      }
+      vm.setSearchQuery('');
+      expect(ids(vm), ['a', 'b']);
+    });
+
+    test('la bibliothèque elle-même ne répond pas : dit sans attendre la liste', () async {
+      final vm = open();
+      final first = vm.load();
+      await asked(1);
+      api.reply(0, ['a', 'b']);
+      await first;
+
+      api.libraryDown = true;
+      final later = open();
+      final load = later.load();
+      await asked(2);
+      expect(ids(later), ['a', 'b']);
+      expect(later.showingOldList, isTrue);
+      api.reply(1, ['neuf']);
+      await load;
+      expect(later.showingOldList, isFalse);
     });
 
     test('en descendant, la page fraîche arrive : plus rien à dire', () async {

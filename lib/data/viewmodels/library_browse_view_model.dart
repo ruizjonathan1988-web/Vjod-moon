@@ -623,7 +623,22 @@ class LibraryBrowseViewModel extends ChangeNotifier {
     }));
   }
 
-  Future<void> load() async {
+  /// Asks again for the list on screen, which stays up whatever comes back.
+  /// [load] alone would drop it when a search or a letter is on, since no page
+  /// is kept for those.
+  Future<void> retry() => load(keepList: true);
+
+  /// The server is out of reach and the list on screen is a kept one: says so
+  /// without waiting for the next request to time out as well.
+  void _noteUnreachable(Object error, {required bool oldList}) {
+    if (!oldList || !isNetworkException(error)) return;
+    _error = error;
+    _isNetworkError = true;
+    _showingOldList = true;
+    notifyListeners();
+  }
+
+  Future<void> load({bool keepList = false}) async {
     // Any page walk still running belongs to the list we are about to drop.
     _pageWalkGeneration++;
     final generation = ++_loadGeneration;
@@ -634,7 +649,10 @@ class LibraryBrowseViewModel extends ChangeNotifier {
     _playlistCategoryMap.clear();
     _totalCountKnown = true;
     _hasMoreFromPageSize = false;
-    final shownSaved = await _showSaved(generation);
+    final kept =
+        keepList && _state == LibraryBrowseState.ready && _items.isNotEmpty;
+    if (kept) notifyListeners();
+    final shownSaved = kept || await _showSaved(generation);
     if (!_isCurrentLoad(generation)) return;
     if (!shownSaved) {
       _showingOldList = false;
@@ -665,7 +683,10 @@ class LibraryBrowseViewModel extends ChangeNotifier {
             if (!_isCurrentLoad(generation)) return;
             _collectionType = (parentData['CollectionType'] as String?)
                 ?.toLowerCase();
-          } catch (_) {}
+          } catch (e) {
+            if (!_isCurrentLoad(generation)) return;
+            _noteUnreachable(e, oldList: shownSaved);
+          }
         }
       }
       if (!isFilterBrowse && !_libraryMetaResolved && libraryId.isNotEmpty) {
@@ -677,7 +698,10 @@ class LibraryBrowseViewModel extends ChangeNotifier {
           _collectionType = (parentData['CollectionType'] as String?)
               ?.toLowerCase();
           _libraryMetaResolved = true;
-        } catch (_) {}
+        } catch (e) {
+          if (!_isCurrentLoad(generation)) return;
+          _noteUnreachable(e, oldList: shownSaved);
+        }
       }
 
       if (_collectionType == null || _collectionType!.isEmpty) {

@@ -14,6 +14,7 @@ import 'package:moonfin/data/services/background_service.dart';
 import 'package:moonfin/data/services/media_server_client_factory.dart';
 import 'package:moonfin/data/services/vjod/vjod_snapshots.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/navigation/route_lifecycle_observer.dart';
 import 'package:moonfin/ui/screens/browse/library_browse_screen.dart';
@@ -210,6 +211,33 @@ void main() {
     await settle(tester);
     expect(find.byType(LibraryOldListNotice), findsNothing);
     expect(focused(), startsWith('grid_item'));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('télécommande, défilement de côté : Haut mène au bouton depuis la première carte', (tester) async {
+    PlatformDetection.setTvMode(true);
+    await GetIt.instance<UserPreferences>().set(
+      UserPreferences.libraryScrollDirection('films'),
+      LibraryScrollDirection.horizontal,
+    );
+    await open(tester, const Size(1150, 647));
+    api.failure = down;
+    await open(tester, const Size(1150, 647));
+    String? focused() => FocusManager.instance.primaryFocus?.debugLabel;
+    for (var i = 0; i < 6 && !(focused()?.startsWith('grid_item') ?? false); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await settle(tester);
+    }
+    if (!(focused()?.startsWith('grid_item') ?? false)) {
+      expect(focused(), 'library_old_list_retry');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await settle(tester);
+    }
+    expect(focused(), startsWith('grid_item'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await settle(tester);
+    expect(focused(), 'library_old_list_retry');
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
   });

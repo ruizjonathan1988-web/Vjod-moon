@@ -1061,7 +1061,13 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   }
 
   /// Right out of the panel goes back to the card focused last, or the first.
-  void _focusDockedGrid() => _focusBackInGrid();
+  void _focusDockedGrid() {
+    if (_focusBackInGrid()) return;
+    // A search without a match leaves only the notice on that side.
+    if (_vm.showingOldList && _oldListRetryFocusNode.context != null) {
+      _oldListRetryFocusNode.requestFocus();
+    }
+  }
 
   /// The card focused last, or the first. False when neither is on screen.
   bool _focusBackInGrid() {
@@ -1447,7 +1453,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
           LibraryOldListNotice(
             unreachable: _vm.isNetworkError,
             trying: _vm.loadingFirstPage,
-            onRetry: _vm.load,
+            onRetry: _vm.retry,
             focusNode: _oldListRetryFocusNode,
             onUp: _focusAboveNotice,
             onDown: _focusBackInGrid,
@@ -2157,6 +2163,16 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                               index < rowCount &&
                               _usesDockedPanel) {
                             _focusDockedPanel();
+                            return KeyEventResult.handled;
+                          }
+                          // The button above is further right than most cards:
+                          // left to itself, Up would go past it.
+                          if (PlatformDetection.isTV &&
+                              event.isActionable &&
+                              event.logicalKey.isUpKey &&
+                              index % rowCount == 0 &&
+                              _vm.showingOldList) {
+                            _focusAboveGrid();
                             return KeyEventResult.handled;
                           }
                           if (!_vm.hasMore && !_vm.loadingMore) {

@@ -8,7 +8,7 @@ import '../../widgets/vjod/vjod_widgets.dart';
 /// Above a library that shows the list kept on the device because the server
 /// gave no fresh one: says so, with a way to try again.
 class LibraryOldListNotice extends StatefulWidget {
-  /// The server could not be reached at all, as opposed to answering an error.
+  /// The server could not be reached at all, as opposed to any other failure.
   final bool unreachable;
 
   /// A new try is on its way.
@@ -71,10 +71,10 @@ class _LibraryOldListNoticeState extends State<LibraryOldListNotice> {
           )
         : vjodText(
             context,
-            fr: 'Le serveur a répondu une erreur : cette liste n’est peut-être plus à jour.',
-            en: 'The server answered with an error: this list may be out of date.',
-            ru: 'Сервер ответил ошибкой: этот список мог устареть.',
-            zh: '服务器返回错误：此列表可能不是最新的。',
+            fr: 'Cette liste n’a pas pu être mise à jour.',
+            en: 'This list could not be refreshed.',
+            ru: 'Не удалось обновить этот список.',
+            zh: '无法更新此列表。',
           );
     final label = widget.trying
         ? vjodText(
