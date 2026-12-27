@@ -83,6 +83,14 @@ void showSeerrCancelOutcome(
         null,
         icon: Icons.warning_amber_rounded,
       );
+    case SeerrCancelOutcome.otherVersionStillWanted:
+      FloatingNotification.show(
+        context,
+        l10n.requestUndone,
+        'L’autre version est encore demandée : le téléchargement n’a pas été arrêté, il peut continuer.',
+        null,
+        icon: Icons.warning_amber_rounded,
+      );
     case SeerrCancelOutcome.partlyCancelled:
       FloatingNotification.show(
         context,

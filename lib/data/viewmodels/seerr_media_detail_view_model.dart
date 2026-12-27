@@ -365,6 +365,10 @@ enum SeerrCancelOutcome {
   /// The request is gone but its download may go on.
   downloadMayContinue,
 
+  /// The request is gone, its download left alone: the other version of the
+  /// title is still asked for, and stopping one would stop both.
+  otherVersionStillWanted,
+
   /// Only some of the requests are gone.
   partlyCancelled,
 
@@ -739,6 +743,8 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
     // Read before, since the reload drops the requests.
     final all = _state.mediaInfo?.requests ?? const <SeerrRequest>[];
     final tvdbId = _state.mediaInfo?.tvdbId ?? _state.externalIds?.tvdbId;
+    final hdHere = _state.mediaInfo?.status == SeerrMediaStatus.available;
+    final uhdHere = _state.mediaInfo?.status4k == SeerrMediaStatus.available;
     final gone = <int>{};
     Object? refusal;
     try {
@@ -757,20 +763,24 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
       _forgetIfNoneLeft(all, gone);
       // Seerr only deletes the request; Radarr / Sonarr would go on (VJOD 5.15
       // and before): Ma TV stops the download. Without it nothing more happens.
-      final stop = SeerrCancelDownload.forCancel(
+      final plan = SeerrCancelDownload.plan(
         all: all,
         cancelled: gone,
         isMovie: _state.isMovie,
         tmdbId: _state.tmdbId,
         tvdbId: tvdbId,
+        hdHere: hdHere,
+        uhdHere: uhdHere,
       );
       final stopFailed =
-          stop != null &&
-          await SeerrCancelDownload.stop(stop) == SeerrDownloadStop.failed;
+          plan.stop != null &&
+          await SeerrCancelDownload.stop(plan.stop!) == SeerrDownloadStop.failed;
       if (refusal != null) {
         outcome = SeerrCancelOutcome.partlyCancelled;
       } else if (stopFailed) {
         outcome = SeerrCancelOutcome.downloadMayContinue;
+      } else if (plan.leftRunning) {
+        outcome = SeerrCancelOutcome.otherVersionStillWanted;
       }
       await _reloadDetails('Request cancelled');
     }
