@@ -70,6 +70,10 @@ class VjodRequestShelves extends StatefulWidget {
 class _VjodRequestShelvesState extends State<VjodRequestShelves> {
   static const int _maxRows = 4;
 
+  /// Après tant de consoles de suite sans réponse, on n'interroge pas les
+  /// autres : chacune ferait attendre le message de panne.
+  static const int _maxSilent = 2;
+
   /// La dernière lecture (en cours ou finie), et ce qu'elle a donné.
   static Future<_RequestRead>? _reading;
   static List<_RequestShelf>? _ready;
@@ -102,7 +106,12 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
   @override
   void didUpdateWidget(VjodRequestShelves old) {
     super.didUpdateWidget(old);
-    if (_keyOf(old.shelves) != _keyOf(widget.shelves)) unawaited(_load());
+    if (_keyOf(old.shelves) == _keyOf(widget.shelves)) return;
+    // D'autres consoles : les rangées et la panne d'avant ne valent plus.
+    _rows = const [];
+    _failure = null;
+    _retrying = false;
+    unawaited(_load());
   }
 
   static String _keyOf(List<VjodGameShelf> shelves) =>
@@ -113,12 +122,24 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
     final read = await _read(widget.shelves);
     if (!mounted || key != _keyOf(widget.shelves)) return;
     setState(() {
-      // Un nouvel essai raté ne retire pas les rangées déjà à l'écran.
-      if (read.failure == null || read.rows.length >= _rows.length) _rows = read.rows;
-      _failure = read.failure;
+      _rows = read.failure == null ? read.rows : _withKept(read.rows);
+      _failure = read.failure != null && read.rows.isEmpty && _rows.isNotEmpty ? _partial : read.failure;
       _retrying = false;
     });
     if (_rows.isNotEmpty) await _refreshAsked();
+  }
+
+  /// Un essai raté, même en partie, ne retire pas les rangées déjà à l'écran.
+  List<_RequestShelf> _withKept(List<_RequestShelf> fresh) {
+    final bySlug = {
+      for (final r in _rows) r.system.slug: r,
+      for (final r in fresh) r.system.slug: r,
+    };
+    final order = [for (final s in widget.shelves) vjodShelfTitle(s.system)];
+    return (bySlug.values.toList()
+          ..sort((a, b) => order.indexOf(a.title).compareTo(order.indexOf(b.title))))
+        .take(_maxRows)
+        .toList();
   }
 
   void _retry() {
@@ -175,6 +196,7 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
       final systems = await client.systems();
       final used = <String>{};
       Object? missing;
+      var silent = 0;
       for (final shelf in shelves) {
         if (rows.length >= _maxRows) break;
         final title = vjodShelfTitle(shelf.system);
@@ -183,6 +205,7 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
         if (system == null || api == null || !used.add(system.slug)) continue;
         try {
           final popular = await client.popular(system, limit: 30);
+          silent = 0;
           // Cherchés dans toute la console, pas dans les 24 jeux de sa
           // rangée : sinon on propose des jeux qu'on a déjà.
           final owned = api is RommGamesApi
@@ -198,18 +221,21 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
         } catch (e) {
           debugPrint('[À demander] $title : $e');
           missing ??= e;
+          if (e is GameRequestsException && ++silent >= _maxSilent) break;
         }
       }
       if (missing == null) return (rows: rows, failure: null);
       return (
         rows: rows,
-        failure: rows.isEmpty ? _failureOf(missing) : 'Certains jeux à demander n’ont pas pu être chargés.',
+        failure: rows.isEmpty ? _failureOf(missing) : _partial,
       );
     } catch (e) {
       debugPrint('[À demander] $e');
       return (rows: rows, failure: _failureOf(e));
     }
   }
+
+  static const _partial = 'Certains jeux à demander n’ont pas pu être chargés.';
 
   static String _failureOf(Object error) {
     const text = 'Impossible de charger les jeux à demander.';

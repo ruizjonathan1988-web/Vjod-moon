@@ -30,6 +30,9 @@ class _FakeSeerrng implements HttpClientAdapter {
   /// Retient la prochaine lecture des demandes.
   Completer<void>? hold;
 
+  /// Retient la prochaine lecture des populaires.
+  Completer<void>? holdPopular;
+
   @override
   Future<ResponseBody> fetch(RequestOptions options, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
     final Object body;
@@ -47,6 +50,9 @@ class _FakeSeerrng implements HttpClientAdapter {
       final games = popular[options.uri.queryParameters['category']];
       status = games == null ? 502 : 200;
       body = {'results': games ?? const []};
+      final wait = holdPopular;
+      holdPopular = null;
+      await wait?.future;
     } else {
       body = {'results': const [], 'game': {'igdbId': 1103, 'title': 'Super Metroid'}};
     }
@@ -214,6 +220,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Il manque des jeux populaires.'), findsNothing);
     expect(find.text('Super Mario World'), findsWidgets);
+  });
+
+  testWidgets('une vieille lecture ratée n’accuse pas les jeux arrivés depuis', (tester) async {
+    final vieille = Completer<void>();
+    seerr
+      ..popular = {}
+      ..holdPopular = vieille;
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: GameRequestsScreen(client: client)));
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    seerr.popular = {'retro': [mario]};
+    await tester.tap(find.text('Super Nintendo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Toutes les consoles'));
+    await tester.pumpAndSettle();
+    expect(find.text('Super Mario World'), findsWidgets);
+
+    vieille.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Super Mario World'), findsWidgets);
+    expect(find.text('Réessayer'), findsNothing);
   });
 
   testWidgets('aucun populaire, mais pas de panne : rien d’alarmant', (tester) async {

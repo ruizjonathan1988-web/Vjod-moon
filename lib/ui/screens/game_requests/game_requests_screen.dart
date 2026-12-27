@@ -55,6 +55,10 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
 
   /// Pourquoi les populaires d'une console manquent (en tout ou en partie).
   final Map<String, String> _popularErrors = {};
+
+  /// La dernière lecture lancée par console : une plus ancienne qui finit
+  /// après ne change rien.
+  final Map<String, int> _popularReads = {};
   List<CatalogGame> _results = const [];
 
   bool _loading = false;
@@ -135,6 +139,7 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
       });
       return;
     }
+    _popularReads[key] = seq;
     setState(() => _loadingPopular = true);
     String? missing;
     try {
@@ -144,7 +149,7 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
               onMissing: (e) => missing = e.message,
             )
           : await _client.popular(system);
-      if (!mounted) return;
+      if (!mounted || _popularReads[key] != seq) return;
       setState(() {
         _popular[key] = games;
         if (missing == null) {
@@ -156,10 +161,12 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
       });
     } on GameRequestsException catch (e) {
       // Les demandes et la recherche restent là ; la rangée dit la panne.
-      if (!mounted) return;
+      if (!mounted || _popularReads[key] != seq) return;
       setState(() {
-        _popularErrors[key] =
-            'Impossible de charger les jeux populaires. ${e.message}';
+        final kept = _popular[key]?.isNotEmpty ?? false;
+        _popularErrors[key] = kept
+            ? 'Il manque des jeux populaires. ${e.message}'
+            : 'Impossible de charger les jeux populaires. ${e.message}';
       });
     } finally {
       if (mounted && seq == _popularSeq) {
@@ -290,6 +297,7 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     setState(() {
       _popular.clear();
       _popularErrors.clear();
+      _popularReads.clear();
       _system = null;
     });
     if (_client.isConfigured) unawaited(_loadAll());

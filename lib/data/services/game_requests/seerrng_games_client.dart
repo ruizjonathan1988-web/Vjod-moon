@@ -79,7 +79,7 @@ class SeerrngGamesClient {
       '/request/software/catalog/popular',
       query: {'category': system.group, 'system': system.slug, 'limit': limit},
     );
-    return _games(data['results']);
+    return _popularGames(data);
   }
 
   /// Cherche un jeu pour une console.
@@ -116,7 +116,16 @@ class SeerrngGamesClient {
       '/request/software/catalog/popular',
       query: {'category': group, 'limit': limit},
     ),
+    read: _popularGames,
   );
+
+  /// Une réponse sans liste est une panne, pas « aucun jeu populaire ».
+  List<CatalogGame> _popularGames(Map<dynamic, dynamic> data) {
+    if (data['results'] is! List) {
+      throw const GameRequestsException('Réponse inattendue de SeerrNG.');
+    }
+    return _games(data['results']);
+  }
 
   /// VJOD 5.59 : cherche un jeu sur toutes les consoles ouvertes aux
   /// demandes. Chaque jeu garde les consoles où on peut le demander.
@@ -143,14 +152,16 @@ class SeerrngGamesClient {
     List<GameSystem> systems,
     Future<Map<dynamic, dynamic>> Function(String group) load, {
     void Function(GameRequestsException failure)? onMissing,
+    List<CatalogGame> Function(Map<dynamic, dynamic> data)? read,
   }) async {
+    final games = read ?? (data) => _games(data['results']);
     final groups = {for (final s in systems) s.group}.toList();
     if (groups.isEmpty) return const [];
     final known = {for (final s in systems) s.slug};
     GameRequestsException? failure;
     final pages = await Future.wait([
       for (final group in groups)
-        load(group).then<List<CatalogGame>>((data) => _games(data['results']))
+        load(group).then<List<CatalogGame>>(games)
             .catchError((Object error) {
           failure ??= error is GameRequestsException
               ? error
@@ -318,8 +329,15 @@ String _networkMessage(DioException error) {
 
 String? _serverMessage(Map<dynamic, dynamic> body) {
   final text = body['error'] ?? body['message'];
-  return text is String && text.trim().isNotEmpty ? text.trim() : null;
+  if (text is! String || text.trim().isEmpty) return null;
+  // Une adresse du serveur n'a rien à faire à l'écran.
+  return text.trim().replaceAll(_address, '[adresse]');
 }
+
+final _address = RegExp(
+  r'https?://\S+|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?|\b[\w-]+(?:\.[\w-]+)*:\d{2,5}\b',
+  caseSensitive: false,
+);
 
 /// Message clair selon le code HTTP. Les textes de SeerrNG sont en anglais :
 /// on les traduit pour les cas connus, sinon on les reprend tels quels.
