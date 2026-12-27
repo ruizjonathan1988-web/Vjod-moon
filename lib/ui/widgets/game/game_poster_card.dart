@@ -9,7 +9,9 @@ import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/input_mode_tracker.dart';
 import '../../../util/platform_detection.dart';
 import '../bounded_network_image.dart';
+import '../games/game_cartridge.dart';
 import '../media_card.dart';
+import '../vjod/vjod_widgets.dart';
 import 'game_card_focus_frame.dart';
 import 'retro_artwork_shape.dart';
 
@@ -53,6 +55,7 @@ class GamePosterCard extends StatefulWidget {
     this.onArtworkError,
     this.badge,
     this.dimmed = false,
+    this.family,
   });
 
   final String? imageUrl;
@@ -95,6 +98,10 @@ class GamePosterCard extends StatefulWidget {
   /// VJOD : un jeu qu'on n'a pas encore, estompé. Un voile de la couleur du
   /// fond donne le même gris qu'un `Opacity`, sans un calque par carte.
   final bool dimmed;
+
+  /// VJOD : la jaquette devient l'étiquette d'une cartouche de cette famille.
+  /// Sans jaquette, l'étiquette porte le nom du jeu.
+  final GameFamily? family;
 
   @override
   State<GamePosterCard> createState() => _GamePosterCardState();
@@ -210,29 +217,23 @@ class _GamePosterCardState extends State<GamePosterCard> {
       duration: const Duration(milliseconds: 150),
       curve: PlatformDetection.isAppleTV ? Curves.easeOutCubic : Curves.linear,
       alignment: Alignment.bottomCenter,
-      child: GameCardFocusFrame(
-        active: active,
-        focusColor: widget.focusColor,
-        suppressFocusGlow: widget.suppressFocusGlow,
-        child: SizedBox(
+      child: _framed(
+        active,
+        SizedBox(
           width: widget.width,
           height:
               widget.imageHeight ??
               widget.width * RetroArtworkShape.portraitHeightRatio,
-          child: _withBadge(ClipRRect(
-            borderRadius: borders.cardRadius,
-            child:
+          child: _withBadge(_shaped(
+            borders.cardRadius,
                 !widget.loadArtwork || (url == null && widget.artwork == null)
-                ? _Fallback(seed: widget.seed, iconSize: widget.width * 0.3)
+                ? _fallback()
                 : Stack(
                     fit: StackFit.expand,
                     children: [
                       // Keep the seeded game fallback visible while artwork
                       // fetches and decodes for newly built rows.
-                      _Fallback(
-                        seed: widget.seed,
-                        iconSize: widget.width * 0.3,
-                      ),
+                      _fallback(),
                       if (widget.artwork != null)
                         widget.artwork!
                       else
@@ -288,6 +289,37 @@ class _GamePosterCardState extends State<GamePosterCard> {
     );
   }
 
+  /// Une cartouche prend l'anneau ivoire des autres rangées de VJOD.
+  Widget _framed(bool active, Widget child) => widget.family == null
+      ? GameCardFocusFrame(
+          active: active,
+          focusColor: widget.focusColor,
+          suppressFocusGlow: widget.suppressFocusGlow,
+          child: child,
+        )
+      : DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: vjodFocusRing(0.7, on: active),
+          ),
+          child: child,
+        );
+
+  Widget _shaped(BorderRadius radius, Widget art) {
+    final family = widget.family;
+    return family == null
+        ? ClipRRect(borderRadius: radius, child: art)
+        : GameCartridge(family: family, label: art);
+  }
+
+  Widget _fallback() => _Fallback(
+    seed: widget.seed,
+    iconSize: widget.width * 0.3,
+    title: widget.family == null
+        ? null
+        : gameDisplayTitle(widget.title, widget.fileName),
+  );
+
   Widget _withBadge(Widget art) {
     final badge = widget.badge;
     if (badge == null) return art;
@@ -302,13 +334,34 @@ class _GamePosterCardState extends State<GamePosterCard> {
 }
 
 class _Fallback extends StatelessWidget {
-  const _Fallback({required this.seed, required this.iconSize});
+  const _Fallback({required this.seed, required this.iconSize, this.title});
 
   final String seed;
   final double iconSize;
 
+  /// Le nom du jeu, écrit sur l'étiquette d'une cartouche.
+  final String? title;
+
   @override
   Widget build(BuildContext context) {
+    if (title case final title?) {
+      return ColoredBox(
+        color: gameFallbackColor(seed),
+        child: Padding(
+          padding: EdgeInsets.all(iconSize * 0.12),
+          child: Center(
+            child: Text(
+              title.toUpperCase(),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              textScaler: TextScaler.noScaling,
+              style: vjodDisplay(iconSize * 0.34, height: 1.1),
+            ),
+          ),
+        ),
+      );
+    }
     return ColoredBox(
       color: gameFallbackColor(seed),
       child: Center(

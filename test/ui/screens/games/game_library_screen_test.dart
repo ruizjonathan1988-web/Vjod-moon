@@ -101,9 +101,13 @@ void main() {
     verify(() => gamesApi.getGames('retro', system: 'nes')).called(1);
   });
 
-  Future<void> open(WidgetTester tester) async {
-    await tester.binding.setSurfaceSize(const Size(1280, 720));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+  Future<void> open(
+    WidgetTester tester, {
+    Size size = const Size(1280, 720),
+  }) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.buildTheme(ThemeRegistry.active),
@@ -318,6 +322,105 @@ void main() {
       await tester.pump();
     }
     expect(find.byType(GameSystemCard), findsOneWidget);
+  });
+
+  /// Deux familles sur le serveur, et une partie récente.
+  Future<void> twoFamilies() async {
+    await GetIt.instance<UserPreferences>().set(
+      UserPreferences.vjodRecentGames,
+      '[{"route":"/game/retro/zelda","title":"Zelda récent","system":"snes"}]',
+    );
+    when(() => gamesApi.getSystems('retro')).thenAnswer(
+      (_) async => const [
+        GameSystem(id: 'snes', name: 'Super Nintendo', core: 'snes9x', gameCount: 1),
+        GameSystem(id: 'gb', name: 'Game Boy', core: 'gambatte', gameCount: 1),
+      ],
+    );
+    when(
+      () => gamesApi.getGames(any(), system: any(named: 'system')),
+    ).thenAnswer((call) async {
+      final system = call.namedArguments[#system] as String;
+      return [
+        GameSummary(
+          id: 'jeu-$system',
+          title: 'Jeu $system',
+          system: system,
+          core: '',
+          fileName: '$system.zip',
+        ),
+      ];
+    });
+    when(
+      () => gamesApi.thumbUrl(
+        libraryId: any(named: 'libraryId'),
+        gameId: any(named: 'gameId'),
+        kind: any(named: 'kind'),
+      ),
+    ).thenReturn('');
+  }
+
+  testWidgets('« Portable » ne garde que ses consoles, « Toutes » ramène tout', (
+    tester,
+  ) async {
+    await twoFamilies();
+    await open(tester);
+    expect(find.text('Reprendre'), findsOneWidget);
+    expect(find.byType(VjodGameShelfRow), findsNWidgets(2));
+    expect(find.text('8 bits'), findsNothing);
+
+    await tester.tap(find.text('Portable'));
+    await tester.pump();
+    expect(find.byType(VjodGameShelfRow), findsOneWidget);
+    expect(find.byType(GameSystemCard), findsOneWidget);
+    expect(find.text('Reprendre'), findsNothing);
+    expect(
+      tester.widget<VjodGameShelfRow>(find.byType(VjodGameShelfRow)).shelf.system.id,
+      'gb',
+    );
+
+    await tester.tap(find.text('Toutes'));
+    await tester.pump();
+    expect(find.byType(VjodGameShelfRow), findsNWidgets(2));
+    expect(find.text('Reprendre'), findsOneWidget);
+  });
+
+  testWidgets('« Plus » propose de demander un jeu et de régler RomM', (
+    tester,
+  ) async {
+    await twoFamilies();
+    await open(tester);
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Demander un jeu'), findsOneWidget);
+    expect(find.text('Régler RomM'), findsOneWidget);
+    // Personne d'administrateur ici.
+    expect(find.text('Régler les jeux du serveur'), findsNothing);
+  });
+
+  for (final size in const [
+    Size(960, 540),
+    Size(1920, 1080),
+    Size(344, 882),
+    Size(673, 841),
+    Size(841, 673),
+  ]) {
+    testWidgets('rien ne déborde à ${size.width.toInt()}×${size.height.toInt()}', (
+      tester,
+    ) async {
+      await twoFamilies();
+      await open(tester, size: size);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Reprendre'), findsOneWidget);
+    });
+  }
+
+  testWidgets('même en grandes lettres sur le Fold fermé', (tester) async {
+    await twoFamilies();
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await open(tester, size: const Size(344, 882));
+    expect(tester.takeException(), isNull);
   });
 
   // Web opens a library with go, so nothing is left to pop and the bar drops
