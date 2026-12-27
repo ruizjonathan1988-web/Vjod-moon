@@ -15,6 +15,11 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.98', [
+    'Accueil sur le web, Mac et Windows : plus de grand vide noir entre « Ce soir » et la première rangée.',
+    'Accueil sur le web : dès la deuxième ouverture, tes rangées arrivent presque toutes d’un coup, au lieu d’une par une.',
+    'Accueil : les rangées que tu as sous les yeux se chargent en premier.',
+  ]),
   VjodRelease('5.97', [
     'Films et Séries ont leurs étagères : les films s’accrochent sous une rampe de lumière, les séries se posent sur une planche, et la lumière suit ton choix.',
     'Films et Séries : trois filtres en vue, « Tout », « Sur le serveur » et « IPTV ». Les autres sont dans « Plus ».',

@@ -45,6 +45,7 @@ import '../../widgets/rating_display.dart';
 import '../detail/item_detail_screen.dart';
 import '../detail/playlist_sort_filter_bar.dart';
 import 'library_header_styles.dart';
+import 'library_old_list_notice.dart';
 import '../../widgets/local_search_field.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
 import '../../../l10n/app_localizations.dart';
@@ -176,6 +177,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   final _searchFocusNode = FocusNode();
   final _homeButtonFocusNode = FocusNode(debugLabel: 'library_home_button');
   final _sortFocusNode = FocusNode(debugLabel: 'library_sort_button');
+  final _oldListRetryFocusNode = FocusNode(debugLabel: 'library_old_list_retry');
   final _dockedPanelScope = FocusScopeNode(debugLabel: 'library_docked_panel');
   Timer? _backdropDebounce;
   bool? _hasSubtitlesCache;
@@ -250,6 +252,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     _searchFocusNode.dispose();
     _homeButtonFocusNode.dispose();
     _sortFocusNode.dispose();
+    _oldListRetryFocusNode.dispose();
     _dockedPanelScope.dispose();
     InlineBackInterceptor.remove(_backToAlphabet);
     _allLetterFocusNode.dispose();
@@ -286,6 +289,12 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
 
   void _onChanged() {
     _hasSubtitlesCache = null;
+    if (_oldListRetryFocusNode.hasFocus && !_vm.showingOldList) {
+      // The notice goes away with the focus on its button.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_focusBackInGrid()) _homeButtonFocusNode.requestFocus();
+      });
+    }
     if (mounted) setState(() {});
     _maybeBumpGridVersion();
   }
@@ -1053,6 +1062,15 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
 
   /// Right out of the panel goes back to the card focused last, or the first.
   void _focusDockedGrid() {
+    if (_focusBackInGrid()) return;
+    // A search without a match leaves only the notice on that side.
+    if (_vm.showingOldList && _oldListRetryFocusNode.context != null) {
+      _oldListRetryFocusNode.requestFocus();
+    }
+  }
+
+  /// The card focused last, or the first. False when neither is on screen.
+  bool _focusBackInGrid() {
     final last = lastFocusedGridIndex;
     final remembered = last == null ? null : gridItemFocusNodes[last];
     final target = remembered?.context != null
@@ -1060,7 +1078,9 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         : _vm.items.isNotEmpty
         ? getGridItemFocusNode(0)
         : null;
-    if (target?.context != null) target!.requestFocus();
+    if (target?.context == null) return false;
+    target!.requestFocus();
+    return true;
   }
 
   Widget _buildGridArea(BuildContext context) {
@@ -1429,6 +1449,16 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
               ],
             ),
           ),
+        if (_vm.showingOldList)
+          LibraryOldListNotice(
+            unreachable: _vm.isNetworkError,
+            trying: _vm.loadingFirstPage,
+            onRetry: _vm.retry,
+            focusNode: _oldListRetryFocusNode,
+            onUp: _focusAboveNotice,
+            onDown: _focusBackInGrid,
+            horizontalPadding: _isCompact(context) ? 16.0 : _horizontalPadding,
+          ),
         Expanded(
           child: switch (_vm.state) {
             LibraryBrowseState.loading => SkeletonLibraryGrid(
@@ -1789,6 +1819,14 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   /// top row, and the header button covers a page that shows no bar. Nothing
   /// sits above the grid in Docked, so the panel takes it there.
   void _focusAboveGrid() {
+    if (_vm.showingOldList && _oldListRetryFocusNode.context != null) {
+      _oldListRetryFocusNode.requestFocus();
+    } else {
+      _focusAboveNotice();
+    }
+  }
+
+  void _focusAboveNotice() {
     if (_usesDockedPanel) {
       _focusDockedPanel();
     } else if (_allLetterFocusNode.context != null) {
@@ -2125,6 +2163,16 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                               index < rowCount &&
                               _usesDockedPanel) {
                             _focusDockedPanel();
+                            return KeyEventResult.handled;
+                          }
+                          // The button above is further right than most cards:
+                          // left to itself, Up would go past it.
+                          if (PlatformDetection.isTV &&
+                              event.isActionable &&
+                              event.logicalKey.isUpKey &&
+                              index % rowCount == 0 &&
+                              _vm.showingOldList) {
+                            _focusAboveGrid();
                             return KeyEventResult.handled;
                           }
                           if (!_vm.hasMore && !_vm.loadingMore) {
