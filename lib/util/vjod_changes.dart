@@ -17,7 +17,7 @@ class VjodRelease {
 const vjodReleases = <VjodRelease>[
   VjodRelease('5.98', [
     'Accueil sur le web, Mac et Windows : plus de grand vide noir entre « Ce soir » et la première rangée.',
-    'Accueil sur le web : dès la deuxième ouverture, tes rangées arrivent d’un coup au lieu d’une par une. Se déconnecter les efface du navigateur.',
+    'Accueil sur le web : dès la deuxième ouverture, tes rangées arrivent presque toutes d’un coup, au lieu d’une par une.',
     'Accueil : les rangées que tu as sous les yeux se chargent en premier.',
   ]),
   VjodRelease('5.97', [
