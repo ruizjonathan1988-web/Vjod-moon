@@ -1826,6 +1826,8 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       // managed to read is not, so writes stay disabled for this session.
       _coreOptionsReadable = false;
     }
+    // Avant qu'il soit imposé : il dit où la Dreamcast rangeait ses cartes.
+    final cardOption = settingsJson?[dreamcastCardOption];
     // Preserve stored values while filling missing options with app defaults.
     settingsJson = withCoreOptionDefaults(coreId, settingsJson);
     // Avant que le moteur n'y touche : il la réécrit pendant le jeu.
@@ -1837,6 +1839,9 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       owner: _isLocalGame || _isArena ? '' : rommOwnerTag(_jellyfinId()),
       coreId: coreId,
       contentPath: contentPath,
+      systemDir: systemDir,
+      cardOption: cardOption,
+      fresh: _isArena,
     );
     _pileMark = place.mark;
     _pileNews = await place.mark.news();
@@ -3523,6 +3528,14 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         : option.choices.first;
   }
 
+  /// Sans les réglages imposés par VJOD.
+  Iterable<GameCoreOption> _shownOptions(List<GameCoreOption> options) {
+    final coreId = libretroCoreId(widget.core);
+    return options.where(
+      (o) => coreId == null || !isRequiredCoreOption(coreId, o.id),
+    );
+  }
+
   // Restart immediately because many cores only read these during initialization.
   Future<void> _resetEmulatorSettings() async {
     final turn = _restartTurn = ++_menuTurn;
@@ -3537,7 +3550,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       if (!mounted) return;
       _optionChanges++;
       setState(() {
-        _options = options
+        _options = _shownOptions(options)
             .map(
               (option) => GameCoreOption(
                 id: option.id,
@@ -3594,7 +3607,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     if (!_stillInMenu(turn)) return;
     setState(() {
-      _options = List.of(options);
+      _options = _shownOptions(options).toList();
       _settingsOpen = true;
       _settingsSelected = 0;
     });

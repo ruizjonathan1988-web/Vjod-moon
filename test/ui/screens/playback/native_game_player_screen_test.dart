@@ -1627,6 +1627,41 @@ void main() {
     }
   });
 
+  testWidgets('Dreamcast : chaque profil a sa carte mémoire, et reprendre une '
+      'partie VJOD ne l\'efface pas sans demander', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      late File shared;
+      await tester.runAsync(() async {
+        final system = (await GameStorage.systemDir()).path;
+        shared = File('$system/dc/vmu_save_A1.bin');
+        await shared.parent.create(recursive: true);
+        await shared.writeAsBytes([1, 2]);
+      });
+      final dirs = <String>{};
+      for (final who in ['Alice-1', 'Bob-22']) {
+        playAs(who);
+        await openGame(tester, core: 'dc');
+        dirs.add(player.loadSaveDir!);
+        expect(player.loadOptions?[dreamcastCardOption], 'All VMUs');
+        final card = File('${player.loadSaveDir}/game.A1.bin');
+        expect(await tester.runAsync(card.readAsBytes), [1, 2]);
+        await tester.runAsync(() => card.writeAsBytes([who.length, 3]));
+        await quitWithoutSaving(tester);
+      }
+      expect(dirs, hasLength(2));
+      expect(await tester.runAsync(shared.readAsBytes), [1, 2]);
+
+      gamesApi.saves[gameStateKey('game1', 'dc')] = [9, 9, 9];
+      await openGame(tester, core: 'dc');
+      await tester.pumpAndSettle();
+      expect(player.loadedStates, isEmpty);
+      expect(find.text('Celle du jeu'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('DS : partir avant que l\'émulateur ait rangé la pile ne fait pas '
       'oublier la question', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
