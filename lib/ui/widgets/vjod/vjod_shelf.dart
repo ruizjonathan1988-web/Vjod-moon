@@ -7,8 +7,8 @@ import '../offline_aware_image.dart';
 import 'vjod_card_lines.dart';
 import 'vjod_widgets.dart';
 
-/// Une rubrique posée sur ses étagères : les films s'accrochent sous une
-/// rampe de lumière, les séries se posent sur une planche fine.
+/// Comment une rubrique range ses affiches : les films en grille de cadres
+/// plats, les séries posées sur une planche fine.
 enum VjodShelfKind {
   films(Color(0xFFDC7C9E), 'assets/halos/halo-films.webp'),
   series(Color(0xFFCC80C0), 'assets/halos/halo-series.webp');
@@ -48,6 +48,14 @@ double vjodShelfNarrowCard(double width, double cardWidth, double minGap) {
   final more = fit.columns + 1;
   final tighter = (width - (more - 1) * minGap) / more;
   return tighter >= cardWidth * 0.78 ? tighter.floorToDouble() : cardWidth;
+}
+
+/// La grille des films : cinq cadres de front, trois sur un téléphone. Chaque
+/// cadre laisse à son titre la largeur de sa case.
+({double cell, double frame}) vjodFilmGrid(double width, double scale, {required bool narrow}) {
+  final cell = width / (narrow ? 3 : 5);
+  final wanted = narrow ? cell - 10 * scale : cell * 0.55;
+  return (cell: cell, frame: wanted.clamp(40.0, narrow ? 120 * scale : 240 * scale));
 }
 
 /// Des affiches rangées sur autant d'étagères qu'il en faut, dans une
@@ -196,7 +204,6 @@ class _VjodShelfLineState extends State<VjodShelfLine> {
     final s = widget.scale;
     final w = widget.cardWidth;
     final posterH = w * 1.5;
-    final films = widget.kind == VjodShelfKind.films;
     final active = _focused != null;
     final haloW = w * 4;
     final cards = Row(
@@ -212,9 +219,11 @@ class _VjodShelfLineState extends State<VjodShelfLine> {
           ),
       ],
     );
-    // La rampe est au-dessus des films ; la planche, sous les séries, là où
-    // finissent les affiches.
-    final topPad = films ? 20 * s : 14 * s;
+    // Les films n'ont pas d'étagère : la lumière est autour du cadre choisi.
+    if (widget.kind == VjodShelfKind.films) {
+      return Padding(padding: EdgeInsets.only(top: 8 * s, bottom: 14 * s), child: cards);
+    }
+    final topPad = 14 * s;
     return Padding(
       padding: EdgeInsets.only(bottom: 10 * s),
       child: Stack(
@@ -246,51 +255,17 @@ class _VjodShelfLineState extends State<VjodShelfLine> {
               ),
             ),
           ),
-          if (films)
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              child: _Rail(color: active ? widget.kind.color : vjodInk, on: active, scale: s),
-            )
-          else
-            Positioned(
-              left: -14 * s,
-              right: -14 * s,
-              top: topPad + posterH - 4 * s,
-              child: _Plank(color: active ? widget.kind.color : vjodInk, on: active, scale: s),
-            ),
+          Positioned(
+            left: -14 * s,
+            right: -14 * s,
+            top: topPad + posterH - 4 * s,
+            child: _Plank(color: active ? widget.kind.color : vjodInk, on: active, scale: s),
+          ),
           Padding(padding: EdgeInsets.only(top: topPad), child: cards),
         ],
       ),
     );
   }
-}
-
-/// La rampe : un trait qui s'éteint aux deux bouts.
-class _Rail extends StatelessWidget {
-  final Color color;
-  final bool on;
-  final double scale;
-  const _Rail({required this.color, required this.on, required this.scale});
-
-  @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: Container(
-      height: 2 * scale,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            color.withValues(alpha: 0),
-            color.withValues(alpha: on ? 0.9 : 0.4),
-            color.withValues(alpha: on ? 0.9 : 0.4),
-            color.withValues(alpha: 0),
-          ],
-          stops: const [0, 0.08, 0.92, 1],
-        ),
-      ),
-    ),
-  );
 }
 
 /// La planche : deux dégradés fixes et un fil de lumière sur le bord.
@@ -350,8 +325,246 @@ class _PlankTop extends CustomClipper<Path> {
   bool shouldReclip(_PlankTop oldClipper) => false;
 }
 
-/// Une affiche sur son étagère : le cadre fin d'un film, les deux tranches
-/// d'un coffret de série. Rien n'est posé dessus ; sans affiche, le titre est
+/// Un film dans son cadre plat : un voile léger au repos, une lumière dorée
+/// autour du seul cadre choisi. Son titre, sur deux lignes, est toujours écrit
+/// dessous : rien ne bouge quand la sélection arrive.
+class VjodFilmFrame extends StatelessWidget {
+  final String? imageUrl;
+  final String title;
+
+  /// « ★ 8,1 · 2024 ».
+  final String detail;
+
+  /// Pas encore prêt : l'affiche est plus sombre.
+  final bool dimmed;
+
+  /// « Demandé », à la place du détail.
+  final String? label;
+  final Color? labelColor;
+
+  /// Remplace le détail, sous le titre (mode simple).
+  final Widget? action;
+
+  /// Largeur du cadre ; le titre prend toute la case.
+  final double frameWidth;
+  final double scale;
+  final bool autofocus;
+  final FocusNode? focusNode;
+  final VoidCallback onTap;
+
+  const VjodFilmFrame({
+    super.key,
+    required this.imageUrl,
+    required this.title,
+    required this.frameWidth,
+    required this.scale,
+    required this.onTap,
+    this.detail = '',
+    this.dimmed = false,
+    this.label,
+    this.labelColor,
+    this.action,
+    this.autofocus = false,
+    this.focusNode,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = scale;
+    return Semantics(
+      button: true,
+      label: [title, ?label].join(', '),
+      child: VjodFocusable(
+        autofocus: autofocus,
+        focusNode: focusNode,
+        onTap: onTap,
+        builder: (context, focused) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Toute la case se choisit : Bas trouve toujours le cadre dessous.
+            const SizedBox(width: double.infinity),
+            AnimatedScale(
+              scale: focused ? 1.04 : 1,
+              duration: const Duration(milliseconds: 150),
+              child: SizedBox(
+                width: frameWidth,
+                height: frameWidth * 1.5,
+                child: _frame(focused, s),
+              ),
+            ),
+            SizedBox(height: 10 * s),
+            ExcludeSemantics(
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6 * s),
+                child: Column(
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: vjodInk,
+                        fontSize: 18 * s,
+                        height: 1.2,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    if (action == null)
+                      _VjodUnder(
+                        detail: detail,
+                        label: label,
+                        labelColor: labelColor,
+                        bright: focused,
+                        centered: true,
+                        scale: s,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            if (action case final action?)
+              Padding(padding: EdgeInsets.fromLTRB(6 * s, 6 * s, 6 * s, 0), child: action),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _frame(bool focused, double s) => Stack(
+    clipBehavior: Clip.none,
+    children: [
+      if (focused)
+        const Positioned(
+          left: -28,
+          top: -28,
+          right: -28,
+          bottom: -28,
+          // Une lumière déjà peinte floue, étirée : aucun flou à calculer.
+          child: Image(
+            image: AssetImage('assets/halos/halo-cadre.webp'),
+            centerSlice: Rect.fromLTWH(54, 54, 4, 4),
+            fit: BoxFit.fill,
+            excludeFromSemantics: true,
+          ),
+        ),
+      // Des clés fixes : la lumière vient et part sans recharger l'affiche.
+      Positioned.fill(
+        key: const ValueKey('cadre'),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: const Color(0xFF2A2A30),
+            borderRadius: BorderRadius.circular(2),
+            border: Border.all(color: const Color(0x14FFFFFF), width: 0.8),
+          ),
+        ),
+      ),
+      Positioned.fill(
+        key: const ValueKey('affiche'),
+        left: 5 * s,
+        top: 5 * s,
+        right: 5 * s,
+        bottom: 5 * s,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: focused
+              ? BoxDecoration(border: Border.all(color: const Color(0xE0E8D2A8), width: 1.5))
+              : BoxDecoration(color: Color(dimmed ? 0x85000000 : 0x24000000)),
+          child: _VjodArt(imageUrl: imageUrl, title: title, scale: s),
+        ),
+      ),
+    ],
+  );
+}
+
+/// L'affiche, ou son titre quand elle manque.
+class _VjodArt extends StatelessWidget {
+  final String? imageUrl;
+  final String title;
+  final double scale;
+  const _VjodArt({required this.imageUrl, required this.title, required this.scale});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = scale;
+    final name = Container(
+      color: const Color(0xFF1B1C22),
+      alignment: Alignment.center,
+      padding: EdgeInsets.all(8 * s),
+      child: Text(
+        title,
+        maxLines: 5,
+        textAlign: TextAlign.center,
+        overflow: TextOverflow.ellipsis,
+        style: vjodDisplay(18 * s, height: 1.15),
+      ),
+    );
+    final url = imageUrl;
+    return SizedBox.expand(
+      child: url == null
+          ? name
+          : OfflineAwareImage(imageUrl: url, fit: BoxFit.cover, errorWidget: (_, _, _) => name),
+    );
+  }
+}
+
+/// Sous le titre : la note et l'année, ou l'état d'une demande.
+class _VjodUnder extends StatelessWidget {
+  final String detail;
+  final String? label;
+  final Color? labelColor;
+  final bool bright;
+  final bool centered;
+  final double scale;
+  const _VjodUnder({
+    required this.detail,
+    required this.label,
+    required this.labelColor,
+    required this.bright,
+    required this.scale,
+    this.centered = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = scale;
+    final text = label ?? detail;
+    if (text.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(top: 3 * s),
+      child: Row(
+        mainAxisAlignment: centered ? MainAxisAlignment.center : MainAxisAlignment.start,
+        children: [
+          if (label != null) ...[
+            Container(
+              width: 7 * s,
+              height: 7 * s,
+              decoration: BoxDecoration(
+                color: labelColor ?? AppColorScheme.accent,
+                shape: BoxShape.circle,
+              ),
+            ),
+            SizedBox(width: 6 * s),
+          ],
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: bright ? Colors.white : vjodInk.withValues(alpha: label != null ? 0.9 : 0.65),
+                fontSize: 16 * s,
+                height: 1.3,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Une affiche sur son étagère : les deux tranches d'un coffret de série. Rien n'est posé dessus ; sans affiche, le titre est
 /// écrit à la place.
 class VjodShelfPoster extends StatelessWidget {
   final VjodShelfKind kind;

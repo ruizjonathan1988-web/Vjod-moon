@@ -380,11 +380,13 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await settle(tester);
     }
+    // Cinq rangées plus bas, sans sauter jusqu'à « Voir plus ».
+    expect(FocusManager.instance.primaryFocus!.debugLabel, 'affiche 524');
     more();
     await settle(tester);
     final focus = FocusManager.instance.primaryFocus!;
     expect(
-      focus.context!.findAncestorWidgetOfExactType<VjodShelfPoster>(),
+      focus.context!.findAncestorWidgetOfExactType<VjodFilmFrame>(),
       isNotNull,
     );
     expect(focus.rect.top, inInclusiveRange(0, 540));
@@ -398,7 +400,7 @@ void main() {
         ..toAsk = 9
         ..ready = true;
       await open(tester, const CatalogueScreen(isTv: false), Size(width, 850));
-      final posters = find.byType(VjodShelfPoster);
+      final posters = find.byType(VjodFilmFrame);
       final tops = tester.getTopLeft(posters.first).dy;
       final line = [
         for (final e in posters.evaluate())
@@ -416,7 +418,7 @@ void main() {
     await open(tester);
     await pick(tester, 'Bientôt');
     Finder on(String label) => find.descendant(
-      of: find.byType(VjodShelfPoster),
+      of: find.byType(VjodFilmFrame),
       matching: find.text(label),
     );
     expect(on('À demander'), findsOneWidget);
@@ -445,7 +447,7 @@ void main() {
     seerr.asked = true;
     await open(tester);
     Finder on(String label) => find.descendant(
-      of: find.byType(VjodShelfPoster),
+      of: find.byType(VjodFilmFrame),
       matching: find.text(label),
     );
     expect(on('Demandé'), findsOneWidget);

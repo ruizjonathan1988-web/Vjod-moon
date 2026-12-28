@@ -668,12 +668,18 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       }) {
         final gap = (isMobile ? 14 : 26) * s;
         final wanted = (small ? 128 : 152) * s;
-        final cardW = isMobile ? vjodShelfNarrowCard(room, wanted, gap) : wanted;
+        final films = kind == VjodShelfKind.films;
+        final grid = vjodFilmGrid(room, s, narrow: width < 600);
+        final cardW = films
+            ? grid.cell
+            : isMobile
+            ? vjodShelfNarrowCard(room, wanted, gap)
+            : wanted;
         return VjodShelves(
           kind: kind,
           width: room,
           cardWidth: cardW,
-          minGap: gap,
+          minGap: films ? 0 : gap,
           scale: s,
           lit: first,
           still: _light,
@@ -682,17 +688,37 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             final (item, a) = list[i];
             final (label, color) = _labelOf(l10n, onServer, a);
             final node = _posterNode(item.id);
+            final poster = item.posterPath == null ? null : '$_tmdbPoster${item.posterPath}';
+            final word = labels || a == CatalogueAvailability.requested ? label : null;
+            final action = simple ? _SimpleActionLabel(action: simpleActionFor(a), scale: s) : null;
+            if (films) {
+              return VjodFilmFrame(
+                key: GlobalObjectKey(node),
+                imageUrl: poster,
+                title: item.title ?? item.name ?? '',
+                detail: _detailOf(item, l10n.localeName),
+                dimmed: catalogueFilterKeeps(3, a),
+                label: word,
+                labelColor: color,
+                action: action,
+                frameWidth: grid.frame,
+                scale: s,
+                focusNode: node,
+                autofocus: first && i == 0 && PlatformDetection.isTV,
+                onTap: () => _tap(item, a),
+              );
+            }
             return VjodShelfPoster(
               // L'affiche emporte sa sélection quand elle change de rangée.
               key: GlobalObjectKey(node),
               kind: kind,
-              imageUrl: item.posterPath == null ? null : '$_tmdbPoster${item.posterPath}',
+              imageUrl: poster,
               title: item.title ?? item.name ?? '',
               detail: _detailOf(item, l10n.localeName),
               alwaysNamed: named,
-              label: labels || a == CatalogueAvailability.requested ? label : null,
+              label: word,
               labelColor: color,
-              action: simple ? _SimpleActionLabel(action: simpleActionFor(a), scale: s) : null,
+              action: action,
               width: cardW,
               scale: s,
               focusNode: node,

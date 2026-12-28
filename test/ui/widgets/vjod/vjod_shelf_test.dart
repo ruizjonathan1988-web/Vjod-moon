@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/ui/screens/vjod/catalogue_screen.dart' show cataloguePills;
+import 'package:moonfin/ui/widgets/offline_aware_image.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_card_lines.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_shelf.dart';
 
@@ -60,7 +61,19 @@ void main() {
                     scale: 0.8,
                     lit: line == 0,
                     nodes: nodes.sublist(line * 4, line == 2 ? 10 : line * 4 + 4),
-                    card: (i) => VjodShelfPoster(
+                    card: (i) => kind == VjodShelfKind.films
+                        ? VjodFilmFrame(
+                      imageUrl: null,
+                      title: 'Un titre plutôt long numéro ${line * 4 + i}',
+                      detail: '★ 8,1 · 2024',
+                      label: line == 2 ? 'Demandé' : null,
+                      frameWidth: 60,
+                      scale: 0.8,
+                      autofocus: line == 0 && i == 0,
+                      onTap: () => tapped.add(line * 4 + i),
+                      focusNode: nodes[line * 4 + i],
+                    )
+                        : VjodShelfPoster(
                       kind: kind,
                       imageUrl: null,
                       title: 'Un titre plutôt long numéro ${line * 4 + i}',
@@ -126,7 +139,7 @@ void main() {
                 for (final row in rows)
                   VjodShelfLine(
                     key: ValueKey(row[0]),
-                    kind: VjodShelfKind.films,
+                    kind: VjodShelfKind.series,
                     count: row.length,
                     cardWidth: 90,
                     gap: 20,
@@ -134,7 +147,7 @@ void main() {
                     nodes: [for (final n in row.split('')) nodes[n]!],
                     card: (i) => VjodShelfPoster(
                       key: GlobalObjectKey(nodes[row[i]]!),
-                      kind: VjodShelfKind.films,
+                      kind: VjodShelfKind.series,
                       imageUrl: null,
                       title: row[i],
                       detail: 'note ${row[i]}',
@@ -257,9 +270,59 @@ void main() {
   });
 
   testWidgets('sans sélection, seul ce qui n’est pas prêt porte un mot', (tester) async {
-    await pump(tester, VjodShelfKind.films);
+    await pump(tester, VjodShelfKind.series);
     expect(find.text('À demander'), findsNWidgets(2));
     // Une seule affiche est choisie : son détail, et le sien seulement.
     expect(find.text('★ 8,1 · 2024'), findsOneWidget);
+  });
+
+  test('les films : cinq de front, trois sur un téléphone, à tous les formats', () {
+    for (final (width, narrow) in const [(864.0, false), (1792.0, false), (942.0, false), (312.0, true)]) {
+      final grid = vjodFilmGrid(width, 0.8, narrow: narrow);
+      expect(vjodShelfFit(width, grid.cell, 0).columns, narrow ? 3 : 5);
+      expect(grid.frame, lessThan(grid.cell));
+    }
+  });
+
+  testWidgets('un film : titre et note écrits au repos, lumière sur le seul choisi', (tester) async {
+    await pump(tester, VjodShelfKind.films);
+    expect(find.text('★ 8,1 · 2024'), findsNWidgets(8));
+    expect(find.text('Demandé'), findsNWidgets(2));
+    Finder halo() => find.byWidgetPredicate(
+      (w) => w is Image && w.image == const AssetImage('assets/halos/halo-cadre.webp'),
+    );
+    expect(halo(), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(halo(), findsOneWidget);
+  });
+
+  testWidgets('choisir un film ne recharge pas son affiche', (tester) async {
+    final node = FocusNode();
+    addTearDown(node.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 120,
+            child: VjodFilmFrame(
+              imageUrl: '/aucune/affiche.webp',
+              title: 'Un titre',
+              frameWidth: 90,
+              scale: 0.8,
+              focusNode: node,
+              onTap: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    final poster = tester.element(find.byType(OfflineAwareImage));
+    node.requestFocus();
+    await tester.pumpAndSettle();
+    expect(tester.element(find.byType(OfflineAwareImage)), same(poster));
+    node.unfocus();
+    await tester.pumpAndSettle();
+    expect(tester.element(find.byType(OfflineAwareImage)), same(poster));
   });
 }

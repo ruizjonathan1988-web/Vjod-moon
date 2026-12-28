@@ -122,7 +122,17 @@ class _VjodCardPageState extends State<VjodCardPage> {
             padding: EdgeInsets.symmetric(horizontal: widget.margin),
             sliver: part is VjodSliverPart
                 ? part
-                : SliverToBoxAdapter(child: part),
+                // Sous des rangées pas encore construites, Flutter pose ce
+                // bouton juste au bas de l'écran : Bas y sautait, par-dessus
+                // toutes les affiches qui restent.
+                : SliverLayoutBuilder(
+                    builder: (context, constraints) => SliverToBoxAdapter(
+                      child: ExcludeFocus(
+                        excluding: constraints.remainingCacheExtent <= 0,
+                        child: part,
+                      ),
+                    ),
+                  ),
           ),
         const SliverToBoxAdapter(child: SizedBox(height: 40)),
       ],
