@@ -544,6 +544,13 @@ class _EnRouteTile extends StatelessWidget {
         ru: 'Не добавлено',
         zh: '未入库',
       ),
+      MyRequestState.downloading when e.episodesIn => vjodText(
+        context,
+        fr: 'Épisodes rangés',
+        en: 'Episodes filed',
+        ru: 'Серии добавлены',
+        zh: '剧集已入库',
+      ),
       MyRequestState.downloading when e.stalled => 'Téléchargement bloqué',
       MyRequestState.downloading => [
         progress == null

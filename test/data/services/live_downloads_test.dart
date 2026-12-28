@@ -108,22 +108,32 @@ void main() {
       expect(out.single.progress, 0.75);
     });
 
-    test('déjà rangé : prêt, en tête, et un vieux quitte la liste', () {
+    test('un film déjà rangé est prêt, en tête ; demandé il y a longtemps, après les autres', () {
       const stored = [
-        MaTvDownload(isTv: true, tmdbId: 1, season: 2, progress: 1, stored: true),
-        MaTvDownload(isTv: true, tmdbId: 2, season: 1, progress: 1, stored: true),
+        MaTvDownload(isTv: false, tmdbId: 1, progress: 1, stored: true),
+        MaTvDownload(isTv: false, tmdbId: 2, progress: 1, stored: true),
       ];
       final out = applyLiveDownloads(
         [
           _entry(9, state: MyRequestState.ready),
-          _entry(1, type: 'tv', updated: now.subtract(const Duration(days: 1))),
-          _entry(2, type: 'tv', updated: now.subtract(const Duration(days: 40))),
+          _entry(1, updated: now.subtract(const Duration(days: 1))),
+          _entry(2, updated: now.subtract(const Duration(days: 40))),
         ],
         stored,
         now: now,
       );
-      expect(out.map((e) => e.media.tmdbId), [1, 9]);
+      expect(out.map((e) => e.media.tmdbId), [1, 9, 2]);
       expect(out.map((e) => e.state).toSet(), {MyRequestState.ready});
+    });
+
+    test('une série rangée dans la file n’est pas dite prête : d’autres épisodes peuvent manquer', () {
+      final out = applyLiveDownloads(
+        [_entry(1, type: 'tv', updated: now.subtract(const Duration(days: 40)))],
+        const [MaTvDownload(isTv: true, tmdbId: 1, season: 2, progress: 1, stored: true)],
+        now: now,
+      );
+      expect(out.single.state, MyRequestState.downloading);
+      expect(out.single.episodesIn, isTrue);
     });
 
     test('une saison déjà là ne suffit pas quand une autre est refusée', () {
@@ -137,6 +147,7 @@ void main() {
       );
       expect(out.single.state, MyRequestState.downloading);
       expect(out.single.blocked, isNotNull);
+      expect(out.single.episodesIn, isFalse);
     });
 
     test('un film à 100 % se cherche dans la bibliothèque ; ni une série, ni la 4K, ni un film en route', () {

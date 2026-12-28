@@ -270,6 +270,7 @@ void main() {
             _request(1, 'Le Noël d’Angela', SeerrRequest.statusApproved, tmdb: 11),
             _request(2, 'La Cage', SeerrRequest.statusApproved, tmdb: 12, seasons: const [2]),
             _request(3, 'Marée haute', SeerrRequest.statusApproved, tmdb: 13),
+            _request(4, 'Klaus', SeerrRequest.statusApproved, tmdb: 14),
           ],
           size: size,
           tv: tv,
@@ -281,6 +282,7 @@ void main() {
                   'items': [
                     {'type': 'movie', 'tmdb': 11, 'progress': 1, 'blocked': why, 'stored': false},
                     {'type': 'tv', 'tmdb': 12, 'season': 2, 'progress': 1, 'blocked': null, 'stored': true},
+                    {'type': 'movie', 'tmdb': 14, 'progress': 1, 'blocked': null, 'stored': true},
                     {'type': 'movie', 'tmdb': 13, 'progress': 0.5, 'blocked': null, 'stored': false},
                   ],
                 })),
@@ -293,9 +295,10 @@ void main() {
       expect(find.text(why), findsOneWidget);
       expect(find.text('100 %'), findsNothing);
       expect(find.text('50 %'), findsOneWidget);
+      expect(find.text('Épisodes rangés'), findsOneWidget);
       expect(find.text('Prêts'), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('La Cage')).dy,
+        tester.getTopLeft(find.text('Klaus')).dy,
         lessThan(tester.getTopLeft(find.text('Le Noël d’Angela')).dy),
       );
     });

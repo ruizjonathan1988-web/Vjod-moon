@@ -760,7 +760,8 @@ class MaTvDownload {
   /// Pourquoi Radarr ou Sonarr refuse de ranger ce qui est téléchargé.
   final String? blocked;
 
-  /// Déjà dans la bibliothèque : seule la ligne de la file est restée.
+  /// Ce que la file contient est déjà dans la bibliothèque. Pour une série,
+  /// d'autres épisodes demandés peuvent encore manquer.
   final bool stored;
 }
 

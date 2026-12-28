@@ -21,6 +21,10 @@ class MyRequestEntry {
   /// Téléchargé, mais Radarr ou Sonarr refuse de le ranger : la raison.
   final String? blocked;
 
+  /// Les épisodes de la file sont rangés, sans qu'on sache si tous ceux
+  /// demandés sont là : la file ne dit rien de ceux qu'elle n'a pas.
+  final bool episodesIn;
+
   const MyRequestEntry({
     required this.request,
     required this.state,
@@ -28,6 +32,7 @@ class MyRequestEntry {
     this.eta,
     this.stalled = false,
     this.blocked,
+    this.episodesIn = false,
   });
 
   SeerrMedia get media => request.media!;
@@ -230,6 +235,7 @@ List<MyRequestEntry> _promote(
 ) {
   final promoted = <MyRequestEntry>[];
   final arrived = <MyRequestEntry>[];
+  final late = <MyRequestEntry>[];
   for (final entry in entries) {
     if (!arrivedNow(entry)) {
       promoted.add(entry);
@@ -238,6 +244,11 @@ List<MyRequestEntry> _promote(
     final changed =
         _parse(entry.request.updatedAt) ?? _parse(entry.request.createdAt);
     if (changed != null && now.difference(changed) > myRequestsReadyWindow) {
+      // Demandé il y a longtemps mais encore suivi comme téléchargement : il
+      // vient peut-être d'arriver. Après les autres prêts, sans disparaître.
+      if (entry.state == MyRequestState.downloading) {
+        late.add(entry.withState(MyRequestState.ready));
+      }
       continue;
     }
     arrived.add(entry.withState(MyRequestState.ready));
@@ -247,6 +258,7 @@ List<MyRequestEntry> _promote(
       if (state == MyRequestState.ready) ...arrived,
       for (final entry in promoted)
         if (entry.state == state) entry,
+      if (state == MyRequestState.ready) ...late,
     ],
   ];
 }
@@ -255,7 +267,7 @@ List<MyRequestEntry> _promote(
 /// request where it really is: downloading, how far, until when. Seerr only
 /// learns it at its next scan. A series sums the seasons it asked for.
 ///
-/// Ce que la file garde alors que tout est déjà rangé est prêt.
+/// Un film déjà rangé, que la file garde encore, est prêt.
 List<MyRequestEntry> applyLiveDownloads(
   List<MyRequestEntry> entries,
   List<MaTvDownload> downloads, {
@@ -271,7 +283,10 @@ List<MyRequestEntry> applyLiveDownloads(
       MyRequestState.declined => const <MaTvDownload>[],
       _ => _downloadsOf(e, downloads),
     };
-    if (mine.isNotEmpty && !e.request.is4k && mine.every((d) => d.stored)) {
+    if (mine.isNotEmpty &&
+        e.request.type != 'tv' &&
+        !e.request.is4k &&
+        mine.every((d) => d.stored)) {
       stored.add(e.key);
     }
     live.add(mine.isEmpty ? e : _live(e, mine));
@@ -312,5 +327,6 @@ MyRequestEntry _live(MyRequestEntry e, List<MaTvDownload> mine) {
     blocked: progress < 1
         ? null
         : mine.map((d) => d.blocked).nonNulls.firstOrNull,
+    episodesIn: e.request.type == 'tv' && mine.every((d) => d.stored),
   );
 }
