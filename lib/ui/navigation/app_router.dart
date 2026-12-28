@@ -358,6 +358,7 @@ final appRouter = GoRouter(
           serverId: state.uri.queryParameters['serverId'],
           includeItemTypes: includeItemTypes,
           favoritesOnly: state.uri.queryParameters['favorites'] == '1',
+          collectionType: state.uri.queryParameters['kind'],
         );
       },
       routes: [

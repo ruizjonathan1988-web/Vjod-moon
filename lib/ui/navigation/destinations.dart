@@ -219,6 +219,7 @@ class Destinations {
     List<String>? includeItemTypes,
     bool favorites = false,
     String? serverId,
+    String? collectionType,
   }) {
     final base = '/library/$libraryId';
     final params = <String>[];
@@ -227,6 +228,8 @@ class Destinations {
       params.add('types=$types');
     }
     if (favorites) params.add('favorites=1');
+    // Films ou séries : la page prend son style avant la réponse du serveur.
+    if (collectionType == 'movies' || collectionType == 'tvshows') params.add('kind=$collectionType');
     if (serverId != null && serverId.isNotEmpty) {
       params.add('serverId=${Uri.encodeQueryComponent(serverId)}');
     }

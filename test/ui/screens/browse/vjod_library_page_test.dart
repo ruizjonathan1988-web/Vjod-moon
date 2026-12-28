@@ -16,6 +16,7 @@ import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/navigation/route_lifecycle_observer.dart';
 import 'package:moonfin/ui/screens/browse/library_browse_screen.dart';
+import 'package:moonfin/ui/screens/browse/vjod_library_page.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_shelf.dart';
 import 'package:moonfin/util/platform_detection.dart';
 import 'package:moonfin_design/moonfin_design.dart';
@@ -29,10 +30,12 @@ typedef _Ask = ({List<String>? types, bool? collapse, String? sort, String? orde
 class _Items extends Fake implements ItemsApi {
   String type = 'movies';
   final asked = <_Ask>[];
+  bool down = false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
     final a = invocation.namedArguments;
+    if (down) return Future<Map<String, dynamic>>.error(StateError('coupure'));
     if (invocation.memberName == #getItem) {
       return Future<Map<String, dynamic>>.value({'Name': type == 'movies' ? 'Films' : 'Séries', 'CollectionType': type});
     }
@@ -142,7 +145,7 @@ void main() {
         data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)),
         child: child!,
       ),
-      home: const LibraryBrowseScreen(libraryId: 'films'),
+      home: LibraryBrowseScreen(libraryId: 'films', collectionType: client.itemsApi.type),
     ));
     await settle(tester);
   }
@@ -173,6 +176,16 @@ void main() {
       expect(find.text(type == 'movies' ? 'Vu · 2002' : 'Vue · 2002'), findsOneWidget);
     });
   }
+
+  check('serveur muet : la page garde son style et propose de réessayer', (tester) async {
+    client.itemsApi.down = true;
+    await open(tester, const Size(700, 900));
+    expect(find.byType(VjodLibraryHeader), findsOneWidget);
+    client.itemsApi.down = false;
+    await tester.tap(find.text('Réessayer'));
+    await settle(tester);
+    expect(find.text('Titre 1'), findsOneWidget);
+  });
 
   check('le tri relit la liste une seule fois, dans le bon sens', (tester) async {
     await open(tester, const Size(700, 900));

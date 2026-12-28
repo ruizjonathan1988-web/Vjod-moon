@@ -160,6 +160,9 @@ class LibraryBrowseScreen extends StatefulWidget {
   final List<String>? includeItemTypes;
   final bool favoritesOnly;
 
+  /// « movies » ou « tvshows », dit par l'adresse avant que le serveur réponde.
+  final String? collectionType;
+
   const LibraryBrowseScreen({
     super.key,
     required this.libraryId,
@@ -169,6 +172,7 @@ class LibraryBrowseScreen extends StatefulWidget {
     this.studioName,
     this.includeItemTypes,
     this.favoritesOnly = false,
+    this.collectionType,
   });
 
   @override
@@ -916,17 +920,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
 
   @override
   Widget build(BuildContext context) {
-    Widget screen = QuickReturnWrapper(
-      scrollController: _scrollController,
-      scrollDirection:
-          _vm.scrollDirection == LibraryScrollDirection.horizontal
-          ? Axis.horizontal
-          : Axis.vertical,
-      // cleanupGridFocusNodes disposes node 0 once the list empties, and
-      // the wrapper would keep holding it, so pass nothing instead.
-      topFocusNode: _vm.items.isNotEmpty ? getGridItemFocusNode(0) : null,
-      child: _buildContent(context),
-    );
+    Widget screen = _vjodPage ? _buildVjodPage(context) : _quickReturn(_buildContent(context));
     // The wrapper floats its button above whatever this scope says covers
     // the bottom of the screen.
     if (_usesDockedBar) {
@@ -941,19 +935,36 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     );
   }
 
+  Widget _quickReturn(Widget child) => QuickReturnWrapper(
+      scrollController: _scrollController,
+      scrollDirection:
+          _vm.scrollDirection == LibraryScrollDirection.horizontal
+          ? Axis.horizontal
+          : Axis.vertical,
+      // cleanupGridFocusNodes disposes node 0 once the list empties, and
+      // the wrapper would keep holding it, so pass nothing instead.
+      topFocusNode: _vm.items.isNotEmpty ? getGridItemFocusNode(0) : null,
+      child: child,
+    );
+
   LibraryStyle get _libraryStyle => _prefs.get(UserPreferences.libraryStyle);
 
   /// Films et séries au style de l'appli : menu, titre, boutons et affiches des
-  /// onglets. Le temps de savoir ce que contient la bibliothèque, déjà lui.
+  /// onglets. Tant que le serveur n'a pas dit ce que contient la bibliothèque,
+  /// ou s'il ne répond pas, l'adresse le dit.
   bool get _vjodPage {
     final theme = ThemeRegistry.active.id;
     if (theme != ThemeRegistry.vjodId && theme != ThemeRegistry.ecrinId) return false;
     if (_libraryStyle != LibraryStyle.classic || _vm.isFilterBrowse) return false;
     return _vm.isMovieOrSeriesLibrary ||
-        (_vm.state == LibraryBrowseState.loading &&
-            _vm.libraryName.isEmpty &&
-            widget.includeItemTypes == null);
+        (_vm.state != LibraryBrowseState.ready && widget.collectionType != null);
   }
+
+  bool get _vjodSeries =>
+      _vm.isSeriesLibrary || (!_vm.isMovieOrSeriesLibrary && widget.collectionType == 'tvshows');
+
+  /// Ce que la barre du bas couvre, dans la page au style de l'appli.
+  double _navInset = 0;
 
   /// Les affiches des onglets, sauf si un autre affichage a été choisi.
   bool get _vjodPosters =>
@@ -1028,6 +1039,8 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   /// scroll clear of it.
   double _gridBottomPadding(double base) => _usesDockedBar
       ? math.max(base, _dockedBarInset(context) + 16)
+      : _vjodPage
+      ? math.max(base, _navInset + 16)
       : base;
 
   String _libraryTitle(BuildContext context) {
@@ -1193,17 +1206,20 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   }
 
   Widget _buildVjodPage(BuildContext context) {
-    final series = _vm.isSeriesLibrary;
+    final series = _vjodSeries;
     return Scaffold(
       backgroundColor: AppColorScheme.background,
       body: NavigationLayout(
         activeRoute: series ? vjodSeriesLibraryRoute : vjodFilmsLibraryRoute,
+        // Le haut de la page ne défile pas : le menu reste au-dessus de lui.
+        pinTopToolbar: true,
         child: Stack(
           fit: StackFit.expand,
           children: [
             VjodFicheGlow(series: series),
             Builder(
               builder: (context) {
+                _navInset = bottomContentInset(context);
                 // La barre du haut passe devant la page : sa place est gardée.
                 final media = MediaQuery.of(context);
                 final onTop = _prefs.get(UserPreferences.navbarPosition) == NavbarPosition.top;
@@ -1229,7 +1245,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                             onBack: () => context.popOrHome(),
                             onSort: () => unawaited(_pickVjodSort()),
                           ),
-                          Expanded(child: _buildGridArea(context)),
+                          Expanded(child: _quickReturn(_buildGridArea(context))),
                         ],
                       ),
                     ),
@@ -1237,6 +1253,11 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
                 );
               },
             ),
+            if (_isJumpingToLetter)
+              const ColoredBox(
+                color: Colors.black45,
+                child: Center(child: CircularProgressIndicator()),
+              ),
           ],
         ),
       ),
@@ -1244,7 +1265,6 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
   }
 
   Widget _buildContent(BuildContext context) {
-    if (_vjodPage) return _buildVjodPage(context);
     final isMobile = _isCompact(context);
     final hideBackdrops = _prefs.get(UserPreferences.hideBackdropsInLibraries);
     final hasBackdrop = !isMobile && !hideBackdrops && _backdropUrl != null;
@@ -1839,7 +1859,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
               ),
             );
           }
-          if (_usesDockedBar) {
+          if (_usesDockedBar || _vjodPage) {
             slivers.add(
               SliverToBoxAdapter(child: SizedBox(height: _gridBottomPadding(0))),
             );
