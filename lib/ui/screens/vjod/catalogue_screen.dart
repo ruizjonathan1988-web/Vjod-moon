@@ -800,7 +800,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             scale: s,
             alignment: CrossAxisAlignment.start,
           )));
-        } else if (soon == null) {
+        } else if (soon == null || (soon.isEmpty && _upcomingLoading)) {
           children.add(note(const CircularProgressIndicator()));
         } else {
           if (soon.isEmpty) {
