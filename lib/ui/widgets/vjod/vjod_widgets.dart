@@ -1430,11 +1430,6 @@ class VjodSegmented extends StatelessWidget {
   final List<FocusNode?>? focusNodes;
   final double scale;
 
-  /// Le choix qui, une fois pris, ouvre un menu quand on appuie encore : une
-  /// petite flèche le dit, et [menuHint] le lit à voix haute.
-  final int? menu;
-  final String? menuHint;
-
   const VjodSegmented({
     super.key,
     required this.options,
@@ -1442,8 +1437,6 @@ class VjodSegmented extends StatelessWidget {
     required this.onSelect,
     this.focusNodes,
     this.scale = 1,
-    this.menu,
-    this.menuHint,
   });
 
   static TextStyle _labelStyle(double scale) =>
@@ -1467,10 +1460,7 @@ class VjodSegmented extends StatelessWidget {
         runSpacing: 4 * s,
         children: [
           for (final (i, o) in options.indexed)
-            Semantics(
-              selected: i == menu ? i == selected : null,
-              hint: i == menu && i == selected ? menuHint : null,
-              child: VjodFocusable(
+            VjodFocusable(
               touchTarget: true,
               focusNode: focusNodes?.elementAtOrNull(i),
               onTap: () => onSelect(i),
@@ -1487,24 +1477,14 @@ class VjodSegmented extends StatelessWidget {
                     borderRadius: BorderRadius.circular(999),
                     boxShadow: vjodFocusRing(s * 0.6, on: focused),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          o,
-                          style: _labelStyle(s).copyWith(
-                            color: on ? vjodPage : vjodInk,
-                          ),
-                        ),
-                      ),
-                      if (on && i == menu)
-                        Icon(Icons.arrow_drop_down_rounded, size: 22 * s, color: vjodPage),
-                    ],
+                  child: Text(
+                    o,
+                    style: _labelStyle(s).copyWith(
+                      color: on ? vjodPage : vjodInk,
+                    ),
                   ),
                 );
               },
-            ),
             ),
         ],
       ),

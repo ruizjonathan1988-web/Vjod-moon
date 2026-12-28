@@ -402,17 +402,17 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     );
   }
 
-  /// Après une première lecture ratée, appuyer relit au lieu de trier.
-  bool get _canSort => !_libraryFailed || _libraryMore;
-
   void _pickFilter(int i) {
-    if (i == _serverFilter && i == _filter && _canSort) {
-      // Déjà choisi : appuyer encore propose le tri.
-      unawaited(_pickSort());
-      return;
+    final again = i == _filter;
+    // Une autre liste commence par le haut : une affiche à moitié défilée sous
+    // les filtres attirerait la télécommande.
+    if (!again) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tabScroll.hasClients) _tabScroll.jumpTo(0);
+      });
     }
     setState(() => _filter = i);
-    if (i == _serverFilter) unawaited(_loadLibrary());
+    if (i == _serverFilter && (!again || _libraryFailed)) unawaited(_loadLibrary());
     if (i == _tvFilter || i == 0) unawaited(_loadTv());
     if (i == _soonFilter) unawaited(_loadUpcoming());
     if (_failed) _retry();
@@ -718,11 +718,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     // Combien de titres a le serveur : un mot discret, pas un bouton.
     final count = _filter == _serverFilter && _library != null && _libraryTotal > 1
         ? Text(
-            [
-              '$_libraryTotal ${(widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toLowerCase()}',
-              // Un autre ordre que d'habitude se dit, quand la place le permet.
-              if (width >= 600 && _librarySort != ServerLibrarySort.recent) _sortName(_librarySort),
-            ].join(' · '),
+            '$_libraryTotal ${(widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toLowerCase()}',
             style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 18 * s),
           )
         : null;
@@ -730,8 +726,6 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       scale: s,
       options: [for (final f in pills) names[f]],
       selected: pills.indexOf(_filter),
-      menu: _canSort ? _serverFilter : null,
-      menuHint: _sortWord,
       onSelect: (i) => _pickFilter(pills[i]),
     );
     final more = VjodFocusable(
@@ -745,9 +739,25 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         onTap: () => unawaited(_more(names, wholeLibrary)),
       ),
     );
+    // Le tri dit ce qu'il fait ; sur un téléphone, le mot seul tient à côté de
+    // « Plus ».
+    final phone = width < 600;
+    final sort = _filter != _serverFilter
+        ? null
+        : VjodFocusable(
+            onTap: () => unawaited(_pickSort()),
+            builder: (context, focused) => VjodButton(
+              label: phone ? _sortWord : '$_sortWord : ${_sortName(_librarySort)}',
+              icon: Icons.sort_rounded,
+              compact: true,
+              ringed: focused,
+              scale: s,
+              onTap: () => unawaited(_pickSort()),
+            ),
+          );
     final header = Padding(
       padding: EdgeInsets.fromLTRB(left, top, left, 16 * s),
-      child: !simple && width < 600
+      child: !simple && phone
           // Sur un téléphone, « Plus » se range à droite du titre : une seule
           // rangée de boutons au-dessus des affiches.
           ? Column(
@@ -755,20 +765,30 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
               children: [
                 Row(
                   children: [
-                    // En gros texte, le titre et le nombre rétrécissent
-                    // ensemble : rien n'est coupé.
+                    // En gros texte, tout rétrécit ensemble : rien n'est coupé.
                     Expanded(
+                      flex: 2,
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
+                        child: title,
+                      ),
+                    ),
+                    SizedBox(width: 8 * s),
+                    Expanded(
+                      flex: 3,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
-                          children: [title, SizedBox(width: 12 * s), ?count],
+                          children: [
+                            if (sort != null) ...[sort, SizedBox(width: 8 * s)],
+                            more,
+                          ],
                         ),
                       ),
                     ),
-                    SizedBox(width: 12 * s),
-                    more,
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -789,6 +809,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
                     child: filters,
                   ),
                   more,
+                  ?sort,
                   // Au bout : il arrive sans pousser les boutons.
                   ?count,
                 ] else if (library != null)
