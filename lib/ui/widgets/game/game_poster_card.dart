@@ -306,7 +306,7 @@ class _GamePosterCardState extends State<GamePosterCard> {
                     scale: widget.shelfScale,
                   ),
                 ),
-              art,
+              KeyedSubtree(key: const ValueKey('coque'), child: art),
             ],
           ),
           SizedBox(height: GameShelfLight.gap * widget.shelfScale),

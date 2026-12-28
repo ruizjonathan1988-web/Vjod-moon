@@ -605,6 +605,25 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('menu à gauche sur la télé : Bas depuis une console va aux jeux', (
+      tester,
+    ) async {
+      await openWithMenu(tester, NavbarPosition.left, size: const Size(960, 540), tv: true);
+      for (final key in ['console-snes', 'console-gb']) {
+        final chip = find.byKey(ValueKey(key));
+        Focus.of(tester.element(find.descendant(of: chip, matching: find.byType(Text)))).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          FocusManager.instance.primaryFocus!.context!.findAncestorWidgetOfExactType<VjodRecentGames>(),
+          isNotNull,
+          reason: key,
+        );
+      }
+      await close(tester);
+    });
+
     testWidgets('menu à gauche sur la télé : il ne couvre pas le titre', (
       tester,
     ) async {
