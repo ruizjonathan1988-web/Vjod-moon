@@ -489,9 +489,9 @@ void registerPlaybackModule() {
     // A track the item doesn't list, an external one added mid playback say,
     // leaves nothing to recognise it by later, so the last choice stays.
     if (pref.isEmpty) return;
-    _getIt<UserPreferences>().setSeriesSubtitlePreference(series.seriesId, pref);
-    SeriesChoices.instance.rememberSubtitles(
-      SeriesChoices.keys(name: series.name ?? ''),
+    SeriesChoices.instance.rememberSubtitlesFor(
+      series.seriesId,
+      series.name,
       pref,
     );
   };
@@ -503,15 +503,23 @@ void registerPlaybackModule() {
       selectedIndex: index,
     );
     if (pref.isEmpty) return;
-    _getIt<UserPreferences>().setSeriesAudioPreference(series.seriesId, pref);
-    SeriesChoices.instance.rememberAudio(
-      SeriesChoices.keys(name: series.name ?? ''),
+    SeriesChoices.instance.rememberAudioFor(
+      series.seriesId,
+      series.name,
       pref,
     );
   };
-  manager.playbackSpeedSelector = (item) => item is AggregatedItem
-      ? SeriesChoices.instance.speed(SeriesChoices.keysOf(item))
-      : null;
+  // Le moteur garde sa vitesse d'un titre à l'autre : un film ou une autre
+  // série repart à la vitesse normale. À plusieurs, c'est celle du groupe.
+  manager.playbackSpeedSelector = (item) {
+    if (item is! AggregatedItem) return null;
+    if (item.type != 'Episode' && item.type != 'Movie') return null;
+    if (_getIt.isRegistered<SyncPlayManager>() &&
+        _getIt<SyncPlayManager>().state.enabled) {
+      return 1.0;
+    }
+    return SeriesChoices.instance.speedFor(item) ?? 1.0;
+  };
 
   manager.setBackend(initialBackend);
   final watchedMedia3 = media3Backend;

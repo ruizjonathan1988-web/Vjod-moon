@@ -7965,7 +7965,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     await _manager.setPlaybackSpeed(speed);
     final item = _queue.currentItem;
     if (item is AggregatedItem) {
-      SeriesChoices.instance.rememberSpeed(SeriesChoices.keysOf(item), speed);
+      SeriesChoices.instance.rememberSpeedFor(item, speed);
     }
   }
 

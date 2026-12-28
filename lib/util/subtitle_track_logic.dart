@@ -408,27 +408,30 @@ int? matchSeriesTrackIndex({
       .toList();
   if (matchingStreams.isEmpty) return null;
 
-  final exact = _titleMatch(matchingStreams, targetTitle, loose: false);
-  if (exact != null) return exact;
-
-  // The place is only trusted to tell apart tracks of the same kind: a full
-  // track must not turn into the forced one that took its place.
-  final sameKind = pref.forced == null
+  // A full track must not turn into the forced one that took its place or
+  // shares its name.
+  var sameKind = pref.forced == null
       ? matchingStreams
       : matchingStreams.where((s) => _isForced(s) == pref.forced).toList();
-  if (pref.relativeIndex >= 0 && pref.relativeIndex < matchingStreams.length) {
-    final atPlace = matchingStreams[pref.relativeIndex];
-    if (sameKind.isEmpty || sameKind.contains(atPlace)) {
-      return atPlace['Index'] as int?;
-    }
-  }
-  if (pref.forced != null && sameKind.isNotEmpty) {
-    return (_titleMatch(sameKind, targetTitle) ?? sameKind.first['Index'])
-        as int?;
+  if (sameKind.isEmpty) sameKind = matchingStreams;
+  final atPlace =
+      pref.relativeIndex >= 0 && pref.relativeIndex < matchingStreams.length
+      ? matchingStreams[pref.relativeIndex]
+      : null;
+
+  // Several tracks can carry the same name: the place tells them apart.
+  final named = targetTitle.isEmpty
+      ? const <Map<String, dynamic>>[]
+      : sameKind.where((s) => _normalizedStreamTitle(s) == targetTitle);
+  if (named.isNotEmpty) {
+    return (named.contains(atPlace) ? atPlace! : named.first)['Index'] as int?;
   }
 
-  return _titleMatch(matchingStreams, targetTitle) ??
-      matchingStreams.first['Index'] as int?;
+  if (atPlace != null && sameKind.contains(atPlace)) {
+    return atPlace['Index'] as int?;
+  }
+
+  return _titleMatch(sameKind, targetTitle) ?? sameKind.first['Index'] as int?;
 }
 
 /// The flag, or the name when a player hands over tracks without flags.

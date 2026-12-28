@@ -11385,7 +11385,6 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     List<Map<String, dynamic>> streams,
     List<Map<String, dynamic>> audioStreams,
   ) async {
-    final prefs = GetIt.instance<UserPreferences>();
     _syncSubtitleSelectionFromActivePlayback();
     final canDownloadRemote = _canDownloadRemoteSubtitles(item);
     final displayStreams = sortedSubtitleStreams(streams);
@@ -11455,11 +11454,11 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
             streams: streams,
             selectedIndex: streamIndex,
           );
-          SeriesChoices.instance.rememberSubtitles(
-            SeriesChoices.keysOf(item),
+          SeriesChoices.instance.rememberSubtitlesFor(
+            item.seriesId!,
+            item.seriesName,
             pref,
           );
-          await prefs.setSeriesSubtitlePreference(item.seriesId!, pref);
         }
       }
     }

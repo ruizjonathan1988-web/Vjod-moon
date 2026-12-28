@@ -33,8 +33,10 @@ void main() {
   }
 
   Future<void> openMenu(WidgetTester tester, IconData icon) async {
-    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
-    await h.settle(tester);
+    if (find.byIcon(icon).evaluate().isEmpty) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await h.settle(tester);
+    }
     await tester.tap(find.byIcon(icon));
     await h.settle(tester);
   }
@@ -131,11 +133,18 @@ void main() {
     await h.settle(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await h.settle(tester);
-    await openMenu(tester, Icons.speed_rounded);
+    if (find.text('1x').evaluate().isEmpty) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await h.settle(tester);
+    }
+    await tester.tap(find.text('1x'));
+    await h.settle(tester);
     await tester.tap(find.text(speedLabel(1.25)));
     await h.settle(tester);
     await h.play(tester, _m(44, 22), _m(44, 26));
-    await tester.tap(find.textContaining('Lire'));
+    await tester.pump(const Duration(seconds: 7)); // Les boutons s'effacent.
+    await tester.pump();
+    await tester.tap(find.textContaining('Lire ('));
     await h.settle(tester, 12);
     expect(FakeVodEngine.made, hasLength(2));
     FakeVodEngine.log.clear();
@@ -177,6 +186,32 @@ void main() {
     expect(engine().audioId, '2');
     expect(engine().subtitleId, '4');
     expect(FakeVodEngine.log, contains('speed 1.5'));
+    await h.leave(tester);
+  });
+
+  testWidgets('sous-titres coupés sur le serveur : l\'IPTV ne garde pas un vieux choix', (tester) async {
+    await episode(tester);
+    const unnamed = VodTrack('9', '', '');
+    engine()
+      ..audio = [english]
+      ..subtitles = [unnamed]
+      ..tracks();
+    await tester.pump();
+    await openMenu(tester, Icons.subtitles_outlined);
+    await tester.tap(find.text('Sous-titres 1'));
+    await h.settle(tester);
+    expect(engine().subtitleId, '9');
+    await h.leave(tester);
+    SeriesChoices.instance.rememberSubtitlesFor('id', 'Série', SeriesTrackPreference.none);
+    await h.open(tester, 'https://exemple.test/ep/1-2.mkv', watch: fakeEpisodeWatch(2));
+    engine()
+      ..audio = [english]
+      ..subtitles = [unnamed]
+      ..subtitleId = '9'
+      ..show(_episode);
+    engine().tracks();
+    await tester.pump();
+    expect(engine().subtitleId, isNull);
     await h.leave(tester);
   });
 

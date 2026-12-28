@@ -631,6 +631,7 @@ class PlaybackManager implements AudioOwnable {
 
   /// The speed an item should start at, or null to leave the player's own.
   double? Function(dynamic item)? playbackSpeedSelector;
+  bool _speedDecided = false;
 
   Stream<PlaybackBringupState> get bringupStateStream =>
       _bringupStateController.stream;
@@ -2562,7 +2563,7 @@ class PlaybackManager implements AudioOwnable {
     final itemId = _traceItemId(item);
     final changedItem = _lastItemId != null && _lastItemId != itemId;
     // Reopening the same title keeps the speed it plays at.
-    final startsItem = !_teardownForReResolve;
+    if (!identical(item, _lastPlayedItem)) _speedDecided = false;
     if (changedItem) {
       _secondarySubtitleStreamIndex = null;
       final playedDelaySession = _playedSubtitleDelaySessionId;
@@ -3020,7 +3021,8 @@ class PlaybackManager implements AudioOwnable {
         _cleanupPreemptedSession(item, resolution, startPosition);
         return;
       }
-      if (startsItem) {
+      if (!_speedDecided) {
+        _speedDecided = true;
         final speed = playbackSpeedSelector?.call(item);
         if (speed != null && speed != _backend!.playbackSpeed) {
           try {
@@ -4051,6 +4053,17 @@ class PlaybackManager implements AudioOwnable {
     // the list first and carries the index into it.
     if (refreshStreams && !_isOfflinePlayback) {
       await _reResolveAtCurrentPosition();
+      // Told again now that the list carries the track: before, there was
+      // nothing to recognise it by for the next episode.
+      if (userInitiated &&
+          currentItem != null &&
+          identical(queueService.currentItem, currentItem) &&
+          _subtitleStreamIndex == streamIndex) {
+        onSubtitleTrackSelected?.call(
+          MediaStreamResolver.extractItemId(currentItem),
+          streamIndex,
+        );
+      }
       return;
     }
 
@@ -4840,16 +4853,18 @@ class PlaybackManager implements AudioOwnable {
       final sameKind = streams
           .where((s) => _isSameKindOfSubtitle(s, picked))
           .toList();
-      if (title != null) {
-        for (final s in sameKind) {
-          if (_extractTrackTitle(s)?.trim().toLowerCase() == title) {
-            return s['Index'] as int?;
-          }
-        }
-      }
       if (sameKind.isNotEmpty) {
         final at = _lastExplicitSubtitleOrdinal;
-        return sameKind[at < sameKind.length ? at : 0]['Index'] as int?;
+        final atPlace = sameKind[at < sameKind.length ? at : 0];
+        final named = sameKind.where(
+          (s) =>
+              title != null &&
+              _extractTrackTitle(s)?.trim().toLowerCase() == title,
+        );
+        return (named.isEmpty || named.contains(atPlace)
+                ? atPlace
+                : named.first)['Index']
+            as int?;
       }
     }
     return _matchStreamIndexByLanguage(streams, language, 'Subtitle');
