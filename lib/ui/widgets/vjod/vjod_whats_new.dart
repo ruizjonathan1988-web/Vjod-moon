@@ -36,46 +36,50 @@ Future<void> maybeShowVjodWhatsNew(BuildContext context) async {
       ru: 'VJOD $current: что нового',
       zh: 'VJOD $current 新功能',
     ),
-    builder: (ctx) => Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Takes only the room the OK button leaves, so the button stays on
-        // screen however many versions are listed.
-        Flexible(
-          child: SingleChildScrollView(
-            key: vjodWhatsNewListKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final release in releases) ...[
-                  if (releases.length > 1)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6, bottom: 6),
-                      child: Text('VJOD ${release.version}', style: Theme.of(ctx).textTheme.titleSmall),
-                    ),
-                  for (final change in release.changes)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text('• $change', style: Theme.of(ctx).textTheme.bodyMedium),
-                    ),
+    builder: (ctx) => Padding(
+      // The dialog leaves the sides to what it shows.
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Takes only the room the OK button leaves, so the button stays on
+          // screen however many versions are listed.
+          Flexible(
+            child: SingleChildScrollView(
+              key: vjodWhatsNewListKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final release in releases) ...[
+                    if (releases.length > 1)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6, bottom: 6),
+                        child: Text('VJOD ${release.version}', style: Theme.of(ctx).textTheme.titleSmall),
+                      ),
+                    for (final change in release.changes)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text('• $change', style: Theme.of(ctx).textTheme.bodyMedium),
+                      ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerRight,
-          child: FilledButton(
-            key: vjodWhatsNewOkKey,
-            autofocus: true,
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('OK'),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton(
+              key: vjodWhatsNewOkKey,
+              autofocus: true,
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('OK'),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
 }
