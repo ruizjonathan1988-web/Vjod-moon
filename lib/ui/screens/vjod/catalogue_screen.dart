@@ -411,9 +411,15 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         if (mounted && _tabScroll.hasClients) _tabScroll.jumpTo(0);
       });
     }
-    setState(() => _filter = i);
-    // Reprise en haut : une page suffit, pas toute la longueur déjà lue.
-    if (!again) _libraryRead = 0;
+    setState(() {
+      _filter = i;
+      // Reprise en haut : une page suffit, pas toute la longueur déjà lue. La
+      // liste gardée s'y tient aussi, pour ne pas raccourcir sous les yeux.
+      if (!again) {
+        _libraryRead = 0;
+        _library = _library?.take(ServerLibrary.pageSize).toList();
+      }
+    });
     if (i == _serverFilter && (!again || _libraryFailed)) unawaited(_loadLibrary());
     if (i == _tvFilter || i == 0) unawaited(_loadTv());
     if (i == _soonFilter) unawaited(_loadUpcoming());
