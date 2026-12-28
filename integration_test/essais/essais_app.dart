@@ -268,7 +268,9 @@ Future<void> _parcours() async {
               perdue++;
             } else {
               final r = boite.localToGlobal(Offset.zero) & boite.size;
-              places.add('${r.left.round()},${r.top.round()}');
+              // L'Accueil fait défiler la rangée choisie toujours au même
+              // endroit de l'écran : l'élément compte autant que sa place.
+              places.add('${identityHashCode(noeud)} ${r.left.round()},${r.top.round()}');
             }
             if (i == 1) await photo('${f.nom}-${e.key}-bas');
           }
