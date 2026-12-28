@@ -24,6 +24,7 @@ import '../../../data/repositories/anime_marker_repository.dart';
 import '../../widgets/identify_dialog.dart';
 import '../../widgets/media_badge.dart';
 import 'detail_admin_actions.dart';
+import 'detail_error_view.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -59,6 +60,7 @@ import '../../navigation/playback_launcher.dart';
 import 'detail_buttons.dart';
 import '../../../util/audio_languages.dart';
 import '../../../util/vjod_text.dart';
+import '../../../data/models/tmdb_item_ref.dart';
 import '../../../data/models/upcoming_episode_info.dart';
 import '../../../preference/detail_metadata_layout.dart';
 import '../../../preference/detail_section_layout.dart';
@@ -75,7 +77,6 @@ import '../../widgets/skeleton/skeleton_shimmer.dart';
 import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
 import '../../../l10n/app_localizations.dart';
-import '../../util/error_message.dart';
 import '../../widgets/quick_return_wrapper.dart';
 import '../../widgets/progress_snack_bar.dart';
 import '../../../util/remote_subtitle_labels.dart';
@@ -830,27 +831,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
           ],
         ),
       ),
-      ItemDetailState.error => Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const AdaptiveIcon(
-              Icons.error_outline,
-              color: Colors.white54,
-              size: 48,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              describeError(_viewModel.error!, AppLocalizations.of(context)),
-              style: const TextStyle(color: Colors.white54),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: _viewModel.load,
-              child: Text(AppLocalizations.of(context).retry),
-            ),
-          ],
-        ),
+      ItemDetailState.error => DetailErrorView(
+        error: _viewModel.error,
+        onRetry: _viewModel.load,
+        fromLibrary: TmdbItemRef.tryParse(widget.itemId) == null,
+        autoReload: !widget.autoPlay,
       ),
       ItemDetailState.ready => switch (_prefs.effectiveDetailScreenStyle) {
         DetailScreenStyle.classic => _DetailContent(
