@@ -8,9 +8,10 @@ import org.junit.Test
 class SubtitleOffsetPolicyTest {
 
     @Test
-    fun `manual delay is clamped to five seconds either way`() {
-        assertEquals(5000L, clampManualDelayMs(9000L))
-        assertEquals(-5000L, clampManualDelayMs(-9000L))
+    fun `manual delay is clamped to ten minutes either way`() {
+        assertEquals(600_000L, clampManualDelayMs(900_000L))
+        assertEquals(60_000L, clampManualDelayMs(60_000L))
+        assertEquals(-600_000L, clampManualDelayMs(-900_000L))
         assertEquals(1500L, clampManualDelayMs(1500L))
     }
 

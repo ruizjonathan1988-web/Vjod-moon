@@ -114,6 +114,8 @@ class HtmlVideoBackend extends PlayerBackend {
   @override
   Future<void> setSubtitleDelay(double seconds) async {}
 
+  double get subtitleDelaySeconds => 0;
+
   @override
   Future<void> addExternalSubtitle(
     String url, {

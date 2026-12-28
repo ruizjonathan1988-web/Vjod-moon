@@ -13,6 +13,7 @@ import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_sports.dart';
 import '../../../data/services/vjod/vjod_alerts.dart';
 import '../../../util/vjod_log.dart';
+import '../../widgets/vjod/vjod_section.dart';
 import 'ma_tv_search_screen.dart';
 import 'ma_tv_widgets.dart';
 
@@ -214,56 +215,59 @@ class _MaTvSportsScreenState extends State<MaTvSportsScreen> {
     }
     return Scaffold(
       backgroundColor: const Color(0xFF0B0B0D),
-      body: SafeArea(
-        child: Stack(
-          children: [
-            Column(
-              children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(narrow ? 16 : 28, 18, narrow ? 12 : 28, 12),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.arrow_back_rounded, color: MaTvColors.ink),
-                      ),
-                      const Text('Sports',
-                          style: TextStyle(color: MaTvColors.ink, fontSize: 26, fontWeight: FontWeight.w800)),
-                      const SizedBox(width: 14),
-                      if (!narrow && _data?.source != null)
-                        Flexible(
-                          child: Text('Scores en direct · ${_data!.source}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: MaTvColors.mute, fontSize: 14)),
+      body: VjodSectionPage(
+        VjodSection.sport,
+        child: SafeArea(
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(narrow ? 16 : 28, 18, narrow ? 12 : 28, 12),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(Icons.arrow_back_rounded, color: MaTvColors.ink),
                         ),
-                      const Spacer(),
-                      TextButton.icon(
-                        onPressed: () => unawaited(_settings()),
-                        icon: const Icon(Icons.tune_rounded, size: 18, color: MaTvColors.mute),
-                        label: Text(narrow ? 'Réglages' : 'Mes sports et réglages',
-                            style: const TextStyle(color: MaTvColors.mute)),
-                      ),
-                    ],
+                        const Text('Sports',
+                            style: TextStyle(color: MaTvColors.ink, fontSize: 26, fontWeight: FontWeight.w800)),
+                        const SizedBox(width: 14),
+                        if (!narrow && _data?.source != null)
+                          Flexible(
+                            child: Text('Scores en direct · ${_data!.source}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: MaTvColors.mute, fontSize: 14)),
+                          ),
+                        const Spacer(),
+                        TextButton.icon(
+                          onPressed: () => unawaited(_settings()),
+                          icon: const Icon(Icons.tune_rounded, size: 18, color: MaTvColors.mute),
+                          label: Text(narrow ? 'Réglages' : 'Mes sports et réglages',
+                              style: const TextStyle(color: MaTvColors.mute)),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                Expanded(child: body),
-              ],
-            ),
-            if (_toast != null)
-              Positioned(
-                bottom: 28,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                    decoration: BoxDecoration(color: MaTvColors.panel, borderRadius: BorderRadius.circular(22)),
-                    child: Text(_toast!, style: const TextStyle(color: MaTvColors.ink, fontSize: 15)),
-                  ),
-                ),
+                  Expanded(child: body),
+                ],
               ),
-          ],
+              if (_toast != null)
+                Positioned(
+                  bottom: 28,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                      decoration: BoxDecoration(color: MaTvColors.panel, borderRadius: BorderRadius.circular(22)),
+                      child: Text(_toast!, style: const TextStyle(color: MaTvColors.ink, fontSize: 15)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -623,80 +627,83 @@ class _MaTvSportsSettingsScreenState extends State<MaTvSportsSettingsScreen> {
     );
     return Scaffold(
       backgroundColor: const Color(0xFF0B0B0D),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
-              children: [
-                Row(
-                  children: [
-                    IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.arrow_back_rounded, color: MaTvColors.ink),
+      body: VjodSectionPage(
+        VjodSection.sport,
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+                children: [
+                  Row(
+                    children: [
+                      IconButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.arrow_back_rounded, color: MaTvColors.ink),
+                      ),
+                      const Text('Sports · ce profil',
+                          style: TextStyle(color: MaTvColors.ink, fontSize: 24, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                  head('Affichage'),
+                  _Tile(
+                    autofocus: true,
+                    icon: Icons.scoreboard_outlined,
+                    label: 'Score sur la chaîne du match',
+                    trailing: _onOff(_c.banner),
+                    onTap: () => _do(() => SportsChoices.setBanner(!_c.banner)),
+                  ),
+                  _Tile(
+                    icon: Icons.visibility_off_outlined,
+                    label: 'Zéro spoiler : cacher le score des matchs enregistrés pas encore vus',
+                    trailing: _onOff(_hideScores),
+                    onTap: () => _do(() async {
+                      await ScoreGuard.setOn(!_hideScores);
+                      _hideScores = ScoreGuard.read().on;
+                    }),
+                  ),
+                  _Tile(
+                    icon: Icons.percent_rounded,
+                    label: 'Afficher les cotes (jamais en mode enfants)',
+                    trailing: _onOff(_c.odds),
+                    onTap: () => _do(() => SportsChoices.setOdds(!_c.odds)),
+                  ),
+                  head('Mes sports'),
+                  _Tile(
+                    icon: Icons.select_all_rounded,
+                    label: 'Tous les sports',
+                    trailing: all ? '✓' : null,
+                    onTap: () => _do(SportsChoices.setAllKinds),
+                  ),
+                  for (final k in widget.kinds)
+                    _Tile(
+                      icon: Icons.sports_rounded,
+                      label: k.name,
+                      trailing: !all && _c.kinds.contains(k.id) ? '✓' : null,
+                      onTap: () => _do(() => SportsChoices.toggleKind(k.id)),
                     ),
-                    const Text('Sports · ce profil',
-                        style: TextStyle(color: MaTvColors.ink, fontSize: 24, fontWeight: FontWeight.w800)),
-                  ],
-                ),
-                head('Affichage'),
-                _Tile(
-                  autofocus: true,
-                  icon: Icons.scoreboard_outlined,
-                  label: 'Score sur la chaîne du match',
-                  trailing: _onOff(_c.banner),
-                  onTap: () => _do(() => SportsChoices.setBanner(!_c.banner)),
-                ),
-                _Tile(
-                  icon: Icons.visibility_off_outlined,
-                  label: 'Zéro spoiler : cacher le score des matchs enregistrés pas encore vus',
-                  trailing: _onOff(_hideScores),
-                  onTap: () => _do(() async {
-                    await ScoreGuard.setOn(!_hideScores);
-                    _hideScores = ScoreGuard.read().on;
-                  }),
-                ),
-                _Tile(
-                  icon: Icons.percent_rounded,
-                  label: 'Afficher les cotes (jamais en mode enfants)',
-                  trailing: _onOff(_c.odds),
-                  onTap: () => _do(() => SportsChoices.setOdds(!_c.odds)),
-                ),
-                head('Mes sports'),
-                _Tile(
-                  icon: Icons.select_all_rounded,
-                  label: 'Tous les sports',
-                  trailing: all ? '✓' : null,
-                  onTap: () => _do(SportsChoices.setAllKinds),
-                ),
-                for (final k in widget.kinds)
+                  head('Équipes et sportifs suivis'),
                   _Tile(
-                    icon: Icons.sports_rounded,
-                    label: k.name,
-                    trailing: !all && _c.kinds.contains(k.id) ? '✓' : null,
-                    onTap: () => _do(() => SportsChoices.toggleKind(k.id)),
+                    icon: Icons.add_rounded,
+                    label: 'Ajouter une équipe ou un sportif',
+                    onTap: () async {
+                      final team = await showDialog<String>(
+                        context: context,
+                        builder: (context) => _TeamPicker(teams: widget.teams, already: _c.teams),
+                      );
+                      if (team != null && team.trim().isNotEmpty) await _do(() => SportsChoices.toggleTeam(team.trim()));
+                    },
                   ),
-                head('Équipes et sportifs suivis'),
-                _Tile(
-                  icon: Icons.add_rounded,
-                  label: 'Ajouter une équipe ou un sportif',
-                  onTap: () async {
-                    final team = await showDialog<String>(
-                      context: context,
-                      builder: (context) => _TeamPicker(teams: widget.teams, already: _c.teams),
-                    );
-                    if (team != null && team.trim().isNotEmpty) await _do(() => SportsChoices.toggleTeam(team.trim()));
-                  },
-                ),
-                for (final t in _c.teams)
-                  _Tile(
-                    icon: Icons.star_rounded,
-                    label: sportFollowLabel(t),
-                    trailing: 'Retirer',
-                    onTap: () => _do(() => SportsChoices.toggleTeam(t)),
-                  ),
-              ],
+                  for (final t in _c.teams)
+                    _Tile(
+                      icon: Icons.star_rounded,
+                      label: sportFollowLabel(t),
+                      trailing: 'Retirer',
+                      onTap: () => _do(() => SportsChoices.toggleTeam(t)),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
