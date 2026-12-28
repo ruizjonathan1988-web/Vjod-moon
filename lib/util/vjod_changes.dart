@@ -15,6 +15,16 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('6.0', [
+    'Nouveau dessin pour le menu, l’Accueil, En route, le Direct et les Réglages. Les réglages se cherchent.',
+    'Accueil : les films sont dans un cadre, les séries en coffret sur leur tablette, les jeux de « Reprendre » dans la coque de leur console. Le titre choisi prend la couleur de son onglet.',
+    'Films : une grille de cadres, cinq par ligne sur grand écran et trois sur téléphone, avec un halo doré sur le film choisi. Les titres tiennent sur deux lignes.',
+    'Films : la touche bas ne saute plus la dernière rangée ni « Voir plus ».',
+    'Séries : des étagères plus sobres, avec une seule lumière, sous la série choisie.',
+    'Jeux : chaque jeu est rangé dans la coque de sa console, et la page se trie par époque puis par console.',
+    'Écrans vides et pannes : une image, une phrase claire et un bouton utile. Sport et Direct ne font plus passer une panne pour une journée vide.',
+    '« Matchs à revoir » garde ta place à la télécommande.',
+  ]),
   VjodRelease('5.99', [
     'Quand le serveur ou le réseau est en panne, la fiche, Films, Séries, Genres, Favoris, En route, le rattrapage et les jeux populaires le disent, avec « Réessayer » ou une reprise toute seule, au lieu de faire comme si tout allait bien.',
     'Fiche : pour un film qui n’est pas sur ton serveur, « Reprendre » affiche la bonne minute dès le retour du lecteur. Une saison supprimée disparaît tout de suite avec ses épisodes.',
