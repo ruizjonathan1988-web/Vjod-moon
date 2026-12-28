@@ -49,6 +49,27 @@ void main() {
     expect((sub.lang, sub.pick, sub.more, sub.cues.all.length), ('ru', 2, true, 3));
   });
 
+  test('menu ouvert : la recherche part, et une panne se tait', () async {
+    late Uri asked;
+    await answering({'ok': true}, seen: (u) => asked = u).warm(episode, 'fr');
+    expect(asked.path, '/checker/tv/api/vod/subs_warm');
+    expect(asked.queryParameters['lang'], 'fr');
+    expect(asked.queryParameters['episode'], '2');
+    await answering({}, code: 404).warm(episode, 'fr');
+    await IptvSubtitles(
+      maTv: MaTvClient(server: server),
+      httpClient: MockClient((_) async => throw http.ClientException('coupé')),
+    ).warm(episode, 'fr');
+  });
+
+  test('la réplique en cours, sinon la dernière d\'avant', () {
+    final cues = SubtitleCues.parse(_srt);
+    expect(cues.indexAt(Duration.zero), 0);
+    expect(cues.indexAt(const Duration(seconds: 4)), 1);
+    expect(cues.indexAt(const Duration(minutes: 5)), 1);
+    expect(cues.indexAt(const Duration(hours: 3)), 2);
+  });
+
   test('sans sous-titre, la raison donnée par Ma TV', () async {
     Future<String> problem(IptvSubtitles s) async {
       try {

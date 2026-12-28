@@ -653,7 +653,7 @@ class PlaybackManager implements AudioOwnable {
 
   /// How far the secondary track can be shifted against the video, either
   /// way.
-  static const secondarySubtitleMaxDelaySeconds = 5.0;
+  static const secondarySubtitleMaxDelaySeconds = 600.0;
 
   /// Where the secondary track sits by default, as a fraction of the height.
   static const defaultSecondarySubtitleOffset = 0.08;
@@ -2441,6 +2441,29 @@ class PlaybackManager implements AudioOwnable {
   void _startSubtitleDelaySession() =>
       _subtitleDelaySessionId = ++_subtitleDelaySessionCounter;
 
+  void _forgetSubtitleDelay() {
+    if (_subtitleDelaySeconds == 0) return;
+    _subtitleDelaySeconds = 0;
+    // Some players keep the delay from one file to the next. One that is
+    // already gone has nothing left to reset.
+    unawaited(_backend?.setSubtitleDelay(0).catchError((Object _) {}));
+  }
+
+  /// Up to this much, a delay is the series' own and holds for the next
+  /// episode. Past it, it made up for one subtitle file cut differently, and
+  /// would only throw the next file off.
+  static const heldSubtitleDelayMaxSeconds = 5.0;
+
+  double _subtitleDelaySeconds = 0;
+
+  /// The delay the viewer set on the subtitles, positive to show them later.
+  double get subtitleDelaySeconds => _subtitleDelaySeconds;
+
+  Future<void> setSubtitleDelay(double seconds) async {
+    _subtitleDelaySeconds = seconds;
+    await _backend?.setSubtitleDelay(seconds);
+  }
+
   bool _isSameSeries(dynamic a, dynamic b) {
     final series = _seriesIdOf(a);
     return series != null && series == _seriesIdOf(b);
@@ -2569,15 +2592,23 @@ class PlaybackManager implements AudioOwnable {
     if (changedItem) {
       _secondarySubtitleStreamIndex = null;
       final playedDelaySession = _playedSubtitleDelaySessionId;
-      if (playedDelaySession != null && _isSameSeries(_lastPlayedItem, item)) {
+      if (playedDelaySession != null &&
+          _isSameSeries(_lastPlayedItem, item) &&
+          _subtitleDelaySeconds.abs() <= heldSubtitleDelayMaxSeconds) {
         // The viewer's delays hold from one episode to the next.
         _subtitleDelaySessionId = playedDelaySession;
+        if (_secondarySubtitleDelaySeconds.abs() > heldSubtitleDelayMaxSeconds) {
+          _secondarySubtitleDelaySeconds = 0;
+        }
       } else {
         // Never a number already used, or a later title would inherit the
         // delay of an earlier one.
         _startSubtitleDelaySession();
         _secondarySubtitleDelaySeconds = 0;
       }
+    }
+    if (_playedSubtitleDelaySessionId != _subtitleDelaySessionId) {
+      _forgetSubtitleDelay();
     }
     _playedSubtitleDelaySessionId = _subtitleDelaySessionId;
     final appliedOverrides = _applyPendingItemOverridesIfNeeded(itemId);

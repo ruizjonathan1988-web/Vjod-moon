@@ -52,6 +52,12 @@ class SubtitleCues {
     return SubtitleCues(out);
   }
 
+  /// Le rang de la réplique qui passe à [position], sinon de la dernière d'avant.
+  int indexAt(Duration position) {
+    final next = all.indexWhere((c) => c.start > position);
+    return next < 0 ? all.length - 1 : (next == 0 ? 0 : next - 1);
+  }
+
   /// Ce qui s'affiche à [position] ; vide entre deux répliques. Deux
   /// répliques en même temps (deux personnes) se suivent sur deux lignes.
   String textAt(Duration position) {
@@ -100,18 +106,35 @@ class IptvSubtitles {
   /// Ma TV interroge plusieurs sites, puis télécharge : ça peut être long.
   static const _timeout = Duration(seconds: 60);
 
+  Map<String, String> _query(IptvWatch watch, String lang) => {
+    'kind': watch.isSeries ? 'series' : 'movie',
+    'id': watch.id,
+    'lang': lang,
+    if (watch.tmdb.isNotEmpty) 'tmdb': watch.tmdb,
+    if (watch.name.isNotEmpty) 'name': watch.name,
+    if (watch.isSeries) ...{'season': '${watch.season}', 'episode': '${watch.episode}'},
+  };
+
+  /// Le menu Sous-titres s'ouvre : Ma TV cherche déjà, sans rien télécharger.
+  /// Sans réponse ni message : une Ma TV pas à jour ne connaît pas cet appel,
+  /// et une panne se dira quand un sous-titre sera demandé.
+  Future<void> warm(IptvWatch watch, String lang) async {
+    final url = _maTv.server?.endpoint('/tv/api/vod/subs_warm', _query(watch, lang));
+    if (url == null) return;
+    try {
+      await (_http?.get(url) ?? http.get(url)).timeout(const Duration(seconds: 10));
+    } catch (e) {
+      vjodLogError('IPTV : recherche de sous-titres en avance', e.runtimeType);
+    }
+  }
+
   /// Le sous-titre n° [pick] de ce qu'on regarde. [duration], quand elle est
   /// connue, écarte ceux d'un montage plus long.
   Future<IptvSubtitle> fetch(IptvWatch watch, String lang, {int pick = 0, Duration duration = Duration.zero}) async {
     final server = _maTv.server;
     if (server == null) throw const IptvSubtitleProblem('Ma TV n\'est pas réglée sur cet appareil.');
     final url = server.endpoint('/tv/api/vod/subs', {
-      'kind': watch.isSeries ? 'series' : 'movie',
-      'id': watch.id,
-      'lang': lang,
-      if (watch.tmdb.isNotEmpty) 'tmdb': watch.tmdb,
-      if (watch.name.isNotEmpty) 'name': watch.name,
-      if (watch.isSeries) ...{'season': '${watch.season}', 'episode': '${watch.episode}'},
+      ..._query(watch, lang),
       if (pick > 0) 'pick': '$pick',
       if (duration > Duration.zero) 'dur': '${duration.inSeconds}',
     });

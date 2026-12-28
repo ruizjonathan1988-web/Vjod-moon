@@ -314,6 +314,7 @@ class ProviderPlayerHarness {
     ProviderPlayerScreen.engineForTest = null;
     ProviderPlayerScreen.catalogForTest = null;
     ProviderPlayerScreen.recordingsForTest = null;
+    ProviderPlayerScreen.subtitlesForTest = null;
     IptvProgressStore.contextForTest = null;
     IptvProgressStore.clientForTest = null;
     await GetIt.instance.reset();
