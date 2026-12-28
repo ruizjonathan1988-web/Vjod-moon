@@ -231,6 +231,15 @@ void main() {
     expect(find.text('Rien sur le serveur pour le moment.'), findsOneWidget);
   });
 
+  check('tout caché par le contrôle parental : c’est dit', (tester) async {
+    await GetIt.instance<UserPreferences>().set(UserPreferences.blockedParentalRatings, 'FR-16');
+    client.itemsApi.titles = {'': [_film(1, rating: 'FR-16')]};
+    await open(tester);
+    await tester.tap(find.text('Sur le serveur'));
+    await settle(tester);
+    expect(find.text('Le contrôle parental cache tous les titres.'), findsOneWidget);
+  });
+
   check('à la télécommande : du filtre aux films, rangée après rangée', (tester) async {
     PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic);
     PlatformDetection.setTvMode(true);
@@ -311,7 +320,7 @@ void main() {
     expect(find.text('Par année'), findsOneWidget);
   });
 
-  check('« Tout » puis retour : la liste garde sa longueur', (tester) async {
+  check('« Tout » puis retour : la liste repart du haut, d’une seule page', (tester) async {
     client.itemsApi.titles = {'': [for (var i = 0; i < 150; i++) _film(i)]};
     await open(tester);
     await tester.tap(find.text('Sur le serveur'));
@@ -338,7 +347,7 @@ void main() {
     client.itemsApi.down = false;
     await tester.tap(find.text('Réessayer'));
     await settle(tester);
-    expect((client.itemsApi.asked.last.start, client.itemsApi.asked.last.limit), (0, 150));
+    expect((client.itemsApi.asked.last.start, client.itemsApi.asked.last.limit), (0, 60));
   });
 
   test('le contrôle parental cache aussi ces titres, sans arrêter la liste', () async {
