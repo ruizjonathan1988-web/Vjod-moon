@@ -11,12 +11,17 @@ import '../../widgets/floating_notification.dart';
 import 'ma_tv_player_screen.dart';
 import 'ma_tv_widgets.dart';
 
+/// Ma TV n'a pas répondu, en mots simples (dans un navigateur, parfois parce
+/// qu'il bloque son adresse).
+String maTvSilentText() =>
+    (kIsWeb ? webCatalogBlockedReason(ProviderCatalogRefresher.webMaTvAddress.value) : null) ??
+    'Ma TV ne répond pas, réessaie dans un instant.';
+
 /// Une chaîne ou un titre de Ma TV ne s'est pas ouvert.
 void sayMaTvSilent(BuildContext context) => FloatingNotification.show(
   context,
   'Ma TV',
-  (kIsWeb ? webCatalogBlockedReason(ProviderCatalogRefresher.webMaTvAddress.value) : null) ??
-      'Ma TV ne répond pas, réessaie dans un instant.',
+  maTvSilentText(),
   null,
   icon: Icons.tv_off_rounded,
 );
