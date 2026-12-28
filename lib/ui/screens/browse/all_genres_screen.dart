@@ -25,11 +25,13 @@ import '../../widgets/focus/context_menu_sheet.dart';
 import '../../widgets/quick_return_wrapper.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
 import '../../widgets/vjod/vjod_rayon_tile.dart';
+import '../../widgets/vjod/vjod_retry.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import 'package:moonfin/util/state_mounted.dart';
 import '../../../util/genre_fr.dart';
 import '../../../util/vjod_rayon_art.dart';
+import '../../../util/vjod_text.dart';
 
 Color get _navyBackground => AppColorScheme.background;
 const _horizontalPadding = 60.0;
@@ -77,6 +79,20 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   /// A grouping toggle starts a second load, so the first stops writing.
   int _loadToken = 0;
 
+  /// Le serveur n'a pas donné les genres : à ne pas confondre avec une
+  /// bibliothèque qui n'en a pas.
+  bool _failed = false;
+  final _retryFocus = FocusNode(debugLabel: 'genresRetry');
+
+  Future<void> _retry() async {
+    setState(() => _isLoading = true);
+    await _load();
+    if (!mounted || !PlatformDetection.isTV || _failed || _genres.isEmpty) return;
+    // Le bouton est parti avec la sélection.
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted && _firstGenre.context != null) _firstGenre.requestFocus();
+  }
+
   void _onChanged() {
     if (!mounted) return;
     final currentGroup =
@@ -109,6 +125,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     _prefs.removeListener(_onChanged);
     _scrollController.dispose();
     _firstGenre.dispose();
+    _retryFocus.dispose();
     super.dispose();
   }
 
@@ -122,6 +139,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
 
   Future<void> _load() async {
     final token = ++_loadToken;
+    var failed = false;
     try {
       _usedArtworkIds.clear();
       final items = <dynamic>[];
@@ -182,8 +200,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
         );
       }).toList();
     } catch (e) {
-      // The screen shows the same empty state either way, so without this a
-      // server that refuses the request looks like a library with no genres.
+      failed = true;
       if (GetIt.instance.isRegistered<LogService>()) {
         GetIt.instance<LogService>().log(
           LogCategory.network,
@@ -196,7 +213,17 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
 
     if (token != _loadToken) return;
     _isLoading = false;
-    if (!_disposed && mounted) setState(() {});
+    _failed = failed;
+    if (!_disposed && mounted) {
+      setState(() {});
+      if (failed && PlatformDetection.isTV) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
+            _retryFocus.requestFocus();
+          }
+        });
+      }
+    }
 
     _loadGenreArtwork(token);
   }
@@ -489,6 +516,26 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   Widget _buildBody() {
     if (_isLoading) {
       return const SkeletonLibraryGrid(aspectRatio: 16 / 9);
+    }
+
+    // Même avec des genres d'avant : ils ne suivent pas le réglage changé.
+    if (_failed) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: VjodRetry(
+            message: vjodText(
+              context,
+              fr: 'Le serveur n’a pas donné les genres.',
+              en: 'The server did not send the genres.',
+              ru: 'Сервер не прислал жанры.',
+              zh: '服务器未返回类型列表。',
+            ),
+            focusNode: _retryFocus,
+            onRetry: _retry,
+          ),
+        ),
+      );
     }
 
     if (_genres.isEmpty) {
