@@ -163,4 +163,17 @@ void main() {
     expect(find.textContaining('plus sur le serveur'), findsNothing);
     expect(find.textContaining('n’a pas pu s’ouvrir'), findsOneWidget);
   });
+
+  testWidgets('« Réessayer » échoue aussitôt : le serveur est revérifié', (tester) async {
+    final network = _Network()
+      ..online = true
+      ..server = true
+      ..answersCheck.addAll([true, false]);
+    GetIt.instance.registerSingleton<ConnectivityService>(network);
+    await show(tester, _answer(503, 'panne'));
+    expect(network.checks, 1);
+    await show(tester, _answer(503, 'panne'));
+    expect(network.checks, 2);
+    expect(find.textContaining('toute seule'), findsOneWidget);
+  });
 }

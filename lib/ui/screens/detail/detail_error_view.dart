@@ -114,15 +114,27 @@ class _DetailErrorViewState extends State<DetailErrorView> {
     _online = connectivity.isOnline;
     _reachable = connectivity.canReachServer;
     connectivity.addListener(_onConnectivity);
+    _checkServer();
+  }
+
+  @override
+  void didUpdateWidget(DetailErrorView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // « Réessayer » a échoué si vite que la vue est restée en place.
+    if (!identical(oldWidget.error, widget.error)) _checkServer();
+  }
+
+  void _checkServer() {
     // Le service ne remarque pas seul un serveur qui tombe, réseau intact :
     // on lui demande de vérifier, et il guettera son retour.
-    if (_reachable && widget.fromLibrary && _serverMayBeDown(widget.error)) {
-      unawaited(
-        connectivity.recheckNow().catchError(
-          (Object e) => vjodLogError('Fiche : vérification du serveur', e),
-        ),
-      );
-    }
+    final connectivity = _connectivity;
+    if (connectivity == null || !_reachable) return;
+    if (!widget.fromLibrary || !_serverMayBeDown(widget.error)) return;
+    unawaited(
+      connectivity.recheckNow().catchError(
+        (Object e) => vjodLogError('Fiche : vérification du serveur', e),
+      ),
+    );
   }
 
   @override
