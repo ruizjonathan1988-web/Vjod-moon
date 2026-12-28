@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
@@ -13,6 +14,9 @@ import 'package:moonfin/ui/theme/app_theme.dart';
 import 'package:moonfin/ui/widgets/bottom_nav/bottom_navbar.dart';
 import 'package:moonfin/ui/widgets/game/game_system_card.dart';
 import 'package:moonfin/ui/widgets/games/game_origin_filter_bar.dart';
+import 'package:moonfin/ui/widgets/games/vjod_console_bar.dart';
+import 'package:moonfin/ui/widgets/games/vjod_recent_games.dart';
+import 'package:moonfin/ui/widgets/games/game_cartridge.dart';
 import 'package:moonfin/ui/widgets/games/vjod_game_shelves.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_widgets.dart';
 import 'package:moonfin/util/games/merged_game_library.dart';
@@ -408,7 +412,84 @@ void main() {
   testWidgets('« Reprendre » dit la console du jeu', (tester) async {
     await twoFamilies();
     await open(tester);
-    expect(find.text('snes'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(VjodRecentGames),
+        matching: find.text('Super Nintendo'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('la deuxième ligne trie par console, et la même la rend', (
+    tester,
+  ) async {
+    await twoFamilies();
+    await open(tester);
+    final gb = find.byKey(const ValueKey('console-gb'));
+    await tester.tap(gb);
+    await tester.pump();
+    expect(find.byType(VjodGameShelfRow), findsOneWidget);
+    expect(find.byType(GameSystemCard), findsOneWidget);
+    expect(find.text('Reprendre'), findsNothing);
+    // La ligne reste là, pour changer d'avis.
+    expect(find.byKey(const ValueKey('console-snes')), findsOneWidget);
+
+    await tester.tap(gb);
+    await tester.pump();
+    expect(find.byType(VjodGameShelfRow), findsNWidgets(2));
+    expect(find.text('Reprendre'), findsOneWidget);
+
+    // Changer de groupe oublie la console : jamais de page vide.
+    await tester.tap(gb);
+    await tester.pump();
+    await tester.tap(find.text('16 bits'));
+    await tester.pump();
+    expect(
+      tester.widget<VjodGameShelfRow>(find.byType(VjodGameShelfRow)).shelf.system.id,
+      'snes',
+    );
+    expect(find.byType(VjodConsoleBar), findsNothing);
+  });
+
+  testWidgets('chaque jeu est dans la coque de sa console', (tester) async {
+    await twoFamilies();
+    await open(tester);
+    final shells = [
+      for (final c in tester.widgetList<GameCartridge>(find.byType(GameCartridge))) c.shell,
+    ];
+    expect(shells, containsAll([GameShell.snesPalSfc, GameShell.gb]));
+  });
+
+  testWidgets('à la télécommande : groupes, consoles, jeux, et retour', (
+    tester,
+  ) async {
+    await twoFamilies();
+    await open(tester);
+    Focus.of(tester.element(find.text('Toutes'))).requestFocus();
+    await tester.pump();
+    Future<void> press(LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    bool chosen(Type type) {
+      final focused = FocusManager.instance.primaryFocus!.context!;
+      return focused.findAncestorWidgetOfExactType<VjodConsoleBar>() != null
+          ? type == VjodConsoleBar
+          : focused.findAncestorWidgetOfExactType<VjodRecentGames>() != null &&
+                type == VjodRecentGames;
+    }
+
+    await press(LogicalKeyboardKey.arrowDown);
+    expect(chosen(VjodConsoleBar), isTrue);
+    await press(LogicalKeyboardKey.arrowDown);
+    expect(chosen(VjodRecentGames), isTrue);
+    // Une seule lumière, sous le jeu choisi.
+    expect(find.byType(GameShelfLight), findsOneWidget);
+    await press(LogicalKeyboardKey.arrowUp);
+    expect(chosen(VjodConsoleBar), isTrue);
+    expect(find.byType(GameShelfLight), findsNothing);
   });
 
   testWidgets('« Plus » propose de demander un jeu et de régler RomM', (
@@ -521,6 +602,25 @@ void main() {
       final last = tester.getRect(find.byType(GameSystemCard).last);
       final bar = tester.getRect(find.byType(BottomNavbar));
       expect(last.bottom, lessThanOrEqualTo(bar.top));
+      await close(tester);
+    });
+
+    testWidgets('menu à gauche sur la télé : Bas depuis une console va aux jeux', (
+      tester,
+    ) async {
+      await openWithMenu(tester, NavbarPosition.left, size: const Size(960, 540), tv: true);
+      for (final key in ['console-snes', 'console-gb']) {
+        final chip = find.byKey(ValueKey(key));
+        Focus.of(tester.element(find.descendant(of: chip, matching: find.byType(Text)))).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          FocusManager.instance.primaryFocus!.context!.findAncestorWidgetOfExactType<VjodRecentGames>(),
+          isNotNull,
+          reason: key,
+        );
+      }
       await close(tester);
     });
 

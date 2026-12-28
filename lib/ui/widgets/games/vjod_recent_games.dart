@@ -44,14 +44,10 @@ class VjodRecentGames extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = scale;
-    final unit = VjodCartridgeRow.unit * s;
-    // Toutes les familles se mêlent ici : chacune se pose sur la même ligne.
-    var tallest = 0.0;
-    for (final g in games) {
-      final f = gameFamilyOf(name: g.system, core: g.system);
-      final h = unit * f.widthFactor * f.ratio;
-      if (h > tallest) tallest = h;
-    }
+    final fit = GameShelfFit.of(MediaQuery.sizeOf(context).width, scale: s, side: side);
+    // Toutes les consoles se mêlent ici : chacune se pose sur la même tablette.
+    final shells = [for (final g in games) _shellOf(g)];
+    final slot = fit.slotOf(shells);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -60,16 +56,26 @@ class VjodRecentGames extends StatelessWidget {
           count: games.length,
           scale: s,
           side: side,
-          imageHeight: tallest,
-          card: (i) => _card(games[i], unit, tallest, autofocus && i == 0),
+          fit: fit,
+          slot: slot,
+          card: (i) => _card(games[i], fit, shells[i], slot, autofocus && i == 0),
         ),
       ],
     );
   }
 
-  Widget _card(RecentGame g, double unit, double slot, bool autofocus) {
-    final family = gameFamilyOf(name: g.system, core: g.system);
-    final width = unit * family.widthFactor;
+  static GameShell _shellOf(RecentGame g) {
+    final ids = recentGameIds(g.route);
+    final local = ids == null ? null : LocalGamesStore.instance.byId(ids.gameId);
+    return gameShellOf(
+      vjodConsoleOf(name: g.system, core: g.system),
+      system: g.system,
+      fileName: local?.fileName ?? '',
+    );
+  }
+
+  Widget _card(RecentGame g, GameShelfFit fit, GameShell shell, double slot, bool autofocus) {
+    final size = fit.sizeOf(shell);
     final ids = recentGameIds(g.route);
     final local = ids == null ? null : LocalGamesStore.instance.byId(ids.gameId);
     final cover = ids == null || local != null
@@ -77,18 +83,22 @@ class VjodRecentGames extends StatelessWidget {
         : gamesApiForLibrary(ids.libraryId)?.thumbUrl(libraryId: ids.libraryId, gameId: ids.gameId) ?? '';
     return GamePosterCard(
       key: ValueKey('reprendre-${g.route}'),
-      family: family,
+      shell: shell,
+      shelfScale: scale,
+      textWidth: fit.pitch - 14 * scale,
       imageUrl: cover.isEmpty ? null : cover,
       loadArtwork: cover.isNotEmpty || local != null,
       artwork: local == null
           ? null
           : LocalGameCover(system: local.system, title: local.title, fileName: local.fileName),
       title: g.title,
-      caption: g.system.isEmpty ? null : g.system,
+      caption: g.system.isEmpty
+          ? null
+          : vjodConsoleOf(name: g.system, core: g.system)?.label ?? g.system,
       fileName: '',
       seed: g.route,
-      width: width,
-      imageHeight: width * family.ratio,
+      width: size.width,
+      imageHeight: size.height,
       artworkSlotHeight: slot,
       autofocus: autofocus,
       onTap: () => onOpen(g),
@@ -101,56 +111,103 @@ class VjodGameRowTitle extends StatelessWidget {
   final String title;
   final double scale;
   final double side;
-  const VjodGameRowTitle(this.title, {super.key, this.scale = 1, this.side = 16});
+
+  /// L'icône de la console, devant le titre.
+  final VjodConsole? console;
+  const VjodGameRowTitle(this.title, {super.key, this.scale = 1, this.side = 16, this.console});
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: EdgeInsets.fromLTRB(side, 22 * scale, side, 6 * scale),
-    child: Text(
-      title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: vjodInk, fontSize: 24 * scale, fontWeight: FontWeight.w700),
+    child: Row(
+      children: [
+        if (console case final console?) ...[
+          GameConsoleIcon(console, height: 26 * scale),
+          SizedBox(width: 10 * scale),
+        ],
+        Flexible(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: vjodInk, fontSize: 24 * scale, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
     ),
   );
 }
 
-/// Des cartouches côte à côte, leur titre dessous : la hauteur vient de
-/// l'image, avec la place de grandir quand elle est choisie.
+/// L'icône d'une console (sa manette, ou elle-même).
+class GameConsoleIcon extends StatelessWidget {
+  final VjodConsole console;
+  final double height;
+  const GameConsoleIcon(this.console, {super.key, required this.height});
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(maxWidth: height * 1.75),
+    child: Image.asset(
+      console.icon,
+      height: height,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.medium,
+      excludeFromSemantics: true,
+    ),
+  );
+}
+
+/// Des coques posées sur leur tablette, leur titre dessous.
 class VjodCartridgeRow extends StatelessWidget {
   final int count;
   final double scale;
   final double side;
-  final double imageHeight;
+  final GameShelfFit fit;
+
+  /// La hauteur de la plus haute coque de la rangée.
+  final double slot;
   final Widget Function(int index) card;
   final Key? listKey;
 
   const VjodCartridgeRow({
     super.key,
     required this.count,
-    required this.imageHeight,
+    required this.fit,
+    required this.slot,
     required this.card,
     this.scale = 1,
     this.side = 16,
     this.listKey,
   });
 
-  /// La largeur d'une affiche, dont chaque famille tire la sienne.
-  static const unit = 142.0;
-
   @override
   Widget build(BuildContext context) {
     final textScale = MediaQuery.textScalerOf(context).scale(1);
+    // La place de grandir un peu quand un jeu est choisi.
+    final top = 16 * scale;
     return SizedBox(
-      height: imageHeight * 1.14 + 6 + 42 * textScale,
-      child: ListView.separated(
-        key: listKey,
-        scrollDirection: Axis.horizontal,
+      height: top + slot + GameShelfLight.gap * scale + 42 * textScale,
+      child: Stack(
         clipBehavior: Clip.none,
-        padding: EdgeInsets.fromLTRB(side, imageHeight * 0.14, side, 0),
-        itemCount: count,
-        separatorBuilder: (_, _) => SizedBox(width: 20 * scale),
-        itemBuilder: (context, i) => card(i),
+        children: [
+          Positioned(
+            left: 6 * scale,
+            right: 6 * scale,
+            top: top + slot - GameShelfPlank.behind * scale,
+            child: GameShelfPlank(scale: scale),
+          ),
+          Positioned.fill(
+            child: ListView.builder(
+              key: listKey,
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              padding: EdgeInsets.fromLTRB(side, top, side, 0),
+              itemExtent: fit.pitch,
+              itemCount: count,
+              itemBuilder: (context, i) => Align(alignment: Alignment.topLeft, child: card(i)),
+            ),
+          ),
+        ],
       ),
     );
   }
