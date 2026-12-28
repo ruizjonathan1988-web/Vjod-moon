@@ -19,7 +19,7 @@ const vjodReleases = <VjodRelease>[
     'Quand le serveur ou le réseau est en panne, la fiche, Films, Séries, Genres, Favoris, En route, le rattrapage et les jeux populaires le disent, avec « Réessayer » ou une reprise toute seule, au lieu de faire comme si tout allait bien.',
     'Fiche : pour un film qui n’est pas sur ton serveur, « Reprendre » affiche la bonne minute dès le retour du lecteur. Une saison supprimée disparaît tout de suite avec ses épisodes.',
     'Fiche d’une série : « Demander » une saison manquante marche, et VJOD dit si la demande est partie ou refusée.',
-    'Un film ou une série qui vient d’arriver sur Ma TV se lance sans relancer VJOD, au bout d’un quart d’heure au plus.',
+    'Un film ou une série qui vient d’arriver sur Ma TV apparaît sans relancer VJOD (cela peut prendre un quart d’heure).',
     'Annuler une demande en russe n’arrête plus le téléchargement en français, et inversement.',
     'Un enregistrement reprend là où tu t’étais arrêté, sur tes appareils reliés à Ma TV avec le même profil, et revient dans « Reprendre » (sauf en mode enfant).',
     'Rattrapage : « Suivre » et « Pas pour nous » disent quand ils n’ont pas marché.',
