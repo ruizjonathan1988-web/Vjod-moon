@@ -59,6 +59,22 @@ class EnRouteScreen extends StatefulWidget {
 class _EnRouteScreenState extends State<EnRouteScreen> {
   List<_EnRouteEntry>? _entries;
   bool _failed = false;
+  final _retryFocus = FocusNode(debugLabel: 'enRouteRetry');
+  final _firstFocus = FocusNode(debugLabel: 'enRouteFirst');
+
+  Future<void> _retry() async {
+    setState(() => _failed = false);
+    await _load();
+    if (!mounted || !PlatformDetection.isTV) return;
+    // Le bouton est parti avec la sélection : elle revient dans la page.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (_entries == null) {
+      _retryFocus.requestFocus();
+    } else if (_entries!.isNotEmpty) {
+      _firstFocus.requestFocus();
+    }
+  }
 
   /// La fiche d'un titre ou un film posé par-dessus : la liste attend.
   final _whileSeen = WhileSeen();
@@ -83,6 +99,8 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
   @override
   void dispose() {
     _whileSeen.dispose();
+    _retryFocus.dispose();
+    _firstFocus.dispose();
     super.dispose();
   }
 
@@ -108,17 +126,10 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
   // VJOD 5.42 : un seul chargement à la fois. Avec une seedbox lente, le
   // rafraîchissement toutes les 8 s lançait un nouveau chargement avant la
   // fin du précédent, et la page restait sur sa roue.
-  bool _busy = false;
+  Future<void>? _running;
 
-  Future<void> _load() async {
-    if (_busy) return;
-    _busy = true;
-    try {
-      await _loadOnce();
-    } finally {
-      _busy = false;
-    }
-  }
+  Future<void> _load() =>
+      _running ??= _loadOnce().whenComplete(() => _running = null);
 
   Future<void> _loadOnce() async {
     try {
@@ -332,10 +343,8 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
                 child: VjodRetry(
                   message: l10n.enRouteFailed,
                   autofocus: isTv,
-                  onRetry: () {
-                    setState(() => _failed = false);
-                    unawaited(_load());
-                  },
+                  focusNode: _retryFocus,
+                  onRetry: _retry,
                 ),
               ),
             )
@@ -349,6 +358,7 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
         separatorBuilder: (_, _) => const SizedBox(height: 12),
         itemBuilder: (context, i) => _EnRouteTile(
           entry: entries[i],
+          focusNode: i == 0 ? _firstFocus : null,
           autofocus: i == 0 && isTv,
           compact: isMobile,
           onOpen: () => _open(entries[i]),
@@ -388,12 +398,14 @@ class _Message extends StatelessWidget {
 
 class _EnRouteTile extends StatefulWidget {
   final _EnRouteEntry entry;
+  final FocusNode? focusNode;
   final bool autofocus;
   final bool compact;
   final VoidCallback onOpen;
 
   const _EnRouteTile({
     required this.entry,
+    this.focusNode,
     required this.autofocus,
     required this.compact,
     required this.onOpen,
@@ -461,6 +473,7 @@ class _EnRouteTileState extends State<_EnRouteTile> {
     final ready = state == MyRequestState.ready;
 
     return Focus(
+      focusNode: widget.focusNode,
       autofocus: widget.autofocus,
       onFocusChange: (f) => setState(() => _focused = f),
       onKeyEvent: (node, event) {

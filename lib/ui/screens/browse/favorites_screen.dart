@@ -73,11 +73,10 @@ class _FavoritesScreenState extends State<FavoritesScreen>
     // The button went away with the focus.
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted || _vm.state != FavoritesState.ready) return;
-    if (_tabsFocusNode.context != null) {
-      _tabsFocusNode.requestFocus();
-    } else {
-      final first = getGridItemFocusNode(0);
-      if (first.context != null) first.requestFocus();
+    if (_vm.viewStyle == FavoritesViewStyle.home) {
+      if (_vm.rowItems.isNotEmpty) _tabsFocusNode.requestFocus();
+    } else if (_vm.gridItems.isNotEmpty) {
+      getGridItemFocusNode(0).requestFocus();
     }
   }
 

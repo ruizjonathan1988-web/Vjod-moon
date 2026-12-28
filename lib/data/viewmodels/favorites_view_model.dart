@@ -148,6 +148,7 @@ class FavoritesViewModel extends ChangeNotifier {
   @override
   void dispose() {
     userDataSync.removeListener(_onUserDataChanged);
+    _loadToken++;
     super.dispose();
   }
 
@@ -177,7 +178,12 @@ class FavoritesViewModel extends ChangeNotifier {
     }
   }
 
+  /// Each [load] takes the next number: what an earlier one still gets, its
+  /// failure included, belongs to a list no longer on screen.
+  int _loadToken = 0;
+
   Future<void> load() async {
+    final token = ++_loadToken;
     _state = FavoritesState.loading;
     _rowItems = {};
     _rowTotalCounts.clear();
@@ -202,6 +208,7 @@ class FavoritesViewModel extends ChangeNotifier {
             }
           }),
         );
+        if (token != _loadToken) return;
         final map = <FavoriteTypeFilter, List<AggregatedItem>>{};
         for (var i = 0; i < rowTypes.length; i++) {
           if (results[i].$1.isNotEmpty) {
@@ -215,9 +222,11 @@ class FavoritesViewModel extends ChangeNotifier {
         _rowItems = map;
       } else {
         await _fetchGridPage(0);
+        if (token != _loadToken) return;
       }
       _state = FavoritesState.ready;
     } catch (e) {
+      if (token != _loadToken) return;
       vjodLogError('Favoris', e);
       _error = e;
       _isNetworkError = isNetworkException(e);
@@ -230,6 +239,7 @@ class FavoritesViewModel extends ChangeNotifier {
     FavoriteTypeFilter type, {
     int startIndex = 0,
   }) async {
+    final token = _loadToken;
     final sortValue = _sortBy.apiValue;
     final sortOrder = _sortDirection == SortDirection.ascending
         ? 'Ascending'
@@ -275,7 +285,9 @@ class FavoritesViewModel extends ChangeNotifier {
           ),
         )
         .toList();
-    _rowFetchedCounts[type] = startIndex + rawItems.length;
+    if (token == _loadToken) {
+      _rowFetchedCounts[type] = startIndex + rawItems.length;
+    }
     final totalCount = response['TotalRecordCount'] as int? ?? items.length;
     return (withoutBlockedItems(items), totalCount);
   }
@@ -290,11 +302,13 @@ class FavoritesViewModel extends ChangeNotifier {
 
     _inFlightPagingRowTypes.add(type);
     try {
+      final token = _loadToken;
       final currentOffset = fetched;
       final (newItems, totalCount) = await _fetchRowItems(
         type,
         startIndex: currentOffset,
       );
+      if (token != _loadToken) return;
       _rowTotalCounts[type] = totalCount;
 
       if (newItems.isNotEmpty) {
@@ -311,6 +325,7 @@ class FavoritesViewModel extends ChangeNotifier {
   }
 
   Future<void> _fetchGridPage(int startIndex) async {
+    final token = _loadToken;
     final sortValue = _sortBy.apiValue;
     final sortOrder = _sortDirection == SortDirection.ascending
         ? 'Ascending'
@@ -345,6 +360,7 @@ class FavoritesViewModel extends ChangeNotifier {
         enableTotalRecordCount: false,
       );
     }
+    if (token != _loadToken) return;
 
     final rawItems = (response['Items'] as List?) ?? [];
     final totalFromServer = response['TotalRecordCount'] as int?;
@@ -382,10 +398,11 @@ class FavoritesViewModel extends ChangeNotifier {
     _loadingMoreGrid = true;
     notifyListeners();
 
+    final token = _loadToken;
     final prevFetched = _gridFetchedCount;
     try {
       await _fetchGridPage(_gridFetchedCount);
-      if (_gridFetchedCount <= prevFetched) {
+      if (token == _loadToken && _gridFetchedCount <= prevFetched) {
         _gridTotalCount = _gridFetchedCount;
       }
     } catch (_) {}

@@ -1,5 +1,6 @@
 // Serveur en panne : Genres et Favoris le disent et proposent « Réessayer »,
 // au lieu de « Aucun genre trouvé » et « Aucun favori pour le moment ».
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -10,6 +11,7 @@ import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:moonfin/data/repositories/mdblist_repository.dart';
 import 'package:moonfin/data/services/background_service.dart';
+import 'package:moonfin/data/viewmodels/favorites_view_model.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/preference/user_preferences.dart';
@@ -28,6 +30,9 @@ class _Items extends Fake implements ItemsApi {
   String? missing;
   bool empty = false;
 
+  /// Les réponses attendent, puis échouent ou non.
+  Completer<void>? held;
+
   static Object get _failure => DioException(
     requestOptions: RequestOptions(path: '/Items'),
     type: DioExceptionType.badResponse,
@@ -44,6 +49,7 @@ class _Items extends Fake implements ItemsApi {
     if (down || (missing != null && types?.first == missing)) {
       return Future<Map<String, dynamic>>.error(_failure);
     }
+    if (held case final held?) return held.future.then((_) => <String, dynamic>{});
     if (call.memberName == #getItem) {
       return Future<Map<String, dynamic>>.value({'Name': 'Films', 'CollectionType': 'movies'});
     }
@@ -233,6 +239,35 @@ void main() {
     await settle(tester);
     expect(find.textContaining('Il manque des favoris'), findsNothing);
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'favorites_tabs');
+    await close(tester);
+  });
+
+  test('Favoris : l’échec d’un essai dépassé ne remplace pas la bonne liste', () async {
+    final vm = FavoritesViewModel(client: client, prefs: prefs, mdbListRepository: _MdbList());
+    addTearDown(vm.dispose);
+    client.itemsApi.held = Completer<void>();
+    final old = vm.load();
+    final late = client.itemsApi.held!;
+    client.itemsApi.held = null;
+    await vm.setSortBy(LibrarySortBy.dateAdded);
+    expect(vm.state, FavoritesState.ready);
+    late.completeError(_Items._failure);
+    await old;
+    expect(vm.state, FavoritesState.ready);
+    expect(vm.incomplete, isFalse);
+    expect(vm.rowItems, isNotEmpty);
+  });
+
+  testWidgets('Genres : un réglage changé pendant une panne ne laisse pas l’ancienne liste sans un mot', (tester) async {
+    await open(tester, const AllGenresScreen(), fold);
+    expect(find.textContaining('Action'), findsWidgets);
+    client.itemsApi.down = true;
+    await prefs.set(
+      UserPreferences.groupItemsIntoCollections,
+      !prefs.get(UserPreferences.groupItemsIntoCollections),
+    );
+    await settle(tester);
+    expect(find.text('Le serveur n’a pas donné les genres.'), findsOneWidget);
     await close(tester);
   });
 }

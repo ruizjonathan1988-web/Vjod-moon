@@ -87,7 +87,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   Future<void> _retry() async {
     setState(() => _isLoading = true);
     await _load();
-    if (!mounted || !PlatformDetection.isTV || _genres.isEmpty) return;
+    if (!mounted || !PlatformDetection.isTV || _failed || _genres.isEmpty) return;
     // Le bouton est parti avec la sélection.
     await WidgetsBinding.instance.endOfFrame;
     if (mounted && _firstGenre.context != null) _firstGenre.requestFocus();
@@ -216,7 +216,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     _failed = failed;
     if (!_disposed && mounted) {
       setState(() {});
-      if (failed && _genres.isEmpty && PlatformDetection.isTV) {
+      if (failed && PlatformDetection.isTV) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
             _retryFocus.requestFocus();
@@ -518,7 +518,8 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
       return const SkeletonLibraryGrid(aspectRatio: 16 / 9);
     }
 
-    if (_genres.isEmpty && _failed) {
+    // Même avec des genres d'avant : ils ne suivent pas le réglage changé.
+    if (_failed) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
