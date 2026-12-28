@@ -45,6 +45,9 @@ class VjodFocusable extends StatefulWidget {
   final KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent;
   final ValueChanged<bool>? onFocusChange;
 
+  /// L'appui long du doigt et le clic droit ; à la télécommande, [onKeyEvent].
+  final VoidCallback? onLongPress;
+
   /// Au doigt, au moins 48 de haut autour d'un dessin plus petit. Rien ne
   /// change à la télécommande.
   final bool touchTarget;
@@ -57,6 +60,7 @@ class VjodFocusable extends StatefulWidget {
     this.autofocus = false,
     this.onKeyEvent,
     this.onFocusChange,
+    this.onLongPress,
     this.touchTarget = false,
   });
 
@@ -95,6 +99,8 @@ class _VjodFocusableState extends State<VjodFocusable> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
+          onSecondaryTap: widget.onLongPress,
           child: widget.touchTarget && PlatformDetection.useMobileUi
               ? ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 48),
