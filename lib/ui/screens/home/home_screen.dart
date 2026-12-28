@@ -20,6 +20,7 @@ import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart' hide ImageType;
 import 'package:window_manager/window_manager.dart';
 
+import '../../widgets/vjod/vjod_section.dart';
 import '../../../data/services/vjod/ma_tv_alerts.dart';
 import '../../../data/services/vjod/vjod_alerts.dart';
 import '../../../data/services/vjod/item_prefetch.dart';
@@ -718,6 +719,9 @@ class _HomeShellState extends State<_HomeShell>
                     },
                   ),
                 const _GradientScrim(),
+                // La couleur de l'onglet, comme dans le menu.
+                if (mediaBarMode == UserPreferences.mediaBarModeVjod)
+                  const VjodSectionGlow(VjodSection.accueil),
                 Positioned.fill(
                   child: _ContentRows(
                     key: _contentRowsKey,

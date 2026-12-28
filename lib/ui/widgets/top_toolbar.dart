@@ -1361,6 +1361,13 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     }
     return VjodNavBar(
       scale: s,
+      section: _isActive(Destinations.sport)
+          ? VjodSection.sport
+          : _isDirectActive
+          ? VjodSection.direct
+          : _isActive(Destinations.home)
+          ? VjodSection.accueil
+          : null,
       avatarInitial: initial,
       avatarFocusNode: _settingsFocus,
       leading: _showBackArrow && !_isActive(Destinations.home)

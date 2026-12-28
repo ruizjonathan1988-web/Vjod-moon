@@ -9,9 +9,14 @@ import 'package:moonfin/data/repositories/user_views_repository.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_sports.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/preference/preference_constants.dart';
+import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/navigation/tab_scroll_memory.dart';
 import 'package:moonfin/ui/screens/sport/sport_screen.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_section.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_widgets.dart';
 import 'package:moonfin/util/platform_detection.dart';
+import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../widgets/bottom_nav/bottom_nav_fakes.dart';
@@ -126,6 +131,24 @@ void main() {
   }
 
   Finder cards() => find.textContaining(RegExp(r'^Équipe \d+ – Visiteurs \d+$'));
+
+  testWidgets('le bleu de Sport part du haut de la page et passe sous le menu', (tester) async {
+    ThemeRegistry.setActiveById(ThemeRegistry.vjodId);
+    await GetIt.instance<UserPreferences>().set(UserPreferences.navbarPosition, NavbarPosition.top);
+    await show(tester);
+    final glow = find.byType(VjodSectionGlow);
+    expect(tester.widget<VjodSectionGlow>(glow).section, VjodSection.sport);
+    final fond = tester.getRect(find.descendant(of: glow, matching: find.byType(Image)));
+    expect(fond.topLeft, Offset.zero);
+    expect(fond.width, 1280);
+    // Sport absent du menu (onglet masqué) : la barre garde le bleu.
+    final bar = tester.widget<DecoratedBox>(
+      find.descendant(of: find.byType(VjodNavBar), matching: find.byType(DecoratedBox)).first,
+    );
+    final color = (bar.decoration as BoxDecoration).color!;
+    expect(color.b, greaterThan(color.r * 2));
+    await close(tester);
+  });
 
   testWidgets('sous un film, Sport ne demande plus rien à Ma TV ; au retour, une fois', (tester) async {
     await show(tester);

@@ -34,6 +34,7 @@ import '../../data/repositories/media_bar_repository.dart'
     show seerrSlideServer;
 import '../navigation/destinations.dart';
 import '../screens/tonight/tonight_screen.dart' show showTonight;
+import 'vjod/vjod_section.dart';
 import 'vjod/vjod_widgets.dart';
 import '../screensaver/screensaver_controller.dart';
 import '../../util/language_matching.dart';
@@ -2516,6 +2517,9 @@ class _MediaBarState extends State<MediaBar>
       );
     }
 
+    final top = ThemeRegistry.active.id == ThemeRegistry.vjodId
+        ? VjodSection.accueil.tint
+        : bg;
     return MouseRegion(
       onEnter: (_) => _setPaused(true),
       onExit: (_) => _setPaused(false),
@@ -2595,11 +2599,14 @@ class _MediaBarState extends State<MediaBar>
                             gradient: LinearGradient(
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
+                              // La couleur de l'onglet, pleine derrière le
+                              // menu : il ne s'y découpe plus en rectangle.
                               colors: [
-                                bg.withValues(alpha: 0.7),
-                                bg.withValues(alpha: 0),
+                                top.withValues(alpha: 0.95),
+                                top.withValues(alpha: 0.85),
+                                top.withValues(alpha: 0),
                               ],
-                              stops: const [0, 0.3],
+                              stops: const [0, 0.17, 0.5],
                             ),
                           ),
                         ),
@@ -2607,6 +2614,26 @@ class _MediaBarState extends State<MediaBar>
                     ],
                   ),
                 ),
+                // Sous l'image, son noir s'efface vers la couleur de la page :
+                // sans ça, une ligne se voyait en descendant.
+                if (shelf != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: widget.height * 0.72,
+                    bottom: 0,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [bg, bg.withValues(alpha: 0)],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (current == null)
                   Positioned(
                     left: left,
