@@ -29,6 +29,9 @@ class _Seerr extends Fake implements SeerrRepository {
   bool hasTitle = true;
   bool upcomingDown = false;
 
+  /// Seerr répond, mais n'annonce rien.
+  bool upcomingEmpty = false;
+
   /// La suite de la liste (« Voir plus ») ne répond pas ; a un film de plus.
   bool moreDown = false;
   bool hasMore = false;
@@ -88,7 +91,7 @@ class _Seerr extends Fake implements SeerrRepository {
         return Future.value(
           SeerrDiscoverPage(
             results: [
-              if (first)
+              if (first && !upcomingEmpty)
                 const SeerrDiscoverItem(
                   id: 2,
                   title: 'Film à venir',
@@ -101,7 +104,7 @@ class _Seerr extends Fake implements SeerrRepository {
         return Future.value(
           SeerrDiscoverPage(
             results: [
-              if (first)
+              if (first && !upcomingEmpty)
                 const SeerrDiscoverItem(
                   id: 3,
                   name: 'Série à venir',
@@ -307,6 +310,21 @@ void main() {
     await settle(tester);
     expect(find.text('Film à venir'), findsOneWidget);
     expect(find.text('Réessayer'), findsNothing);
+  }, () => MockClient(maTv)));
+
+  testWidgets('rien à venir : c’est dit, dans le calendrier et dans Films', (
+    tester,
+  ) => http.runWithClient(() async {
+    seerr.upcomingEmpty = true;
+    await open(tester, const BientotScreen());
+    expect(find.text('Rien à venir pour le moment.'), findsOneWidget);
+    expect(find.text('Réessayer'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await open(tester);
+    await pick(tester, 'Bientôt');
+    expect(find.text('Rien à venir pour le moment.'), findsOneWidget);
+    expect(find.text('Tout le calendrier'), findsOneWidget);
   }, () => MockClient(maTv)));
 
   testWidgets('« Voir plus » sans réponse le dit, garde la liste et repart', (
