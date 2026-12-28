@@ -12,6 +12,7 @@ import 'package:moonfin/data/services/vjod/iptv_subtitles.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
 import 'package:moonfin/data/services/vjod/series_choices.dart';
 import 'package:moonfin/data/services/vjod/tv_sources.dart';
+import 'package:moonfin/data/services/vjod/xtream_catalog.dart';
 import 'package:moonfin/ui/screens/vjod/provider_player_screen.dart';
 import 'package:moonfin/ui/screens/vjod/vod_engine.dart';
 import 'package:moonfin/util/vjod_player_extras.dart';
@@ -649,6 +650,39 @@ void main() {
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await h.settle(tester);
+    await h.leave(tester);
+  });
+
+  testWidgets('qualité baissée toute seule : la barre de calage se ferme et le décalage repart de zéro', (tester) async {
+    h.catalog.copies = [
+      XtreamTitle.fromMaTv({
+        'kind': 'movie', 'id': 'f1', 'name': 'Film', 'tag': 'FR', 'tmdb': '42',
+        'qualities': ['4K', '1080p', '720p', 'SD'],
+      }),
+    ];
+    await film(tester);
+    engine()
+      ..subtitles = [const VodTrack('3', 'fre', 'Complets')]
+      ..subtitleId = '3'
+      ..tracks();
+    await tester.pump();
+    await openMenu(tester, Icons.subtitles_outlined);
+    await tester.tap(find.text('Caler les sous-titres'));
+    await h.settle(tester);
+    await tester.tap(find.text('+10 s'));
+    await tester.pump();
+    final opened = engine().opened.length;
+    engine().buffer(true);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 36));
+    await h.settle(tester);
+    expect(engine().opened, hasLength(opened + 1));
+    expect(find.text('+10 s'), findsNothing);
+    expect(find.textContaining('repart de zéro'), findsOneWidget);
+    FakeVodEngine.log.clear();
+    engine().show(_two);
+    await tester.pump();
+    expect(FakeVodEngine.log, contains('delay 0.0'));
     await h.leave(tester);
   });
 }

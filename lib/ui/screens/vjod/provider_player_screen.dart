@@ -1341,6 +1341,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _quality = lower;
     _urlOverride = catalog.movieUrl(copy, quality: lower);
     _holdPlace();
+    _forgetDelay();
     setState(() {
       _loading = true;
       _picked = false;
@@ -1412,19 +1413,8 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _urlOverride = url;
     _stall?.cancel();
     _stall = null;
-    // Une autre version peut commencer plus tôt ou plus tard : le calage fait
-    // sur l'ancienne ne vaut plus. Le sous-titre téléchargé, lui, reste. Le
-    // moteur apprend le décalage à la première image.
-    final forgotten = _subDelay != 0 && !_delayHolds;
-    if (forgotten) {
-      ScaffoldMessenger.maybeOf(context)
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(
-          content: Text('Autre version : le décalage des sous-titres repart de zéro. Mal calés ? Menu Sous-titres.'),
-        ));
-    }
+    _forgetDelay();
     setState(() {
-      if (forgotten) _subDelay = 0;
       _error = null;
       _loading = true;
       _picked = false;
@@ -2555,6 +2545,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   Future<void> _syncSubs() async {
     if (!mounted) return;
     _sheetOpen = true;
+    _syncing = true;
     _hideTimer?.cancel();
     final web = _webSub;
     final limited = _engine is ExoVodEngine && web == null;
@@ -2568,6 +2559,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         if (mounted) _setDelay(d);
       },
     );
+    _syncing = false;
     _sheetOpen = false;
     if (!mounted) return;
     _showControls();
@@ -2663,6 +2655,24 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     ]);
     // Après la fermeture du menu, qui rend la main aux boutons du lecteur.
     if (sync == true) await _syncSubs();
+  }
+
+  /// La barre qui cale les sous-titres est ouverte.
+  bool _syncing = false;
+
+  /// Un autre fichier vidéo va s'ouvrir : il peut commencer plus tôt ou plus
+  /// tard, et le calage fait sur l'ancien ne vaut plus. Le sous-titre
+  /// téléchargé, lui, reste. Le moteur apprend le décalage à la première image.
+  void _forgetDelay() {
+    if (_subDelay == 0 || _delayHolds) return;
+    // La barre ouverte remettrait l'ancien décalage à l'appui suivant.
+    if (_syncing) _closeMenus();
+    setState(() => _subDelay = 0);
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(
+        content: Text('Autre version : le décalage des sous-titres repart de zéro. Mal calés ? Menu Sous-titres.'),
+      ));
   }
 
   void _setDelay(double seconds) {
