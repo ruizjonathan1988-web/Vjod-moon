@@ -124,14 +124,24 @@ void main() {
     }
   }
 
-  Future<void> open(WidgetTester tester, {bool tv = false, Size size = const Size(700, 900)}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    bool tv = false,
+    Size size = const Size(700, 900),
+    String language = 'fr',
+    double text = 1,
+  }) async {
     tester.view
       ..physicalSize = size
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
-        locale: const Locale('fr'),
+        locale: Locale(language),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)),
+          child: child!,
+        ),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: CatalogueScreen(isTv: tv),
@@ -175,10 +185,18 @@ void main() {
     await settle(tester);
     expect(client.itemsApi.asked.last.sort, startsWith('DateCreated'));
     expect(client.itemsApi.asked.last.types, ['Series']);
+    // Un seul bouton de tri, qui dit l'ordre en cours.
+    expect(find.text('De A à Z'), findsNothing);
+    await tester.tap(find.text('Trier : Ajouts récents'));
+    await settle(tester);
     await tester.tap(find.text('De A à Z'));
     await settle(tester);
     expect(client.itemsApi.asked.last.sort, 'SortName');
     expect(find.byType(VjodShelfPoster), findsNWidgets(2));
+    expect(find.text('Trier : De A à Z'), findsOneWidget);
+    await tester.tap(find.text('Tout'));
+    await settle(tester);
+    expect(find.textContaining('Trier'), findsNothing, reason: '« Tout » ne se trie pas');
   });
 
   check('sans Seerr, la bibliothèque s’affiche quand même', (tester) async {
@@ -213,21 +231,18 @@ void main() {
     expect(find.text('Rien sur le serveur pour le moment.'), findsOneWidget);
   });
 
-  check('à la télécommande : du filtre au tri, puis aux films', (tester) async {
+  check('à la télécommande : du filtre aux films, rangée après rangée', (tester) async {
     PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic);
     PlatformDetection.setTvMode(true);
     addTearDown(() => PlatformDetection.setTvMode(false));
     client.itemsApi.titles = {'': [for (var i = 0; i < 150; i++) _film(i)]};
-    await open(tester, size: const Size(1150, 647));
+    await open(tester, size: const Size(2400, 1350));
     Focus.of(tester.element(find.text('Sur le serveur'))).requestFocus();
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await settle(tester);
     bool on<T extends Widget>() =>
         FocusManager.instance.primaryFocus!.context!.findAncestorWidgetOfExactType<T>() != null;
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-    await settle(tester);
-    expect(on<VjodFilmFrame>(), isFalse, reason: 'les tris d’abord');
     // Flèche gardée : chaque rangée, sans rester bloqué en bas d’une page.
     for (var i = 0; i < 20; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -243,7 +258,57 @@ void main() {
     await tester.tap(find.text('Sur le serveur'));
     await settle(tester);
     expect(tester.takeException(), isNull);
-    expect(find.text('9 films'), findsOneWidget);
+    expect(find.text('Trier'), findsOneWidget);
+    // « Trier » et « Plus » sur la ligne du titre, les filtres dessous, puis les affiches.
+    final plus = tester.getCenter(find.text('Plus')).dy;
+    expect(plus, closeTo(tester.getCenter(find.text('FILMS')).dy, 12));
+    expect(plus, lessThan(tester.getTopLeft(find.text('Sur le serveur')).dy));
+  });
+
+  check('téléphone, russe et très gros texte : rien ne déborde', (tester) async {
+    client.itemsApi.titles = {'': [for (var i = 0; i < 9; i++) _film(i)]};
+    await open(tester, size: const Size(344, 850), language: 'ru', text: 2);
+    await tester.tap(find.text('На сервере'));
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  check('à la télécommande, le tri s’ouvre sur celui en cours, même après une suite ratée', (tester) async {
+    PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic);
+    PlatformDetection.setTvMode(true);
+    addTearDown(() => PlatformDetection.setTvMode(false));
+    client.itemsApi.titles = {'': [for (var i = 0; i < 150; i++) _film(i)]};
+    await open(tester, size: const Size(2400, 1350));
+    Focus.of(tester.element(find.text('Sur le serveur'))).requestFocus();
+    await tester.pump();
+    Future<void> ok() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester);
+    }
+
+    await ok();
+    // À droite des filtres : « Plus », puis « Trier ».
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await settle(tester);
+    }
+    await ok();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await ok();
+    expect(client.itemsApi.asked.last.sort, 'SortName');
+    final asked = client.itemsApi.asked.length;
+    // Rouvrir puis OK garde le même tri, sans rien relire.
+    await ok();
+    await ok();
+    expect(client.itemsApi.asked, hasLength(asked));
+
+    client.itemsApi.down = true;
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -6000));
+    await settle(tester);
+    expect(client.itemsApi.asked.last.start, 60);
+    await tester.tap(find.text('Trier : De A à Z'));
+    await settle(tester);
+    expect(find.text('Par année'), findsOneWidget);
   });
 
   check('« Tout » puis retour : la liste garde sa longueur', (tester) async {
