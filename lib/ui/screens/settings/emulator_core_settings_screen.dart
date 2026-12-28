@@ -90,7 +90,10 @@ class _EmulatorCoreSettingsScreenState
       }
       final systemDir = await GameStorage.systemDir();
       final player = NativeGamePlayer.create();
-      final probed = await player.probeOptions(corePath, systemDir.path);
+      final probed = [
+        for (final o in await player.probeOptions(corePath, systemDir.path))
+          if (!isRequiredCoreOption(widget.coreId, o.id)) o,
+      ];
 
       // Saved values win over defaults, as a real load does.
       final found = await readCoreSettingsEverywhere(

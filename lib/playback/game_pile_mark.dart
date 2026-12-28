@@ -4,6 +4,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'game_cards.dart';
+
 /// La pile d'un jeu, à côté de la sauvegarde VJOD : voir [GamePileMark.news].
 enum GamePileNews {
   /// Pas de pile, ou la même que lors de la dernière sauvegarde VJOD.
@@ -33,17 +35,45 @@ class GamePilePlace {
   /// reprendre celle de l'un efface la partie de l'autre. Celle d'avant, commune
   /// à tous, est copiée la première fois, avec ce que VJOD en avait retenu :
   /// personne ne perd la sienne, ni ne répond deux fois à la même question.
+  ///
+  /// La Dreamcast, la GameCube et la PSP rangent leurs cartes elles-mêmes : voir
+  /// [prepareGameCards], qui a besoin de [systemDir]. [fresh] : un match, qui ne
+  /// reprend la carte de personne.
   static Future<GamePilePlace> prepare({
     required String saveDir,
     required String gameId,
     required String owner,
     required String coreId,
     required String contentPath,
+    String? systemDir,
+    bool fresh = false,
   }) async {
     final own = writesOwnPile(coreId);
     final ownName = '${p.basenameWithoutExtension(contentPath)}.sav';
     // Un numéro de jeu qui sort du dossier : le moteur le refuse ensuite.
     final safe = !gameId.contains(RegExp(r'[/\\]')) && !gameId.contains('..');
+    if (safe && keepsOwnCards(coreId)) {
+      final dir = await prepareGameCards(
+        saveDir: saveDir,
+        systemDir: systemDir,
+        owner: owner,
+        coreId: coreId,
+        contentPath: contentPath,
+        fresh: fresh,
+      );
+      final id = owner.isEmpty ? gameId : '$gameId--$owner';
+      return GamePilePlace._(
+        dir,
+        id,
+        // Les sauvegardes VJOD de la GameCube et de la PSP ne touchent pas à la
+        // carte : rien à comparer. Celles de la Dreamcast la contiennent.
+        GamePileMark(
+          dir,
+          id,
+          cards: cardInSaveState(coreId) ? await GameCards.open(dir, id) : null,
+        ),
+      );
+    }
     if (owner.isEmpty || !safe) {
       return GamePilePlace._(
         saveDir,
@@ -60,7 +90,7 @@ class GamePilePlace {
       // La pile en dernier : tant qu'elle manque, tout se recopie.
       if (!await File(p.join(saveDir, '$id.srm')).exists()) {
         for (final end in ['.srm.vu', '.srm.non', '.srm']) {
-          await _adopt(
+          await adoptSave(
             File(p.join(saveDir, '$gameId$end')),
             File(p.join(saveDir, '$id$end')),
           );
@@ -73,27 +103,8 @@ class GamePilePlace {
     final dir = p.join(saveDir, 'piles--$owner');
     await Directory(dir).create(recursive: true);
     final pile = File(p.join(dir, ownName));
-    await _adopt(File(p.join(saveDir, ownName)), pile);
+    await adoptSave(File(p.join(saveDir, ownName)), pile);
     return GamePilePlace._(dir, id, GamePileMark(dir, id, pile: pile));
-  }
-
-  /// Copiée à côté puis renommée : jamais une moitié de pile. Un échec empêche
-  /// de lancer le jeu, qui partirait sans la sauvegarde du joueur.
-  static Future<void> _adopt(File shared, File mine) async {
-    if (await mine.exists() || !await shared.exists()) return;
-    final tmp = File('${mine.path}.tmp');
-    try {
-      // Vraiment sur le disque avant de compter pour la sienne.
-      await tmp.writeAsBytes(await shared.readAsBytes(), flush: true);
-      await tmp.rename(mine.path);
-    } catch (_) {
-      try {
-        if (await tmp.exists()) await tmp.delete();
-      } on FileSystemException {
-        // L'erreur de copie est celle qui compte.
-      }
-      rethrow;
-    }
   }
 }
 
@@ -106,12 +117,15 @@ class GamePilePlace {
 /// plus récente sans le lui dire.
 class GamePileMark {
   /// [pile] : le fichier du jeu quand l'émulateur l'écrit lui-même (voir
-  /// [writesOwnPile]), sinon celui que VJOD écrit pour lui.
-  GamePileMark(String saveDir, String gameId, {File? pile})
-    : _pile = pile ?? File(p.join(saveDir, '$gameId.srm')),
+  /// [writesOwnPile]), sinon celui que VJOD écrit pour lui. [cards] : la pile,
+  /// ce sont ces cartes mémoire Dreamcast.
+  GamePileMark(String saveDir, String gameId, {File? pile, GameCards? cards})
+    : _cards = cards,
+      _pile = pile ?? File(p.join(saveDir, '$gameId.srm')),
       _mark = File(p.join(saveDir, '$gameId.srm.vu')),
       _refusal = File(p.join(saveDir, '$gameId.srm.non'));
 
+  final GameCards? _cards;
   final File _pile;
   final File _mark;
   final File _refusal;
@@ -120,9 +134,8 @@ class GamePileMark {
   /// doute, on le demande au joueur : elle n'existe nulle part ailleurs.
   Future<GamePileNews> news() async {
     try {
-      if (!await _pile.exists()) return GamePileNews.none;
-      final pile = await _pile.readAsBytes();
-      if (_isBlank(pile)) return GamePileNews.none;
+      final pile = await _read();
+      if (pile == null || _isBlank(pile)) return GamePileNews.none;
       // Jamais retenue ici : la sauvegarde VJOD vient d'un autre appareil, ou
       // d'une version de VJOD qui ne retenait rien.
       if (!await _mark.exists()) return GamePileNews.unknown;
@@ -198,7 +211,15 @@ class GamePileMark {
   static String _sha1(Uint8List bytes) => sha1.convert(bytes).toString();
 
   /// Vide quand le jeu n'a pas de pile.
-  Future<String> _fingerprint() async => await _pile.exists()
-      ? sha1.convert(await _pile.readAsBytes()).toString()
-      : '';
+  Future<String> _fingerprint() async {
+    final pile = await _read();
+    return pile == null ? '' : _sha1(pile);
+  }
+
+  /// Null quand le jeu n'a pas de pile.
+  Future<Uint8List?> _read() async {
+    final cards = _cards;
+    if (cards != null) return cards.read();
+    return await _pile.exists() ? await _pile.readAsBytes() : null;
+  }
 }

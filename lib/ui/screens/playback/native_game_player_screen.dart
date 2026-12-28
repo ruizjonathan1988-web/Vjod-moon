@@ -1829,15 +1829,22 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     // Preserve stored values while filling missing options with app defaults.
     settingsJson = withCoreOptionDefaults(coreId, settingsJson);
     // Avant que le moteur n'y touche : il la réécrit pendant le jeu.
-    final place = await GamePilePlace.prepare(
-      saveDir: saveDir,
-      gameId: widget.gameId,
-      // Un jeu de l'appareil a une seule sauvegarde VJOD pour tous, et un match
-      // une pile à part.
-      owner: _isLocalGame || _isArena ? '' : rommOwnerTag(_jellyfinId()),
-      coreId: coreId,
-      contentPath: contentPath,
-    );
+    final GamePilePlace place;
+    try {
+      place = await GamePilePlace.prepare(
+        saveDir: saveDir,
+        gameId: widget.gameId,
+        // Un jeu de l'appareil a une seule sauvegarde VJOD pour tous, et un
+        // match une pile à part.
+        owner: _isLocalGame || _isArena ? '' : rommOwnerTag(_jellyfinId()),
+        coreId: coreId,
+        contentPath: contentPath,
+        systemDir: systemDir,
+        fresh: _isArena,
+      );
+    } on FileSystemException catch (e) {
+      throw GameSaveCopyException(e);
+    }
     _pileMark = place.mark;
     _pileNews = await place.mark.news();
     // Last check before starting the one-per-process native session: if the
@@ -3523,6 +3530,14 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
         : option.choices.first;
   }
 
+  /// Sans les réglages imposés par VJOD.
+  Iterable<GameCoreOption> _shownOptions(List<GameCoreOption> options) {
+    final coreId = libretroCoreId(widget.core);
+    return options.where(
+      (o) => coreId == null || !isRequiredCoreOption(coreId, o.id),
+    );
+  }
+
   // Restart immediately because many cores only read these during initialization.
   Future<void> _resetEmulatorSettings() async {
     final turn = _restartTurn = ++_menuTurn;
@@ -3537,7 +3552,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
       if (!mounted) return;
       _optionChanges++;
       setState(() {
-        _options = options
+        _options = _shownOptions(options)
             .map(
               (option) => GameCoreOption(
                 id: option.id,
@@ -3594,7 +3609,7 @@ class _NativeGamePlayerScreenState extends State<NativeGamePlayerScreen>
     }
     if (!_stillInMenu(turn)) return;
     setState(() {
-      _options = List.of(options);
+      _options = _shownOptions(options).toList();
       _settingsOpen = true;
       _settingsSelected = 0;
     });
