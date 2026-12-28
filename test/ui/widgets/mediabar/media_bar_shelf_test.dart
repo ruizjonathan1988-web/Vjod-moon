@@ -14,6 +14,7 @@ import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/screensaver/screensaver_controller.dart';
 import 'package:moonfin/ui/widgets/media_bar.dart';
 import 'package:moonfin/ui/widgets/mediabar/media_bar_shelf.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_section.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_wide_card.dart';
 import 'package:moonfin/util/platform_detection.dart';
 import 'package:moonfin_design/moonfin_design.dart';
@@ -281,6 +282,20 @@ void main() {
     expect(find.text('LE GRAND CHEMIN'), findsOneWidget);
     expect(focus.hasFocus, isTrue);
     await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('le haut de la bannière prend la couleur de l’onglet', (tester) async {
+    ThemeRegistry.setActiveById(ThemeRegistry.vjodId);
+    bar.state = const MediaBarReady(_picks);
+    await show(tester, row: shelf(6));
+    final veils = [
+      for (final box in tester.widgetList<DecoratedBox>(
+        find.descendant(of: find.byType(MediaBar), matching: find.byType(DecoratedBox)),
+      ))
+        if (box.decoration case BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, :final colors)))
+          colors.first.withValues(alpha: 1),
+    ];
+    expect(veils, contains(VjodSection.accueil.tint));
   });
 
   testWidgets('sans rangée à porter, bas quitte la bannière', (tester) async {
