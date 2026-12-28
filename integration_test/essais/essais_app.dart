@@ -230,7 +230,9 @@ Future<void> _parcours() async {
         if (attendu != null && !await guette(find.textContaining(attendu, findRichText: true), 20)) {
           defauts.add('$ici : « ${attendu.pattern} » ne s’affiche pas');
         }
-        // Une fenêtre du jour par-dessus : ce n'est pas l'écran qu'on voit.
+        // Une fenêtre du jour par-dessus : ce n'est pas l'écran qu'on voit. La
+        // carte du 13 revient un moment après l'ouverture.
+        await ecarte(2);
         if (aEcarter.evaluate().isNotEmpty) {
           defauts.add('$ici : une fenêtre couvre l’écran');
         }
@@ -239,7 +241,9 @@ Future<void> _parcours() async {
         }
         await attends(4000);
         await photo('${f.nom}-${e.key}');
-        if (find.text('Réessayer').evaluate().isNotEmpty) {
+        // Sans Ma TV dans le faux serveur, Replay le dit et propose de réessayer.
+        if (e.key != 'replay' &&
+            find.text('Réessayer').evaluate().isNotEmpty) {
           defauts.add('$ici : l’écran propose de réessayer');
         }
 
@@ -277,7 +281,8 @@ Future<void> _parcours() async {
             '$ici : ${places.length} places pour 8 touches, sélection perdue $perdue fois',
           );
           if (perdue > 0) defauts.add('$ici : sélection perdue $perdue fois');
-          if (places.length < 3)
+          // La recherche vide n'a que son champ, les favoris qu'une affiche.
+          if (places.length < 3 && !const ['recherche', 'favoris'].contains(e.key))
             defauts.add(
               '$ici : la télécommande bouge à peine (${places.length} places)',
             );
