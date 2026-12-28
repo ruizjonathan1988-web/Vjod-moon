@@ -46,14 +46,16 @@ class GameCartridge extends StatelessWidget {
               child: plain ? ColoredBox(color: vjodInk) : image(color: vjodInk),
             ),
           if (plain) const Positioned.fill(child: ColoredBox(color: Color(0xFF0D0E12))),
+          // Des clés fixes : le liseré vient et part sans recharger la jaquette.
           Positioned(
+            key: const ValueKey('jaquette'),
             left: r.left * w,
             top: r.top * h,
             width: r.width * w,
             height: r.height * h,
             child: ClipRect(child: label),
           ),
-          if (!plain) Positioned.fill(child: image()),
+          if (!plain) Positioned.fill(key: const ValueKey('coque'), child: image()),
         ],
       );
     },

@@ -34,7 +34,7 @@ class VjodConsoleBar extends StatelessWidget {
     final from = node.rect;
     FocusNode? best;
     for (final n in node.nearestScope?.traversalDescendants ?? const <FocusNode>[]) {
-      if (n.rect.top < from.bottom - 1 || _isSeeAll(n)) continue;
+      if (n.rect.top < from.bottom - 1 || _isSeeAll(n) || !_onPage(n, node)) continue;
       if (best == null) {
         best = n;
         continue;
@@ -47,6 +47,13 @@ class VjodConsoleBar extends StatelessWidget {
     if (best == null) return KeyEventResult.ignored;
     best.requestFocus();
     return KeyEventResult.handled;
+  }
+
+  /// Dans la page de Jeux, pas dans le menu posé à gauche.
+  static bool _onPage(FocusNode n, FocusNode bar) {
+    final page = bar.context?.findAncestorWidgetOfExactType<VjodConsoleBarPage>();
+    return page == null ||
+        identical(n.context?.findAncestorWidgetOfExactType<VjodConsoleBarPage>(), page);
   }
 
   /// « Tout voir » est au-dessus de sa rangée : les jeux d'abord.
@@ -63,6 +70,8 @@ class VjodConsoleBar extends StatelessWidget {
         children: [
           for (final (i, c) in consoles.indexed)
             Padding(
+              // Une console qui arrive avant elle ne lui prend pas la sélection.
+              key: ValueKey(c.key),
               padding: EdgeInsets.only(left: i == 0 ? 0 : 9 * s),
               child: Builder(
                 builder: (chip) => Semantics(
@@ -115,4 +124,13 @@ class VjodConsoleBar extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// La page que trie la ligne des consoles : Bas y reste.
+class VjodConsoleBarPage extends StatelessWidget {
+  final Widget child;
+  const VjodConsoleBarPage({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) => child;
 }
