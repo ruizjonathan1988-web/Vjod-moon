@@ -402,8 +402,11 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     );
   }
 
+  /// Après une première lecture ratée, appuyer relit au lieu de trier.
+  bool get _canSort => !_libraryFailed || _libraryMore;
+
   void _pickFilter(int i) {
-    if (i == _serverFilter && i == _filter && !_libraryFailed) {
+    if (i == _serverFilter && i == _filter && _canSort) {
       // Déjà choisi : appuyer encore propose le tri.
       unawaited(_pickSort());
       return;
@@ -588,6 +591,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     final picked = await showVjodActionSheet(
       context,
       title: _sortWord,
+      current: _librarySort.name,
       actions: [
         for (final sort in ServerLibrarySort.values)
           VjodSheetAction(
@@ -714,9 +718,11 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     // Combien de titres a le serveur : un mot discret, pas un bouton.
     final count = _filter == _serverFilter && _library != null && _libraryTotal > 1
         ? Text(
-            '$_libraryTotal ${(widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toLowerCase()}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            [
+              '$_libraryTotal ${(widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toLowerCase()}',
+              // Un autre ordre que d'habitude se dit, quand la place le permet.
+              if (width >= 600 && _librarySort != ServerLibrarySort.recent) _sortName(_librarySort),
+            ].join(' · '),
             style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 18 * s),
           )
         : null;
@@ -724,7 +730,8 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       scale: s,
       options: [for (final f in pills) names[f]],
       selected: pills.indexOf(_filter),
-      menu: _serverFilter,
+      menu: _canSort ? _serverFilter : null,
+      menuHint: _sortWord,
       onSelect: (i) => _pickFilter(pills[i]),
     );
     final more = VjodFocusable(
@@ -748,9 +755,19 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
               children: [
                 Row(
                   children: [
-                    title,
+                    // En gros texte, le titre et le nombre rétrécissent
+                    // ensemble : rien n'est coupé.
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [title, SizedBox(width: 12 * s), ?count],
+                        ),
+                      ),
+                    ),
                     SizedBox(width: 12 * s),
-                    Expanded(child: count ?? const SizedBox.shrink()),
                     more,
                   ],
                 ),

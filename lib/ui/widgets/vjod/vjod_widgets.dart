@@ -1431,8 +1431,9 @@ class VjodSegmented extends StatelessWidget {
   final double scale;
 
   /// Le choix qui, une fois pris, ouvre un menu quand on appuie encore : une
-  /// petite flèche le dit.
+  /// petite flèche le dit, et [menuHint] le lit à voix haute.
   final int? menu;
+  final String? menuHint;
 
   const VjodSegmented({
     super.key,
@@ -1442,6 +1443,7 @@ class VjodSegmented extends StatelessWidget {
     this.focusNodes,
     this.scale = 1,
     this.menu,
+    this.menuHint,
   });
 
   static TextStyle _labelStyle(double scale) =>
@@ -1465,7 +1467,10 @@ class VjodSegmented extends StatelessWidget {
         runSpacing: 4 * s,
         children: [
           for (final (i, o) in options.indexed)
-            VjodFocusable(
+            Semantics(
+              selected: i == menu ? i == selected : null,
+              hint: i == menu && i == selected ? menuHint : null,
+              child: VjodFocusable(
               touchTarget: true,
               focusNode: focusNodes?.elementAtOrNull(i),
               onTap: () => onSelect(i),
@@ -1499,6 +1504,7 @@ class VjodSegmented extends StatelessWidget {
                   ),
                 );
               },
+            ),
             ),
         ],
       ),

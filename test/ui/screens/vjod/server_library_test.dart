@@ -124,14 +124,24 @@ void main() {
     }
   }
 
-  Future<void> open(WidgetTester tester, {bool tv = false, Size size = const Size(700, 900)}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    bool tv = false,
+    Size size = const Size(700, 900),
+    String language = 'fr',
+    double text = 1,
+  }) async {
     tester.view
       ..physicalSize = size
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
-        locale: const Locale('fr'),
+        locale: Locale(language),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)),
+          child: child!,
+        ),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: CatalogueScreen(isTv: tv),
@@ -184,6 +194,7 @@ void main() {
     await settle(tester);
     expect(client.itemsApi.asked.last.sort, 'SortName');
     expect(find.byType(VjodShelfPoster), findsNWidgets(2));
+    expect(find.text('2 séries · De A à Z'), findsOneWidget);
     await tester.tap(find.text('Tout'));
     await settle(tester);
     expect(find.byIcon(Icons.arrow_drop_down_rounded), findsNothing, reason: '« Tout » ne se trie pas');
@@ -253,6 +264,47 @@ void main() {
     final plus = tester.getCenter(find.text('Plus')).dy;
     expect(plus, closeTo(tester.getCenter(find.text('FILMS')).dy, 12));
     expect(plus, lessThan(tester.getTopLeft(find.text('Sur le serveur')).dy));
+  });
+
+  check('téléphone, russe et très gros texte : rien ne déborde', (tester) async {
+    client.itemsApi.titles = {'': [for (var i = 0; i < 9; i++) _film(i)]};
+    await open(tester, size: const Size(344, 850), language: 'ru', text: 2);
+    await tester.tap(find.text('На сервере'));
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  check('à la télécommande, le tri s’ouvre sur celui en cours, même après une suite ratée', (tester) async {
+    PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic);
+    PlatformDetection.setTvMode(true);
+    addTearDown(() => PlatformDetection.setTvMode(false));
+    client.itemsApi.titles = {'': [for (var i = 0; i < 150; i++) _film(i)]};
+    await open(tester, size: const Size(1150, 647));
+    Focus.of(tester.element(find.text('Sur le serveur'))).requestFocus();
+    await tester.pump();
+    Future<void> ok() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester);
+    }
+
+    await ok();
+    await ok();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await ok();
+    expect(client.itemsApi.asked.last.sort, 'SortName');
+    final asked = client.itemsApi.asked.length;
+    // Rouvrir puis OK garde le même tri, sans rien relire.
+    await ok();
+    await ok();
+    expect(client.itemsApi.asked, hasLength(asked));
+
+    client.itemsApi.down = true;
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -2500));
+    await settle(tester);
+    expect(client.itemsApi.asked.last.start, 60);
+    await tester.tap(find.text('Sur le serveur'));
+    await settle(tester);
+    expect(find.text('Par année'), findsOneWidget);
   });
 
   check('« Tout » puis retour : la liste garde sa longueur', (tester) async {
