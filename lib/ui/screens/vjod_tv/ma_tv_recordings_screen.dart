@@ -18,6 +18,7 @@ import 'ma_tv_search_screen.dart';
 import 'ma_tv_widgets.dart';
 import '../../../util/vjod_text.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
+import '../../widgets/vjod/vjod_section.dart';
 
 String _tn(String fr, String en, String ru, String zh) =>
     vjodTextNow(fr: fr, en: en, ru: ru, zh: zh);
@@ -306,138 +307,141 @@ class _MaTvRecordingsScreenState extends State<MaTvRecordingsScreen> {
     final ready = d?.items.where((r) => !r.recording && !r.scheduled).toList() ?? const [];
     return Scaffold(
       backgroundColor: const Color(0xFF0B0B0D),
-      body: SafeArea(
-        child: Stack(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(28, 20, 28, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Text(_tn('Enregistrements', 'Recordings', 'Записи', '录像'),
-                          style: const TextStyle(color: MaTvColors.ink, fontSize: 26, fontWeight: FontWeight.w700)),
-                      const SizedBox(width: 14),
-                      if (d != null)
-                        Expanded(
-                          child: Text(
-                            [
-                              if (d.used > 0) '${_size(d.used)} ${_tn('utilisés', 'used', 'занято', '已用')}',
-                              if (d.free != null) '${_size(d.free!)} ${_tn('libres', 'free', 'свободно', '可用')}',
-                              _tn('effacés après %d jours sauf « gardés »', 'deleted after %d days unless “kept”', 'удаляются через %d дн., кроме «сохранённых»', '%d 天后删除（“保留”的除外）').replaceFirst('%d', '${d.keepDays}'),
-                            ].join(' · '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: MaTvColors.mute, fontSize: 14),
-                          ),
-                        )
-                      else
-                        const Spacer(),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _tn('Ma TV enregistre sur la seedbox : la télé peut rester éteinte. Pour enregistrer une émission, MENU sur la chaîne ou OK sur une émission à venir dans la grille.', 'Ma TV records on the seedbox: the TV can stay off. To record a programme, MENU on the channel or OK on an upcoming programme in the guide.', 'Ma TV пишет на сидбокс: телевизор можно выключить. Чтобы записать передачу — МЕНЮ на канале или OK на будущей передаче в сетке.', 'Ma TV 在种子盒上录制：电视可以关着。要录制节目，在频道上按菜单，或在节目表中对即将播出的节目按确定。'),
-                    style: const TextStyle(color: MaTvColors.faint, fontSize: 13),
-                  ),
-                  const SizedBox(height: 14),
-                  Expanded(
-                    child: d == null
-                        ? Center(
-                            child: _failed
-                                ? Text(_tn('Ma TV ne répond pas, réessaie dans un instant.', 'Ma TV isn’t responding, try again in a moment.', 'Ma TV не отвечает, попробуй чуть позже.', 'Ma TV 无响应，请稍后再试。'),
-                                    style: const TextStyle(color: MaTvColors.mute, fontSize: 16))
-                                : const CircularProgressIndicator(strokeWidth: 2),
+      body: VjodSectionPage(
+        VjodSection.direct,
+        child: SafeArea(
+          child: Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(28, 20, 28, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Text(_tn('Enregistrements', 'Recordings', 'Записи', '录像'),
+                            style: const TextStyle(color: MaTvColors.ink, fontSize: 26, fontWeight: FontWeight.w700)),
+                        const SizedBox(width: 14),
+                        if (d != null)
+                          Expanded(
+                            child: Text(
+                              [
+                                if (d.used > 0) '${_size(d.used)} ${_tn('utilisés', 'used', 'занято', '已用')}',
+                                if (d.free != null) '${_size(d.free!)} ${_tn('libres', 'free', 'свободно', '可用')}',
+                                _tn('effacés après %d jours sauf « gardés »', 'deleted after %d days unless “kept”', 'удаляются через %d дн., кроме «сохранённых»', '%d 天后删除（“保留”的除外）').replaceFirst('%d', '${d.keepDays}'),
+                              ].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: MaTvColors.mute, fontSize: 14),
+                            ),
                           )
-                        : ListView(
-                            children: [
-                              _FocusRow(
-                                autofocus: true,
-                                onTap: _manual,
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.more_time_rounded, color: MaTvColors.accent),
-                                    const SizedBox(width: 14),
-                                    Text(_tn('Programmer une plage horaire', 'Plan a time slot', 'Запланировать интервал', '安排时段录制'),
-                                        style: const TextStyle(color: MaTvColors.ink, fontSize: 16, fontWeight: FontWeight.w600)),
-                                  ],
-                                ),
-                              ),
-                              _FocusRow(
-                                onTap: () {
-                                  setState(() => _skipAds = !_skipAds);
-                                  unawaited(MaTvAdSkipSetting.set(_skipAds));
-                                },
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.fast_forward_rounded, color: MaTvColors.accent),
-                                    const SizedBox(width: 14),
-                                    Expanded(
-                                      child: Text(_tn('Sauter les pubs tout seul', 'Skip ads automatically', 'Пропускать рекламу автоматически', '自动跳过广告'),
+                        else
+                          const Spacer(),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _tn('Ma TV enregistre sur la seedbox : la télé peut rester éteinte. Pour enregistrer une émission, MENU sur la chaîne ou OK sur une émission à venir dans la grille.', 'Ma TV records on the seedbox: the TV can stay off. To record a programme, MENU on the channel or OK on an upcoming programme in the guide.', 'Ma TV пишет на сидбокс: телевизор можно выключить. Чтобы записать передачу — МЕНЮ на канале или OK на будущей передаче в сетке.', 'Ma TV 在种子盒上录制：电视可以关着。要录制节目，在频道上按菜单，或在节目表中对即将播出的节目按确定。'),
+                      style: const TextStyle(color: MaTvColors.faint, fontSize: 13),
+                    ),
+                    const SizedBox(height: 14),
+                    Expanded(
+                      child: d == null
+                          ? Center(
+                              child: _failed
+                                  ? Text(_tn('Ma TV ne répond pas, réessaie dans un instant.', 'Ma TV isn’t responding, try again in a moment.', 'Ma TV не отвечает, попробуй чуть позже.', 'Ma TV 无响应，请稍后再试。'),
+                                      style: const TextStyle(color: MaTvColors.mute, fontSize: 16))
+                                  : const CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : ListView(
+                              children: [
+                                _FocusRow(
+                                  autofocus: true,
+                                  onTap: _manual,
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.more_time_rounded, color: MaTvColors.accent),
+                                      const SizedBox(width: 14),
+                                      Text(_tn('Programmer une plage horaire', 'Plan a time slot', 'Запланировать интервал', '安排时段录制'),
                                           style: const TextStyle(color: MaTvColors.ink, fontSize: 16, fontWeight: FontWeight.w600)),
-                                    ),
-                                    Text(_skipAds ? _tn('Oui', 'Yes', 'Да', '是') : _tn('Non', 'No', 'Нет', '否'),
-                                        style: TextStyle(color: _skipAds ? MaTvColors.good : MaTvColors.mute, fontSize: 15)),
-                                  ],
-                                ),
-                              ),
-                              if (running.isNotEmpty) ...[
-                                _header(_tn('En cours', 'Recording now', 'Идёт запись', '录制中')),
-                                for (final r in running) _row(r, now),
-                              ],
-                              if (planned.isNotEmpty) ...[
-                                _header(_tn('Programmés', 'Planned', 'Запланировано', '已安排')),
-                                for (final r in planned) _row(r, now),
-                              ],
-                              _header(_tn('Enregistrés', 'Recorded', 'Записано', '已录制')),
-                              if (ready.isEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: Text(_tn('Rien pour le moment.', 'Nothing yet.', 'Пока ничего.', '暂时没有。'), style: const TextStyle(color: MaTvColors.mute, fontSize: 15)),
-                                ),
-                              for (final r in ready) _row(r, now),
-                              if (d.rules.isNotEmpty) ...[
-                                _header(_tn('Séries suivies', 'Followed series', 'Отслеживаемые', '追踪的节目')),
-                                for (final rule in d.rules)
-                                  _FocusRow(
-                                    onTap: () => _ruleActions(rule),
-                                    child: Row(
-                                      children: [
-                                        const Icon(Icons.repeat_rounded, color: MaTvColors.mute, size: 22),
-                                        const SizedBox(width: 14),
-                                        Expanded(
-                                          child: Text(rule.title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(color: MaTvColors.ink, fontSize: 16)),
-                                        ),
-                                        Text(rule.channelName, style: const TextStyle(color: MaTvColors.mute, fontSize: 14)),
-                                      ],
-                                    ),
+                                    ],
                                   ),
+                                ),
+                                _FocusRow(
+                                  onTap: () {
+                                    setState(() => _skipAds = !_skipAds);
+                                    unawaited(MaTvAdSkipSetting.set(_skipAds));
+                                  },
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.fast_forward_rounded, color: MaTvColors.accent),
+                                      const SizedBox(width: 14),
+                                      Expanded(
+                                        child: Text(_tn('Sauter les pubs tout seul', 'Skip ads automatically', 'Пропускать рекламу автоматически', '自动跳过广告'),
+                                            style: const TextStyle(color: MaTvColors.ink, fontSize: 16, fontWeight: FontWeight.w600)),
+                                      ),
+                                      Text(_skipAds ? _tn('Oui', 'Yes', 'Да', '是') : _tn('Non', 'No', 'Нет', '否'),
+                                          style: TextStyle(color: _skipAds ? MaTvColors.good : MaTvColors.mute, fontSize: 15)),
+                                    ],
+                                  ),
+                                ),
+                                if (running.isNotEmpty) ...[
+                                  _header(_tn('En cours', 'Recording now', 'Идёт запись', '录制中')),
+                                  for (final r in running) _row(r, now),
+                                ],
+                                if (planned.isNotEmpty) ...[
+                                  _header(_tn('Programmés', 'Planned', 'Запланировано', '已安排')),
+                                  for (final r in planned) _row(r, now),
+                                ],
+                                _header(_tn('Enregistrés', 'Recorded', 'Записано', '已录制')),
+                                if (ready.isEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Text(_tn('Rien pour le moment.', 'Nothing yet.', 'Пока ничего.', '暂时没有。'), style: const TextStyle(color: MaTvColors.mute, fontSize: 15)),
+                                  ),
+                                for (final r in ready) _row(r, now),
+                                if (d.rules.isNotEmpty) ...[
+                                  _header(_tn('Séries suivies', 'Followed series', 'Отслеживаемые', '追踪的节目')),
+                                  for (final rule in d.rules)
+                                    _FocusRow(
+                                      onTap: () => _ruleActions(rule),
+                                      child: Row(
+                                        children: [
+                                          const Icon(Icons.repeat_rounded, color: MaTvColors.mute, size: 22),
+                                          const SizedBox(width: 14),
+                                          Expanded(
+                                            child: Text(rule.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(color: MaTvColors.ink, fontSize: 16)),
+                                          ),
+                                          Text(rule.channelName, style: const TextStyle(color: MaTvColors.mute, fontSize: 14)),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                                const SizedBox(height: 24),
                               ],
-                              const SizedBox(height: 24),
-                            ],
-                          ),
-                  ),
-                ],
-              ),
-            ),
-            if (_toast != null)
-              Positioned(
-                bottom: 28,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                    decoration: BoxDecoration(color: MaTvColors.panel, borderRadius: BorderRadius.circular(22)),
-                    child: Text(_toast!, style: const TextStyle(color: MaTvColors.ink, fontSize: 15)),
-                  ),
+                            ),
+                    ),
+                  ],
                 ),
               ),
-          ],
+              if (_toast != null)
+                Positioned(
+                  bottom: 28,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                      decoration: BoxDecoration(color: MaTvColors.panel, borderRadius: BorderRadius.circular(22)),
+                      child: Text(_toast!, style: const TextStyle(color: MaTvColors.ink, fontSize: 15)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -590,73 +594,76 @@ class _MaTvManualRecordScreenState extends State<MaTvManualRecordScreen> {
     final end = _start.add(_length);
     return Scaffold(
       backgroundColor: const Color(0xFF0B0B0D),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(28, 24, 28, 24),
-              children: [
-                Text(_tn('Programmer une plage', 'Plan a slot', 'Запланировать интервал', '安排时段'),
-                    style: const TextStyle(color: MaTvColors.ink, fontSize: 26, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 18),
-                _FocusRow(
-                  autofocus: true,
-                  onTap: _pickChannel,
-                  child: Row(
-                    children: [
-                      SizedBox(width: 90, child: Text(_tn('Chaîne', 'Channel', 'Канал', '频道'), style: const TextStyle(color: MaTvColors.mute, fontSize: 15))),
-                      if (_channel != null) ...[
-                        MaTvLogo(url: _channel!.logo, name: _channel!.name, size: 30),
-                        const SizedBox(width: 10),
-                      ],
-                      Expanded(
-                        child: Text(
-                          _channel == null ? _tn('Choisir une chaîne…', 'Choose a channel…', 'Выбери канал…', '选择频道…') : '${_channel!.number} ${_channel!.name}',
-                          style: TextStyle(
-                            color: _channel == null ? MaTvColors.accent : MaTvColors.ink,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
+      body: VjodSectionPage(
+        VjodSection.direct,
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(28, 24, 28, 24),
+                children: [
+                  Text(_tn('Programmer une plage', 'Plan a slot', 'Запланировать интервал', '安排时段'),
+                      style: const TextStyle(color: MaTvColors.ink, fontSize: 26, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 18),
+                  _FocusRow(
+                    autofocus: true,
+                    onTap: _pickChannel,
+                    child: Row(
+                      children: [
+                        SizedBox(width: 90, child: Text(_tn('Chaîne', 'Channel', 'Канал', '频道'), style: const TextStyle(color: MaTvColors.mute, fontSize: 15))),
+                        if (_channel != null) ...[
+                          MaTvLogo(url: _channel!.logo, name: _channel!.name, size: 30),
+                          const SizedBox(width: 10),
+                        ],
+                        Expanded(
+                          child: Text(
+                            _channel == null ? _tn('Choisir une chaîne…', 'Choose a channel…', 'Выбери канал…', '选择频道…') : '${_channel!.number} ${_channel!.name}',
+                            style: TextStyle(
+                              color: _channel == null ? MaTvColors.accent : MaTvColors.ink,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
+                        const Icon(Icons.search_rounded, color: MaTvColors.mute),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _stepper(_tn('Jour', 'Day', 'День', '日期'), maTvDay(_start, now), [
+                    ('− 1 ${_tn('jour', 'day', 'день', '天')}', () => _shift(const Duration(days: -1))),
+                    ('+ 1 ${_tn('jour', 'day', 'день', '天')}', () => _shift(const Duration(days: 1))),
+                  ]),
+                  _stepper(_tn('Début', 'Start', 'Начало', '开始'), maTvTime(_start), [
+                    ('− 1 h', () => _shift(const Duration(hours: -1))),
+                    ('− 5 min', () => _shift(const Duration(minutes: -5))),
+                    ('+ 5 min', () => _shift(const Duration(minutes: 5))),
+                    ('+ 1 h', () => _shift(const Duration(hours: 1))),
+                  ]),
+                  _stepper(_tn('Durée', 'Length', 'Длительность', '时长'), '$_lengthLabel  (${_tn('fin', 'end', 'конец', '结束')} ${maTvTime(end)})', [
+                    ('− 15 min', () => _resize(const Duration(minutes: -15))),
+                    ('+ 15 min', () => _resize(const Duration(minutes: 15))),
+                  ]),
+                  const SizedBox(height: 18),
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(_error!, style: const TextStyle(color: MaTvColors.live, fontSize: 15)),
+                    ),
+                  Row(
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _busy ? null : _save,
+                        icon: const Icon(Icons.fiber_manual_record_rounded, color: MaTvColors.live),
+                        label: Text(_channel == null ? _tn('Choisir la chaîne', 'Choose the channel', 'Выбрать канал', '选择频道') : _tn('Programmer', 'Plan', 'Запланировать', '安排')),
                       ),
-                      const Icon(Icons.search_rounded, color: MaTvColors.mute),
+                      const SizedBox(width: 12),
+                      OutlinedButton(onPressed: () => Navigator.of(context).pop(), child: Text(_tn('Annuler', 'Cancel', 'Отмена', '取消'))),
                     ],
                   ),
-                ),
-                const SizedBox(height: 8),
-                _stepper(_tn('Jour', 'Day', 'День', '日期'), maTvDay(_start, now), [
-                  ('− 1 ${_tn('jour', 'day', 'день', '天')}', () => _shift(const Duration(days: -1))),
-                  ('+ 1 ${_tn('jour', 'day', 'день', '天')}', () => _shift(const Duration(days: 1))),
-                ]),
-                _stepper(_tn('Début', 'Start', 'Начало', '开始'), maTvTime(_start), [
-                  ('− 1 h', () => _shift(const Duration(hours: -1))),
-                  ('− 5 min', () => _shift(const Duration(minutes: -5))),
-                  ('+ 5 min', () => _shift(const Duration(minutes: 5))),
-                  ('+ 1 h', () => _shift(const Duration(hours: 1))),
-                ]),
-                _stepper(_tn('Durée', 'Length', 'Длительность', '时长'), '$_lengthLabel  (${_tn('fin', 'end', 'конец', '结束')} ${maTvTime(end)})', [
-                  ('− 15 min', () => _resize(const Duration(minutes: -15))),
-                  ('+ 15 min', () => _resize(const Duration(minutes: 15))),
-                ]),
-                const SizedBox(height: 18),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Text(_error!, style: const TextStyle(color: MaTvColors.live, fontSize: 15)),
-                  ),
-                Row(
-                  children: [
-                    FilledButton.icon(
-                      onPressed: _busy ? null : _save,
-                      icon: const Icon(Icons.fiber_manual_record_rounded, color: MaTvColors.live),
-                      label: Text(_channel == null ? _tn('Choisir la chaîne', 'Choose the channel', 'Выбрать канал', '选择频道') : _tn('Programmer', 'Plan', 'Запланировать', '安排')),
-                    ),
-                    const SizedBox(width: 12),
-                    OutlinedButton(onPressed: () => Navigator.of(context).pop(), child: Text(_tn('Annuler', 'Cancel', 'Отмена', '取消'))),
-                  ],
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

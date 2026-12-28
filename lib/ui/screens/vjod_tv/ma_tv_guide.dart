@@ -15,6 +15,7 @@ import '../../../util/focus/remote_list_nav.dart';
 import 'ma_tv_recordings_screen.dart';
 import 'ma_tv_widgets.dart';
 import '../../../util/vjod_text.dart';
+import '../../widgets/vjod/vjod_section.dart';
 
 String _tn(String fr, String en, String ru, String zh) =>
     vjodTextNow(fr: fr, en: en, ru: ru, zh: zh);
@@ -346,34 +347,38 @@ class _MaTvGuideScreenState extends State<MaTvGuideScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: widget.overPicture ? const Color(0xC70B0B0D) : const Color(0xFF0B0B0D),
-      body: Focus(
-        focusNode: _focus,
-        autofocus: true,
-        onKeyEvent: _onKey,
-        child: SafeArea(
-          child: GestureDetector(
-            onHorizontalDragEnd: (d) => _swipeTime(d.primaryVelocity ?? 0),
-            child: MaTvGuideView(
-            channels: _chans,
-            programsOf: _rowPrograms,
-            row: _row,
-            cursor: _cursor,
-            windowStart: _win,
-            now: _now,
-            categoryLabel: widget.categoryLabel,
-            favorites: _favorites,
-            controller: _rows,
-            toast: _toast,
-            recordings: _recordings,
-            onTapProgram: (row, p) {
-              setState(() {
-                _row = row;
-                _cursor = p.start.isBefore(_win) ? _win : p.start;
-              });
-              _choose();
-            },
-            onBackToNow: _win.isAtSameMomentAs(maTvHalfHour(_now)) ? null : _backToNow,
-          ),
+      body: VjodSectionPage(
+        // Par-dessus une chaîne qui joue, l'image reste visible.
+        widget.overPicture ? null : VjodSection.direct,
+        child: Focus(
+          focusNode: _focus,
+          autofocus: true,
+          onKeyEvent: _onKey,
+          child: SafeArea(
+            child: GestureDetector(
+              onHorizontalDragEnd: (d) => _swipeTime(d.primaryVelocity ?? 0),
+              child: MaTvGuideView(
+              channels: _chans,
+              programsOf: _rowPrograms,
+              row: _row,
+              cursor: _cursor,
+              windowStart: _win,
+              now: _now,
+              categoryLabel: widget.categoryLabel,
+              favorites: _favorites,
+              controller: _rows,
+              toast: _toast,
+              recordings: _recordings,
+              onTapProgram: (row, p) {
+                setState(() {
+                  _row = row;
+                  _cursor = p.start.isBefore(_win) ? _win : p.start;
+                });
+                _choose();
+              },
+              onBackToNow: _win.isAtSameMomentAs(maTvHalfHour(_now)) ? null : _backToNow,
+            ),
+            ),
           ),
         ),
       ),
