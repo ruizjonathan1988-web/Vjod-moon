@@ -508,6 +508,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       _adRetry = Timer(const Duration(minutes: 1), () => unawaited(_loadAds()));
       return;
     }
+    _recKnown = true;
     final rec = all.items.where((r) => r.id == id).firstOrNull;
     if (rec == null) return;
     _rec = rec;
@@ -521,6 +522,9 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
 
   /// L'enregistrement lu, pour savoir quand il a été vu (« Zéro spoiler »).
   MaTvRecording? _rec;
+
+  /// Ma TV a dit où en est l'enregistrement (fini ou en cours).
+  bool _recKnown = false;
 
   void _checkSeen() {
     final rec = _rec;
@@ -783,7 +787,12 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     // En pause, la même place renvoyée effacerait l'avance prise ailleurs.
     if ((_pos - _savedPos).abs() < const Duration(seconds: 5)) return;
     final at = _pos;
-    unawaited(IptvProgressStore.save(w, at, _engine.durationKnown ? _dur : Duration.zero).then((ok) {
+    // Ma TV compte un replay vu à 85 % : trop tôt pour un enregistrement, et
+    // tant qu'il se fait encore (ou qu'on ne le sait pas) il n'a pas de fin.
+    // Sans la durée, elle garde la place telle quelle.
+    final notOver = w.isRecording &&
+        (_recGoing || !_recKnown || (watchedToTheEnd('replay', at, _dur) && !watchedToTheEnd('rec', at, _dur)));
+    unawaited(IptvProgressStore.save(w, at, _engine.durationKnown && !notOver ? _dur : Duration.zero).then((ok) {
       // Un envoi raté se refait au passage suivant.
       if (ok) _savedPos = at;
     }));
@@ -863,7 +872,11 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       DateTime.now(),
       finished: _engine.durationKnown &&
           !_recGoing &&
-          watchedToTheEnd(widget.watch?.kind ?? (_cu == null ? null : 'replay'), _pos, _dur),
+          watchedToTheEnd(
+            (widget.watch?.isRecording ?? false) ? 'rec' : widget.watch?.kind ?? (_cu == null ? null : 'replay'),
+            _pos,
+            _dur,
+          ),
       sure: _answered,
     );
   }

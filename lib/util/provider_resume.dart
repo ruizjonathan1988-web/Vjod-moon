@@ -43,8 +43,9 @@ Duration? bestResume({KeptPlace? local, IptvProgress? remote}) {
 }
 
 /// Regardé jusqu'au bout, comme Ma TV le décide (`finished` dans vod.py).
-/// [kind] : `movie`, `series` ou `replay` ; null pour un enregistrement, dont
-/// seule la dernière minute compte.
+/// [kind] : `movie`, `series` ou `replay` ; `rec` pour un enregistrement, qui
+/// dure trois minutes de plus que l'émission (`MARGIN_AFTER` dans record.py) ;
+/// null quand on ne sait pas, et seule la dernière minute compte.
 bool watchedToTheEnd(String? kind, Duration position, Duration duration) {
   if (duration <= Duration.zero) return false;
   final left = duration - position;
@@ -52,6 +53,7 @@ bool watchedToTheEnd(String? kind, Duration position, Duration duration) {
   Duration atMost(Duration d) => d < duration ~/ 4 ? d : duration ~/ 4;
   return switch (kind) {
     null => left <= atMost(const Duration(minutes: 1)),
+    'rec' => watchedToTheEnd('replay', position, duration) && left <= const Duration(minutes: 5),
     'series' || 'replay' => part >= 0.85 || left <= atMost(const Duration(minutes: 3)),
     _ => part >= 0.9 || left <= atMost(const Duration(minutes: 8)),
   };
