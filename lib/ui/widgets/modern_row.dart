@@ -72,6 +72,15 @@ class ModernCardExpansion {
   final pressedKey = ValueNotifier<String?>(null);
   final hoveredKey = ValueNotifier<String?>(null);
   final settledKey = ValueNotifier<String?>(null);
+  /// La souris sur un titre et la sélection sur un autre de la même rangée :
+  /// un seul résumé, celui de la souris, sinon les deux se couvrent. Les clés
+  /// finissent par « :rangée ».
+  bool showsDetails(String key) {
+    final hovered = hoveredKey.value;
+    if (hovered == null || hovered == key) return true;
+    return hovered.split(':').last != key.split(':').last;
+  }
+
   late final Listenable listenable = Listenable.merge([
     pressedKey,
     hoveredKey,

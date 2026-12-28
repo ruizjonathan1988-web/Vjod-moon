@@ -8,6 +8,7 @@ import 'package:moonfin/ui/widgets/bounded_network_image.dart';
 import 'package:moonfin/ui/widgets/games/game_cartridge.dart';
 import 'package:moonfin/ui/widgets/games/vjod_game_art.dart';
 import 'package:moonfin/ui/widgets/media_card.dart';
+import 'package:moonfin/ui/widgets/modern_row.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_title_kind.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_wide_card.dart';
 
@@ -44,6 +45,15 @@ void main() {
     final seeAll = _item('Folder', {'FilterType': vjodFilterType});
     expect(VjodTitleKind.allSeries([_item('Series'), seeAll]), isTrue);
     expect(VjodTitleKind.allSeries([seeAll]), isFalse);
+  });
+
+  test('la souris et la sélection n’écrivent pas deux résumés l’un sur l’autre', () {
+    final expansion = ModernCardExpansion();
+    expect(expansion.showsDetails('s:a:3'), isTrue);
+    expansion.hoveredKey.value = 's:b:3';
+    expect(expansion.showsDetails('s:a:3'), isFalse);
+    expect(expansion.showsDetails('s:b:3'), isTrue);
+    expect(expansion.showsDetails('s:a:4'), isTrue, reason: 'une autre rangée');
   });
 
   Widget card(VjodTitleKind? kind, {required bool chosen, double plank = 0, double ratio = 2 / 3}) =>

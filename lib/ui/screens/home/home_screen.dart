@@ -2805,7 +2805,7 @@ class _ContentRowsState extends State<_ContentRows>
     required double v2FocusedWidth,
     required bool useSeriesThumbs,
   }) {
-    if (!mounted || PlatformDetection.useMobileUi) return;
+    if (!mounted || PlatformDetection.useMobileUi || _keepsUpright) return;
 
     if (_v2FocusPrefetchedUrls.length > 800) {
       _v2FocusPrefetchedUrls.clear();
@@ -4772,6 +4772,11 @@ class _ContentRowsState extends State<_ContentRows>
   bool _fullScreenRowsEnabled(UserPreferences prefs) =>
       !PlatformDetection.useMobileUi &&
       prefs.get(UserPreferences.fullScreenRows);
+
+  /// Chez VJOD, l'affiche choisie reste debout, avec sa lumière, au-dessus de
+  /// ses notes et de son résumé. Dans les autres thèmes, elle s'ouvre en large ;
+  /// au doigt aussi, où ce texte n'a que la largeur de la carte.
+  static bool get _keepsUpright => _vjodTheme && !PlatformDetection.useMobileUi;
 
   double _v2MetadataBudgetFor(HomeRow row, UserPreferences prefs) =>
       row.rowType == HomeRowType.libraryTiles
@@ -6761,8 +6766,9 @@ class _ContentRowsState extends State<_ContentRows>
           late final double ar;
           late final double width;
           late final String? imageUrl;
-          final canUseExpandedV2Card =
+          final showsV2Details =
               isRowsV2 && effectiveV2Focused && !row.isAudio && !isModernMyMediaStatic;
+          final canUseExpandedV2Card = showsV2Details && !_keepsUpright;
 
           if (isRowsV2) {
             if (isModernMyMediaStatic) {
@@ -6919,7 +6925,7 @@ class _ContentRowsState extends State<_ContentRows>
             } else if (showUserRatings && userRating.isNotEmpty) {
               cardSubtitle = userRating;
             } else {
-              cardSubtitle = (canUseExpandedV2Card &&
+              cardSubtitle = (showsV2Details &&
                       row.id != 'radarr_calendar' &&
                       row.id != 'sonarr_calendar' &&
                       row.id != 'merged_calendar')
@@ -6986,7 +6992,9 @@ class _ContentRowsState extends State<_ContentRows>
                     focusColor: (row.rowType == HomeRowType.genres && row.id == 'genres')
                         ? ThemeRegistry.active.borders.focusBorder.color
                         : focusColor,
-                    cardFocusExpansion: _isHomeRowsStyleV2() ? false : cardExpansion && !showPreviewVideo,
+                    cardFocusExpansion: _isHomeRowsStyleV2() && !(isRowsV2 && _keepsUpright)
+                        ? false
+                        : cardExpansion && !showPreviewVideo,
                     externalIsFocused: effectiveV2Focused,
                     suppressImageFocusBorder: showPreviewVideo,
                     suppressFocusGlow: suppressFocusGlow,
@@ -7060,7 +7068,12 @@ class _ContentRowsState extends State<_ContentRows>
                       card: previewWrappedCard,
                       prefs: prefs,
                       details: effectiveV2Focused
-                          ? _buildV2ExtendedSection(
+                          ? SelectorBuilder<bool>(
+                              listenable: _v2Expansion.listenable,
+                              select: () => !_keepsUpright || _v2Expansion.showsDetails(previewKey),
+                              builder: (_, shown) => !shown
+                                  ? const SizedBox.shrink()
+                                  : _buildV2ExtendedSection(
                               item,
                               // Ratings are cached under the global item key,
                               // so look them up without the row index.
@@ -7078,6 +7091,7 @@ class _ContentRowsState extends State<_ContentRows>
                                 trailingInset: _kHomeRowTrailingInset,
                               ),
                               isAudioRow: row.isAudio,
+                            ),
                             )
                           : null,
                     );
