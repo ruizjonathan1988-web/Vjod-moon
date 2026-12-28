@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:moonfin/ui/navigation/destinations.dart';
 import 'package:moonfin/ui/navigation/direct_arrival.dart';
 import 'package:moonfin/ui/theme/app_theme.dart' as theme_pkg;
+import 'package:moonfin/util/platform_detection.dart';
 import 'package:moonfin/util/vjod_light.dart';
 
 /// Après l'ouverture, l'Accueil d'une petite box se montre d'un coup : ni
@@ -12,6 +15,7 @@ import 'package:moonfin/util/vjod_light.dart';
 void main() {
   tearDown(() {
     VjodLight.debugOverride = null;
+    PlatformDetection.setTvMode(false);
     DirectArrival.prepare('');
   });
 
@@ -82,6 +86,43 @@ void main() {
     router.go(Destinations.home);
     expect((await midway(tester, Destinations.home)).$1, lessThan(1));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('une box qui n’est pas en marche allégée aussi, et l’Accueil '
+      'garde son état quand sa page est redessinée', (tester) async {
+    VjodLight.debugOverride = false;
+    PlatformDetection.setTvMode(true);
+    final router = await open(tester);
+
+    DirectArrival.goHome(tester.element(find.text('page ${Destinations.startup}')));
+
+    expect(await midway(tester, Destinations.home), (1.0, 1.0));
+    final before = tester.element(find.text('page ${Destinations.home}'));
+    router.push('/autre');
+    await tester.pumpAndSettle();
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(tester.element(find.text('page ${Destinations.home}')), same(before));
+    expect(await midway(tester, Destinations.home), (1.0, 1.0));
+  });
+
+  test('tous les écrans d’avant l’Accueil y vont directement', () {
+    final screens = [
+      ...Directory('lib/ui/screens/auth').listSync(),
+      ...Directory('lib/ui/screens/setup').listSync(),
+    ].whereType<File>();
+    expect(screens, isNotEmpty);
+    for (final screen in screens) {
+      expect(
+        screen.readAsStringSync(),
+        isNot(contains('.go(Destinations.home)')),
+        reason: '${screen.path} : passer par DirectArrival.goHome',
+      );
+    }
+    expect(
+      File('lib/ui/screens/auth/startup_screen.dart').readAsStringSync(),
+      contains('DirectArrival.prepare(location);'),
+    );
   });
 
   testWidgets('un appareil rapide garde son fondu', (tester) async {

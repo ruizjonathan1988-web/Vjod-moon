@@ -1,10 +1,11 @@
 import 'package:flutter/widgets.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../util/platform_detection.dart';
 import '../../util/vjod_light.dart';
 import 'destinations.dart';
 
-/// Après l'ouverture de VJOD, l'Accueil se montre d'un coup sur une box et sur
+/// Après l'ouverture de VJOD ou le choix du profil, l'Accueil se montre d'un coup sur une box et sur
 /// un petit appareil. Le fondu et le zoom de la page entière redessinent tout
 /// l'écran à chaque image, au moment où l'Accueil se construit et reçoit ses
 /// affiches : c'est là que ça saccadait. Les autres changements de page gardent
@@ -16,7 +17,14 @@ abstract final class DirectArrival {
   /// premier changement.
   static final _routes = Expando<bool>();
 
-  /// Appelé par l'écran de lancement, juste avant d'aller à [location].
+  /// Va à l'Accueil depuis un écran d'avant l'Accueil (profil, connexion,
+  /// premiers réglages).
+  static void goHome(BuildContext context) {
+    prepare(Destinations.home);
+    context.go(Destinations.home);
+  }
+
+  /// À appeler juste avant d'aller à [location].
   static void prepare(String location) {
     _pending = location == Destinations.home &&
         (PlatformDetection.isTV || VjodLight.on);
