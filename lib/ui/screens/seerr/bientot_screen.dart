@@ -89,6 +89,9 @@ class _BientotScreenState extends State<BientotScreen> {
   bool _sportFailed = false;
   int _filter = 0;
 
+  /// Une réponse est attendue : une page vide ne dit pas encore « rien ».
+  bool _loading = false, _sportLoading = false;
+
   late final arr.SportarrClient? _arr =
       GetIt.instance.isRegistered<arr.SportarrClient>() ? GetIt.instance<arr.SportarrClient>() : null;
   bool get _sportOn => (_arr?.isConfigured ?? false) && sportTabVisible();
@@ -106,6 +109,7 @@ class _BientotScreenState extends State<BientotScreen> {
   Future<void> _loadSport() async {
     final client = _arr;
     if (client == null || !_sportOn) return;
+    _sportLoading = true;
     try {
       final events = await client.upcoming();
       final today = DateTime.now();
@@ -114,9 +118,11 @@ class _BientotScreenState extends State<BientotScreen> {
         for (final e in events)
           if (!e.date.isBefore(start)) _Coming.sport(e),
       ];
+      _sportLoading = false;
       if (mounted) setState(() => _sport = list);
     } catch (e) {
       debugPrint('[Bientot] Sportarr: $e');
+      _sportLoading = false;
       if (mounted) setState(() => _sportFailed = true);
     }
   }
@@ -134,6 +140,7 @@ class _BientotScreenState extends State<BientotScreen> {
   }
 
   Future<void> _load() async {
+    _loading = true;
     try {
       final repo = await GetIt.instance.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
@@ -168,12 +175,18 @@ class _BientotScreenState extends State<BientotScreen> {
       all.sort((a, b) => a.date.compareTo(b.date));
       if (!mounted) return;
       setState(() {
+        _loading = false;
         _all = all;
         _failed = pages.contains(null);
       });
     } catch (e) {
       debugPrint('[Bientot] Failed to load upcoming titles: $e');
-      if (mounted) setState(() => _failed = true);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
+      }
     }
   }
 
@@ -331,6 +344,29 @@ class _BientotScreenState extends State<BientotScreen> {
               },
             ),
           ],
+          if (shown.isEmpty && missing == null)
+            Padding(
+              padding: EdgeInsets.only(top: 24 * s),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: (_loading && _filter != 3) ||
+                        (_sportLoading && (_filter == 0 || _filter == 3))
+                    ? const CircularProgressIndicator()
+                    : Text(
+                        vjodText(
+                          context,
+                          fr: 'Rien à venir pour le moment.',
+                          en: 'Nothing coming up right now.',
+                          ru: 'Пока ничего не ожидается.',
+                          zh: '目前没有即将上映的内容。',
+                        ),
+                        style: TextStyle(
+                          color: vjodInk.withValues(alpha: 0.6),
+                          fontSize: 16 * s,
+                        ),
+                      ),
+              ),
+            ),
           if (missing != null)
             Padding(
               padding: EdgeInsets.only(top: 24 * s),
