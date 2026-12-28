@@ -29,11 +29,25 @@ enum VjodShelfKind {
   double cardWidth,
   double minGap,
 ) {
-  final columns = ((width + minGap) / (cardWidth + minGap)).floor().clamp(1, 24);
+  // Une largeur calculée pour tomber juste peut donner 2,9999999 colonnes.
+  final columns = ((width + minGap) / (cardWidth + minGap) + 1e-6)
+      .floor()
+      .clamp(1, 24);
   final gap = columns < 2
       ? 0.0
       : (width - columns * cardWidth) / (columns - 1);
   return (columns: columns, gap: gap < 0 ? 0 : gap);
+}
+
+/// La largeur d'affiche pour un écran étroit : un peu plus petite quand cela
+/// en fait tenir une de plus par ligne. Sans cela, deux affiches se collent
+/// aux bords d'un téléphone avec un grand trou au milieu.
+double vjodShelfNarrowCard(double width, double cardWidth, double minGap) {
+  final fit = vjodShelfFit(width, cardWidth, minGap);
+  if (fit.gap < cardWidth / 2) return cardWidth;
+  final more = fit.columns + 1;
+  final tighter = (width - (more - 1) * minGap) / more;
+  return tighter >= cardWidth * 0.78 ? tighter.floorToDouble() : cardWidth;
 }
 
 /// Des affiches rangées sur autant d'étagères qu'il en faut, dans une
