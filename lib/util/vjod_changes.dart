@@ -17,7 +17,7 @@ class VjodRelease {
 const vjodReleases = <VjodRelease>[
   VjodRelease('6.0', [
     'Nouveau dessin pour le menu, l’Accueil, En route, le Direct et les Réglages. Les réglages se cherchent.',
-    'Accueil : les films sont dans un cadre, les séries en coffret sur leur tablette, les jeux de « Reprendre » dans la coque de leur console. Le titre choisi prend la couleur de son onglet.',
+    'Accueil : les films sont dans un cadre, les séries en coffret sur leur tablette, les jeux de « Reprendre » dans la coque de leur console. Le titre choisi prend la couleur de son onglet et garde son affiche debout, avec ses notes et son résumé dessous.',
     'Films : une grille de cadres, cinq par ligne sur grand écran et trois sur téléphone, avec un halo doré sur le film choisi. Les titres tiennent sur deux lignes.',
     'Films : la touche bas ne saute plus la dernière rangée ni « Voir plus ».',
     'Séries : des étagères plus sobres, avec une seule lumière, sous la série choisie.',
