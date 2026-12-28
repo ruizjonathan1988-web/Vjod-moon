@@ -331,6 +331,12 @@ void main() {
     await tester.tap(find.text('Suggestions'));
     await settle(tester);
     expect(find.text('Film 1'), findsNothing);
+    // Retour fait la même chose, sans quitter la page.
+    await tester.tap(find.text('Toute ma bibliothèque'));
+    await settle(tester);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('Film 1'), findsNothing);
     expect(find.text('Toute ma bibliothèque'), findsOneWidget);
   });
 

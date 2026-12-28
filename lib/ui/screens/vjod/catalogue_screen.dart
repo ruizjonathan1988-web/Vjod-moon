@@ -650,16 +650,24 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColorScheme.background,
-      body: NavigationLayout(
-        activeRoute: Destinations.catalogue,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            VjodFicheGlow(series: widget.isTv),
-            LayoutBuilder(builder: _buildBody),
-          ],
+    // Mode simple : Retour ramène aux suggestions avant de quitter la page.
+    final inLibrary = vjodSimpleMode() && _filter == _serverFilter;
+    return PopScope(
+      canPop: !inLibrary,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && inLibrary) _pickFilter(0);
+      },
+      child: Scaffold(
+        backgroundColor: AppColorScheme.background,
+        body: NavigationLayout(
+          activeRoute: Destinations.catalogue,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              VjodFicheGlow(series: widget.isTv),
+              LayoutBuilder(builder: _buildBody),
+            ],
+          ),
         ),
       ),
     );
