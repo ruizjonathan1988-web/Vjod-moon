@@ -175,10 +175,21 @@ void main() {
     await settle(tester);
     expect(client.itemsApi.asked.last.sort, startsWith('DateCreated'));
     expect(client.itemsApi.asked.last.types, ['Series']);
+    // Le tri n'encombre pas la page : il est dans « Plus ».
+    expect(find.text('De A à Z'), findsNothing);
+    await tester.tap(find.text('Plus'));
+    await settle(tester);
+    await tester.tap(find.text('Trier · Ajouts récents'));
+    await settle(tester);
     await tester.tap(find.text('De A à Z'));
     await settle(tester);
     expect(client.itemsApi.asked.last.sort, 'SortName');
     expect(find.byType(VjodShelfPoster), findsNWidgets(2));
+    await tester.tap(find.text('Tout'));
+    await settle(tester);
+    await tester.tap(find.text('Plus'));
+    await settle(tester);
+    expect(find.textContaining('Trier'), findsNothing, reason: '« Tout » ne se trie pas');
   });
 
   check('sans Seerr, la bibliothèque s’affiche quand même', (tester) async {
@@ -213,7 +224,7 @@ void main() {
     expect(find.text('Rien sur le serveur pour le moment.'), findsOneWidget);
   });
 
-  check('à la télécommande : du filtre au tri, puis aux films', (tester) async {
+  check('à la télécommande : du filtre aux films, rangée après rangée', (tester) async {
     PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic);
     PlatformDetection.setTvMode(true);
     addTearDown(() => PlatformDetection.setTvMode(false));
@@ -225,9 +236,6 @@ void main() {
     await settle(tester);
     bool on<T extends Widget>() =>
         FocusManager.instance.primaryFocus!.context!.findAncestorWidgetOfExactType<T>() != null;
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-    await settle(tester);
-    expect(on<VjodFilmFrame>(), isFalse, reason: 'les tris d’abord');
     // Flèche gardée : chaque rangée, sans rester bloqué en bas d’une page.
     for (var i = 0; i < 20; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -244,6 +252,10 @@ void main() {
     await settle(tester);
     expect(tester.takeException(), isNull);
     expect(find.text('9 films'), findsOneWidget);
+    // « Plus » sur la ligne du titre, les filtres dessous, puis les affiches.
+    final plus = tester.getCenter(find.text('Plus')).dy;
+    expect(plus, closeTo(tester.getCenter(find.text('FILMS')).dy, 12));
+    expect(plus, lessThan(tester.getTopLeft(find.text('Sur le serveur')).dy));
   });
 
   check('« Tout » puis retour : la liste garde sa longueur', (tester) async {

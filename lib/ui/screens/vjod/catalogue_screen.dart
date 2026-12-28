@@ -571,13 +571,42 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     _open(item);
   }
 
-  /// « Plus » : les filtres qu'on ne voit pas et la bibliothèque entière.
+  String _sortName(ServerLibrarySort sort) => switch (sort) {
+    ServerLibrarySort.recent => vjodText(context, fr: 'Ajouts récents', en: 'Recently added', ru: 'Недавние', zh: '最近添加'),
+    ServerLibrarySort.name => vjodText(context, fr: 'De A à Z', en: 'A to Z', ru: 'По алфавиту', zh: '按名称'),
+    ServerLibrarySort.rating => vjodText(context, fr: 'Mieux notés', en: 'Top rated', ru: 'По оценке', zh: '评分最高'),
+    ServerLibrarySort.year => vjodText(context, fr: 'Par année', en: 'By year', ru: 'По году', zh: '按年份'),
+  };
+
+  String get _sortWord => vjodText(context, fr: 'Trier', en: 'Sort', ru: 'Сортировка', zh: '排序');
+
+  Future<void> _pickSort() async {
+    final picked = await showVjodActionSheet(
+      context,
+      title: _sortWord,
+      actions: [
+        for (final sort in ServerLibrarySort.values)
+          VjodSheetAction(
+            sort.name,
+            sort == _librarySort ? Icons.check_rounded : Icons.sort_rounded,
+            _sortName(sort),
+          ),
+      ],
+    );
+    if (!mounted || picked == null) return;
+    _sortLibrary(ServerLibrarySort.values.byName(picked));
+  }
+
+  /// « Plus » : le tri de « Sur le serveur », les filtres qu'on ne voit pas et
+  /// la bibliothèque entière.
   Future<void> _more(List<String> names, String wholeLibrary) async {
     final library = widget.libraryRoute;
     final picked = await showVjodActionSheet(
       context,
       title: AppLocalizations.of(context).more,
       actions: [
+        if (_filter == _serverFilter)
+          VjodSheetAction('sort', Icons.sort_rounded, '$_sortWord · ${_sortName(_librarySort)}'),
         VjodSheetAction('$_tvFilter', Icons.live_tv_rounded, names[_tvFilter]),
         VjodSheetAction('$_soonFilter', Icons.calendar_month_outlined, names[_soonFilter]),
         VjodSheetAction('$_askFilter', Icons.add_rounded, names[_askFilter]),
@@ -585,6 +614,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       ],
     );
     if (!mounted || picked == null) return;
+    if (picked == 'sort') return _pickSort();
     if (picked == 'library' && library != null) {
       unawaited(context.push(library));
       return;
@@ -677,54 +707,86 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     ];
     final pills = cataloguePills(_filter);
 
+    final title = Text(
+      (widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toUpperCase(),
+      style: vjodDisplay(48 * s),
+    );
+    // Combien de titres a le serveur : un mot discret, pas un bouton.
+    final count = _filter == _serverFilter && _library != null && _libraryTotal > 1
+        ? Text(
+            '$_libraryTotal ${(widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toLowerCase()}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 18 * s),
+          )
+        : null;
+    final filters = VjodSegmented(
+      scale: s,
+      options: [for (final f in pills) names[f]],
+      selected: pills.indexOf(_filter),
+      onSelect: (i) => _pickFilter(pills[i]),
+    );
+    final more = VjodFocusable(
+      onTap: () => unawaited(_more(names, wholeLibrary)),
+      builder: (context, focused) => VjodButton(
+        label: l10n.more,
+        icon: Icons.more_horiz_rounded,
+        compact: true,
+        ringed: focused,
+        scale: s,
+        onTap: () => unawaited(_more(names, wholeLibrary)),
+      ),
+    );
     final header = Padding(
       padding: EdgeInsets.fromLTRB(left, top, left, 16 * s),
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 20 * s,
-        runSpacing: 10,
-        children: [
-          Text(
-            (widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toUpperCase(),
-            style: vjodDisplay(48 * s),
-          ),
-          if (!simple) ...[
-            // Largeur bornée : sur un écran étroit les filtres passent à la
-            // ligne au lieu de sortir de l'écran.
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: width - 2 * left),
-              child: VjodSegmented(
-                scale: s,
-                options: [for (final f in pills) names[f]],
-                selected: pills.indexOf(_filter),
-                onSelect: (i) => _pickFilter(pills[i]),
-              ),
+      child: !simple && width < 600
+          // Sur un téléphone, « Plus » se range à droite du titre : une seule
+          // rangée de boutons au-dessus des affiches.
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    title,
+                    SizedBox(width: 12 * s),
+                    Expanded(child: count ?? const SizedBox.shrink()),
+                    more,
+                  ],
+                ),
+                const SizedBox(height: 10),
+                filters,
+              ],
+            )
+          : Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 20 * s,
+              runSpacing: 10,
+              children: [
+                title,
+                if (!simple) ...[
+                  // Largeur bornée : sur un écran étroit les filtres passent à
+                  // la ligne au lieu de sortir de l'écran.
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: width - 2 * left),
+                    child: filters,
+                  ),
+                  more,
+                  // Au bout : il arrive sans pousser les boutons.
+                  ?count,
+                ] else if (library != null)
+                  VjodFocusable(
+                    onTap: () => context.push(library),
+                    builder: (context, focused) => VjodButton(
+                      label: wholeLibrary,
+                      icon: Icons.video_library_outlined,
+                      compact: true,
+                      ringed: focused,
+                      scale: s,
+                      onTap: () => context.push(library),
+                    ),
+                  ),
+              ],
             ),
-            VjodFocusable(
-              onTap: () => unawaited(_more(names, wholeLibrary)),
-              builder: (context, focused) => VjodButton(
-                label: l10n.more,
-                icon: Icons.more_horiz_rounded,
-                compact: true,
-                ringed: focused,
-                scale: s,
-                onTap: () => unawaited(_more(names, wholeLibrary)),
-              ),
-            ),
-          ] else if (library != null)
-            VjodFocusable(
-              onTap: () => context.push(library),
-              builder: (context, focused) => VjodButton(
-                label: wholeLibrary,
-                icon: Icons.video_library_outlined,
-                compact: true,
-                ringed: focused,
-                scale: s,
-                onTap: () => context.push(library),
-              ),
-            ),
-        ],
-      ),
     );
 
     Widget content;
@@ -934,29 +996,6 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         }
       } else if (_filter == _serverFilter) {
         final library = _library;
-        children.add(Wrap(
-          spacing: 20 * s,
-          runSpacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            VjodSegmented(
-              scale: s,
-              options: [
-                vjodText(context, fr: 'Ajouts récents', en: 'Recently added', ru: 'Недавние', zh: '最近添加'),
-                vjodText(context, fr: 'De A à Z', en: 'A to Z', ru: 'По алфавиту', zh: '按名称'),
-                vjodText(context, fr: 'Mieux notés', en: 'Top rated', ru: 'По оценке', zh: '评分最高'),
-                vjodText(context, fr: 'Par année', en: 'By year', ru: 'По году', zh: '按年份'),
-              ],
-              selected: _librarySort.index,
-              onSelect: (i) => _sortLibrary(ServerLibrarySort.values[i]),
-            ),
-            if (library != null && _libraryTotal > 1)
-              Text(
-                '$_libraryTotal ${(widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toLowerCase()}',
-                style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 18 * s),
-              ),
-          ],
-        ));
         final failed = !_libraryFailed
             ? null
             : note(VjodRetry(
