@@ -108,4 +108,52 @@ void main() {
     expect(homeRowTopAir(wanted: 20, extent: 500, needed: 510), 0);
     expect(homeRowTopAir(wanted: -5, extent: 500, needed: 0), 0);
   });
+
+  // À la télécommande, la rangée choisie prend de l'air au-dessus et
+  // au-dessous d'elle, mais sa place reste la même : 34 points débordaient.
+  for (final spare in [0.0, 6.0, 100.0]) {
+    testWidgets('la rangée choisie tient dans sa place ($spare de libre)', (
+      tester,
+    ) async {
+      const needed = 300.0;
+      final extent = needed + spare;
+      final topAir = homeRowTopAir(
+        wanted: spare * 0.1,
+        extent: extent,
+        needed: needed,
+      );
+      final air = homeRowFocusAir(
+        wanted: 20,
+        extent: extent,
+        topAir: topAir,
+        needed: needed,
+      );
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              height: extent,
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: air),
+                child: Padding(
+                  padding: EdgeInsets.only(top: topAir),
+                  child: const Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(height: 64),
+                      SizedBox(height: needed - 64),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(air, spare == 100 ? 20 : lessThan(3));
+    });
+  }
 }

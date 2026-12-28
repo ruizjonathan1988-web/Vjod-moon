@@ -213,3 +213,12 @@ double homeRowTopAir({
   required double extent,
   required double needed,
 }) => math.max(0.0, math.min(wanted, extent - needed));
+
+/// The air on each side of the row in use, [wanted] at most: the row's place
+/// does not grow with it, so it only takes what [topAir] and the content leave.
+double homeRowFocusAir({
+  required double wanted,
+  required double extent,
+  required double topAir,
+  required double needed,
+}) => math.max(0.0, math.min(wanted, (extent - topAir - needed) / 2));

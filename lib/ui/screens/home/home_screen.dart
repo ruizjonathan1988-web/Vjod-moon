@@ -5355,6 +5355,12 @@ class _ContentRowsState extends State<_ContentRows>
                       return itemWidget;
                     }
 
+                    final focusAir = homeRowFocusAir(
+                      wanted: _focusedRowExtraSpacing,
+                      extent: targetExtent,
+                      topAir: extraTopPadding,
+                      needed: _rowNeedsCache[rowIndex] ?? 0.0,
+                    );
                     final itemWidget = Padding(
                       padding: EdgeInsets.only(left: rowLeftInset),
                       child: ValueListenableBuilder<int?>(
@@ -5368,7 +5374,7 @@ class _ContentRowsState extends State<_ContentRows>
                                       !fullScreenRows &&
                                       !showInfoOverlay &&
                                       rowIndex == activeRowIndex)
-                                  ? _focusedRowExtraSpacing
+                                  ? focusAir
                                   : 0,
                             ),
                             child: ValueListenableBuilder<double>(
