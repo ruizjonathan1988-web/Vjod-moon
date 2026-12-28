@@ -245,6 +245,58 @@ void main() {
     expect(find.byKey(vjodWhatsNewOkKey), findsNothing);
   });
 
+  testWidgets('« ce qui change » à la télécommande : bas va jusqu’à la fin, OK ferme',
+      variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.macOS}),
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'vjod_seen_version': '5.90'});
+    const size = Size(960, 540);
+    await open(tester, size, maybeShowVjodWhatsNew);
+    final position = tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byKey(vjodWhatsNewListKey),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+    expect(position.maxScrollExtent, greaterThan(0));
+    // Une seule barre, y compris sur ordinateur.
+    expect(
+      find.ancestor(
+        of: find.byKey(vjodWhatsNewListKey),
+        matching: find.byType(Scrollbar),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(vjodWhatsNewListKey),
+        matching: find.byType(Scrollbar),
+      ),
+      findsNothing,
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(position.pixels, greaterThan(0));
+    // Pas plus d'un écran à la fois, sinon des lignes passent sans être vues.
+    expect(position.pixels, lessThan(position.viewportDimension));
+
+    for (var i = 0; i < 100 && position.extentAfter > 0; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+    }
+    expect(position.extentAfter, 0);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(position.extentAfter, greaterThan(0));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(vjodWhatsNewOkKey), findsNothing);
+  });
+
   for (final size in [const Size(1440, 900), const Size(360, 640)]) {
     testWidgets('ce qui change, ${size.width.round()} de large : une marge de chaque côté', (tester) async {
       await open(tester, size, maybeShowVjodWhatsNew);
