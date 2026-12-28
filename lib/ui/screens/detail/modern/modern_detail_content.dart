@@ -739,6 +739,9 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     _collectionFirstFocusNode.dispose();
     _seasonsFirstFocusNode.dispose();
     _vjodBelowFirst.dispose();
+    for (final node in _vjodSeasonNodes.values) {
+      node.dispose();
+    }
     _sourcesFocus.dispose();
     _episodesFirstFocusNode.dispose();
     _overviewFocusNode.dispose();
@@ -4922,6 +4925,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
             upTarget: _overviewFocusNode,
             autoPlay: widget.autoPlay,
             vjodFiche: _vjodBelow(item),
+            onShowEpisodes: _vjodGoToSeason,
             sourcesBeside: _sourcesBeside(context, item),
             onOpenSources: _sourcesFit(context, item)
                 ? () {
@@ -5540,6 +5544,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     modernStyle: true,
     vjodFiche: true,
     vjodSourcesOnly: true,
+    onShowEpisodes: _vjodGoToSeason,
     sourcesFocusNode: _sourcesFocus,
     onCloseSources: () {
       setState(() => _sourcesClosed = true);
@@ -6388,8 +6393,8 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
               label: l10n.vjodSeason(k),
               selected: k == current,
               focusNode: i == 0 && recap == null && (_vm.isSeerrOnly || _vm.iptvSeries == null)
-                  ? first
-                  : null,
+                  ? _vjodSeasonNodeOf(k, current, first)
+                  : _vjodSeasonNodeOf(k, current, null),
               onTap: () => setState(() => _vjodSeasonPick = k),
             ),
           for (final n in missing)
@@ -6448,13 +6453,47 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     );
   }
 
+  /// Un point d'arrêt par saison : la télécommande peut se poser sur celle qui
+  /// est choisie, dont la place change d'une version à l'autre.
+  final Map<int, FocusNode> _vjodSeasonNodes = {};
+  FocusNode? _vjodCurrentSeason;
+
+  FocusNode _vjodSeasonNodeOf(int season, int current, FocusNode? first) {
+    final node = first ??
+        (_vjodSeasonNodes[season] ??= FocusNode(debugLabel: 'vjodSeason$season'));
+    if (season == current) _vjodCurrentSeason = node;
+    return node;
+  }
+
+  /// Descend jusqu'à la saison choisie et y pose la télécommande.
+  void _vjodGoToSeason() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final node = _vjodCurrentSeason;
+      final target = node?.context;
+      if (!mounted || node == null || target == null) return;
+      // Au doigt, pas d'anneau de sélection.
+      if (FocusManager.instance.highlightMode == FocusHighlightMode.traditional) {
+        node.requestFocus();
+      }
+      unawaited(Scrollable.ensureVisible(
+        target,
+        alignment: 0.3,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+      ));
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   /// Montre la saison [season] dans la version de Ma TV qui l'a.
   Future<void> _vjodShowSeasonOf(XtreamTitle copy, int season) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final shown = await _vm.showIptvSeries(copy);
-    if (!mounted) return;
+    if (!mounted || shown == null) return;
     if (shown) {
       setState(() => _vjodSeasonPick = season);
+      _vjodGoToSeason();
     } else {
       messenger?.showSnackBar(const SnackBar(
         content: Text('Cette saison ne répond pas pour l\'instant. Réessaie dans un moment.'),

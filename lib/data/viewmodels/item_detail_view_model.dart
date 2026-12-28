@@ -626,8 +626,14 @@ class ItemDetailViewModel extends ChangeNotifier {
       _providerCopies = orderByLanguages(copies, currentProviderLanguages());
       notifyListeners();
       if (state.isTv) {
-        unawaited(_loadIptvEpisodes(catalog, _providerCopies.first, state));
-        unawaited(_loadOtherSeasons(catalog));
+        unawaited(_loadIptvEpisodes(
+          catalog,
+          _providerCopies.first,
+          state,
+          // Une version choisie entre-temps reste à l'écran.
+          stillWanted: () => _iptvSeries == null,
+        ));
+        unawaited(_loadOtherSeasons(catalog, shown: _providerCopies.first));
       }
       // In the background, as above: the copies are shown, the page need not
       // wait on Ma TV measuring each file.
@@ -638,23 +644,25 @@ class ItemDetailViewModel extends ChangeNotifier {
   }
 
   /// Les saisons et épisodes de la série Ma TV, dans la fiche comme ceux
-  /// du serveur. Rien ne change si le fournisseur ne répond pas (false).
-  Future<bool> _loadIptvEpisodes(
+  /// du serveur. Rien ne change si le fournisseur ne répond pas (false), ni
+  /// quand autre chose a été demandé depuis ([stillWanted], null).
+  Future<bool?> _loadIptvEpisodes(
     XtreamCatalog catalog,
     XtreamTitle series,
     SeerrMediaDetailState? state, {
     String quality = '',
     int? source,
     bool Function()? stillWanted,
+    bool needsPlace = false,
   }) async {
     try {
       final (info, place) = await (
         catalog.seriesInfo(series.id, quality: quality, source: source),
         IptvProgressStore.read('series', series.id, tmdb: series.tmdbId),
       ).wait;
-      if (_isDisposed || !(stillWanted?.call() ?? true)) return false;
+      if (_isDisposed || !(stillWanted?.call() ?? true)) return null;
       // Relus sans savoir où on en est, les épisodes perdraient leurs « vu ».
-      if (stillWanted != null && !place.answered) return false;
+      if (needsPlace && !place.answered) return false;
       final backdrop = state?.backdropPath;
       final items = iptvEpisodeItems(
         info,
@@ -674,7 +682,7 @@ class ItemDetailViewModel extends ChangeNotifier {
       return true;
     } catch (_) {
       // Le fournisseur ne répond pas : la fiche reste comme elle était.
-      return false;
+      return (stillWanted?.call() ?? true) ? false : null;
     }
   }
 
@@ -695,10 +703,12 @@ class ItemDetailViewModel extends ChangeNotifier {
 
   /// Lit en arrière-plan les saisons des autres versions : les langues du
   /// profil (toutes, s'il n'en a pas choisi), quatre versions au plus.
-  Future<void> _loadOtherSeasons(XtreamCatalog catalog) async {
+  Future<void> _loadOtherSeasons(XtreamCatalog catalog, {required XtreamTitle shown}) async {
+    if (_otherSeasonsAsked || _providerCopies.isEmpty) return;
+    _otherSeasonsAsked = true;
     final preferred = currentProviderLanguages();
     final others = _providerCopies
-        .skip(1)
+        .where((c) => c.id != shown.id)
         .where((c) => preferred.isEmpty || c.tag.isEmpty || isPreferredLanguage(c.tag, preferred))
         .take(4)
         .toList();
@@ -718,8 +728,10 @@ class ItemDetailViewModel extends ChangeNotifier {
   @visibleForTesting
   Future<void> readCopiesForTest(XtreamCatalog catalog, List<XtreamTitle> copies) {
     _providerCopies = copies;
-    return _loadOtherSeasons(catalog);
+    return _loadOtherSeasons(catalog, shown: copies.first);
   }
+
+  bool _otherSeasonsAsked = false;
 
   void _noteIptvSeasons(XtreamTitle copy, XtreamSeriesInfo info) {
     _iptvSeasonsOf[copy.id] = {
@@ -737,7 +749,7 @@ class ItemDetailViewModel extends ChangeNotifier {
     final series = _iptvSeries;
     final catalog = _providerCatalog;
     if (series == null || catalog == null) return;
-    final ask = ++_iptvRefresh;
+    final ask = ++_iptvRefresh, choice = _iptvChoice;
     await _loadIptvEpisodes(
       catalog,
       series,
@@ -745,24 +757,42 @@ class ItemDetailViewModel extends ChangeNotifier {
       quality: _iptvQuality,
       source: _iptvSource,
       // Relu depuis, ou une autre version affichée entre-temps.
-      stillWanted: () => ask == _iptvRefresh && identical(series, _iptvSeries),
+      stillWanted: () =>
+          ask == _iptvRefresh && choice == _iptvChoice && identical(series, _iptvSeries),
+      needsPlace: true,
     );
   }
 
   int _iptvRefresh = 0;
 
+  /// Le dernier choix de version : une réponse plus lente ne le remplace pas.
+  int _iptvChoice = 0;
+
   /// Une autre langue (ou qualité) de la série chez Ma TV : ses épisodes
   /// prennent place dans la fiche, au lieu d'ouvrir une page à part. Vaut
   /// aussi pour une série du serveur dont on choisit la version Ma TV.
-  Future<bool> showIptvSeries(XtreamTitle copy, {String quality = '', int? source}) async {
+  /// False quand elle ne répond pas, null quand un autre choix a suivi.
+  Future<bool?> showIptvSeries(XtreamTitle copy, {String quality = '', int? source}) async {
     final catalog = _providerCatalog ?? currentProviderCatalog();
     if (catalog == null) return false;
-    return _loadIptvEpisodes(catalog, copy, _seerr?.state, quality: quality, source: source);
+    final choice = ++_iptvChoice;
+    final shown = await _loadIptvEpisodes(
+      catalog,
+      copy,
+      _seerr?.state,
+      quality: quality,
+      source: source,
+      stillWanted: () => choice == _iptvChoice,
+    );
+    // Une série du serveur : ses autres versions n'ont pas encore été lues.
+    if (shown == true) unawaited(_loadOtherSeasons(catalog, shown: copy));
+    return shown;
   }
 
   /// Revient aux épisodes du serveur après avoir regardé ceux de Ma TV.
   Future<void> showServerEpisodes() async {
     if (_iptvSeries == null || _isSeerrOnly) return;
+    _iptvChoice++;
     _iptvSeries = null;
     _seriesEpisodes = const [];
     notifyListeners();

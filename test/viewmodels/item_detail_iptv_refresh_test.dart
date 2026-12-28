@@ -1,5 +1,6 @@
 // Les épisodes d'une série Ma TV, relus après une lecture : « vu » avance, et
 // une Ma TV muette n'efface rien.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -152,5 +153,33 @@ void main() {
     expect(vm.iptvCopyWithSeason(2)?.id, '10');
     expect(vm.iptvCopyWithSeason(1), isNull, reason: 'déjà dans la version affichée');
     expect(vm.iptvCopyWithSeason(3), isNull);
+  });
+
+  test('deux choix de suite : le dernier reste, même si le premier répond après', () async {
+    const other = XtreamTitle(
+      kind: XtreamKind.series, id: '10', name: 'The Islands', tag: 'EN', poster: '', extension: '',
+      searchKey: 'the islands', tmdbId: '42', //
+    );
+    final slow = Completer<void>();
+    await http.runWithClient(
+      () async {
+        final first = vm.showIptvSeries(_series);
+        expect(await vm.showIptvSeries(other), isTrue);
+        slow.complete();
+        expect(await first, isNull);
+      },
+      () => MockClient((r) async {
+        if (r.url.queryParameters['id'] == '9') await slow.future;
+        return http.Response(
+          jsonEncode({
+            'episodes': {
+              '1': [{'id': 'x', 'episode_num': 1, 'title': 'Un', 'season': 1}],
+            },
+          }),
+          200,
+        );
+      }),
+    );
+    expect(vm.iptvSeries?.id, '10');
   });
 }

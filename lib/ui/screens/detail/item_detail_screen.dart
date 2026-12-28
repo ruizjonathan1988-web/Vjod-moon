@@ -4740,6 +4740,9 @@ class DetailActionButtons extends StatefulWidget {
   /// lieu des boutons.
   final bool vjodSourcesOnly;
 
+  /// Amène aux saisons de la fiche, une version venant d'être choisie.
+  final VoidCallback? onShowEpisodes;
+
   /// Le volet est ouvert à côté : le bouton qui l'ouvre n'a pas lieu d'être.
   final bool sourcesBeside;
 
@@ -4776,6 +4779,7 @@ class DetailActionButtons extends StatefulWidget {
     this.playlistTracksOverride,
     this.vjodFiche = false,
     this.vjodSourcesOnly = false,
+    this.onShowEpisodes,
     this.sourcesBeside = false,
     this.onOpenSources,
     this.onCloseSources,
@@ -5969,6 +5973,8 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       // part. Celle-ci ne s'ouvre plus qu'en secours, fournisseur muet.
       unawaited(viewModel.showIptvSeries(copy, quality: q, source: source).then((shown) {
         if (!context.mounted) return;
+        // Un autre choix a suivi : c'est lui qui s'affiche.
+        if (shown == null) return;
         if (shown && browse) {
           _showEpisodes(copy);
           return;
@@ -6017,19 +6023,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(content: Text('Choisis ta saison et ton épisode$language.')),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final node = widget.downTarget;
-      final target = node?.context;
-      if (!mounted || node == null || target == null) return;
-      node.requestFocus();
-      unawaited(Scrollable.ensureVisible(
-        target,
-        alignment: 0.3,
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 200),
-      ));
-    });
+    widget.onShowEpisodes?.call();
   }
 
   /// The title's other languages at the provider, one button each beside the
@@ -6286,7 +6280,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
             ),
           );
       if (picked != null && context.mounted) {
-        open(picked.copy, picked.quality);
+        _openProviderCopy(context, picked.copy, picked.quality, chosen: true);
       }
     }
 
