@@ -15,6 +15,12 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('6.2', [
+    'Sous-titres décalés : avance ou recule jusqu’à 10 secondes à la fois. Pour un sous-titre en texte de ton serveur, ou téléchargé par Ma TV, tu peux aussi choisir la réplique que tu entends : ils se calent d’un coup.',
+    'Fiche d’une série hors de ton serveur : choisis ta saison et ton épisode. Une saison présente seulement dans une autre version de tes langues est proposée aussi.',
+    'En route, avec Ma TV à jour : un titre téléchargé mais refusé au rangement affiche « Pas rangé » et la raison. Un film téléchargé et déjà rangé passe en « Prêt » (sauf en 4K).',
+    'Grille, Mes émissions, Enregistrements et les pages d’une chaîne prennent la couleur de leur onglet (thème VJOD).',
+  ]),
   VjodRelease('6.1', [
     'Séries : la même distance des deux côtés de l’étagère.',
     'Sport, Accueil, rattrapage et liste des chaînes : avec le thème VJOD, la couleur de l’onglet descend du menu sur le haut de la page, au lieu de s’arrêter net.',
