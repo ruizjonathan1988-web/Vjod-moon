@@ -1430,6 +1430,10 @@ class VjodSegmented extends StatelessWidget {
   final List<FocusNode?>? focusNodes;
   final double scale;
 
+  /// Le choix qui, une fois pris, ouvre un menu quand on appuie encore : une
+  /// petite flèche le dit.
+  final int? menu;
+
   const VjodSegmented({
     super.key,
     required this.options,
@@ -1437,6 +1441,7 @@ class VjodSegmented extends StatelessWidget {
     required this.onSelect,
     this.focusNodes,
     this.scale = 1,
+    this.menu,
   });
 
   static TextStyle _labelStyle(double scale) =>
@@ -1477,11 +1482,20 @@ class VjodSegmented extends StatelessWidget {
                     borderRadius: BorderRadius.circular(999),
                     boxShadow: vjodFocusRing(s * 0.6, on: focused),
                   ),
-                  child: Text(
-                    o,
-                    style: _labelStyle(s).copyWith(
-                      color: on ? vjodPage : vjodInk,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          o,
+                          style: _labelStyle(s).copyWith(
+                            color: on ? vjodPage : vjodInk,
+                          ),
+                        ),
+                      ),
+                      if (on && i == menu)
+                        Icon(Icons.arrow_drop_down_rounded, size: 22 * s, color: vjodPage),
+                    ],
                   ),
                 );
               },

@@ -175,11 +175,10 @@ void main() {
     await settle(tester);
     expect(client.itemsApi.asked.last.sort, startsWith('DateCreated'));
     expect(client.itemsApi.asked.last.types, ['Series']);
-    // Le tri n'encombre pas la page : il est dans « Plus ».
+    // Le tri n'encombre pas la page : une flèche, et un second appui.
     expect(find.text('De A à Z'), findsNothing);
-    await tester.tap(find.text('Plus'));
-    await settle(tester);
-    await tester.tap(find.text('Trier · Ajouts récents'));
+    expect(find.byIcon(Icons.arrow_drop_down_rounded), findsOneWidget);
+    await tester.tap(find.text('Sur le serveur'));
     await settle(tester);
     await tester.tap(find.text('De A à Z'));
     await settle(tester);
@@ -187,9 +186,7 @@ void main() {
     expect(find.byType(VjodShelfPoster), findsNWidgets(2));
     await tester.tap(find.text('Tout'));
     await settle(tester);
-    await tester.tap(find.text('Plus'));
-    await settle(tester);
-    expect(find.textContaining('Trier'), findsNothing, reason: '« Tout » ne se trie pas');
+    expect(find.byIcon(Icons.arrow_drop_down_rounded), findsNothing, reason: '« Tout » ne se trie pas');
   });
 
   check('sans Seerr, la bibliothèque s’affiche quand même', (tester) async {

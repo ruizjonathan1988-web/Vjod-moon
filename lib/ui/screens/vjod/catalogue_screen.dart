@@ -403,9 +403,13 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   }
 
   void _pickFilter(int i) {
-    final again = i == _filter;
+    if (i == _serverFilter && i == _filter && !_libraryFailed) {
+      // Déjà choisi : appuyer encore propose le tri.
+      unawaited(_pickSort());
+      return;
+    }
     setState(() => _filter = i);
-    if (i == _serverFilter && (!again || _libraryFailed)) unawaited(_loadLibrary());
+    if (i == _serverFilter) unawaited(_loadLibrary());
     if (i == _tvFilter || i == 0) unawaited(_loadTv());
     if (i == _soonFilter) unawaited(_loadUpcoming());
     if (_failed) _retry();
@@ -597,16 +601,13 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     _sortLibrary(ServerLibrarySort.values.byName(picked));
   }
 
-  /// « Plus » : le tri de « Sur le serveur », les filtres qu'on ne voit pas et
-  /// la bibliothèque entière.
+  /// « Plus » : les filtres qu'on ne voit pas et la bibliothèque entière.
   Future<void> _more(List<String> names, String wholeLibrary) async {
     final library = widget.libraryRoute;
     final picked = await showVjodActionSheet(
       context,
       title: AppLocalizations.of(context).more,
       actions: [
-        if (_filter == _serverFilter)
-          VjodSheetAction('sort', Icons.sort_rounded, '$_sortWord · ${_sortName(_librarySort)}'),
         VjodSheetAction('$_tvFilter', Icons.live_tv_rounded, names[_tvFilter]),
         VjodSheetAction('$_soonFilter', Icons.calendar_month_outlined, names[_soonFilter]),
         VjodSheetAction('$_askFilter', Icons.add_rounded, names[_askFilter]),
@@ -614,7 +615,6 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       ],
     );
     if (!mounted || picked == null) return;
-    if (picked == 'sort') return _pickSort();
     if (picked == 'library' && library != null) {
       unawaited(context.push(library));
       return;
@@ -724,6 +724,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       scale: s,
       options: [for (final f in pills) names[f]],
       selected: pills.indexOf(_filter),
+      menu: _serverFilter,
       onSelect: (i) => _pickFilter(pills[i]),
     );
     final more = VjodFocusable(
