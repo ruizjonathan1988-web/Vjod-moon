@@ -9203,7 +9203,9 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     if (pick.leaves) appRouter.go(Destinations.home);
     final result = await viewModel.deleteFromServer(pick.id);
     if (result.ok) homeRefreshBus.requestNowOrAfterNavigation();
-    if (!pick.leaves && result.ok && mounted) unawaited(viewModel.load());
+    if (!pick.leaves && result.ok && mounted) {
+      unawaited(viewModel.reloadAfterSeasonDeleted(pick.id));
+    }
     final activeContext = appRouter.routerDelegate.navigatorKey.currentContext;
     if (activeContext == null || !activeContext.mounted) return;
     final out = ScaffoldMessenger.of(activeContext);
@@ -15520,8 +15522,12 @@ Future<void> _quickRequest(
   bool is4k = false,
 }) async {
   final l10n = AppLocalizations.of(context);
-  await seerr.submitRequest(is4k: is4k);
-  if (!context.mounted || seerr.state.requestError != null) return;
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  final sent = await seerr.submitRequest(is4k: is4k);
+  if (!sent && overlay != null) {
+    showSeerrRequestOutcome(overlay, l10n, seerr, sent: false);
+  }
+  if (!sent || !context.mounted) return;
   // A remote can't reach the card, but the page's own primary button turns
   // into Cancel Request, so the way back is still one press away there.
   final touch = PlatformDetection.useMobileUi;

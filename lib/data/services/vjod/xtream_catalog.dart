@@ -1033,13 +1033,27 @@ class XtreamCatalog {
   /// Posters' answers, by `kind:tmdb` (an empty list for a title Ma TV lacks).
   final _byTmdbRemote = <String, List<XtreamTitle>>{};
   final _askedTmdb = <String>{};
+
+  /// Quand Ma TV a répondu qu'elle n'avait pas ce titre. Elle a pu le recevoir
+  /// depuis : passé [absentFor], on lui redemande.
+  final _absentAt = <String, DateTime>{};
+
+  @visibleForTesting
+  static const absentFor = Duration(minutes: 15);
   final _pendingTmdb = <XtreamKind, Set<String>>{};
   Timer? _tmdbTimer;
 
   List<XtreamTitle> _copiesNowRemote(XtreamKind kind, String tmdbId) {
     final key = '${kind.name}:$tmdbId';
     final known = _byTmdbRemote[key];
-    if (known != null) return known;
+    final absentAt = _absentAt[key];
+    if (absentAt != null && clock.now().difference(absentAt) >= absentFor) {
+      _absentAt.remove(key);
+      _byTmdbRemote.remove(key);
+      _askedTmdb.remove(key);
+    } else if (known != null) {
+      return known;
+    }
     if (_askedTmdb.add(key)) {
       (_pendingTmdb[kind] ??= <String>{}).add(tmdbId);
       // The posters of a row ask together, in one request.
@@ -1063,12 +1077,19 @@ class XtreamCatalog {
             'kind': kind.name,
             'ids': part.join(','),
           });
+          // Une réponse illisible ne dit pas que les titres manquent.
+          if (answer is! Map) throw const FormatException('Ma TV : réponse illisible');
           for (final id in part) {
-            final copies = answer is Map ? _titlesOf(answer[id]) : const <XtreamTitle>[];
+            final copies = _titlesOf(answer[id]);
             _byTmdbRemote['${kind.name}:$id'] = copies;
-            if (copies.isNotEmpty) found = true;
+            if (copies.isEmpty) {
+              _absentAt['${kind.name}:$id'] = clock.now();
+            } else {
+              found = true;
+            }
           }
-        } catch (_) {
+        } catch (e) {
+          vjodLogError('Catalogue Ma TV : affiches', e);
           // Asked again the next time these posters show.
           for (final id in part) {
             _askedTmdb.remove('${kind.name}:$id');

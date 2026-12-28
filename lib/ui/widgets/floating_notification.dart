@@ -19,7 +19,19 @@ class FloatingNotification {
     IconData icon = Icons.notifications_active_outlined,
   }) {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
-    if (overlay == null) return;
+    if (overlay != null) showIn(overlay, title, body, onTap, icon: icon);
+  }
+
+  /// La même chose, dans un [overlay] pris d'avance : la page qui a lancé une
+  /// action peut être fermée quand la réponse arrive.
+  static void showIn(
+    OverlayState overlay,
+    String title,
+    String body,
+    VoidCallback? onTap, {
+    IconData icon = Icons.notifications_active_outlined,
+  }) {
+    if (!overlay.mounted) return;
 
     late OverlayEntry entry;
     entry = OverlayEntry(

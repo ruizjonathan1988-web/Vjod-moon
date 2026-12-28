@@ -126,6 +126,29 @@ Map<String, Object?> _statusEntry(
 };
 
 void main() {
+  test('populaires : une réponse sans liste est une panne', () async {
+    final (client, fake) = _client();
+    fake.answers['GET $_api/request/software/catalog/popular'] = (200, {'error': 'x'});
+    await expectLater(client.popular(_snes), throwsA(isA<GameRequestsException>()));
+    await expectLater(client.popularEverywhere([_snes]), throwsA(isA<GameRequestsException>()));
+  });
+
+  test('une panne du serveur ne montre pas ses adresses', () async {
+    final (client, fake) = _client();
+    fake.answers['GET $_api/request/software/catalog/popular'] = (
+      500,
+      {'message': 'connect ECONNREFUSED 10.0.0.5:3000 via http://romarr:9000/x puis romarr:9000'},
+    );
+    try {
+      await client.popular(_snes);
+      fail('une panne était attendue');
+    } on GameRequestsException catch (e) {
+      expect(e.message, contains('SeerrNG a un souci (500)'));
+      expect(e.message, isNot(contains('10.0.0.5')));
+      expect(e.message, isNot(contains('romarr')));
+    }
+  });
+
   group('Modèles', () {
     test('adresse nettoyée, /api/v1 retiré', () {
       expect(normalizeServerUrl(' jeux.exemple.fr/seerrng/ '), _base);
