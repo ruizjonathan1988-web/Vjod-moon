@@ -7,10 +7,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../data/services/vjod/iptv_progress.dart';
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_ad_breaks.dart';
 import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../navigation/destinations.dart';
+import '../../widgets/floating_notification.dart';
+import 'ma_tv_open.dart' show sayMaTvSilent;
 import 'ma_tv_search_screen.dart';
 import 'ma_tv_widgets.dart';
 import '../../../util/vjod_text.dart';
@@ -23,6 +26,50 @@ String _tn(String fr, String en, String ru, String zh) =>
 String _size(int bytes) {
   if (bytes >= 1 << 30) return '${(bytes / (1 << 30)).toStringAsFixed(1).replaceAll('.', ',')} Go';
   return '${(bytes / (1 << 20)).round()} Mo';
+}
+
+String _titleOf(MaTvRecording r) => r.subtitle.isNotEmpty ? '${r.title} · ${r.subtitle}' : r.title;
+
+/// La route qui lit un enregistrement, à la place où on l'avait laissé.
+String recordingRoute(String url, String title) =>
+    Destinations.providerPlayer(url: url, title: title, watch: IptvWatch.recordingAt(url, name: title));
+
+bool _resuming = false;
+
+/// Un enregistrement repris depuis « Reprendre » : retrouvé sur Ma TV (elle
+/// les efface au bout de quelques jours), puis lu à sa place.
+Future<void> resumeRecording(BuildContext context, String id, {MaTvRecorder? recorder}) async {
+  if (_resuming) return;
+  _resuming = true;
+  try {
+    final from = recorder ?? MaTvRecorder();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(SnackBar(
+      content: Text(_tn('Ouverture…', 'Opening…', 'Открываю…', '正在打开…')),
+      duration: const Duration(seconds: 12),
+    ));
+    final all = await from.list();
+    messenger?.hideCurrentSnackBar();
+    if (!context.mounted) return;
+    if (all == null) return sayMaTvSilent(context);
+    final rec = all.items.where((r) => r.id == id && r.playable).firstOrNull;
+    final uri = rec == null ? null : from.playUri(rec);
+    if (rec == null || uri == null) {
+      final watch = IptvWatch.recording(id);
+      unawaited(IptvProgressStore.remove(watch.kind, watch.id));
+      FloatingNotification.show(
+        context,
+        'Ma TV',
+        _tn('Cet enregistrement a été effacé.', 'This recording has been deleted.', 'Эта запись удалена.', '该录像已被删除。'),
+        null,
+        icon: Icons.tv_off_rounded,
+      );
+      return;
+    }
+    unawaited(context.push(recordingRoute('$uri', _titleOf(rec))));
+  } finally {
+    _resuming = false;
+  }
 }
 
 String _when(DateTime start, DateTime end, DateTime now) =>
@@ -187,8 +234,7 @@ class _MaTvRecordingsScreenState extends State<MaTvRecordingsScreen> {
   void _play(MaTvRecording r) {
     final uri = _recorder.playUri(r);
     if (uri == null) return;
-    final title = r.subtitle.isNotEmpty ? '${r.title} · ${r.subtitle}' : r.title;
-    context.push(Destinations.providerPlayer(url: uri.toString(), title: title));
+    context.push(recordingRoute('$uri', _titleOf(r)));
   }
 
   Future<void> _actions(MaTvRecording r) async {
@@ -219,6 +265,10 @@ class _MaTvRecordingsScreenState extends State<MaTvRecordingsScreen> {
         _say(ok ? (choice == 'keep' ? _tn('Gardé', 'Kept', 'Сохранено', '已保留') : _tn('Sera effacé après %d jours', 'Will be deleted after %d days', 'Удалится через %d дн.', '%d 天后删除').replaceFirst('%d', '${_data?.keepDays ?? 7}')) : _tn('Ma TV ne répond pas', 'Ma TV isn’t responding', 'Ma TV не отвечает', 'Ma TV 无响应'));
       case 'delete':
         final ok = await _recorder.remove(r.id);
+        if (ok && !r.scheduled) {
+          final watch = IptvWatch.recording(r.id);
+          unawaited(IptvProgressStore.remove(watch.kind, watch.id));
+        }
         _say(ok ? (r.scheduled ? _tn('Annulé', 'Cancelled', 'Отменено', '已取消') : _tn('Effacé', 'Deleted', 'Удалено', '已删除')) : _tn('Ma TV ne répond pas', 'Ma TV isn’t responding', 'Ma TV не отвечает', 'Ma TV 无响应'));
     }
     await _load();
