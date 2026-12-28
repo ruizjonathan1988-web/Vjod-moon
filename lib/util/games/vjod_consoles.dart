@@ -116,7 +116,7 @@ const vjodConsoles = [
   VjodConsole('gbc', 'Game Boy Color', GameFamily.portable, GameShell.gbc, r'game ?boy ?colou?r|\bgbc\b'),
   VjodConsole('gba', 'Game Boy Advance', GameFamily.portable, GameShell.gba, r'game ?boy ?advance|\bgba\b'),
   VjodConsole('psx', 'PlayStation', GameFamily.disc, GameShell.psx,
-      r'play ?station( ?(1|one))?(?! ?([2-9]|portable|vita))\b|\bps ?(1|x|one)?\b'),
+      r'play ?station( ?(1|one))?(?! ?([2-9]|portable|vita))\b|\bps ?(1|x|one)?\b(?! ?([2-9]|vita|portable|p\b))'),
   VjodConsole('pcengine', 'PC Engine', GameFamily.sixteen, GameShell.hucardPce,
       r'pc ?engine|turbo ?grafx|\bpce\b|\btg ?16\b'),
   VjodConsole('neogeo', 'Neo Geo', GameFamily.sixteen, GameShell.neoGeoAes, r'neo ?geo'),
@@ -138,7 +138,7 @@ const vjodConsoles = [
       r'neo ?geo ?pocket|\bngpc?\b'),
   VjodConsole('wonderswan', 'WonderSwan', GameFamily.portable, GameShell.wonderswan, r'wonder ?swan|\bwsc?\b'),
   VjodConsole('nds', 'Nintendo DS', GameFamily.portable, GameShell.nds, r'nintendo ?ds|\bnds\b|\bds\b'),
-  VjodConsole('psp', 'PSP', GameFamily.portable, GameShell.psp, r'play ?station ?portable|\bpsp\b'),
+  VjodConsole('psp', 'PSP', GameFamily.portable, GameShell.psp, r'play ?station ?portable|\bpsp\b|\bps ?portable\b'),
   VjodConsole('virtualboy', 'Virtual Boy', GameFamily.portable, GameShell.virtualBoy, r'virtual ?boy|\bvb\b'),
   VjodConsole('pokemini', 'Pokémon Mini', GameFamily.portable, GameShell.pokemonMini, r'pok[eé](mon)? ?mini'),
   VjodConsole('gamecom', 'Game.com', GameFamily.portable, GameShell.gameCom, r'game[ .]?com\b'),
@@ -177,7 +177,7 @@ final List<({RegExp names, VjodConsole console})> _matchers = () {
 
 /// Des consoles à disques sans coque à elles.
 final _otherDisc = RegExp(
-  r'pc ?engine ?cd|turbo ?grafx ?(16 ?)?cd|\bpce ?cd\b|play ?station|\bps ?2\b|\bcd ?i\b|\bwii\b',
+  r'pc ?engine ?cd|turbo ?grafx ?(16 ?)?cd|\bpce ?cd\b|play ?station|\bps ?([2-9]|vita)\b|\bcd ?i\b|\bwii\b',
 );
 
 /// Une salle d'arcade n'est pas une Neo Geo de salon.
@@ -193,7 +193,13 @@ String _textOf(String id, String name, String core) {
 
 /// La console, d'après ses noms (celui du serveur, de RomM ou de l'appareil),
 /// ou null si VJOD n'a pas de coque pour elle. Pur, testé.
-VjodConsole? vjodConsoleOf({String id = '', String name = '', String core = ''}) {
+VjodConsole? vjodConsoleOf({String id = '', String name = '', String core = ''}) =>
+    // Demandé pour chaque console à chaque dessin de Jeux : lu une fois.
+    _known.putIfAbsent((id, name, core), () => _read(id, name, core));
+
+final Map<(String, String, String), VjodConsole?> _known = {};
+
+VjodConsole? _read(String id, String name, String core) {
   // Le nom d'abord : un même émulateur sert plusieurs consoles (Game Boy et
   // Game Boy Color, Mega Drive et Mega-CD).
   final own = _textOf('', name, '');
@@ -216,7 +222,12 @@ VjodConsole? vjodConsoleOfSystem(GameSystem s) => vjodConsoleOf(id: s.id, name: 
 /// Pur, testé.
 GameFamily gameFamilyOf({String id = '', String name = '', String core = ''}) =>
     vjodConsoleOf(id: id, name: name, core: core)?.family ??
-    (_otherDisc.hasMatch(_textOf(id, name, core)) ? GameFamily.disc : GameFamily.other);
+    _otherFamilies.putIfAbsent(
+      (id, name, core),
+      () => _otherDisc.hasMatch(_textOf(id, name, core)) ? GameFamily.disc : GameFamily.other,
+    );
+
+final Map<(String, String, String), GameFamily> _otherFamilies = {};
 
 GameFamily gameFamilyOfSystem(GameSystem s) => gameFamilyOf(id: s.id, name: s.name, core: s.core);
 

@@ -1,7 +1,8 @@
-import 'package:flutter/painting.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/ui/widgets/games/game_cartridge.dart';
+import 'package:moonfin/ui/widgets/games/vjod_console_bar.dart';
 import 'package:moonfin/ui/widgets/games/vjod_recent_games.dart';
 
 void main() {
@@ -44,7 +45,7 @@ void main() {
       'ngpc': ['ngp', 'ngpc', 'Neo Geo Pocket Color'],
       'wonderswan': ['ws', 'wsc', 'wonderswan-color'],
       'nds': ['nds', 'ds', 'Nintendo DS'],
-      'psp': ['psp', 'PlayStation Portable', 'PSP'],
+      'psp': ['psp', 'PS Portable', 'PlayStation Portable', 'PSP'],
       'virtualboy': ['vb', 'virtualboy', 'Virtual Boy'],
       'saturn': ['saturn', 'segasaturn', 'Sega Saturn'],
       'megacd': ['segacd', 'mega-cd', 'megacd', 'Sega CD'],
@@ -63,7 +64,7 @@ void main() {
 
   test('aucune console voisine ni récente ne prend une coque', () {
     for (final n in [
-      'PlayStation 2', 'ps2', 'PlayStation 3', 'PlayStation Vita', 'Nintendo Switch',
+      'PlayStation 2', 'ps2', 'PS 2', 'PS Vita', 'ps-vita', 'PlayStation 3', 'PlayStation Vita', 'Nintendo Switch',
       'Nintendo 3DS', 'Wii', 'Wii U', 'Arcade', 'mame', 'PC Engine CD', 'Xbox', 'DOS', '',
     ]) {
       expect(vjodConsoleOf(name: n), isNull, reason: n);
@@ -119,6 +120,48 @@ void main() {
     }
   });
 
+  testWidgets('choisir un jeu ne recharge pas sa jaquette', (tester) async {
+    _Cover.loads = 0;
+    for (final shell in [GameShell.snesPalSfc, GameShell.plain]) {
+      for (final lit in [false, true, false]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Center(
+              child: SizedBox(
+                key: ValueKey(shell.name),
+                width: 140,
+                height: 100,
+                child: GameCartridge(shell: shell, label: const _Cover(), lit: lit),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    expect(_Cover.loads, 2, reason: 'une fois par jeu');
+  });
+
+  testWidgets('une console qui arrive avant la choisie ne lui prend pas la sélection', (tester) async {
+    Future<void> show(List<String> keys) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VjodConsoleBar(
+            consoles: [for (final c in vjodConsoles) if (keys.contains(c.key)) c],
+            selected: null,
+            onSelect: (_) {},
+          ),
+        ),
+      ),
+    );
+    await show(['snes', 'psx']);
+    final node = Focus.of(tester.element(find.text('PlayStation')))..requestFocus();
+    await tester.pumpAndSettle();
+    await show(['snes', 'nes', 'psx']);
+    await tester.pumpAndSettle();
+    expect(node.hasPrimaryFocus, isTrue);
+    expect(Focus.of(tester.element(find.text('PlayStation'))), node);
+  });
+
   test('« Reprendre » lit la bibliothèque et le jeu dans l\'adresse', () {
     expect(recentGameIds('/game/romm/12'), (libraryId: 'romm', gameId: '12'));
     expect(recentGameIds('/game/a%20b/local%3A1'), (libraryId: 'a b', gameId: 'local:1'));
@@ -126,4 +169,24 @@ void main() {
       expect(recentGameIds(bad), isNull, reason: bad);
     }
   });
+}
+
+/// Une jaquette qui compte ses chargements.
+class _Cover extends StatefulWidget {
+  const _Cover();
+  static int loads = 0;
+
+  @override
+  State<_Cover> createState() => _CoverState();
+}
+
+class _CoverState extends State<_Cover> {
+  @override
+  void initState() {
+    super.initState();
+    _Cover.loads++;
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
 }

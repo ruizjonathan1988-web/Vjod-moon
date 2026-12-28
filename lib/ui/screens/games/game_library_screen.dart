@@ -588,12 +588,14 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   Widget build(BuildContext context) {
     // Sous le menu : c'est lui qui dit la place prise par la barre du bas.
     final page = Builder(
-      builder: (context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _header(context),
-          Expanded(child: _buildBody(context)),
-        ],
+      builder: (context) => VjodConsoleBarPage(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _header(context),
+            Expanded(child: _buildBody(context)),
+          ],
+        ),
       ),
     );
     return Scaffold(
