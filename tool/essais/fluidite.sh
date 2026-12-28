@@ -12,6 +12,15 @@ export ESSAI_SORTIE=$sortie ESSAI_LONG=1
 maison=${ESSAI_PROFIL:-$(mktemp -d)}
 mkdir -p "$maison/config" "$maison/Documents"
 echo 'XDG_DOCUMENTS_DIR="$HOME/Documents"' > "$maison/config/user-dirs.dirs"
+# Chercher une police absente coûte très cher sous Linux (80 ms à l'ouverture
+# de l'Accueil), et presque rien sur Android : une seule police système, pour
+# ne pas mesurer Linux.
+mkdir -p "$maison/polices"
+cp "$ici/../../assets/fonts/NotoSans-Regular.ttf" "$maison/polices/"
+cat > "$maison/polices.conf" <<XML
+<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig><dir>$maison/polices</dir><cachedir>$maison/polices/cache</cachedir></fontconfig>
+XML
 trap 'kill $(jobs -p) 2>/dev/null || true; [ -n "${ESSAI_PROFIL:-}" ] || rm -rf "$maison"' EXIT
 node "$ici/serveur.js" > "$sortie/serveur.log" 2>&1 &
 sleep 1
@@ -21,7 +30,7 @@ lance() {
   # compte d'un lancement à l'autre. Rien ne sort de la machine.
   env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy \
     HOME="$maison" XDG_DATA_HOME="$maison/data" XDG_CONFIG_HOME="$maison/config" XDG_CACHE_HOME="$maison/cache" \
-    LIBGL_ALWAYS_SOFTWARE=1 LANG=fr_FR.UTF-8 LANGUAGE=fr \
+    FONTCONFIG_FILE="$maison/polices.conf" LIBGL_ALWAYS_SOFTWARE=1 LANG=fr_FR.UTF-8 LANGUAGE=fr \
     dbus-run-session -- bash -c 'echo essai | gnome-keyring-daemon --unlock --components=secrets > /dev/null; exec xvfb-run -a -s "-screen 0 1920x1080x24" "$0"' "$appli/moonfin" > "$sortie/appli-$1.log" 2>&1 &
   local pid=$!
   for _ in $(seq 150); do
