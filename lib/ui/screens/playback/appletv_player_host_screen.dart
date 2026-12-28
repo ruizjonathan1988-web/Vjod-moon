@@ -13,6 +13,7 @@ import '../../../playback/subtitle_style.dart';
 import '../../../data/models/aggregated_item.dart';
 import '../../../data/utils/chapter_markers.dart';
 import '../../../data/models/trickplay_info.dart';
+import '../../../data/services/vjod/series_choices.dart';
 import '../../../data/services/log_service.dart';
 import '../../../data/services/media_segment_service.dart';
 import '../../../data/services/media_server_client_factory.dart';
@@ -1661,6 +1662,10 @@ class _AppleTvPlayerHostScreenState extends State<AppleTvPlayerHostScreen> {
         final speed = (action['speed'] as num?)?.toDouble();
         if (speed != null && speed > 0) {
           unawaited(_backend?.setPlaybackSpeed(speed) ?? Future<void>.value());
+          final item = manager.queueService.currentItem;
+          if (item is AggregatedItem) {
+            SeriesChoices.instance.rememberSpeedFor(item, speed);
+          }
         }
       case 'setBitrate':
         final mbps = (action['mbps'] as num?)?.toInt();

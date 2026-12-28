@@ -1209,6 +1209,7 @@ class NouveauDetailsSectionState extends State<NouveauDetailsSection> {
       activeAudioIndex = highlightedAudioIndex(
         audioStreams: audioStreams,
         seriesId: item.seriesId,
+        seriesName: item.seriesName,
         selectedIndex: _vm.selectedAudioIndex,
         activePlaybackIndex: isPlayingThisItem
             ? manager.audioStreamIndex
@@ -1219,6 +1220,7 @@ class NouveauDetailsSectionState extends State<NouveauDetailsSection> {
         subtitleStreams: subtitleStreams,
         audioStreams: audioStreams,
         seriesId: item.seriesId,
+        seriesName: item.seriesName,
         selectedIndex: _vm.selectedSubtitleIndex,
         activePlaybackIndex: isPlayingThisItem
             ? manager.subtitleStreamIndex
