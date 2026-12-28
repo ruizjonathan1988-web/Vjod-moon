@@ -165,7 +165,7 @@ class VjodLibraryHeader extends StatelessWidget {
           Row(
             children: [
               back,
-              SizedBox(width: 14 * s),
+              const SizedBox(width: 16),
               Expanded(
                 child: shrink(
                   Row(

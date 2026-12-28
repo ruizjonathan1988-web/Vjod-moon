@@ -187,6 +187,11 @@ void main() {
     expect(find.text('Titre 1'), findsOneWidget);
   });
 
+  test('chaque bibliothèque a sa page : de Films à Séries, la liste change', () {
+    final router = File('lib/ui/navigation/app_router.dart').readAsStringSync();
+    expect(router, matches(RegExp(r'LibraryBrowseScreen\([^)]*?key: ValueKey\(state\.uri\)', dotAll: true)));
+  });
+
   check('le tri relit la liste une seule fois, dans le bon sens', (tester) async {
     await open(tester, const Size(700, 900));
     final before = client.itemsApi.asked.length;
