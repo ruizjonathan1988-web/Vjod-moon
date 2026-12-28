@@ -17,7 +17,7 @@ class VjodRelease {
 const vjodReleases = <VjodRelease>[
   VjodRelease('6.1', [
     'Séries : la même distance des deux côtés de l’étagère.',
-    'Sport, Accueil, rattrapage et guide des chaînes : la couleur de l’onglet descend sur toute la page, et le menu garde la même.',
+    'Sport, Accueil, rattrapage et liste des chaînes : avec le thème VJOD, la couleur de l’onglet descend du menu sur le haut de la page, au lieu de s’arrêter net.',
   ]),
   VjodRelease('6.0', [
     'Nouveau dessin pour l’Accueil, En route, le Direct, les Réglages et le menu du haut ou du bas. Les réglages sont rangés en six familles, et leur recherche comprend les mots de tous les jours.',
