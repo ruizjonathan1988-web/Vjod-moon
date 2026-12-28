@@ -34,6 +34,9 @@ class _Seerr extends Fake implements SeerrRepository {
   bool hasMore = false;
   int moreOnServer = 0;
   int toAsk = 0;
+
+  /// Ces films-là sont déjà sur le serveur : de grandes affiches.
+  bool ready = false;
   bool asked = false;
 
   @override
@@ -61,7 +64,11 @@ class _Seerr extends Fake implements SeerrRepository {
                 ),
               if (first)
                 for (var i = 0; i < toAsk; i++)
-                  SeerrDiscoverItem(id: 500 + i, title: 'Film demandable $i'),
+                  SeerrDiscoverItem(
+                    id: 500 + i,
+                    title: 'Film demandable $i',
+                    mediaInfo: ready ? const SeerrMediaInfo(status: 5) : null,
+                  ),
               if (!first && hasMore)
                 const SeerrDiscoverItem(id: 4, title: 'Film de la suite'),
               if (!first)
@@ -364,6 +371,26 @@ void main() {
     );
     expect(focus.rect.top, inInclusiveRange(0, 540));
   }, () => MockClient(maTv)));
+
+  for (final width in [360.0, 390.0, 412.0, 467.0]) {
+    testWidgets('téléphone de $width : trois affiches par ligne, sans trou au milieu', (
+      tester,
+    ) => http.runWithClient(() async {
+      seerr
+        ..toAsk = 9
+        ..ready = true;
+      await open(tester, const CatalogueScreen(isTv: false), Size(width, 850));
+      final posters = find.byType(VjodShelfPoster);
+      final tops = tester.getTopLeft(posters.first).dy;
+      final line = [
+        for (final e in posters.evaluate())
+          tester.getRect(find.byWidget(e.widget)),
+      ].where((r) => r.top == tops).toList();
+      expect(line, hasLength(3));
+      expect(line[1].left - line[0].right, lessThan(line[0].width / 2));
+      expect(tester.takeException(), isNull);
+    }, () => MockClient(maTv)));
+  }
 
   testWidgets('une demande faite sur la fiche se voit sur l’affiche au retour', (
     tester,
