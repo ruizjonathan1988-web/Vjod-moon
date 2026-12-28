@@ -208,7 +208,11 @@ class _DirectScreenState extends State<DirectScreen> {
     if (!mounted) return;
     _mineFailed = chans == null && ids.isNotEmpty;
     if (chans == null) return;
-    setState(() => _mine = chans!);
+    setState(() {
+      _mine = chans!;
+      // Elle répond : la panne notée à l'ouverture est passée.
+      _failed = false;
+    });
   }
 
   Future<void> _openTheme(int i) async {

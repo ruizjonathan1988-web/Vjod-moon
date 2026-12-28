@@ -112,10 +112,48 @@ class _SportScreenState extends State<SportScreen> {
   bool _tvReplaysFailed = false;
   bool _replaysFailed = false;
 
-  void _noteLive(bool failed) {
+  /// « Réessayer » attend sa réponse : un second appui ne redemande rien.
+  bool _retryingLive = false;
+  bool _retryingReplays = false;
+
+  /// Les demandes à Ma TV, et la dernière qui a abouti : l'échec d'une demande
+  /// plus ancienne n'annonce plus de panne.
+  int _liveAsked = 0;
+  int _liveAnswered = 0;
+
+  void _noteLiveFailure(int request) {
     // Sans Ma TV reliée, ce n'est pas une panne.
-    final now = failed && _tv.isConfigured;
-    if (mounted && now != _liveFailed) setState(() => _liveFailed = now);
+    if (!mounted || request < _liveAnswered || !_tv.isConfigured) return;
+    setState(() => _liveFailed = true);
+  }
+
+  Future<void> _retryLive() async {
+    if (_retryingLive) return;
+    setState(() => _retryingLive = true);
+    await _loadLive();
+    if (!mounted) return;
+    setState(() => _retryingLive = false);
+    if (!_liveFailed) _keepFocus();
+  }
+
+  Future<void> _retryReplays() async {
+    if (_retryingReplays) return;
+    setState(() => _retryingReplays = true);
+    await Future.wait([_loadReplays(), _loadTvReplays()]);
+    if (!mounted) return;
+    setState(() => _retryingReplays = false);
+    if (!_replaysFailed && !_tvReplaysFailed) _keepFocus();
+  }
+
+  /// Le bouton « Réessayer » est parti avec la panne : la télécommande
+  /// reprend au filtre choisi.
+  void _keepFocus() {
+    if (!PlatformDetection.isTV) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      final now = FocusManager.instance.primaryFocus;
+      if (now == null || now is FocusScopeNode) _filterFocus[_filter.index].requestFocus();
+    });
   }
 
   /// À la télécommande, le filtre qui vient d'être choisi depuis une page
@@ -126,6 +164,7 @@ class _SportScreenState extends State<SportScreen> {
     setState(() => _filter = filter);
     if (PlatformDetection.isTV) _filterFocus[filter.index].requestFocus();
   }
+
   String? _error;
   tv.SportsChoices _choices = tv.SportsChoices.read();
   final _whileSeen = WhileSeen();
@@ -270,13 +309,17 @@ class _SportScreenState extends State<SportScreen> {
   }
 
   Future<void> _loadLive() async {
+    final request = ++_liveAsked;
     final c = tv.SportsChoices.read();
     // En même temps que les matchs : leurs scores dépendent de cette liste.
     final recordings = _loadRecordings();
     try {
       final data = await _tv.sports(kinds: c.kinds, teams: tv.sportServerTeams(c.teams, c.reminders), limit: 120);
-      _noteLive(data == null);
-      if (data == null) return _retryWatch();
+      if (data == null) {
+        _noteLiveFailure(request);
+        return _retryWatch();
+      }
+      if (request > _liveAnswered) _liveAnswered = request;
       // Au premier affichage, un instant pour elle ; ensuite les scores restent
       // cachés jusqu'à sa réponse.
       if (_recs == null) await recordings.timeout(const Duration(seconds: 2), onTimeout: () {});
@@ -285,6 +328,8 @@ class _SportScreenState extends State<SportScreen> {
         _choices = c;
         _day = data.events;
         _live = sportLiveRow(data.events, DateTime.now());
+        // En même temps que les matchs : sinon « Pas de match » passerait.
+        _liveFailed = false;
       });
       final alert = _alert;
       if (alert != null && !alert.opening) {
@@ -302,7 +347,7 @@ class _SportScreenState extends State<SportScreen> {
       await recordings;
     } catch (e) {
       debugPrint('[Sport] Ma TV: $e');
-      _noteLive(true);
+      _noteLiveFailure(request);
       _retryWatch();
     }
   }
@@ -886,6 +931,17 @@ class _SportScreenState extends State<SportScreen> {
     );
   }
 
+  /// Le titre d'une section et sa panne, en un seul élément de la liste : les
+  /// cartes d'après ne changent pas de rang quand la panne arrive ou s'en va,
+  /// et gardent la sélection.
+  Widget _sectionOr(String title, double s, Widget? failure) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _section(title, s),
+      if (failure != null) Padding(padding: EdgeInsets.symmetric(vertical: 8 * s), child: failure),
+    ],
+  );
+
   Widget _section(String title, double s) => Padding(
     padding: EdgeInsets.only(top: 24 * s, bottom: 10 * s),
     child: Text(title, style: TextStyle(color: vjodInk, fontSize: 22 * s, fontWeight: FontWeight.w700)),
@@ -987,7 +1043,26 @@ class _SportScreenState extends State<SportScreen> {
     if (hero != null) out.add(_hero(hero, s, autofocus: takeFocus()));
 
     if (all || _filter == SportFilter.live) {
-      out.add(_section('En direct et aujourd’hui', s));
+      out.add(
+        _sectionOr(
+          'En direct et aujourd’hui',
+          s,
+          _liveFailed
+              ? VjodRetry(
+                  art: _live.isEmpty && !all ? VjodEmptyArt.server : null,
+                  title: _live.isEmpty && !all ? 'Ma TV ne répond pas' : null,
+                  message: _retryingLive
+                      ? 'Nouvel essai…'
+                      : _live.isEmpty
+                      ? 'Ma TV n’a pas donné les matchs du jour.'
+                      : 'Ma TV ne répond plus : ces matchs ne sont peut-être plus à jour.',
+                  alignment: CrossAxisAlignment.start,
+                  scale: s,
+                  onRetry: () => unawaited(_retryLive()),
+                )
+              : null,
+        ),
+      );
       final now = DateTime.now();
       final cards = <Widget>[
         for (final e in live)
@@ -1010,24 +1085,7 @@ class _SportScreenState extends State<SportScreen> {
           onTap: () => unawaited(_openTvSports()),
         ),
       ];
-      if (_liveFailed) {
-        final empty = _live.isEmpty && !all;
-        out.add(
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: 8 * s),
-            child: VjodRetry(
-              art: empty ? VjodEmptyArt.server : null,
-              title: empty ? 'Ma TV ne répond pas' : null,
-              message: _live.isEmpty
-                  ? 'Ma TV n’a pas donné les matchs du jour.'
-                  : 'Ma TV ne répond plus : ces matchs ne sont peut-être plus à jour.',
-              alignment: CrossAxisAlignment.start,
-              scale: s,
-              onRetry: () => unawaited(_loadLive()),
-            ),
-          ),
-        );
-      } else if (_live.isEmpty) {
+      if (_live.isEmpty && !_liveFailed) {
         out.add(
           all
               ? _note('Aucun match aujourd’hui dans les sports que tu suis.', s)
@@ -1072,22 +1130,23 @@ class _SportScreenState extends State<SportScreen> {
     if (all || _filter == SportFilter.replay) {
       final any = _replays.isNotEmpty || _tvReplays.isNotEmpty;
       final failed = _replaysFailed || _tvReplaysFailed;
-      if (any || !all || failed) out.add(_section('À revoir', s));
-      if (failed) {
+      if (any || !all || failed) {
         out.add(
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: 8 * s),
-            child: VjodRetry(
-              message: any
-                  ? 'Certains matchs à revoir n’ont pas pu être chargés.'
-                  : 'Les matchs à revoir n’ont pas pu être chargés.',
-              alignment: CrossAxisAlignment.start,
-              scale: s,
-              onRetry: () {
-                unawaited(_loadReplays());
-                unawaited(_loadTvReplays());
-              },
-            ),
+          _sectionOr(
+            'À revoir',
+            s,
+            failed
+                ? VjodRetry(
+                    message: _retryingReplays
+                        ? 'Nouvel essai…'
+                        : any
+                        ? 'Certains matchs à revoir n’ont pas pu être chargés.'
+                        : 'Les matchs à revoir n’ont pas pu être chargés.',
+                    alignment: CrossAxisAlignment.start,
+                    scale: s,
+                    onRetry: () => unawaited(_retryReplays()),
+                  )
+                : null,
           ),
         );
       }

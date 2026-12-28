@@ -20,6 +20,7 @@ import '../../widgets/bottom_nav/bottom_nav_fakes.dart';
 class _MaTv extends MaTvClient {
   int asked = 0;
   int opened = 0;
+  Completer<void>? slowSports;
   bool down = false;
 
   @override
@@ -36,7 +37,9 @@ class _MaTv extends MaTvClient {
     int limit = 80,
   }) async {
     asked++;
-    return down ? null : MaTvSports(events: events);
+    final failed = down;
+    await slowSports?.future;
+    return failed ? null : MaTvSports(events: events);
   }
 
   /// La première chose faite pour ouvrir la chaîne d'un match.
@@ -163,6 +166,63 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('MA TV NE RÉPOND PAS'), findsNothing);
     expect(find.text('PAS DE MATCH AUJOURD’HUI'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('à la télécommande, la carte choisie le reste quand Ma TV tombe puis revient', (tester) async {
+    PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic);
+    PlatformDetection.setTvMode(true);
+    await show(tester);
+    await tester.tap(find.text('En direct'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump(const Duration(milliseconds: 300));
+    final chosen = FocusManager.instance.primaryFocus;
+    expect(find.descendant(of: find.byElementPredicate((e) => e == chosen!.context), matching: cards()), findsWidgets);
+    tv.down = true;
+    await tester.pump(const Duration(seconds: 61));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('Ma TV ne répond plus'), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus, chosen);
+    tv.down = false;
+    await tester.pump(const Duration(seconds: 61));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('Ma TV ne répond plus'), findsNothing);
+    expect(FocusManager.instance.primaryFocus, chosen);
+    await close(tester);
+  });
+
+  testWidgets('« Réessayer » : une seule demande, et la télécommande reprend au filtre', (tester) async {
+    PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic);
+    PlatformDetection.setTvMode(true);
+    tv.down = true;
+    await show(tester);
+    await tester.tap(find.text('En direct'));
+    await tester.pump(const Duration(milliseconds: 300));
+    final asked = tv.asked;
+    tv
+      ..down = false
+      ..events = const []
+      ..slowSports = Completer();
+    final retry = find.ancestor(of: find.text('Réessayer'), matching: find.byType(Focus)).first;
+    Focus.of(tester.element(find.text('Réessayer'))).requestFocus();
+    await tester.pump();
+    expect(retry, findsOneWidget);
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+    }
+    expect(tv.asked, asked + 1);
+    expect(find.text('Nouvel essai…'), findsOneWidget);
+    expect(find.text('PAS DE MATCH AUJOURD’HUI'), findsNothing);
+    tv.slowSports!.complete();
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    expect(find.text('PAS DE MATCH AUJOURD’HUI'), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus!.debugLabel, 'sport live');
     await close(tester);
   });
 
