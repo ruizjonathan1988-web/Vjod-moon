@@ -743,6 +743,8 @@ class MaTvDownload {
     required this.progress,
     this.eta,
     this.stalled = false,
+    this.blocked,
+    this.stored = false,
   });
 
   final bool isTv;
@@ -754,6 +756,12 @@ class MaTvDownload {
   final double progress;
   final DateTime? eta;
   final bool stalled;
+
+  /// Pourquoi Radarr ou Sonarr refuse de ranger ce qui est téléchargé.
+  final String? blocked;
+
+  /// Déjà dans la bibliothèque : seule la ligne de la file est restée.
+  final bool stored;
 }
 
 List<MaTvDownload> parseMaTvDownloads(Object? json) {
@@ -770,6 +778,11 @@ List<MaTvDownload> parseMaTvDownloads(Object? json) {
           progress: ((i['progress'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
           eta: DateTime.tryParse('${i['eta'] ?? ''}')?.toLocal(),
           stalled: i['stalled'] == true,
+          blocked: switch (i['blocked']) {
+            final String why when why.trim().isNotEmpty => why.trim(),
+            _ => null,
+          },
+          stored: i['stored'] == true,
         ),
   ];
 }

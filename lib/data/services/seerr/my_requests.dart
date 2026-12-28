@@ -18,12 +18,16 @@ class MyRequestEntry {
   final DateTime? eta;
   final bool stalled;
 
+  /// Téléchargé, mais Radarr ou Sonarr refuse de le ranger : la raison.
+  final String? blocked;
+
   const MyRequestEntry({
     required this.request,
     required this.state,
     this.progress,
     this.eta,
     this.stalled = false,
+    this.blocked,
   });
 
   SeerrMedia get media => request.media!;
@@ -188,10 +192,19 @@ List<MyRequestEntry> newlyReady(
 /// already holds, as the [MyRequestEntry.key]s worth asking the server about.
 List<MyRequestEntry> libraryCandidates(List<MyRequestEntry> entries) => [
   for (final entry in entries)
-    if (entry.state == MyRequestState.approved ||
-        entry.state == MyRequestState.pending)
-      entry,
+    if (_mayBeInLibrary(entry)) entry,
 ];
+
+/// Un film téléchargé en entier peut être rangé et rester dans la file de
+/// Radarr : la bibliothèque a le dernier mot. Pas une série, que la
+/// bibliothèque peut avoir sans la saison demandée, ni un film demandé en 4K,
+/// qu'elle peut avoir en moins bien.
+bool _mayBeInLibrary(MyRequestEntry e) => switch (e.state) {
+  MyRequestState.approved || MyRequestState.pending => true,
+  MyRequestState.downloading =>
+    e.request.type != 'tv' && !e.request.is4k && (e.progress ?? 0) >= 1,
+  _ => false,
+};
 
 /// Seerr learns that a request came through only when its own scan runs,
 /// and keeps a series request approved until every season is in. A title the
@@ -204,14 +217,21 @@ List<MyRequestEntry> promoteInLibrary(
   List<MyRequestEntry> entries,
   Set<String> inLibrary, {
   required DateTime now,
-}) {
+}) => _promote(
+  entries,
+  (e) => _mayBeInLibrary(e) && inLibrary.contains(e.key),
+  now,
+);
+
+List<MyRequestEntry> _promote(
+  List<MyRequestEntry> entries,
+  bool Function(MyRequestEntry) arrivedNow,
+  DateTime now,
+) {
   final promoted = <MyRequestEntry>[];
   final arrived = <MyRequestEntry>[];
   for (final entry in entries) {
-    final candidate =
-        entry.state == MyRequestState.approved ||
-        entry.state == MyRequestState.pending;
-    if (!candidate || !inLibrary.contains(entry.key)) {
+    if (!arrivedNow(entry)) {
       promoted.add(entry);
       continue;
     }
@@ -234,37 +254,49 @@ List<MyRequestEntry> promoteInLibrary(
 /// VJOD 5.9: the queue Radarr and Sonarr show live (through Ma TV) puts each
 /// request where it really is: downloading, how far, until when. Seerr only
 /// learns it at its next scan. A series sums the seasons it asked for.
+///
+/// Ce que la file garde alors que tout est déjà rangé est prêt.
 List<MyRequestEntry> applyLiveDownloads(
   List<MyRequestEntry> entries,
-  List<MaTvDownload> downloads,
-) {
+  List<MaTvDownload> downloads, {
+  DateTime? now,
+}) {
   if (downloads.isEmpty) return entries;
-  return [
-    for (final e in entries)
-      if (e.state == MyRequestState.ready ||
-          e.state == MyRequestState.failed ||
-          e.state == MyRequestState.declined)
-        e
-      else
-        _live(e, downloads) ?? e,
-  ];
+  final stored = <String>{};
+  final live = <MyRequestEntry>[];
+  for (final e in entries) {
+    final mine = switch (e.state) {
+      MyRequestState.ready ||
+      MyRequestState.failed ||
+      MyRequestState.declined => const <MaTvDownload>[],
+      _ => _downloadsOf(e, downloads),
+    };
+    if (mine.isNotEmpty && !e.request.is4k && mine.every((d) => d.stored)) {
+      stored.add(e.key);
+    }
+    live.add(mine.isEmpty ? e : _live(e, mine));
+  }
+  if (stored.isEmpty) return live;
+  return _promote(live, (e) => stored.contains(e.key), now ?? DateTime.now());
 }
 
-MyRequestEntry? _live(MyRequestEntry e, List<MaTvDownload> downloads) {
+List<MaTvDownload> _downloadsOf(MyRequestEntry e, List<MaTvDownload> downloads) {
   final tv = e.request.type == 'tv';
   final tmdb = e.media.tmdbId;
   final tvdb = e.media.tvdbId;
   final seasons = {
     for (final s in e.request.seasons ?? const []) s.seasonNumber,
   };
-  final mine = [
+  return [
     for (final d in downloads)
       if (d.isTv == tv &&
           ((tmdb != null && d.tmdbId == tmdb) || (tvdb != null && d.tvdbId == tvdb)) &&
           (!tv || seasons.isEmpty || d.season == null || seasons.contains(d.season)))
         d,
   ];
-  if (mine.isEmpty) return null;
+}
+
+MyRequestEntry _live(MyRequestEntry e, List<MaTvDownload> mine) {
   final progress = mine.map((d) => d.progress).reduce((a, b) => a + b) / mine.length;
   DateTime? eta;
   for (final d in mine) {
@@ -276,5 +308,9 @@ MyRequestEntry? _live(MyRequestEntry e, List<MaTvDownload> downloads) {
     progress: progress,
     eta: eta,
     stalled: mine.any((d) => d.stalled),
+    // Tant qu'un épisode arrive encore, la barre avance : rien à signaler.
+    blocked: progress < 1
+        ? null
+        : mine.map((d) => d.blocked).nonNulls.firstOrNull,
   );
 }

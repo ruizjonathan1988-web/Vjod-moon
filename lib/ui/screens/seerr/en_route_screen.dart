@@ -174,7 +174,7 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
       // Sonarr through Ma TV, instead of waiting for Seerr's next scan.
       if (MaTvClient().isConfigured) {
         final live = await MaTvClient().downloads();
-        if (live != null) entries = applyLiveDownloads(entries, live);
+        if (live != null) entries = applyLiveDownloads(entries, live, now: now);
       }
 
       // Ce qui vient d'arriver ouvre la page, prêt à lancer ; tout ce qui est
@@ -537,6 +537,13 @@ class _EnRouteTile extends StatelessWidget {
     final progress = e.progress;
     return switch (e.state) {
       MyRequestState.ready => l10n.seerrTagReady,
+      MyRequestState.downloading when e.blocked != null => vjodText(
+        context,
+        fr: 'Pas rangé',
+        en: 'Not filed',
+        ru: 'Не добавлено',
+        zh: '未入库',
+      ),
       MyRequestState.downloading when e.stalled => 'Téléchargement bloqué',
       MyRequestState.downloading => [
         progress == null
@@ -577,12 +584,33 @@ class _EnRouteTile extends StatelessWidget {
     final ready = state == MyRequestState.ready;
     final said = _state(context);
     final meta = _meta(context);
-    final bar = VjodJourneyBar(
+    final why = state == MyRequestState.downloading ? entry.entry.blocked : null;
+    final stuck = entry.entry.stalled || why != null;
+    final journey = VjodJourneyBar(
       state: state,
       progress: entry.entry.progress,
-      stalled: entry.entry.stalled,
+      stalled: stuck,
       scale: s,
     );
+    final bar = why == null
+        ? journey
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              journey,
+              SizedBox(height: 4 * s),
+              Text(
+                why,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: vjodInk.withValues(alpha: 0.75),
+                  fontSize: 16 * s,
+                ),
+              ),
+            ],
+          );
     final thumbW = (ready ? (compact ? 104 : 124) : (compact ? 78 : 74)) * s;
     final thumb = ClipRRect(
       borderRadius: BorderRadius.circular(7 * s),
@@ -628,7 +656,7 @@ class _EnRouteTile extends StatelessWidget {
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        color: VjodJourneyBar.colorOf(state, stalled: entry.entry.stalled),
+        color: VjodJourneyBar.colorOf(state, stalled: stuck),
         fontSize: 16 * s,
         fontWeight: FontWeight.w600,
       ),
@@ -713,7 +741,7 @@ class _EnRouteTile extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: '${entry.title}, $meta, $said',
+      label: [entry.title, meta, said, ?why].join(', '),
       excludeSemantics: true,
       onTap: onOpen,
       child: VjodFocusable(
