@@ -79,9 +79,9 @@ class Destinations {
   static const bientot = '/bientot';
   /// VJOD's Films and Séries: the whole catalogue (see catalogue_screen.dart).
   static const catalogue = '/catalogue';
-  static String catalogueFor({required bool tv, String? library}) => Uri(
+  static String catalogueFor({required bool tv}) => Uri(
     path: catalogue,
-    queryParameters: {'kind': tv ? 'tv' : 'movie', 'library': ?library},
+    queryParameters: {'kind': tv ? 'tv' : 'movie'},
   ).toString();
   static const explorer = '/explorer';
 

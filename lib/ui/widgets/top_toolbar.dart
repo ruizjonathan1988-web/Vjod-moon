@@ -1109,14 +1109,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
       return;
     }
     if (_isCatalogueActive(tv: tv)) return;
-    context.navigateTopLevel(
-      Destinations.catalogueFor(
-        tv: tv,
-        library: lib == null
-            ? null
-            : libraryRoute(lib.id, lib.collectionType, lib.name, serverId: lib.serverId),
-      ),
-    );
+    context.navigateTopLevel(Destinations.catalogueFor(tv: tv));
   }
 
   bool _isCatalogueActive({required bool tv}) {

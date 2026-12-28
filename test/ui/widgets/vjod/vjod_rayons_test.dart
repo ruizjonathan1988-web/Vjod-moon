@@ -32,6 +32,16 @@ class _Items extends Mock implements ItemsApi {}
 class _Images extends Mock implements ImageApi {}
 
 void main() {
+  test('les collections « [Smart] » du serveur ne répètent pas Explorer', () {
+    expect(repeatsExplorer('Feel good [Smart]'), isTrue);
+    expect(repeatsExplorer('Feel good'), isTrue);
+    final theme = vjodCollections.first.title(true);
+    expect(repeatsExplorer('$theme [Smart]'), isTrue);
+    expect(repeatsExplorer('28… plus tard - Saga'), isFalse);
+    expect(repeatsExplorer('Ma liste [Smart]'), isFalse);
+    expect(serverCollectionName('Ma liste [Smart]'), 'Ma liste');
+  });
+
   group('les dessins', () {
     test('chaque rayon sans logo a le sien, et le fichier est là', () {
       for (final c in vjodCollections) {

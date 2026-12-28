@@ -57,10 +57,7 @@ List<int> cataloguePills(int selected) => [0, 1, 2, if (selected > 2) selected];
 class CatalogueScreen extends StatefulWidget {
   final bool isTv;
 
-  /// The server's library behind « Toute ma bibliothèque » (null without one).
-  final String? libraryRoute;
-
-  const CatalogueScreen({super.key, required this.isTv, this.libraryRoute});
+  const CatalogueScreen({super.key, required this.isTv});
 
   @override
   State<CatalogueScreen> createState() => _CatalogueScreenState();
@@ -605,9 +602,8 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     _sortLibrary(ServerLibrarySort.values.byName(picked));
   }
 
-  /// « Plus » : les filtres qu'on ne voit pas et la bibliothèque entière.
-  Future<void> _more(List<String> names, String wholeLibrary) async {
-    final library = widget.libraryRoute;
+  /// « Plus » : les filtres qu'on ne voit pas.
+  Future<void> _more(List<String> names) async {
     final picked = await showVjodActionSheet(
       context,
       title: AppLocalizations.of(context).more,
@@ -615,14 +611,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         VjodSheetAction('$_tvFilter', Icons.live_tv_rounded, names[_tvFilter]),
         VjodSheetAction('$_soonFilter', Icons.calendar_month_outlined, names[_soonFilter]),
         VjodSheetAction('$_askFilter', Icons.add_rounded, names[_askFilter]),
-        if (library != null) VjodSheetAction('library', Icons.video_library_outlined, wholeLibrary),
       ],
     );
     if (!mounted || picked == null) return;
-    if (picked == 'library' && library != null) {
-      unawaited(context.push(library));
-      return;
-    }
     final filter = int.tryParse(picked);
     if (filter != null) _pickFilter(filter);
   }
@@ -688,7 +679,6 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     final top = MediaQuery.paddingOf(context).top + navbarHeight + 12;
 
     final onServer = vjodText(context, fr: 'Sur le serveur', en: 'On the server', ru: 'На сервере', zh: '服务器上');
-    final library = widget.libraryRoute;
     // Simple mode: no filter, posters say Regarder or Demander.
     final simple = vjodSimpleMode();
 
@@ -729,14 +719,14 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       onSelect: (i) => _pickFilter(pills[i]),
     );
     final more = VjodFocusable(
-      onTap: () => unawaited(_more(names, wholeLibrary)),
+      onTap: () => unawaited(_more(names)),
       builder: (context, focused) => VjodButton(
         label: l10n.more,
         icon: Icons.more_horiz_rounded,
         compact: true,
         ringed: focused,
         scale: s,
-        onTap: () => unawaited(_more(names, wholeLibrary)),
+        onTap: () => unawaited(_more(names)),
       ),
     );
     // Le tri dit ce qu'il fait ; sur un téléphone, le mot seul tient à côté de
@@ -755,6 +745,8 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
               onTap: () => unawaited(_pickSort()),
             ),
           );
+    final atLibrary = _filter == _serverFilter;
+    void toggleLibrary() => _pickFilter(atLibrary ? 0 : _serverFilter);
     final header = Padding(
       padding: EdgeInsets.fromLTRB(left, top, left, 16 * s),
       child: !simple && phone
@@ -812,18 +804,23 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
                   ?sort,
                   // Au bout : il arrive sans pousser les boutons.
                   ?count,
-                ] else if (library != null)
+                ] else ...[
+                  // Mode simple : un seul bouton, vers tout le serveur ou retour.
                   VjodFocusable(
-                    onTap: () => context.push(library),
+                    onTap: toggleLibrary,
                     builder: (context, focused) => VjodButton(
-                      label: wholeLibrary,
-                      icon: Icons.video_library_outlined,
+                      label: atLibrary
+                          ? vjodText(context, fr: 'Suggestions', en: 'Suggestions', ru: 'Рекомендации', zh: '推荐')
+                          : wholeLibrary,
+                      icon: atLibrary ? Icons.arrow_back_rounded : Icons.video_library_outlined,
                       compact: true,
                       ringed: focused,
                       scale: s,
-                      onTap: () => context.push(library),
+                      onTap: toggleLibrary,
                     ),
                   ),
+                  ?count,
+                ],
               ],
             ),
     );
@@ -954,7 +951,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       );
       // « Tout »: what the server has first, then the rest.
       final children = <Widget>[];
-      if (simple) {
+      if (simple && _filter != _serverFilter) {
         final now = [for (final t in shown) if (simpleActionFor(t.$2) == SimpleAction.watch) t];
         final later = [for (final t in shown) if (simpleActionFor(t.$2) != SimpleAction.watch) t];
         if (now.isNotEmpty) {
@@ -1070,7 +1067,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
               dimmed: false,
               label: null,
               color: null,
-              action: null,
+              action: simple ? _SimpleActionLabel(action: SimpleAction.watch, scale: s) : null,
               onTap: () => _openLibraryItem(item),
             );
           }));
