@@ -275,6 +275,10 @@ void main() {
   testWidgets('Séries : cinq de front, la même marge des deux côtés', (
     tester,
   ) => http.runWithClient(() async {
+    await GetIt.instance<UserPreferences>().set(
+      UserPreferences.navbarPosition,
+      NavbarPosition.top,
+    );
     await open(
       tester,
       const CatalogueScreen(isTv: true),
