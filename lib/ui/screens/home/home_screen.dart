@@ -121,6 +121,7 @@ import '../../widgets/vjod/vjod_whats_new.dart';
 import '../../widgets/vjod/vjod_wide_card.dart';
 import '../vjod/noel_screen.dart' show maybeShowNoel;
 import '../vjod/vjod_year_screen.dart' show maybeShowVjodYear;
+import '../vjod_tv/ma_tv_recordings_screen.dart' show recordingRoute, resumeRecording;
 import '../vjod_tv/ma_tv_replay_screen.dart' show openReplayCard, resumeReplay;
 import '../vjod_tv/ma_tv_open.dart';
 import '../vjod_tv/ma_tv_widgets.dart' show MaTvColors;
@@ -919,7 +920,7 @@ class _ContentRowsState extends State<_ContentRows>
     // VJOD 5.37 : une carte de « Mes enregistrements » lit l'enregistrement.
     final rec = '${r['rec'] ?? ''}';
     if (rec.isNotEmpty) {
-      unawaited(context.push(Destinations.providerPlayer(url: rec, title: '${r['title'] ?? item.name}')));
+      unawaited(context.push(recordingRoute(rec, '${r['title'] ?? item.name}')));
       return;
     }
     await openMaTvChannels(
@@ -940,6 +941,11 @@ class _ContentRowsState extends State<_ContentRows>
       return;
     }
     if (r is Map && r['kind'] == 'replay') {
+      final recording = IptvWatch.recordingOf('replay', '${r['id']}');
+      if (recording != null) {
+        unawaited(resumeRecording(context, recording));
+        return;
+      }
       // A channel's replay picks up where it was left, from its source again.
       unawaited(resumeReplay(context, '${r['id']}'));
       return;
@@ -1234,6 +1240,12 @@ class _ContentRowsState extends State<_ContentRows>
   static const double _wideArtworkModernScale = 2.5;
 
   static const double _kHomeRowLabelInset = 16.0;
+  static const _vjodRowHeaderPadding = EdgeInsets.fromLTRB(
+    _kHomeRowLabelInset,
+    22,
+    8,
+    6,
+  );
   static const double _kHomeRowTrailingInset = 20.0;
   static const double _focusedRowExtraSpacing = 20.0;
   static const Duration _focusedRowSpacingDuration = Duration(
@@ -1259,6 +1271,7 @@ class _ContentRowsState extends State<_ContentRows>
   final Map<String, ScrollController> _rowHorizontalControllers = {};
   final Map<String, double> _rowHorizontalOffsetsById = {};
   List<HomeRow>? _cachedExtentRows;
+  double? _cachedExtentHeaderHeight;
   PosterSize? _cachedExtentPosterSize;
   double? _cachedExtentDesktopScale;
   bool? _cachedExtentFullScreenRows;
@@ -1279,6 +1292,7 @@ class _ContentRowsState extends State<_ContentRows>
   final Map<String, String> _dynamicBackdrops = {};
   final Set<String> _fetchingBackdrops = {};
   final Map<int, double> _staticRowHeightCache = {};
+  final Map<int, double> _rowNeedsCache = {};
   final ValueNotifier<int?> _activeFocusedRowNotifier = ValueNotifier(null);
   // Id of the row that last held focus. Unlike _activeFocusedRowIndex (which is
   // nulled when focus leaves for a pushed route), this survives navigation so
@@ -3441,9 +3455,10 @@ class _ContentRowsState extends State<_ContentRows>
             headroom;
       }
     } else if (row.id == HomeViewModel.vjodMoodRowId) {
-      return _libraryRowExtent(
-        _vjodMoodChipRowHeight(metadataScale),
-        metadataScale: metadataScale,
+      final chips = _vjodMoodChipRowHeight(metadataScale);
+      return _staticRowHeightCache[rowIndex] = homeRowExtentFor(
+        estimated: _libraryRowExtent(chips, metadataScale: metadataScale),
+        needed: _noteRowNeeds(rowIndex, row, chips),
       );
     } else if (_isWideRow(row)) {
       childHeight = _wideRowHeight + 12 * metadataScale;
@@ -3521,9 +3536,33 @@ class _ContentRowsState extends State<_ContentRows>
         totalHeight += (classicPadding - 10.0).clamp(0.0, 120.0);
       }
     }
+    totalHeight = homeRowExtentFor(
+      estimated: totalHeight,
+      needed: _noteRowNeeds(
+        rowIndex,
+        row,
+        !row.isLoading && _isWideRow(row) ? _wideRowHeight : childHeight,
+      ),
+    );
     _staticRowHeightCache[rowIndex] = totalHeight;
     return totalHeight;
   }
+
+  /// What the row can't do without: VJOD's header, larger than the one the
+  /// estimates above were made for, and what it holds. Zero under the other
+  /// themes, whose header they know.
+  double _noteRowNeeds(int rowIndex, HomeRow row, double childHeight) =>
+      _rowNeedsCache[rowIndex] = _vjodTheme
+          ? _vjodRowHeaderHeight(row) + childHeight
+          : 0.0;
+
+  double _vjodRowHeaderHeight(HomeRow? row) =>
+      _vjodRowHeaderPadding.vertical +
+      VjodRowHeader.heightFor(
+        context,
+        scale: _vjodRowScale,
+        withChoices: _isTop10WithSwitch(row),
+      );
 
   double _tvTargetTopForRow(int rowIndex) {
     final defaultTop = _overlayBottom + 8.0;
@@ -4635,7 +4674,11 @@ class _ContentRowsState extends State<_ContentRows>
     final navbarPosition = prefs.get(UserPreferences.navbarPosition);
     final viewportHeight = MediaQuery.sizeOf(context).height;
 
+    // The header follows the window's width and the text size.
+    final headerHeight = _vjodTheme ? _vjodRowHeaderHeight(null) : 0.0;
+
     if (_cachedRowExtents != null &&
+        _cachedExtentHeaderHeight == headerHeight &&
         listEquals(_cachedExtentRows, rows) &&
         _cachedExtentPosterSize == posterSize &&
         _cachedExtentDesktopScale == desktopScale &&
@@ -4649,12 +4692,16 @@ class _ContentRowsState extends State<_ContentRows>
     }
 
     _invalidateStaticRowHeightCache();
+    // Kept as long as the extents worked out from them: an unchanged list
+    // reuses both.
+    _rowNeedsCache.clear();
 
     final extents = <double>[];
     for (var i = 0; i < rows.length; i++) {
       extents.add(_estimatedRowExtent(i, rows[i], posterSize, prefs));
     }
     _rowImageUrlCache.clear();
+    _cachedExtentHeaderHeight = headerHeight;
     _cachedExtentRows = rows;
     _cachedExtentPosterSize = posterSize;
     _cachedExtentDesktopScale = desktopScale;
@@ -5244,10 +5291,16 @@ class _ContentRowsState extends State<_ContentRows>
                     final l10n = AppLocalizations.of(context);
                     late final Widget rowChild;
                     if (row.isLoading) {
-                      rowChild = LibraryRow(
-                        title: _localizedRowTitle(row, l10n),
-                        isLoading: true,
-                        children: const [],
+                      // The spinner's box has a height of its own, taller
+                      // than a row of small posters: only empty room is cut,
+                      // and the rows below stay put when this one lands.
+                      rowChild = SingleChildScrollView(
+                        physics: const NeverScrollableScrollPhysics(),
+                        child: LibraryRow(
+                          title: _localizedRowTitle(row, l10n),
+                          isLoading: true,
+                          children: const [],
+                        ),
                       );
                     } else if (row.rowType == HomeRowType.liveTv) {
                       rowChild = _buildLiveTvRow(
@@ -5291,9 +5344,13 @@ class _ContentRowsState extends State<_ContentRows>
                     final contentHeight = _rowContentHeight(row, posterSize, prefs);
                     final targetExtent = rowExtents[rowIndex];
                     final isRowsV2 = _isRowModern(row, prefs);
-                    final extraTopPadding = isRowsV2
-                        ? ((targetExtent - contentHeight) * 0.1).clamp(0.0, double.infinity)
-                        : ((targetExtent - contentHeight) / 2.0).clamp(0.0, double.infinity);
+                    final extraTopPadding = homeRowTopAir(
+                      wanted:
+                          (targetExtent - contentHeight) *
+                          (isRowsV2 ? 0.1 : 0.5),
+                      extent: targetExtent,
+                      needed: _rowNeedsCache[rowIndex] ?? 0.0,
+                    );
 
                     final paddedRowChild = extraTopPadding > 0.0
                         ? Padding(
@@ -5334,6 +5391,12 @@ class _ContentRowsState extends State<_ContentRows>
                       return itemWidget;
                     }
 
+                    final focusAir = homeRowFocusAir(
+                      wanted: _focusedRowExtraSpacing,
+                      extent: targetExtent,
+                      topAir: extraTopPadding,
+                      needed: _rowNeedsCache[rowIndex] ?? 0.0,
+                    );
                     final itemWidget = Padding(
                       padding: EdgeInsets.only(left: rowLeftInset),
                       child: ValueListenableBuilder<int?>(
@@ -5347,7 +5410,7 @@ class _ContentRowsState extends State<_ContentRows>
                                       !fullScreenRows &&
                                       !showInfoOverlay &&
                                       rowIndex == activeRowIndex)
-                                  ? _focusedRowExtraSpacing
+                                  ? focusAir
                                   : 0,
                             ),
                             child: ValueListenableBuilder<double>(
@@ -7177,7 +7240,7 @@ class _ContentRowsState extends State<_ContentRows>
           mainAxisSize: MainAxisSize.min,
           children: [
             Padding(
-              padding: EdgeInsets.fromLTRB(_kHomeRowLabelInset, 22, 8, 6),
+              padding: _vjodRowHeaderPadding,
               child: VjodRowHeader(
                 title: title,
                 subtitle: subtitle,
