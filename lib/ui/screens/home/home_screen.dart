@@ -1484,7 +1484,6 @@ class _ContentRowsState extends State<_ContentRows>
 
   void _invalidateStaticRowHeightCache() {
     _staticRowHeightCache.clear();
-    _rowNeedsCache.clear();
   }
 
   void _invalidateRowTargetOffsetCache() {
@@ -3505,7 +3504,11 @@ class _ContentRowsState extends State<_ContentRows>
     }
     totalHeight = homeRowExtentFor(
       estimated: totalHeight,
-      needed: _noteRowNeeds(rowIndex, row, childHeight),
+      needed: _noteRowNeeds(
+        rowIndex,
+        row,
+        _isLiveNowRow(row) ? _liveNowRowHeight(metadataScale) : childHeight,
+      ),
     );
     _staticRowHeightCache[rowIndex] = totalHeight;
     return totalHeight;
@@ -4638,6 +4641,9 @@ class _ContentRowsState extends State<_ContentRows>
     }
 
     _invalidateStaticRowHeightCache();
+    // Kept as long as the extents worked out from them: an unchanged list
+    // reuses both.
+    _rowNeedsCache.clear();
 
     final extents = <double>[];
     for (var i = 0; i < rows.length; i++) {
@@ -5230,10 +5236,16 @@ class _ContentRowsState extends State<_ContentRows>
                     final l10n = AppLocalizations.of(context);
                     late final Widget rowChild;
                     if (row.isLoading) {
-                      rowChild = LibraryRow(
-                        title: _localizedRowTitle(row, l10n),
-                        isLoading: true,
-                        children: const [],
+                      // The spinner's box has a height of its own, taller
+                      // than a row of small posters: only empty room is cut,
+                      // and the rows below stay put when this one lands.
+                      rowChild = SingleChildScrollView(
+                        physics: const NeverScrollableScrollPhysics(),
+                        child: LibraryRow(
+                          title: _localizedRowTitle(row, l10n),
+                          isLoading: true,
+                          children: const [],
+                        ),
                       );
                     } else if (row.rowType == HomeRowType.liveTv) {
                       rowChild = _buildLiveTvRow(
@@ -5248,9 +5260,7 @@ class _ContentRowsState extends State<_ContentRows>
                       rowChild = _buildReplayRow(row, rowIndex: rowIndex, rows: rows);
                     } else if (row.id == homeMoreRowId) {
                       rowChild = _buildMoreRow(row, rowIndex: rowIndex, rows: rows);
-                    } else if (row.id == HomeViewModel.tvNowRowId ||
-                        row.id == HomeViewModel.sportLiveRowId ||
-                        row.id == HomeViewModel.recordingsRowId) {
+                    } else if (_isLiveNowRow(row)) {
                       rowChild = _buildLiveNowRow(row, rowIndex: rowIndex, rows: rows);
                     } else if (row.rowType == HomeRowType.libraryTilesSmall) {
                       rowChild = _buildLibraryButtonsRow(
@@ -5881,6 +5891,18 @@ class _ContentRowsState extends State<_ContentRows>
 
   /// « En ce moment à la télé » et « Sport en direct » : des cartes larges
   /// comme dans Direct (image ou logo, coin rouge, barre d'avancement).
+  static bool _isLiveNowRow(HomeRow row) =>
+      !row.isLoading &&
+      (row.id == HomeViewModel.tvNowRowId ||
+          row.id == HomeViewModel.sportLiveRowId ||
+          row.id == HomeViewModel.recordingsRowId);
+
+  static double _liveNowTileWidth(double scale) =>
+      (PlatformDetection.useMobileUi ? 200.0 : 280.0) * scale;
+
+  static double _liveNowRowHeight(double scale) =>
+      _liveNowTileWidth(scale) * 9 / 16 + 62 * scale;
+
   Widget _buildLiveNowRow(
     HomeRow row, {
     required int rowIndex,
@@ -5888,10 +5910,9 @@ class _ContentRowsState extends State<_ContentRows>
   }) {
     final l10n = AppLocalizations.of(context);
     final scale = _desktopUiScaleFactor();
-    final phone = PlatformDetection.useMobileUi;
-    final tileWidth = (phone ? 200.0 : 280.0) * scale;
+    final tileWidth = _liveNowTileWidth(scale);
     final imageHeight = tileWidth * 9 / 16;
-    final rowHeight = imageHeight + 62 * scale;
+    final rowHeight = _liveNowRowHeight(scale);
     return _buildTitledRow(
       key: _rowContainerKey(rowIndex),
       title: _localizedRowTitle(row, l10n),
