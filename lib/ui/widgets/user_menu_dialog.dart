@@ -413,6 +413,7 @@ class _AccountDialogState extends State<_AccountDialog> {
                               await SettingsPanel.open(
                                 context,
                                 const SettingsSidePanel(),
+                                roomy: true,
                               );
                             },
                       focusColor: focusColor,

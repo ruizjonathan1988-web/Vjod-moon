@@ -14,9 +14,10 @@ import '../../../util/games/game_lists.dart';
 import '../../../util/games/romm_service.dart';
 import '../../screens/game_requests/game_request_detail_screen.dart';
 import '../game/game_poster_card.dart';
-import '../game/retro_artwork_shape.dart';
-import '../vjod/vjod_widgets.dart';
+import 'game_cartridge.dart';
 import 'vjod_game_shelves.dart';
+import '../vjod/vjod_widgets.dart';
+import 'vjod_recent_games.dart';
 
 /// Un titre réduit à ses lettres et chiffres, pour comparer. Pur, testé.
 String vjodRequestKey(String title) =>
@@ -257,34 +258,38 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
     final failure = _failure;
     if (_rows.isEmpty && failure == null) return const SizedBox.shrink();
     final s = widget.scale;
-    final cardW = 128 * s;
-    final imageH = cardW * RetroArtworkShape.portraitHeightRatio;
-    final textScale = MediaQuery.textScalerOf(context).scale(1);
-    final rowH = imageH * 1.1 + 6 + 42 * textScale;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final row in _rows) ...[
-          Padding(
-            padding: EdgeInsets.fromLTRB(widget.side, 22 * s, widget.side, 8 * s),
-            child: Text.rich(
-              TextSpan(children: [
-                TextSpan(text: 'À DEMANDER · ${row.title.toUpperCase()}', style: vjodDisplay(24 * s)),
-              ]),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+          VjodGameRowTitle(
+            'À demander · ${row.title}',
+            scale: s,
+            side: widget.side,
+            console: vjodConsoleOf(id: row.system.slug, name: row.system.name),
           ),
-          SizedBox(
-            height: rowH,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              clipBehavior: Clip.none,
-              padding: EdgeInsets.fromLTRB(widget.side, imageH * 0.05, widget.side, 0),
-              itemCount: row.games.length,
-              separatorBuilder: (_, _) => SizedBox(width: 14 * s),
-              itemBuilder: (context, i) {
-                final g = row.games[i];
+          _cartridges(row, s),
+        ],
+        if (failure != null) _notice(failure, s),
+      ],
+    );
+  }
+
+  Widget _cartridges(_RequestShelf row, double s) {
+    final fit = GameShelfFit.of(MediaQuery.sizeOf(context).width, scale: s, side: widget.side);
+    final shell = gameShellOf(
+      vjodConsoleOf(id: row.system.slug, name: row.system.name),
+      system: row.system.name,
+    );
+    final size = fit.sizeOf(shell);
+    return VjodCartridgeRow(
+      count: row.games.length,
+      scale: s,
+      side: widget.side,
+      fit: fit,
+      slot: size.height,
+      card: (i) {
+        final g = row.games[i];
                 return GamePosterCard(
                   key: ValueKey('ask-${row.system.slug}-${g.igdbId}'),
                   imageUrl: g.coverUrl,
@@ -293,17 +298,15 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
                   title: g.title,
                   fileName: '',
                   seed: '${g.igdbId}',
-                  width: cardW,
-                  imageHeight: imageH,
+                  width: size.width,
+                  imageHeight: size.height,
+                  textWidth: fit.pitch - 14 * s,
+                  shell: shell,
+                  shelfScale: s,
                   badge: _AskBadge(req.followedRequestFor(_asked, g, row.system)?.status),
                   onTap: () => unawaited(_open(row, g)),
                 );
-              },
-            ),
-          ),
-        ],
-        if (failure != null) _notice(failure, s),
-      ],
+      },
     );
   }
 

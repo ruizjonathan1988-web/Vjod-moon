@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -72,6 +73,17 @@ class ModernCardExpansion {
   final pressedKey = ValueNotifier<String?>(null);
   final hoveredKey = ValueNotifier<String?>(null);
   final settledKey = ValueNotifier<String?>(null);
+  bool _disposed = false;
+
+  /// La souris sur un titre et la sélection sur un autre de la même rangée :
+  /// un seul résumé, celui de la souris, sinon les deux se couvrent. Les clés
+  /// finissent par « :rangée ».
+  bool showsDetails(String key) {
+    final hovered = hoveredKey.value;
+    if (hovered == null || hovered == key) return true;
+    return hovered.split(':').last != key.split(':').last;
+  }
+
   late final Listenable listenable = Listenable.merge([
     pressedKey,
     hoveredKey,
@@ -113,12 +125,24 @@ class ModernCardExpansion {
     return false;
   }
 
+  /// La sélection a bougé à la télécommande : une souris restée sur un titre
+  /// ne garde pas le résumé. Après l'image, car une rangée qui se met à jour
+  /// peut l'appeler pendant sa construction.
+  void forgetHover() {
+    if (hoveredKey.value == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed) hoveredKey.value = null;
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   void clearPointer() {
     pressedKey.value = null;
     hoveredKey.value = null;
   }
 
   void dispose() {
+    _disposed = true;
     _dwellTimer?.cancel();
     pressedKey.dispose();
     hoveredKey.dispose();
@@ -169,6 +193,7 @@ class ModernCardDetails extends StatelessWidget {
     required this.prefs,
     required this.cardWidth,
     required this.detailsWidth,
+    this.minDetailsWidth = 0,
     this.overview,
     this.communityRating,
     this.criticRating,
@@ -179,6 +204,10 @@ class ModernCardDetails extends StatelessWidget {
   final UserPreferences prefs;
   final double cardWidth;
   final double detailsWidth;
+
+  /// Sous cette largeur, au bout d'une rangée, le texte s'étend vers le début
+  /// de la rangée au lieu de se serrer sous la carte.
+  final double minDetailsWidth;
   final String? overview;
   final double? communityRating;
   final int? criticRating;
@@ -243,11 +272,13 @@ class ModernCardDetails extends StatelessWidget {
           ? details
           : OverflowBox(
               fit: OverflowBoxFit.deferToChild,
-              alignment: AlignmentDirectional.topStart,
+              alignment: detailsWidth < minDetailsWidth
+                  ? AlignmentDirectional.topEnd
+                  : AlignmentDirectional.topStart,
               // The last card's room can come out a hair under the card
               // width, and a minimum above the maximum breaks the layout.
               minWidth: 0,
-              maxWidth: detailsWidth,
+              maxWidth: math.max(detailsWidth, minDetailsWidth),
               child: details,
             ),
     );

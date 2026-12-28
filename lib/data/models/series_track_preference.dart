@@ -5,10 +5,24 @@ class SeriesTrackPreference {
   final String title;
   final int relativeIndex;
 
+  /// Whether the track only carries the foreign dialogue. Null when the choice
+  /// was kept before this was recorded.
+  final bool? forced;
+
+  /// When the choice was made, in milliseconds, so the latest of several wins.
+  /// Zero when it was kept before this was recorded.
+  final int at;
+
+  /// The server's id of the series it was made on, empty from the IPTV player.
+  final String origin;
+
   const SeriesTrackPreference({
     required this.language,
     this.title = '',
     this.relativeIndex = 0,
+    this.forced,
+    this.at = 0,
+    this.origin = '',
   });
 
   static const empty = SeriesTrackPreference(language: '');
@@ -25,6 +39,9 @@ class SeriesTrackPreference {
         'language': language,
         'title': title,
         'relativeIndex': relativeIndex,
+        if (forced != null) 'forced': forced,
+        if (at > 0) 'at': at,
+        if (origin.isNotEmpty) 'origin': origin,
       };
 
   factory SeriesTrackPreference.fromJson(Map<String, dynamic> json) {
@@ -32,6 +49,9 @@ class SeriesTrackPreference {
       language: json['language'] as String? ?? '',
       title: json['title'] as String? ?? '',
       relativeIndex: json['relativeIndex'] as int? ?? 0,
+      forced: json['forced'] as bool?,
+      at: json['at'] as int? ?? 0,
+      origin: json['origin'] as String? ?? '',
     );
   }
 
@@ -48,9 +68,18 @@ class SeriesTrackPreference {
     return SeriesTrackPreference(language: trimmed);
   }
 
+  SeriesTrackPreference stamped(int at, String origin) => SeriesTrackPreference(
+    language: language,
+    title: title,
+    relativeIndex: relativeIndex,
+    forced: forced,
+    at: at,
+    origin: origin,
+  );
+
   String toRawString() {
     if (isEmpty) return '';
-    if (isNone) return 'none';
+    if (isNone && at == 0) return 'none';
     return jsonEncode(toJson());
   }
 

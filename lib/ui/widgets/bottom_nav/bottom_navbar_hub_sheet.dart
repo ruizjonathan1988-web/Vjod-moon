@@ -67,7 +67,7 @@ Future<void> showBottomNavbarHub({
             onFriends: () => then(() => FriendsNavSlot.open(context)),
             onMessages: () => then(() => showServerMessagesDialog(context)),
             onSettings: () => then(
-              () => SettingsPanel.open(context, const SettingsSidePanel()),
+              () => SettingsPanel.open(context, const SettingsSidePanel(), roomy: true),
             ),
           ),
         );

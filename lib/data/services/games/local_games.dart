@@ -190,7 +190,7 @@ const Map<String, List<String>> _folderAliases = {
   'gba': ['gba', 'gameboyadvance', 'nintendogameboyadvance'],
   'segaMD': [
     'segamd', 'md', 'megadrive', 'segamegadrive', 'genesis', 'segagenesis',
-    'megadrivegenesis', 'genesismegadrive',
+    'megadrivegenesis', 'genesismegadrive', 'smd',
   ],
   'segaMS': ['segams', 'sms', 'mastersystem', 'segamastersystem', 'markiii'],
   'segaGG': ['segagg', 'gg', 'gamegear', 'segagamegear'],

@@ -25,6 +25,9 @@ class SettingsPanel extends StatelessWidget {
   /// that on desktop and TV. A phone is full width either way.
   final bool wide;
 
+  /// VJOD : l'accueil des réglages, en deux colonnes sur la télé et le PC.
+  final bool roomy;
+
   static final isOpenNotifier = ValueNotifier<bool>(false);
 
   const SettingsPanel({
@@ -32,12 +35,14 @@ class SettingsPanel extends StatelessWidget {
     required this.child,
     required this.navigatorKey,
     this.wide = false,
+    this.roomy = false,
   });
 
   static Future<void> open(
     BuildContext context,
     Widget content, {
     bool wide = false,
+    bool roomy = false,
   }) {
     FocusManager.instance.primaryFocus?.unfocus();
     final l10n = AppLocalizations.of(context);
@@ -50,7 +55,7 @@ class SettingsPanel extends StatelessWidget {
       barrierColor: AppColorScheme.scrim.withValues(alpha: wide ? 0.72 : 0.54),
       transitionDuration: const Duration(milliseconds: 220),
       pageBuilder: (_, anim, _) =>
-          SettingsPanel(navigatorKey: navigatorKey, wide: wide, child: content),
+          SettingsPanel(navigatorKey: navigatorKey, wide: wide, roomy: roomy, child: content),
       transitionBuilder: (context, anim, secondAnim, child) {
         final slide = Tween<Offset>(
           begin: const Offset(1.0, 0.0),
@@ -79,6 +84,8 @@ class SettingsPanel extends StatelessWidget {
         ? (screenWidth * 0.42).clamp(560.0, screenWidth)
         : fullWidth
         ? screenWidth
+        : roomy
+        ? (screenWidth - 48).clamp(320.0, 860.0)
         : wide
         ? (screenWidth - 48).clamp(480.0, 560.0)
         : (screenWidth - 16).clamp(320.0, 420.0);

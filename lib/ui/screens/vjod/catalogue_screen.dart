@@ -34,6 +34,7 @@ import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../../widgets/vjod/vjod_shelf.dart';
 import '../../widgets/vjod/vjod_sources_panel.dart' show VjodFicheGlow;
 import '../../widgets/vjod/vjod_card_lines.dart';
+import '../../widgets/vjod/vjod_empty.dart';
 import '../../widgets/vjod/vjod_retry.dart';
 import '../../widgets/vjod/vjod_wide_card.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
@@ -644,6 +645,14 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       content = _failed
           ? Center(
               child: VjodRetry(
+                art: VjodEmptyArt.server,
+                title: vjodText(
+                  context,
+                  fr: 'Le serveur ne répond pas',
+                  en: 'The server isn’t answering',
+                  ru: 'Сервер не отвечает',
+                  zh: '服务器没有响应',
+                ),
                 message: l10n.enRouteFailed,
                 onRetry: _retry,
                 scale: s,
@@ -656,49 +665,66 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       final shown = [for (final t in tagged) if (catalogueFilterKeeps(_logicFilter, t.$2)) t];
       final room = box.maxWidth - 2 * left;
       final kind = widget.isTv ? VjodShelfKind.series : VjodShelfKind.films;
-      // Le titre se lit sur l'affiche : il n'est réécrit que sous celle qu'on
-      // a choisie, ou partout quand on touche l'écran du doigt.
-      final named = !PlatformDetection.isTV;
-      // [small] : ce qui n'est pas prêt.
       Widget shelves(
         List<(SeerrDiscoverItem, CatalogueAvailability)> list, {
         bool first = false,
-        bool small = false,
         bool labels = false,
       }) {
-        final gap = (isMobile ? 14 : 26) * s;
-        final wanted = (small ? 128 : 152) * s;
-        final cardW = isMobile ? vjodShelfNarrowCard(room, wanted, gap) : wanted;
+        final films = kind == VjodShelfKind.films;
+        final narrow = width < 600;
+        final film = vjodFilmGrid(room, s, narrow: narrow);
+        final serie = vjodSeriesGrid(room, s, narrow: narrow);
         return VjodShelves(
           kind: kind,
           width: room,
-          cardWidth: cardW,
-          minGap: gap,
+          cell: films ? film.cell : serie.cell,
+          posterHeight: (films ? film.frame : serie.poster) * 1.5,
           scale: s,
-          lit: first,
-          still: _light,
-          nodes: [for (final (item, _) in list) _posterNode(item.id)],
+          count: list.length,
           card: (i) {
             final (item, a) = list[i];
             final (label, color) = _labelOf(l10n, onServer, a);
             final node = _posterNode(item.id);
-            return VjodShelfPoster(
-              // L'affiche emporte sa sélection quand elle change de rangée.
-              key: GlobalObjectKey(node),
-              kind: kind,
-              imageUrl: item.posterPath == null ? null : '$_tmdbPoster${item.posterPath}',
-              title: item.title ?? item.name ?? '',
-              detail: _detailOf(item, l10n.localeName),
-              alwaysNamed: named,
-              label: labels || a == CatalogueAvailability.requested ? label : null,
-              labelColor: color,
-              action: simple ? _SimpleActionLabel(action: simpleActionFor(a), scale: s) : null,
-              width: cardW,
-              scale: s,
-              focusNode: node,
-              autofocus: first && i == 0 && PlatformDetection.isTV,
-              onTap: () => _tap(item, a),
-            );
+            // L'affiche emporte sa sélection quand elle change de rangée.
+            final key = GlobalObjectKey(node);
+            final poster = item.posterPath == null ? null : '$_tmdbPoster${item.posterPath}';
+            final title = item.title ?? item.name ?? '';
+            final detail = _detailOf(item, l10n.localeName);
+            final dimmed = catalogueFilterKeeps(3, a);
+            final word = labels || a == CatalogueAvailability.requested ? label : null;
+            final action = simple ? _SimpleActionLabel(action: simpleActionFor(a), scale: s) : null;
+            final autofocus = first && i == 0 && PlatformDetection.isTV;
+            return films
+                ? VjodFilmFrame(
+                    key: key,
+                    imageUrl: poster,
+                    title: title,
+                    detail: detail,
+                    dimmed: dimmed,
+                    label: word,
+                    labelColor: color,
+                    action: action,
+                    frameWidth: film.frame,
+                    scale: s,
+                    focusNode: node,
+                    autofocus: autofocus,
+                    onTap: () => _tap(item, a),
+                  )
+                : VjodShelfPoster(
+                    key: key,
+                    imageUrl: poster,
+                    title: title,
+                    detail: detail,
+                    dimmed: dimmed,
+                    label: word,
+                    labelColor: color,
+                    action: action,
+                    width: serie.poster,
+                    scale: s,
+                    focusNode: node,
+                    autofocus: autofocus,
+                    onTap: () => _tap(item, a),
+                  );
           },
         );
       }
@@ -866,7 +892,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         if (rest.isNotEmpty) {
           children
             ..add(section(l10n.vjodToRequest))
-            ..add(shelves(rest, first: server.isEmpty && now.isEmpty, small: true));
+            ..add(shelves(rest, first: server.isEmpty && now.isEmpty));
         }
       } else if (shown.isEmpty) {
         children.add(Padding(

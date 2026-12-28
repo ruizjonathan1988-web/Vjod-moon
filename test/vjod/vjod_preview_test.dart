@@ -15,6 +15,8 @@ import 'package:moonfin/ui/screens/vjod_tv/ma_tv_screen.dart';
 import 'package:moonfin/ui/screens/vjod_tv/ma_tv_widgets.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/ui/widgets/seerr/seerr_status_dot.dart';
+import 'package:moonfin/ui/widgets/mediabar/media_bar_shelf.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_wide_card.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_widgets.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
@@ -150,7 +152,6 @@ Widget _tvHome() {
           answers: const ['Entre amis', '1 h 45 max', 'Rire'],
           changeLabel: 'Changer',
           onChange: () {},
-          kicker: 'Le bon film pour vous trois',
           title: 'Le Grand Chemin',
           statusLabel: 'Prêt',
           meta: const ['Comédie', '1 h 47'],
@@ -158,39 +159,33 @@ Widget _tvHome() {
           activeAction: 0,
           actions: [
             VjodHeroAction(label: 'Lecture', icon: Icons.play_arrow_rounded, onTap: () {}),
-            VjodHeroAction(label: 'Autre idée', onTap: () {}),
-            VjodHeroAction(label: 'Infos', onTap: () {}),
+            VjodHeroAction(label: 'Autre idée', icon: Icons.shuffle_rounded, onTap: () {}),
+            VjodHeroAction(label: 'Infos', icon: Icons.info_outline_rounded, onTap: () {}),
           ],
         ),
       ),
       Positioned(
-        left: 64,
-        top: 430,
-        child: Row(
-          children: [
-            const VjodPickCard(
-              label: 'Reprendre',
-              title: 'Shōgun',
-              subtitle: 'Épisode 4 · reste 32 min',
-              progress: 0.55,
-              placeholder: Color(0xFF2B2F3A),
+        left: 0,
+        right: 0,
+        top: 452,
+        child: MediaBarShelfRow(
+          scale: 1,
+          inset: 64,
+          selected: 1,
+          shelf: MediaBarShelf(
+            title: 'Reprendre',
+            count: 5,
+            label: (i) => 'Titre $i',
+            onOpen: (_) {},
+            card: (i, width, scale, focused) => VjodWideFace(
+              width: width,
+              scale: scale,
+              title: const ['Shōgun', 'Le Grand Chemin', 'Étage 9', 'Orbite basse', 'Nuit blanche'][i],
+              line: const ['S1 É4 · reste 32 min', 'reste 1 h 12', 'S2 É1 · reste 8 min', null, null][i],
+              progress: const [0.55, 0.3, 0.8, null, 0.1][i],
+              focused: focused,
             ),
-            const SizedBox(width: 24),
-            const VjodPickCard(
-              label: 'Le bon film pour vous trois',
-              title: 'Le Grand Chemin',
-              subtitle: 'Prêt · Fin à 22:30',
-              selected: true,
-              placeholder: Color(0xFF3A3226),
-            ),
-            const SizedBox(width: 24),
-            const VjodPickCard(
-              label: 'Pas encore chez vous',
-              title: 'The Holdovers',
-              subtitle: 'Une pression pour le demander',
-              placeholder: Color(0xFF232C33),
-            ),
-          ],
+          ),
         ),
       ),
       Positioned(
@@ -374,8 +369,8 @@ Widget _foldHome() {
           endsAt: 'Fin à 22:30',
           actions: [
             VjodHeroAction(label: 'Lecture', icon: Icons.play_arrow_rounded, onTap: () {}),
-            VjodHeroAction(label: 'Autre idée', onTap: () {}),
-            VjodHeroAction(label: 'Infos', onTap: () {}),
+            VjodHeroAction(label: 'Autre idée', icon: Icons.shuffle_rounded, onTap: () {}),
+            VjodHeroAction(label: 'Infos', icon: Icons.info_outline_rounded, onTap: () {}),
           ],
         ),
       ),

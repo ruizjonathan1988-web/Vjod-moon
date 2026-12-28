@@ -12,6 +12,7 @@ import 'package:moonfin/data/services/home_row_cache_store.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/row_data_source.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_reports.dart';
+import 'package:moonfin/data/models/media_bar_slide_item.dart';
 import 'package:moonfin/data/viewmodels/media_bar_view_model.dart';
 import 'package:moonfin/preference/home_section_config.dart';
 import 'package:moonfin/preference/preference_constants.dart';
@@ -26,7 +27,10 @@ class _Client extends Mock implements MediaServerClient {}
 
 class _DataSource extends Mock implements RowDataSource {}
 
-class _MediaBar extends Mock implements MediaBarViewModel {}
+class _MediaBar extends Mock implements MediaBarViewModel {
+  @override
+  List<MediaBarSlideItem> get items => const [];
+}
 
 class _MultiServer extends Mock implements MultiServerRepository {}
 

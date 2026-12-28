@@ -15,6 +15,10 @@ import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../data/models/series_track_preference.dart';
+import '../../../data/services/vjod/series_choices.dart';
+import '../../../util/language_matching.dart';
+import '../../../util/subtitle_track_logic.dart';
 import '../../../data/services/seerr/taste_profile.dart';
 import '../../../data/services/sport/score_guard.dart';
 import '../../../data/services/vjod/iptv_learning.dart';
@@ -79,7 +83,23 @@ void resetProviderPlayerMemory() {
   _kept.clear();
   _versionCarry = null;
   _sleepCarry = null;
+  _seriesSettings.clear();
+  SeriesChoices.instance.clear();
 }
+
+/// Ce que [SeriesChoices] ne garde pas, par série de l'IPTV, tant que l'appli
+/// reste ouverte : l'image, l'allure et le décalage des sous-titres, et une
+/// piste choisie qui n'a ni langue ni nom, reconnue à son numéro.
+typedef _SeriesSettings = ({
+  VodZoom zoom,
+  double subScale,
+  bool subRaised,
+  double subDelay,
+  VodTrack? audio,
+  VodTrack? sub,
+  int at,
+});
+final Map<String, _SeriesSettings> _seriesSettings = {};
 
 /// La qualité et le fichier choisis dans le lecteur d'une série, passés à
 /// l'épisode qui s'enchaîne (et à lui seul).
@@ -468,6 +488,22 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     // A crash from here on is ExoPlayer's in IPTV (VJOD 5.14).
     if (_engine is ExoVodEngine) unawaited(Media3Fallback.instance.playing(Media3Fallback.iptvMark));
     _listen();
+    if (widget.watch?.isSeries ?? false) {
+      _speed = SeriesChoices.instance.speed(_seriesKeys) ?? 1;
+      final settings = _seriesSettings[widget.watch!.id];
+      if (settings != null) {
+        _zoom = settings.zoom;
+        _subScale = settings.subScale;
+        _subRaised = settings.subRaised;
+        _subDelay = settings.subDelay;
+        // Sauf si un choix a été fait depuis, sur le serveur par exemple.
+        if (SeriesChoices.instance.audio(_seriesKeys).at < settings.at) _handAudio = settings.audio;
+        if (settings.sub != null && SeriesChoices.instance.subtitles(_seriesKeys).at < settings.at) {
+          _handSub = settings.sub;
+          _handSubs = true;
+        }
+      }
+    }
     final carried = _sleepCarry;
     _sleepCarry = null;
     if (carried != null) {
@@ -882,11 +918,39 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   }
 
   /// Dernier enregistrement de cette lecture, et fin de l'écoute du moteur.
+  /// La langue du sous-titre à retélécharger pour cet épisode, sauf si un
+  /// autre choix a été fait depuis, sur le serveur par exemple.
+  String? _webSubLang() {
+    final lang = _seriesSubLang[widget.watch?.id];
+    if (lang == null) return null;
+    final chosen = SeriesChoices.instance.subtitles(_seriesKeys);
+    if (chosen.isEmpty) return lang;
+    final code = normalizeLanguage(lang);
+    return languageMatchesPreferred(chosen.language, code, toIso3Language(code)) ? lang : null;
+  }
+
+  /// Pour l'épisode suivant, même dans une autre copie de la série.
+  void _keepSettings(IptvWatch w) {
+    VodTrack? unnamed(VodTrack? t) => t != null && t.language.isEmpty && t.title.isEmpty ? t : null;
+    final settings = (
+      zoom: _zoom,
+      subScale: _subScale,
+      subRaised: _subRaised,
+      subDelay: _subDelay,
+      audio: unnamed(_handAudio),
+      sub: unnamed(_handSub),
+      at: SeriesChoices.instance.now(),
+    );
+    _seriesSettings[w.id] = settings;
+    _seriesSettings[_playingCopyId] = settings;
+  }
+
   void _finishWatch() {
     if (_watchDone) return;
     final w = widget.watch;
     if (w != null) {
       _savePlace();
+      if (w.isSeries) _keepSettings(w);
       // A channel's replay teaches nothing about films and series.
       if (!w.isReplay) {
         unawaited(IptvLearning.record(
@@ -1009,7 +1073,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         }
         _holdAgain();
         if (_zoom != VodZoom.fit) unawaited(e.setZoom(_zoom));
-        final subLang = _seriesSubLang[widget.watch?.id];
+        final subLang = _webSubLang();
         if (_canFetchSubs && subLang != null && _webSub == null && _webSubLoading == null) {
           unawaited(_fetchSubs(subLang, quiet: true));
         }
@@ -1492,32 +1556,63 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
 
   /// Once the tracks are known, the profile's language: its audio when the
   /// file has it, else its subtitles over the original sound.
+  /// La série de ce qui joue, pour [SeriesChoices]. Vide pour un film.
+  List<String> get _seriesKeys => (widget.watch?.isSeries ?? false)
+      ? SeriesChoices.keys(name: widget.watch!.name, tmdb: widget.watch!.tmdb)
+      : const [];
+
+  static List<Map<String, dynamic>> _streamsOf(List<VodTrack> tracks) => [
+    for (final (i, t) in tracks.indexed) {'Index': i, 'Language': t.language, 'Title': t.title},
+  ];
+
+  /// La piste qui répond au choix fait pour la série, ici ou sur le serveur.
+  static VodTrack? _seriesTrack(List<VodTrack> tracks, SeriesTrackPreference chosen) {
+    final i = matchSeriesTrackIndex(streams: _streamsOf(tracks), pref: chosen);
+    return i == null || i < 0 ? null : tracks[i];
+  }
+
+  static SeriesTrackPreference _choiceOf(List<VodTrack> tracks, VodTrack? track) {
+    if (track == null) return SeriesTrackPreference.none;
+    final i = tracks.indexWhere((t) => t.id == track.id);
+    if (i < 0) return SeriesTrackPreference.empty;
+    return createSeriesTrackPreferenceFromStream(streams: _streamsOf(tracks), selectedIndex: i);
+  }
+
   void _pickLanguages() {
     if (_picked) return;
     final audios = _engine.audio;
     if (audios.isEmpty) return;
     _picked = true;
+    final wanted = [for (final t in currentProviderLanguages()) ...trackCodesOfTag(t)];
+    bool speaks(String lang) => wanted.contains(lang.toLowerCase());
+    final profileAudio = audios.where((a) => speaks(a.language)).firstOrNull;
     // Choisies à la main : les mêmes après une réouverture (saut dans un
-    // replay, coupure, autre moteur), avant les langues du profil.
-    final handAudio = sameTrack(audios, _handAudio);
-    if (handAudio != null && handAudio.id != _engine.audioId) unawaited(_engine.setAudio(handAudio));
+    // replay, coupure, autre moteur) ou à l'épisode suivant, avant les langues
+    // du profil. Le son et les sous-titres se règlent chacun de leur côté :
+    // choisir l'un ne fait pas perdre la langue du profil à l'autre.
+    final audio =
+        sameTrack(audios, _handAudio) ??
+        _seriesTrack(audios, SeriesChoices.instance.audio(_seriesKeys)) ??
+        profileAudio;
+    if (audio != null && audio.id != _engine.audioId) unawaited(_engine.setAudio(audio));
+    final subtitles = _engine.subtitles;
     if (_handSubs) {
-      final sub = sameTrack(_engine.subtitles, _handSub);
+      final sub = sameTrack(subtitles, _handSub);
       if (_handSub == null ? _engine.subtitleId != null : sub != null && sub.id != _engine.subtitleId) {
         unawaited(_engine.setSubtitle(sub));
       }
-    }
-    if (handAudio != null || _handSubs) return;
-    final wanted = [for (final t in currentProviderLanguages()) ...trackCodesOfTag(t)];
-    if (wanted.isEmpty) return;
-    bool speaks(String lang) => wanted.contains(lang.toLowerCase());
-    final audio = audios.where((a) => speaks(a.language)).firstOrNull;
-    if (audio != null) {
-      if (audio.id != _engine.audioId) unawaited(_engine.setAudio(audio));
       return;
     }
-    final sub = _engine.subtitles.where((s) => speaks(s.language)).firstOrNull;
-    if (sub != null && _webSub == null) unawaited(_engine.setSubtitle(sub));
+    final chosen = SeriesChoices.instance.subtitles(_seriesKeys);
+    if (chosen.isNone) {
+      if (_engine.subtitleId != null) unawaited(_engine.setSubtitle(null));
+      return;
+    }
+    if (_webSub != null) return;
+    final sub =
+        _seriesTrack(subtitles, chosen) ??
+        (profileAudio == null ? subtitles.where((s) => speaks(s.language)).firstOrNull : null);
+    if (sub != null && sub.id != _engine.subtitleId) unawaited(_engine.setSubtitle(sub));
   }
 
   /// Phone or tablet: leaving the app keeps the film in a small window.
@@ -1894,6 +1989,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
           onTap: () {
             Navigator.of(ctx).pop();
             setState(() => _speed = v);
+            SeriesChoices.instance.rememberSpeed(_seriesKeys, v);
             unawaited(_engine.setSpeed(v));
           },
         ),
@@ -2276,6 +2372,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   void _chooseSubtitle(VodTrack? track) {
     _handSubs = true;
     _handSub = track;
+    SeriesChoices.instance.rememberSubtitles(_seriesKeys, _choiceOf(_engine.subtitles, track));
     unawaited(_engine.setSubtitle(track));
   }
 
@@ -2314,6 +2411,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
           title: Text(_trackName(a, 'Piste ${i + 1}')),
           onTap: () {
             _handAudio = a;
+            SeriesChoices.instance.rememberAudio(_seriesKeys, _choiceOf(audios, a));
             unawaited(_engine.setAudio(a));
             Navigator.of(ctx).pop();
           },
@@ -2354,6 +2452,10 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         _webSubLoading = null;
       });
       if (w.isSeries) _seriesSubLang[w.id] = lang;
+      // Sur le serveur, l'épisode suivant a peut-être cette langue.
+      if (!quiet) {
+        SeriesChoices.instance.rememberSubtitles(_seriesKeys, SeriesTrackPreference(language: lang, forced: false));
+      }
       if (_engine.subtitleId != null) unawaited(_engine.setSubtitle(null));
       say('Sous-titres : ${iptvSubtitleLanguageName(lang)}. Mal calés ? Le menu Sous-titres permet d\'en essayer un autre ou de les décaler.');
     } on IptvSubtitleProblem catch (e) {

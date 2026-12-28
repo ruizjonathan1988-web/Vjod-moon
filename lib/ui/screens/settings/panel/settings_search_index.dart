@@ -11,15 +11,15 @@ class _SettingsSearchEntry {
     required this.icon,
     required this.onOpen,
     required String matchText,
-  }) : titleLower = title.toLowerCase(),
-       haystack = matchText.toLowerCase();
+  }) : titleFolded = settingsFold(title),
+       haystack = settingsFold(matchText);
 
   final String id;
   final String title;
   final String subtitle;
   final IconData icon;
   final VoidCallback onOpen;
-  final String titleLower;
+  final String titleFolded;
   final String haystack;
 }
 
@@ -71,35 +71,6 @@ class _SearchSection {
     onOpen: open,
     matchText: [title, ?subtitle, ...keywords, ...path].join(' '),
   );
-}
-
-/// Ranks [index] against [query]. Every word has to appear somewhere in an
-/// entry, and entries whose title starts with or contains the whole query
-/// outrank keyword only hits. Ties keep the order the panel lists things in.
-List<_SettingsSearchEntry> _filterSettingsIndex(
-  List<_SettingsSearchEntry> index,
-  String query,
-) {
-  final q = query.trim().toLowerCase();
-  if (q.isEmpty) return const [];
-  final tokens = q.split(RegExp(r'\s+'));
-
-  final scored = <({int score, int order, _SettingsSearchEntry entry})>[];
-  for (var i = 0; i < index.length; i++) {
-    final entry = index[i];
-    if (!tokens.every(entry.haystack.contains)) continue;
-    final score = entry.titleLower.startsWith(q)
-        ? 3
-        : entry.titleLower.contains(q)
-        ? 2
-        : 1;
-    scored.add((score: score, order: i, entry: entry));
-  }
-  scored.sort((a, b) {
-    final byScore = b.score.compareTo(a.score);
-    return byScore != 0 ? byScore : a.order.compareTo(b.order);
-  });
-  return [for (final match in scored.take(30)) match.entry];
 }
 
 /// The whole settings tree flattened for search. It is built fresh each time
@@ -446,7 +417,69 @@ List<_SettingsSearchEntry> _buildSettingsSearchIndex({
     open: () => push(const _KeyboardShortcutsScreen()),
   );
 
+  // VJOD : les pages propres à VJOD, que la recherche ne trouvait pas.
+  final ambiance = _SearchSection(
+    slug: 'ambiance',
+    path: [l10n.appearance, l10n.ambianceTitle],
+    icon: Icons.auto_awesome_rounded,
+    open: () => push(const _AmbianceScreen()),
+  );
+  final intro = _SearchSection(
+    slug: 'vjod-intro',
+    path: [l10n.appearance, 'Ouverture de VJOD'],
+    icon: Icons.movie_creation_outlined,
+    open: () => push(const _VjodIntroScreen()),
+  );
+  final aura = _SearchSection(
+    slug: 'aura',
+    path: ['Aura, le jeu de cinéma'],
+    icon: Icons.auto_awesome_rounded,
+    open: () => push(const AuraSettingsScreen()),
+  );
+  final sport = _SearchSection(
+    slug: 'sport',
+    path: [l10n.integrations, 'Sport'],
+    icon: Icons.sports_soccer_outlined,
+    open: () => push(const SportConfigScreen()),
+  );
+  final gameRequests = _SearchSection(
+    slug: 'game-requests',
+    path: [l10n.integrations, 'Demandes de jeux'],
+    icon: Icons.sports_esports_outlined,
+    open: () => push(const GameRequestsConfigScreen()),
+  );
+  final romm = _SearchSection(
+    slug: 'romm',
+    path: [l10n.integrations, 'Bibliothèque de jeux'],
+    icon: Icons.videogame_asset_outlined,
+    open: () => push(const RommSettingsScreen()),
+  );
+  final achievements = _SearchSection(
+    slug: 'achievements',
+    path: [l10n.integrations, l10n.achievementBadges],
+    icon: Icons.military_tech,
+    open: () => push(const AchievementsScreen()),
+  );
+
   final entries = <_SettingsSearchEntry>[
+    ambiance.screen(keywords: ['allure', 'couleurs', 'thème']),
+    intro.screen(keywords: ['animation', 'son', 'lancement', 'démarrage']),
+    aura.screen(keywords: ['pop', 'jeu']),
+    sport.screen(keywords: ['sportarr', 'match', 'foot']),
+    gameRequests.screen(keywords: ['seerrng', 'jeu']),
+    romm.screen(keywords: ['romm', 'jeu', 'console']),
+    if (GetIt.instance<AchievementsService>().available) achievements.screen(),
+    account.leaf(
+      'who_is_watching',
+      '« Qui regarde ? » sur la télé',
+      keywords: ['profil', 'démarrage'],
+    ),
+    if (VjodBackgroundPlayback.supported)
+      playback.leaf(
+        'background_playback',
+        'Lecture en arrière-plan',
+        keywords: ['écran éteint', 'écouteurs', 'appli réduite'],
+      ),
     if (showAdmin)
       _SettingsSearchEntry(
         id: 'admin',

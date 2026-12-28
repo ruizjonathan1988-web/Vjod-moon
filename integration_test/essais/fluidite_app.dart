@@ -271,6 +271,7 @@ Future<void> _parcours() async {
       'accueil': Destinations.home,
       'films': Destinations.catalogueFor(tv: false, library: Destinations.library(_id('vfilms'))),
       'series': Destinations.catalogueFor(tv: true, library: Destinations.library(_id('vseries'))),
+      'jeux': Destinations.gamesLibrary('jeux'),
     };
     for (final e in ecrans.entries) {
       if (e.key == 'accueil') {
@@ -285,6 +286,17 @@ Future<void> _parcours() async {
         await _attends(6000);
       });
       verifie(e.key, e.value);
+      if (e.key == 'jeux') {
+        // Le bas de la page est une grille de consoles : de côté d'abord, dans
+        // une rangée de jeux.
+        await etape('jeux droite', () async {
+          await touches(bas, pBas, 3);
+          await touches(droite, pDroite, 8);
+        });
+        await etape('jeux bas', () => touches(bas, pBas, 8));
+        verifie(e.key, e.value);
+        continue;
+      }
       await etape('${e.key} bas', () => touches(bas, pBas, 10));
       await etape('${e.key} droite', () => touches(droite, pDroite, 5));
       verifie(e.key, e.value);
