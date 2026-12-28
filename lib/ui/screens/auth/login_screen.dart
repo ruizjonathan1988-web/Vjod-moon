@@ -29,6 +29,7 @@ import '../../../util/platform_detection.dart';
 import '../../../util/server_url.dart';
 import '../../../util/web_diagnostics_failure.dart';
 import '../../navigation/destinations.dart';
+import '../../navigation/direct_arrival.dart';
 import '../../widgets/allow_self_signed_dialog.dart';
 import '../../widgets/client_certificate_dialog.dart';
 import '../../widgets/login_scaffold.dart';
@@ -460,7 +461,7 @@ class _LoginScreenState extends State<LoginScreen> {
               return;
             }
 
-            if (mounted) context.go(Destinations.home);
+            if (mounted) DirectArrival.goHome(context);
           }
         }
       }
@@ -658,7 +659,7 @@ class _LoginScreenState extends State<LoginScreen> {
               return;
             }
 
-            if (mounted) context.go(Destinations.home);
+            if (mounted) DirectArrival.goHome(context);
             return;
           }
           _finishLoginWithError(l10n.loginFailed);

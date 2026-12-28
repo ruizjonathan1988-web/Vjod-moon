@@ -7,6 +7,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 import '../../preference/preference_constants.dart';
 import '../../preference/user_preferences.dart';
 import '../../util/idiom/app_ui_idiom.dart';
+import '../navigation/direct_arrival.dart';
 
 class AppTheme {
   const AppTheme._();
@@ -239,9 +240,11 @@ class _FadeScalePageTransitionsBuilder extends PageTransitionsBuilder {
     // one and crashed (« RenderBox was not laid out », 30 reports). Such a
     // page takes no focus until it is on top again.
     final child = ExcludeFocus(excluding: kIsWeb && !route.isCurrent, child: page);
-    final speed = GetIt.I.isRegistered<UserPreferences>()
-        ? GetIt.I<UserPreferences>().get(UserPreferences.pageTransitionSpeed)
-        : PageTransitionSpeed.medium;
+    final speed = DirectArrival.of(route)
+        ? PageTransitionSpeed.off
+        : GetIt.I.isRegistered<UserPreferences>()
+            ? GetIt.I<UserPreferences>().get(UserPreferences.pageTransitionSpeed)
+            : PageTransitionSpeed.medium;
 
     // The route owns this controller and there is no public way to retime it,
     // so without this a speed change would only take hold on the next route.

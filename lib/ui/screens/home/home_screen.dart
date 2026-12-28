@@ -106,6 +106,7 @@ import '../../navigation/route_lifecycle_observer.dart';
 import '../../util/home_row_title_localizer.dart';
 import '../../../util/game_library.dart';
 import 'home_row_prefetch.dart';
+import 'home_list_moved.dart';
 import 'home_row_shift.dart';
 import 'home_view_model.dart';
 import '../../widgets/seerr/seerr_genre_label.dart';
@@ -4304,6 +4305,21 @@ class _ContentRowsState extends State<_ContentRows>
     _scrollOffset = offset;
   }
 
+  /// The list went back to its top on its own, see [HomeListMoved]: the
+  /// screen is the banner's again, as after a scroll all the way up.
+  void _onBackAtTopUnscrolled() {
+    // The remote's row keeps its place, whatever moves around it.
+    if (!mounted || PlatformDetection.isTV) return;
+    _scrollOffset = 0;
+    _lastActiveRowOffsetUpdate = 0;
+    if (_isMediaBarIncluded()) {
+      _activeFocusedRowIndex = null;
+      _infoRevealed = false;
+      _onGlobalFocusChanged();
+    }
+    _updateIsScrolledToTop();
+  }
+
   void _snapToNearestRow() {
     if (!mounted || !_scrollController.hasClients) return;
     final prefs = widget.prefs;
@@ -5113,7 +5129,10 @@ class _ContentRowsState extends State<_ContentRows>
             canRequestFocus: false,
             skipTraversal: true,
             onKeyEvent: (_, event) => _handleRowsKeyEvent(event),
-            child: _pullToRefresh(ListView.builder(
+            child: HomeListMoved(
+              lastKnownOffset: () => _scrollOffset,
+              onBackAtTop: _onBackAtTopUnscrolled,
+              child: _pullToRefresh(ListView.builder(
               controller: _scrollController,
               // A Home too short to scroll still has to take the pull.
               physics: PlatformDetection.useMobileUi
@@ -5378,6 +5397,7 @@ class _ContentRowsState extends State<_ContentRows>
                     return itemWidget;
                   },
                 )),
+            ),
               ),
             ),
         ValueListenableBuilder<bool>(
