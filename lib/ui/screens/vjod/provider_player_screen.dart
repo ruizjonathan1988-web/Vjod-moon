@@ -937,6 +937,9 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     return languageMatchesPreferred(chosen.language, code, toIso3Language(code)) ? lang : null;
   }
 
+  /// Le décalage vaut-il encore pour un autre fichier vidéo ?
+  bool get _delayHolds => _webSub == null && _subDelay.abs() <= PlaybackManager.heldSubtitleDelayMaxSeconds;
+
   /// Pour l'épisode suivant, même dans une autre copie de la série.
   void _keepSettings(IptvWatch w) {
     VodTrack? unnamed(VodTrack? t) => t != null && t.language.isEmpty && t.title.isEmpty ? t : null;
@@ -946,7 +949,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       subRaised: _subRaised,
       // Un grand écart, ou celui d'un sous-titre téléchargé, ne vaut que pour
       // ce fichier-là.
-      subDelay: _webSub == null && _subDelay.abs() <= PlaybackManager.heldSubtitleDelayMaxSeconds ? _subDelay : 0.0,
+      subDelay: _delayHolds ? _subDelay : 0.0,
       audio: unnamed(_handAudio),
       sub: unnamed(_handSub),
       at: SeriesChoices.instance.now(),
@@ -1409,7 +1412,19 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     _urlOverride = url;
     _stall?.cancel();
     _stall = null;
+    // Une autre version peut commencer plus tôt ou plus tard : le calage fait
+    // sur l'ancienne ne vaut plus. Le sous-titre téléchargé, lui, reste. Le
+    // moteur apprend le décalage à la première image.
+    final forgotten = _subDelay != 0 && !_delayHolds;
+    if (forgotten) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+          content: Text('Autre version : le décalage des sous-titres repart de zéro. Mal calés ? Menu Sous-titres.'),
+        ));
+    }
     setState(() {
+      if (forgotten) _subDelay = 0;
       _error = null;
       _loading = true;
       _picked = false;
