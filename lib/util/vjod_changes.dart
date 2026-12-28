@@ -22,6 +22,7 @@ const vjodReleases = <VjodRelease>[
     'Films : la touche bas ne saute plus la dernière rangée ni « Voir plus ».',
     'Séries : des étagères plus sobres, avec une seule lumière, sous la série choisie.',
     'Jeux : chaque jeu est rangé dans la coque de sa console, et la page se trie par époque puis par console.',
+    'L’épisode suivant garde la langue, les sous-titres, leur décalage et la vitesse, même s’il ne vient pas de la même source. Dans ce cas, seul le décalage repart à zéro.',
     'Écrans vides et pannes : une image, une phrase claire et un bouton utile. Sport et Direct ne font plus passer une panne pour une journée vide.',
     '« Matchs à revoir » garde ta place à la télécommande.',
   ]),
