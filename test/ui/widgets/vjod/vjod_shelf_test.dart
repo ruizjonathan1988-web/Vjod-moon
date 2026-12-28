@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/ui/screens/vjod/catalogue_screen.dart' show cataloguePills;
+import 'package:moonfin/ui/widgets/offline_aware_image.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_card_lines.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_shelf.dart';
 
@@ -294,5 +295,34 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
     expect(halo(), findsOneWidget);
+  });
+
+  testWidgets('choisir un film ne recharge pas son affiche', (tester) async {
+    final node = FocusNode();
+    addTearDown(node.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 120,
+            child: VjodFilmFrame(
+              imageUrl: '/aucune/affiche.webp',
+              title: 'Un titre',
+              frameWidth: 90,
+              scale: 0.8,
+              focusNode: node,
+              onTap: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    final poster = tester.element(find.byType(OfflineAwareImage));
+    node.requestFocus();
+    await tester.pumpAndSettle();
+    expect(tester.element(find.byType(OfflineAwareImage)), same(poster));
+    node.unfocus();
+    await tester.pumpAndSettle();
+    expect(tester.element(find.byType(OfflineAwareImage)), same(poster));
   });
 }

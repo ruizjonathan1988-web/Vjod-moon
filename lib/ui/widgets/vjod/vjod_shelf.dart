@@ -448,7 +448,9 @@ class VjodFilmFrame extends StatelessWidget {
             excludeFromSemantics: true,
           ),
         ),
+      // Des clés fixes : la lumière vient et part sans recharger l'affiche.
       Positioned.fill(
+        key: const ValueKey('cadre'),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: const Color(0xFF2A2A30),
@@ -458,6 +460,7 @@ class VjodFilmFrame extends StatelessWidget {
         ),
       ),
       Positioned.fill(
+        key: const ValueKey('affiche'),
         left: 5 * s,
         top: 5 * s,
         right: 5 * s,
