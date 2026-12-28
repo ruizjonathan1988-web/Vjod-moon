@@ -625,7 +625,10 @@ class ItemDetailViewModel extends ChangeNotifier {
       _providerCatalog = catalog;
       _providerCopies = orderByLanguages(copies, currentProviderLanguages());
       notifyListeners();
-      if (state.isTv) unawaited(_loadIptvEpisodes(catalog, _providerCopies.first, state));
+      if (state.isTv) {
+        unawaited(_loadIptvEpisodes(catalog, _providerCopies.first, state));
+        unawaited(_loadOtherSeasons(catalog));
+      }
       // In the background, as above: the copies are shown, the page need not
       // wait on Ma TV measuring each file.
       if (!state.isTv) unawaited(_measureProviderCopies(catalog));
@@ -660,6 +663,7 @@ class ItemDetailViewModel extends ChangeNotifier {
         backdrop: backdrop == null || backdrop.isEmpty ? '' : 'https://image.tmdb.org/t/p/w780$backdrop',
       );
       if (items.isEmpty) return false;
+      _iptvSeasonsOf[series.id] = info.seasons.keys.toSet();
       _iptvSeries = series;
       _iptvQuality = quality;
       _iptvSource = source;
@@ -672,6 +676,57 @@ class ItemDetailViewModel extends ChangeNotifier {
       // Le fournisseur ne répond pas : la fiche reste comme elle était.
       return false;
     }
+  }
+
+  /// Les saisons de chaque version de la série chez Ma TV, par numéro de
+  /// version : la fiche n'en montre qu'une, une autre langue peut en avoir
+  /// d'autres.
+  final Map<String, Set<int>> _iptvSeasonsOf = {};
+
+  /// La version de Ma TV qui a la saison [season] quand celle de la fiche ne
+  /// l'a pas, la langue du profil d'abord ; null quand aucune ne l'a.
+  XtreamTitle? iptvCopyWithSeason(int season) {
+    if (_iptvSeries == null) return null;
+    for (final c in _providerCopies) {
+      if (c.id != _iptvSeries!.id && (_iptvSeasonsOf[c.id]?.contains(season) ?? false)) return c;
+    }
+    return null;
+  }
+
+  /// Lit en arrière-plan les saisons des autres versions : les langues du
+  /// profil (toutes, s'il n'en a pas choisi), quatre versions au plus.
+  Future<void> _loadOtherSeasons(XtreamCatalog catalog) async {
+    final preferred = currentProviderLanguages();
+    final others = _providerCopies
+        .skip(1)
+        .where((c) => preferred.isEmpty || c.tag.isEmpty || isPreferredLanguage(c.tag, preferred))
+        .take(4)
+        .toList();
+    await Future.wait([
+      for (final c in others)
+        () async {
+          try {
+            _noteIptvSeasons(c, await catalog.seriesInfo(c.id));
+          } catch (e) {
+            // Cette version ne répond pas : ses saisons restent « à demander ».
+            vjodLogError('Fiche : saisons d\'une autre version IPTV', e);
+          }
+        }(),
+    ]);
+  }
+
+  @visibleForTesting
+  Future<void> readCopiesForTest(XtreamCatalog catalog, List<XtreamTitle> copies) {
+    _providerCopies = copies;
+    return _loadOtherSeasons(catalog);
+  }
+
+  void _noteIptvSeasons(XtreamTitle copy, XtreamSeriesInfo info) {
+    _iptvSeasonsOf[copy.id] = {
+      for (final e in info.seasons.entries)
+        if (e.value.isNotEmpty) e.key,
+    };
+    if (!_isDisposed) notifyListeners();
   }
 
   String _iptvQuality = '';

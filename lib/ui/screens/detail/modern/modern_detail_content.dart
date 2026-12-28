@@ -2,6 +2,7 @@ import '../../../widgets/vjod/provider_play.dart';
 import '../../vjod/season_recap_screen.dart';
 import '../../../../data/services/vjod/simple_mode.dart' show vjodSimpleMode;
 import '../../../../data/services/vjod/iptv_episodes.dart' show iptvEpisodeServer, iptvNextEpisode;
+import '../../../../data/services/vjod/xtream_catalog.dart' show XtreamTitle, languageButtonPhrase;
 import 'dart:async';
 import 'dart:math' show Random;
 import 'dart:ui' show ImageFilter;
@@ -6338,12 +6339,15 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     final track = seerrState?.quality(is4k: false);
     final onServer = track?.availableSeasons ?? const <int>{};
     final missing = [
-      if (seerrState != null && (_vm.seerr?.canRequest ?? false))
+      if (seerrState != null)
         for (final n in seerrSeasonNumbersOf(
           seerrState.tv?.seasons ?? const [],
           seerrState.numberOfSeasons ?? 0,
         ))
-          if (!keys.contains(n) && !onServer.contains(n)) n,
+          if (!keys.contains(n) &&
+              (_vm.iptvCopyWithSeason(n) != null ||
+                  ((_vm.seerr?.canRequest ?? false) && !onServer.contains(n))))
+            n,
     ];
     final asked = track?.requestedSeasons ?? const <int>{};
     final shown = groups[current]!;
@@ -6389,6 +6393,21 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
               onTap: () => setState(() => _vjodSeasonPick = k),
             ),
           for (final n in missing)
+            // Une autre version de Ma TV a cette saison : elle se regarde au
+            // lieu de se demander.
+            if (_vm.iptvCopyWithSeason(n) case final copy?)
+              _vjodChip(
+                label: [
+                  l10n.vjodSeason(n),
+                  copy.tag.isEmpty
+                      ? 'autre version'
+                      : languageButtonPhrase(copy.tag).replaceFirst('· ', ''),
+                ].join(' · '),
+                selected: false,
+                dot: vjodIptvColor,
+                onTap: () => unawaited(_vjodShowSeasonOf(copy, n)),
+              )
+            else
             _vjodChip(
               label: asked.contains(n)
                   ? '${l10n.vjodSeason(n)} · demandée'
@@ -6427,6 +6446,20 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
         ]),
       ],
     );
+  }
+
+  /// Montre la saison [season] dans la version de Ma TV qui l'a.
+  Future<void> _vjodShowSeasonOf(XtreamTitle copy, int season) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final shown = await _vm.showIptvSeries(copy);
+    if (!mounted) return;
+    if (shown) {
+      setState(() => _vjodSeasonPick = season);
+    } else {
+      messenger?.showSnackBar(const SnackBar(
+        content: Text('Cette saison ne répond pas pour l\'instant. Réessaie dans un moment.'),
+      ));
+    }
   }
 
   void _vjodRequestSeason(int? season) {

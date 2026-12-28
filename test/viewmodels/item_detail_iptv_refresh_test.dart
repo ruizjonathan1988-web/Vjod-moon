@@ -120,4 +120,37 @@ void main() {
     await withInfo(vm.refreshIptvEpisodes);
     expect(seen(), [true, false, false]);
   });
+
+  test('une saison absente de la version affichée se trouve dans une autre', () async {
+    const english = XtreamTitle(
+      kind: XtreamKind.series, id: '10', name: 'The Islands', tag: 'EN', poster: '', extension: '',
+      searchKey: 'the islands', tmdbId: '42', //
+    );
+    const silent = XtreamTitle(
+      kind: XtreamKind.series, id: '11', name: 'Muette', tag: '', poster: '', extension: '',
+      searchKey: 'muette', tmdbId: '42', //
+    );
+    await http.runWithClient(
+      () async {
+        await vm.showIptvSeries(_series);
+        await vm.readCopiesForTest(vm.providerCatalog!, const [_series, silent, english]);
+      },
+      () => MockClient((r) async {
+        final id = r.url.queryParameters['id'];
+        if (id == '11') return http.Response('', 502);
+        final season = id == '10' ? 2 : 1;
+        return http.Response(
+          jsonEncode({
+            'episodes': {
+              '$season': [{'id': 'x$season', 'episode_num': 1, 'title': 'Un', 'season': season}],
+            },
+          }),
+          200,
+        );
+      }),
+    );
+    expect(vm.iptvCopyWithSeason(2)?.id, '10');
+    expect(vm.iptvCopyWithSeason(1), isNull, reason: 'déjà dans la version affichée');
+    expect(vm.iptvCopyWithSeason(3), isNull);
+  });
 }

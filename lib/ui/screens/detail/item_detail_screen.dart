@@ -5933,11 +5933,15 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
   /// nothing is preferred) lets the viewer pick language and quality.
   /// Plays one version of the title: a film in the IPTV player (audio
   /// language, subtitles), a series on its seasons.
+  /// [chosen] : la version vient d'être choisie dans « Sources & langues ».
+  /// Une série montre alors ses saisons et attend qu'on prenne un épisode ;
+  /// seul « Regarder » reprend là où on en était.
   void _openProviderCopy(
     BuildContext context,
     XtreamTitle copy,
     String quality, {
     int? source,
+    bool chosen = false,
   }) {
     final catalog = viewModel.providerCatalog;
     if (catalog == null) return;
@@ -5945,7 +5949,9 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     final q = copy.qualities.length > 1 ? quality : '';
     // Comme « Lire » sur une série du serveur : l'épisode où on en est, déjà
     // listé dans la fiche.
+    final browse = chosen && widget.vjodFiche;
     if (copy.kind == XtreamKind.series &&
+        !browse &&
         q.isEmpty &&
         source == null &&
         viewModel.iptvSeries?.id == copy.id) {
@@ -5963,6 +5969,10 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       // part. Celle-ci ne s'ouvre plus qu'en secours, fournisseur muet.
       unawaited(viewModel.showIptvSeries(copy, quality: q, source: source).then((shown) {
         if (!context.mounted) return;
+        if (shown && browse) {
+          _showEpisodes(copy);
+          return;
+        }
         if (shown) {
           // « Regarder » lance l'épisode où on en est dans cette version.
           final next = iptvNextEpisode(viewModel.seriesEpisodes);
@@ -6000,6 +6010,28 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     }
   }
 
+  /// Amène aux saisons de la version choisie : la télécommande s'y pose, et
+  /// l'écran y descend.
+  void _showEpisodes(XtreamTitle copy) {
+    final language = copy.tag.isEmpty ? '' : ' (${languageName(copy.tag)})';
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text('Choisis ta saison et ton épisode$language.')),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final node = widget.downTarget;
+      final target = node?.context;
+      if (!mounted || node == null || target == null) return;
+      node.requestFocus();
+      unawaited(Scrollable.ensureVisible(
+        target,
+        alignment: 0.3,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+      ));
+    });
+  }
+
   /// The title's other languages at the provider, one button each beside the
   /// main one ("En russe · 4K"), so they show on the page without a long
   /// press. Three at most; the rest stay in the main button's sheet.
@@ -6035,7 +6067,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         _DetailActionButton(
           label: quality.isEmpty ? lang : '$lang · $quality',
           icon: Icons.translate_rounded,
-          onPressed: () => _openProviderCopy(context, c, quality),
+          onPressed: () => _openProviderCopy(context, c, quality, chosen: true),
         ),
       );
       if (out.length == 2) break;
@@ -6106,6 +6138,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         picked.copy,
         picked.file.quality,
         source: picked.file.source,
+        chosen: true,
       );
     }
   }
