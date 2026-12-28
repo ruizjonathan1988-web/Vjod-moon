@@ -405,6 +405,7 @@ final appRouter = GoRouter(
       builder: (context, state) => CatalogueScreen(
         key: ValueKey(state.uri.queryParameters['kind']),
         isTv: state.uri.queryParameters['kind'] == 'tv',
+        libraryRoute: state.uri.queryParameters['library'],
       ),
     ),
     GoRoute(

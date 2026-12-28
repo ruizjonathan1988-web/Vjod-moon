@@ -46,6 +46,12 @@ import '../detail/item_detail_screen.dart';
 import '../detail/playlist_sort_filter_bar.dart';
 import 'library_header_styles.dart';
 import 'library_old_list_notice.dart';
+import 'vjod_library_page.dart';
+import '../../widgets/navigation_layout.dart';
+import '../../widgets/vjod/vjod_action_sheet.dart';
+import '../../widgets/vjod/vjod_shelf.dart';
+import '../../widgets/vjod/vjod_sources_panel.dart';
+import '../../../util/vjod_text.dart';
 import '../../widgets/local_search_field.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
 import '../../../l10n/app_localizations.dart';
@@ -937,6 +943,60 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
 
   LibraryStyle get _libraryStyle => _prefs.get(UserPreferences.libraryStyle);
 
+  /// Films et séries au style de l'appli : menu, titre, boutons et affiches des
+  /// onglets. Le temps de savoir ce que contient la bibliothèque, déjà lui.
+  bool get _vjodPage {
+    final theme = ThemeRegistry.active.id;
+    if (theme != ThemeRegistry.vjodId && theme != ThemeRegistry.ecrinId) return false;
+    if (_libraryStyle != LibraryStyle.classic || _vm.isFilterBrowse) return false;
+    return _vm.isMovieOrSeriesLibrary ||
+        (_vm.state == LibraryBrowseState.loading &&
+            _vm.libraryName.isEmpty &&
+            widget.includeItemTypes == null);
+  }
+
+  /// Les affiches des onglets, sauf si un autre affichage a été choisi.
+  bool get _vjodPosters =>
+      _vjodPage &&
+      _vm.isMovieOrSeriesLibrary &&
+      _vm.imageType == ImageType.poster &&
+      _vm.scrollDirection == LibraryScrollDirection.vertical;
+
+  /// Les quatre tris de « Sur le serveur ». Les autres sont dans « Plus ».
+  Future<void> _pickVjodSort() async {
+    const sorts = {
+      LibrarySortBy.dateAdded: SortDirection.descending,
+      LibrarySortBy.name: SortDirection.ascending,
+      LibrarySortBy.communityRating: SortDirection.descending,
+      LibrarySortBy.premiereDate: SortDirection.descending,
+    };
+    final picked = await showVjodActionSheet(
+      context,
+      title: vjodText(context, fr: 'Trier', en: 'Sort', ru: 'Сортировка', zh: '排序'),
+      current: _vm.sortBy.name,
+      actions: [
+        for (final sort in sorts.keys)
+          VjodSheetAction(
+            sort.name,
+            sort == _vm.sortBy ? Icons.check_rounded : Icons.sort_rounded,
+            _vjodSortName(sort),
+          ),
+      ],
+    );
+    if (!mounted || picked == null) return;
+    final by = LibrarySortBy.values.byName(picked);
+    await _vm.setSort(by, sorts[by]!);
+    if (mounted && _scrollController.hasClients) _scrollController.jumpTo(0);
+  }
+
+  String _vjodSortName(LibrarySortBy sort) => switch (sort) {
+    LibrarySortBy.dateAdded => vjodText(context, fr: 'Ajouts récents', en: 'Recently added', ru: 'Недавно добавленные', zh: '最近添加'),
+    LibrarySortBy.name => vjodText(context, fr: 'De A à Z', en: 'A to Z', ru: 'От А до Я', zh: '按名称'),
+    LibrarySortBy.communityRating => vjodText(context, fr: 'Les mieux notés', en: 'Best rated', ru: 'С лучшей оценкой', zh: '评分最高'),
+    LibrarySortBy.premiereDate => vjodText(context, fr: 'Les plus récents', en: 'Newest', ru: 'Самые новые', zh: '最新上映'),
+    _ => _librarySortLabel(_vm, sort, AppLocalizations.of(context)),
+  };
+
   bool get _usesDockedPanel =>
       _libraryStyle == LibraryStyle.docked && !_isCompact(context);
 
@@ -1010,7 +1070,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
       onHome: PlatformDetection.isTV
           ? () => context.go(Destinations.home)
           : _onBack,
-      sortLabel: _librarySortLabel(_vm, _vm.sortBy, l10n),
+      sortLabel: _vjodPage ? _vjodSortName(_vm.sortBy) : _librarySortLabel(_vm, _vm.sortBy, l10n),
       sortAscending: _vm.sortDirection == SortDirection.ascending,
       onSort: () => _showFilterSortDialog(context),
       groupLabel: _groupByLabel(_vm.groupBy, l10n),
@@ -1132,7 +1192,59 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     );
   }
 
+  Widget _buildVjodPage(BuildContext context) {
+    final series = _vm.isSeriesLibrary;
+    return Scaffold(
+      backgroundColor: AppColorScheme.background,
+      body: NavigationLayout(
+        activeRoute: series ? vjodSeriesLibraryRoute : vjodFilmsLibraryRoute,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            VjodFicheGlow(series: series),
+            Builder(
+              builder: (context) {
+                // La barre du haut passe devant la page : sa place est gardée.
+                final media = MediaQuery.of(context);
+                final onTop = _prefs.get(UserPreferences.navbarPosition) == NavbarPosition.top;
+                final bar = !onTop
+                    ? 0.0
+                    : PlatformDetection.isTV
+                    ? 95.0
+                    : PlatformDetection.useMobileUi
+                    ? 60.0
+                    : 80.0;
+                return MediaQuery(
+                  data: media.copyWith(
+                    padding: media.padding.copyWith(top: media.padding.top + bar),
+                  ),
+                  child: LibrarySiblingSwitcher(
+                    libraryId: widget.libraryId,
+                    child: Builder(
+                      builder: (context) => Column(
+                        children: [
+                          VjodLibraryHeader(
+                            model: _headerModel(context, true),
+                            series: series,
+                            onBack: () => context.popOrHome(),
+                            onSort: () => unawaited(_pickVjodSort()),
+                          ),
+                          Expanded(child: _buildGridArea(context)),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildContent(BuildContext context) {
+    if (_vjodPage) return _buildVjodPage(context);
     final isMobile = _isCompact(context);
     final hideBackdrops = _prefs.get(UserPreferences.hideBackdropsInLibraries);
     final hasBackdrop = !isMobile && !hideBackdrops && _backdropUrl != null;
@@ -1562,6 +1674,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     return LayoutBuilder(
       builder: (context, constraints) {
         _scheduleViewportFillCheck();
+        if (_vjodPosters) return _buildVjodGrid(context, constraints.maxWidth);
         final l10n = AppLocalizations.of(context);
         final isMobile = _isCompact(context);
         final gridPadding = isMobile ? 16.0 : _horizontalPadding;
@@ -1815,6 +1928,85 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     );
   }
 
+  /// La grille des onglets Films et Séries. Toutes les rangées ont la même
+  /// hauteur, comme le veulent le saut à une lettre et le suivi du focus.
+  Widget _buildVjodGrid(BuildContext context, double width) {
+    final (scale: s, :side, :narrow) = vjodLibraryMetrics(context);
+    final series = _vm.isSeriesLibrary;
+    final grid = vjodLibraryGrid(
+      width - 2 * side,
+      s,
+      series: series,
+      narrow: narrow,
+      text: MediaQuery.textScalerOf(context),
+    );
+    final items = _vm.isGrouping ? _vm.currentCategoryItems : _vm.items;
+    const top = 8.0;
+    _gridGeometry = (
+      perLine: grid.columns,
+      lineExtent: grid.line,
+      lineSpacing: 0,
+      leadingPad: top,
+    );
+    final list = CustomScrollView(
+      controller: _scrollController,
+      scrollCacheExtent: _gridScrollCacheExtent(cellExtent: grid.line, spacing: 0),
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(side, top, side, bottomContentInset(context) + 24),
+          sliver: SliverFixedExtentList.builder(
+            itemExtent: grid.line,
+            itemCount: (items.length / grid.columns).ceil(),
+            itemBuilder: (context, line) {
+              final from = line * grid.columns;
+              final here = math.min(grid.columns, items.length - from);
+              return VjodShelfLine(
+                kind: series ? VjodShelfKind.series : VjodShelfKind.films,
+                count: here,
+                cell: grid.cell,
+                lastCell: here == grid.columns ? grid.last : null,
+                posterHeight: grid.poster * 1.5,
+                scale: s,
+                card: (i) => _buildGridCard(
+                  item: items[from + i],
+                  index: from + i,
+                  positionInSection: from + i,
+                  sectionCount: items.length,
+                  crossAxisCount: grid.columns,
+                  cellWidth: grid.poster,
+                  itemAspectRatio: 2 / 3,
+                  focusColor: Colors.transparent,
+                  isNeon: false,
+                  watchedBehavior: WatchedIndicatorBehavior.always,
+                  isMobile: _isCompact(context),
+                  vjodScale: s,
+                ),
+              );
+            },
+          ),
+        ),
+        if (_vm.loadingMore)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          ),
+      ],
+    );
+    if (!_vm.isGrouping) return list;
+    return Column(
+      children: [
+        _CategoryTabBar(
+          groupedCategories: _vm.groupedCategories,
+          selectedTab: _vm.selectedCategoryTab,
+          onSelectTab: _vm.setSelectedCategoryTab,
+        ),
+        Expanded(child: list),
+      ],
+    );
+  }
+
   /// The alphabet bar sits directly above the grid, so it takes focus from the
   /// top row, and the header button covers a page that shows no bar. Nothing
   /// sits above the grid in Docked, so the panel takes it there.
@@ -1860,6 +2052,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     bool paginateOnEdge = true,
     VoidCallback? onTvUp,
     VoidCallback? onTvDown,
+    double? vjodScale,
   }) {
     // Section headers throw off the uniform row maths in _scrollToGridRow, so a
     // grouped card asks the viewport to reveal it and needs its own context.
@@ -1868,6 +2061,96 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         (_vm.isPlaylistBrowse && _vm.groupByType) || _vm.isGrouping;
 
     Widget card(BuildContext? revealContext) {
+      final VoidCallback? onFocus = isMobile
+          ? null
+          : () {
+              _onItemFocused(item);
+              if (onCardFocused != null) {
+                onCardFocused();
+              } else if (revealContext == null) {
+                _scrollToGridRow(positionInSection);
+              } else if (revealContext.mounted) {
+                unawaited(
+                  Scrollable.ensureVisible(
+                    revealContext,
+                    alignment: 0.15,
+                    duration: const Duration(milliseconds: 160),
+                    curve: Curves.easeOutCubic,
+                  ),
+                );
+              }
+            };
+      KeyEventResult onKey(FocusNode _, KeyEvent event) {
+        if (event.isActionable &&
+            event.logicalKey.isLeftKey &&
+            positionInSection % crossAxisCount == 0 &&
+            _usesDockedPanel) {
+          _focusDockedPanel();
+          return KeyEventResult.handled;
+        }
+        if (PlatformDetection.isTV &&
+            event.isActionable &&
+            event.logicalKey.isUpKey) {
+          if (onTvUp != null) {
+            onTvUp();
+            return KeyEventResult.handled;
+          } else if (positionInSection < crossAxisCount) {
+            _focusAboveGrid();
+            return KeyEventResult.handled;
+          }
+        }
+        if (PlatformDetection.isTV &&
+            event.isActionable &&
+            event.logicalKey.isDownKey &&
+            onTvDown != null) {
+          onTvDown();
+          return KeyEventResult.handled;
+        }
+        if (event.isActionable && event.logicalKey.isRightKey) {
+          // Measured against the section the card sits in, so the end of a
+          // ragged last row holds focus instead of jumping to the next
+          // category's first card.
+          final isLastColumn =
+              (positionInSection % crossAxisCount) == crossAxisCount - 1;
+          final isLastInSection = positionInSection == sectionCount - 1;
+          if (isLastColumn || isLastInSection) {
+            return KeyEventResult.handled;
+          }
+        }
+
+        if (!paginateOnEdge || (!_vm.hasMore && !_vm.loadingMore)) {
+          return KeyEventResult.ignored;
+        }
+        if (!event.isActionable || !event.logicalKey.isDownKey) {
+          return KeyEventResult.ignored;
+        }
+
+        final nextRowIndex = index + crossAxisCount;
+        final atBottomLoadedRow = nextRowIndex >= _vm.items.length;
+        if (!atBottomLoadedRow) {
+          return KeyEventResult.ignored;
+        }
+
+        _vm.loadMore();
+        return KeyEventResult.handled;
+      }
+
+      void onLongPress() =>
+          showContextMenu(context, item, onChanged: () => setState(() {}));
+      if (vjodScale != null) {
+        return VjodLibraryPoster(
+          item: item,
+          series: _vm.isSeriesLibrary,
+          imageUrl: _imageUrl(item, cellWidth: cellWidth),
+          width: cellWidth,
+          scale: vjodScale,
+          focusNode: getGridItemFocusNode(index),
+          onFocus: onFocus,
+          onKeyEvent: onKey,
+          onLongPress: onLongPress,
+          onTap: () => _onItemTap(item),
+        );
+      }
       return MediaCard(
         animeMarkerItemId: item.id,
         title: item.name,
@@ -1886,83 +2169,11 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
         playedPercentage: _displayPlayedPercentage(item),
         watchedBehavior: watchedBehavior,
         itemType: item.type,
-        onFocus: isMobile
-            ? null
-            : () {
-                _onItemFocused(item);
-                if (onCardFocused != null) {
-                  onCardFocused();
-                } else if (revealContext == null) {
-                  _scrollToGridRow(positionInSection);
-                } else if (revealContext.mounted) {
-                  unawaited(
-                    Scrollable.ensureVisible(
-                      revealContext,
-                      alignment: 0.15,
-                      duration: const Duration(milliseconds: 160),
-                      curve: Curves.easeOutCubic,
-                    ),
-                  );
-                }
-              },
+        onFocus: onFocus,
         onHoverStart: isMobile ? null : () => _onItemFocused(item),
         onHoverEnd: isMobile ? null : () => _vm.setFocusedItem(null),
-        onKeyEvent: (_, event) {
-          if (event.isActionable &&
-              event.logicalKey.isLeftKey &&
-              positionInSection % crossAxisCount == 0 &&
-              _usesDockedPanel) {
-            _focusDockedPanel();
-            return KeyEventResult.handled;
-          }
-          if (PlatformDetection.isTV &&
-              event.isActionable &&
-              event.logicalKey.isUpKey) {
-            if (onTvUp != null) {
-              onTvUp();
-              return KeyEventResult.handled;
-            } else if (positionInSection < crossAxisCount) {
-              _focusAboveGrid();
-              return KeyEventResult.handled;
-            }
-          }
-          if (PlatformDetection.isTV &&
-              event.isActionable &&
-              event.logicalKey.isDownKey &&
-              onTvDown != null) {
-            onTvDown();
-            return KeyEventResult.handled;
-          }
-          if (event.isActionable && event.logicalKey.isRightKey) {
-            // Measured against the section the card sits in, so the end of a
-            // ragged last row holds focus instead of jumping to the next
-            // category's first card.
-            final isLastColumn =
-                (positionInSection % crossAxisCount) == crossAxisCount - 1;
-            final isLastInSection = positionInSection == sectionCount - 1;
-            if (isLastColumn || isLastInSection) {
-              return KeyEventResult.handled;
-            }
-          }
-
-          if (!paginateOnEdge || (!_vm.hasMore && !_vm.loadingMore)) {
-            return KeyEventResult.ignored;
-          }
-          if (!event.isActionable || !event.logicalKey.isDownKey) {
-            return KeyEventResult.ignored;
-          }
-
-          final nextRowIndex = index + crossAxisCount;
-          final atBottomLoadedRow = nextRowIndex >= _vm.items.length;
-          if (!atBottomLoadedRow) {
-            return KeyEventResult.ignored;
-          }
-
-          _vm.loadMore();
-          return KeyEventResult.handled;
-        },
-        onLongPress: () =>
-            showContextMenu(context, item, onChanged: () => setState(() {})),
+        onKeyEvent: onKey,
+        onLongPress: onLongPress,
         onTap: () => _onItemTap(item),
       );
     }
@@ -2300,7 +2511,7 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
     showFocusRestoringDialog(
       context: context,
       useRootNavigator: false,
-      builder: (_) => _SettingsDialog(vm: _vm),
+      builder: (_) => _SettingsDialog(vm: _vm, fixedPosters: () => _vjodPosters),
     ).whenComplete(_restoreGridFocusAfterDialog);
   }
 
@@ -3635,7 +3846,10 @@ class _DialogActionTileState extends State<_DialogActionTile>
 class _SettingsDialog extends StatefulWidget {
   final LibraryBrowseViewModel vm;
 
-  const _SettingsDialog({required this.vm});
+  /// Les affiches ont la taille des onglets : rien à régler.
+  final bool Function() fixedPosters;
+
+  const _SettingsDialog({required this.vm, required this.fixedPosters});
 
   @override
   State<_SettingsDialog> createState() => _SettingsDialogState();
@@ -3733,7 +3947,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
               for (final type in ImageType.values) _settingsRadioTile(vm, type),
               Divider(color: dividerColor),
             ],
-            if (vm.imageType != ImageType.banner) ...[
+            if (vm.imageType != ImageType.banner && !widget.fixedPosters()) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
                 child: Text(

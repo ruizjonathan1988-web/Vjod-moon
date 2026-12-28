@@ -311,35 +311,6 @@ void main() {
     expect(find.text('Par année'), findsOneWidget);
   });
 
-  check('« Plus » n’ouvre plus l’ancienne page de bibliothèque', (tester) async {
-    client.itemsApi.titles = {'': [_film(1)]};
-    await open(tester);
-    await tester.tap(find.text('Plus'));
-    await settle(tester);
-    expect(find.text('Bientôt'), findsOneWidget);
-    expect(find.text('Toute ma bibliothèque'), findsNothing);
-  });
-
-  check('mode simple : toute la bibliothèque dans la même page, puis retour', (tester) async {
-    await GetIt.instance<UserPreferences>().set(UserPreferences.vjodSimpleMode, true);
-    client.itemsApi.titles = {'': [_film(1), _film(2)]};
-    await open(tester);
-    await tester.tap(find.text('Toute ma bibliothèque'));
-    await settle(tester);
-    expect(find.text('Film 1'), findsOneWidget);
-    expect(find.text('Regarder'), findsNWidgets(2));
-    await tester.tap(find.text('Suggestions'));
-    await settle(tester);
-    expect(find.text('Film 1'), findsNothing);
-    // Retour fait la même chose, sans quitter la page.
-    await tester.tap(find.text('Toute ma bibliothèque'));
-    await settle(tester);
-    await tester.binding.handlePopRoute();
-    await settle(tester);
-    expect(find.text('Film 1'), findsNothing);
-    expect(find.text('Toute ma bibliothèque'), findsOneWidget);
-  });
-
   check('« Tout » puis retour : la liste garde sa longueur', (tester) async {
     client.itemsApi.titles = {'': [for (var i = 0; i < 150; i++) _film(i)]};
     await open(tester);
