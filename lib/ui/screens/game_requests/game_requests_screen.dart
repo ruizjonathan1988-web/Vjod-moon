@@ -52,6 +52,13 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
   GameSystem? _system;
   List<GameRequest> _requests = const [];
   final Map<String, List<CatalogGame>> _popular = {};
+
+  /// Pourquoi les populaires d'une console manquent (en tout ou en partie).
+  final Map<String, String> _popularErrors = {};
+
+  /// La dernière lecture lancée par console : une plus ancienne qui finit
+  /// après ne change rien.
+  final Map<String, int> _popularReads = {};
   List<CatalogGame> _results = const [];
 
   bool _loading = false;
@@ -125,25 +132,42 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
   Future<void> _loadPopular(GameSystem? system) async {
     final key = system?.slug ?? _everywhere;
     final seq = ++_popularSeq;
-    if (_popular.containsKey(key)) {
+    if (_popular.containsKey(key) && !_popularErrors.containsKey(key)) {
       setState(() {
         _selected = _popular[key]!.firstOrNull ?? _selected;
         _loadingPopular = false;
       });
       return;
     }
+    _popularReads[key] = seq;
     setState(() => _loadingPopular = true);
+    String? missing;
     try {
       final games = system == null
-          ? await _client.popularEverywhere(_systems)
+          ? await _client.popularEverywhere(
+              _systems,
+              onMissing: (e) => missing = e.message,
+            )
           : await _client.popular(system);
-      if (!mounted) return;
+      if (!mounted || _popularReads[key] != seq) return;
       setState(() {
         _popular[key] = games;
+        if (missing == null) {
+          _popularErrors.remove(key);
+        } else {
+          _popularErrors[key] = 'Il manque des jeux populaires. $missing';
+        }
         if (seq == _popularSeq) _selected = games.firstOrNull ?? _selected;
       });
-    } on GameRequestsException {
-      // La rangée reste vide ; les demandes et la recherche restent là.
+    } on GameRequestsException catch (e) {
+      // Les demandes et la recherche restent là ; la rangée dit la panne.
+      if (!mounted || _popularReads[key] != seq) return;
+      setState(() {
+        final kept = _popular[key]?.isNotEmpty ?? false;
+        _popularErrors[key] = kept
+            ? 'Il manque des jeux populaires. ${e.message}'
+            : 'Impossible de charger les jeux populaires. ${e.message}';
+      });
     } finally {
       if (mounted && seq == _popularSeq) {
         setState(() => _loadingPopular = false);
@@ -272,6 +296,8 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     if (!mounted) return;
     setState(() {
       _popular.clear();
+      _popularErrors.clear();
+      _popularReads.clear();
       _system = null;
     });
     if (_client.isConfigured) unawaited(_loadAll());
@@ -508,6 +534,7 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
     ];
     final popular =
         _popular[_system?.slug ?? _everywhere] ?? const <CatalogGame>[];
+    final popularError = _popularErrors[_system?.slug ?? _everywhere];
     final rows = <Widget>[
       if (shown.isNotEmpty)
         _row('Demandes', [
@@ -528,10 +555,18 @@ class _GameRequestsScreenState extends State<GameRequestsScreen> {
           for (var i = 0; i < popular.length; i++)
             _card(popular[i], autofocus: tv && shown.isEmpty && i == 0),
         ])
-      else if (_loadingPopular)
+      else if (_loadingPopular && popularError == null)
         const Padding(
           padding: EdgeInsets.all(32),
           child: Center(child: CircularProgressIndicator()),
+        ),
+      if (popularError != null)
+        _PopularFailure(
+          text: popularError,
+          retrying: _loadingPopular,
+          side: _side,
+          autofocus: tv && shown.isEmpty && popular.isEmpty,
+          onRetry: () => _loadPopular(_system),
         ),
     ];
     if (rows.isEmpty) {
@@ -692,6 +727,47 @@ class _InfoPanel extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Les populaires manquent : pourquoi, et de quoi réessayer. Le bouton reste
+/// en place pendant l'essai, pour ne pas perdre la sélection de la
+/// télécommande.
+class _PopularFailure extends StatelessWidget {
+  const _PopularFailure({
+    required this.text,
+    required this.retrying,
+    required this.side,
+    required this.autofocus,
+    required this.onRetry,
+  });
+
+  final String text;
+  final bool retrying;
+  final double side;
+  final bool autofocus;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(side, 12, side, 12),
+      child: Wrap(
+        spacing: 14,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(text),
+          OutlinedButton(
+            autofocus: autofocus,
+            onPressed: () {
+              if (!retrying) onRetry();
+            },
+            child: Text(retrying ? 'Nouvel essai…' : 'Réessayer'),
+          ),
+        ],
       ),
     );
   }

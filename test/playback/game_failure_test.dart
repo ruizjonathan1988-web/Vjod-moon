@@ -32,6 +32,18 @@ FileSystemException _disque(int code) => FileSystemException(
 );
 
 void main() {
+  test('sauvegarde pas copiée : la phrase le dit, sans chemin pour Ma TV', () {
+    const refused = GameSaveCopyException(
+      FileSystemException('x', '/secret/jeu', OSError('', 13)),
+    );
+    expect(gameFailureMessage(refused), gameSaveNotCopiedMessage);
+    expect(gameFailureSummary(refused), 'copie de sauvegarde, fichier, code 13');
+    const full = GameSaveCopyException(
+      FileSystemException('x', '/secret/jeu', OSError('', 28)),
+    );
+    expect(gameFailureMessage(full), deviceFullMessage);
+  });
+
   test('chaque panne a sa phrase', () {
     expect(
       gameFailureMessage(_dio(DioExceptionType.receiveTimeout)),
