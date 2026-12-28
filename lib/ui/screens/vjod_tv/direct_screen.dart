@@ -79,8 +79,7 @@ class _DirectScreenState extends State<DirectScreen> {
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
-    unawaited(_loadReplay());
+    unawaited(_reload());
     unawaited(_loadArena());
     // Si la multivue tient sur cet appareil, pour « Plus ».
     unawaited(MaTvMultiview.resolve());
@@ -108,10 +107,14 @@ class _DirectScreenState extends State<DirectScreen> {
 
   void _retry() {
     setState(() => _loading = _replayLoading = true);
-    _reload();
+    unawaited(_reload());
   }
 
-  void _reload() {
+  Future<void> _reload() async {
+    // Pas encore reliée : ses réglages se lisent d'abord, sinon « Réessayer »
+    // ne redemandait rien.
+    if (!_client.isConfigured) await ensureMaTvConfigured();
+    if (!mounted) return;
     unawaited(_load());
     unawaited(_loadReplay());
   }
@@ -146,7 +149,7 @@ class _DirectScreenState extends State<DirectScreen> {
     if (mounted) {
       setState(() {
         _loading = false;
-        _failed = cats == null;
+        _failed = cats == null || _mineFailed;
       });
     }
     await _loadRecordings();
@@ -181,6 +184,10 @@ class _DirectScreenState extends State<DirectScreen> {
     });
   }
 
+  /// Ni tes chaînes ni celles du thème n'ont répondu, même quand la liste des
+  /// thèmes, gardée, s'affiche encore.
+  bool _mineFailed = false;
+
   Future<void> _refreshMine() async {
     final ids = <String>{...MaTvMemory.favorites, ...MaTvMemory.recent}.toList();
     List<MaTvChannel>? chans;
@@ -191,11 +198,16 @@ class _DirectScreenState extends State<DirectScreen> {
       final first = _themes.firstWhere((c) => c.kind != 'fav' && c.kind != 'recent', orElse: () => _themes.first);
       final more = await _client.channels(first.id);
       // Ma TV n'a pas répondu (box qui se réveille) : on garde les rangées.
-      if (chans == null && more == null) return;
+      if (chans == null && more == null) {
+        _mineFailed = true;
+        return;
+      }
       final seen = {for (final c in chans ?? const <MaTvChannel>[]) c.id};
       chans = [...?chans, for (final c in more ?? const <MaTvChannel>[]) if (seen.add(c.id)) c];
     }
-    if (!mounted || chans == null) return;
+    if (!mounted) return;
+    _mineFailed = chans == null && ids.isNotEmpty;
+    if (chans == null) return;
     setState(() => _mine = chans!);
   }
 

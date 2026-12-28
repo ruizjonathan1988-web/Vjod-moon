@@ -27,6 +27,7 @@ import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
 import '../../widgets/vjod/vjod_empty.dart';
+import '../../widgets/vjod/vjod_retry.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../settings/sport_config_screen.dart';
 import '../vjod_tv/ma_tv_player_screen.dart';
@@ -102,6 +103,29 @@ class _SportScreenState extends State<SportScreen> {
   List<ReplayItem> _tvReplays = const [];
   List<arr.SportLeague> _leagues = const [];
   bool _loading = true;
+
+  /// Ma TV n'a pas donné les matchs du jour : à ne pas confondre avec une
+  /// journée sans match.
+  bool _liveFailed = false;
+
+  /// Un des deux replays (Ma TV, médiathèque) n'a pas répondu.
+  bool _tvReplaysFailed = false;
+  bool _replaysFailed = false;
+
+  void _noteLive(bool failed) {
+    // Sans Ma TV reliée, ce n'est pas une panne.
+    final now = failed && _tv.isConfigured;
+    if (mounted && now != _liveFailed) setState(() => _liveFailed = now);
+  }
+
+  /// À la télécommande, le filtre qui vient d'être choisi depuis une page
+  /// vide : son bouton part avec elle.
+  final _filterFocus = [for (final f in SportFilter.values) FocusNode(debugLabel: 'sport ${f.name}')];
+
+  void _goTo(SportFilter filter) {
+    setState(() => _filter = filter);
+    if (PlatformDetection.isTV) _filterFocus[filter.index].requestFocus();
+  }
   String? _error;
   tv.SportsChoices _choices = tv.SportsChoices.read();
   final _whileSeen = WhileSeen();
@@ -146,6 +170,9 @@ class _SportScreenState extends State<SportScreen> {
 
   @override
   void dispose() {
+    for (final n in _filterFocus) {
+      n.dispose();
+    }
     _tabScroll.dispose();
     _whileSeen.dispose();
     _watchLimit?.cancel();
@@ -248,6 +275,7 @@ class _SportScreenState extends State<SportScreen> {
     final recordings = _loadRecordings();
     try {
       final data = await _tv.sports(kinds: c.kinds, teams: tv.sportServerTeams(c.teams, c.reminders), limit: 120);
+      _noteLive(data == null);
       if (data == null) return _retryWatch();
       // Au premier affichage, un instant pour elle ; ensuite les scores restent
       // cachés jusqu'à sa réponse.
@@ -274,6 +302,7 @@ class _SportScreenState extends State<SportScreen> {
       await recordings;
     } catch (e) {
       debugPrint('[Sport] Ma TV: $e');
+      _noteLive(true);
       _retryWatch();
     }
   }
@@ -313,6 +342,7 @@ class _SportScreenState extends State<SportScreen> {
     if (!MaTvClient().isConfigured) return;
     try {
       final page = await MaTvReplay().page();
+      if (mounted) setState(() => _tvReplaysFailed = page == null);
       if (page == null) return;
       final seen = <String>{};
       final list = <ReplayItem>[
@@ -328,6 +358,7 @@ class _SportScreenState extends State<SportScreen> {
       }
     } catch (e) {
       debugPrint('[Sport] replay télé: $e');
+      if (mounted) setState(() => _tvReplaysFailed = true);
     }
   }
 
@@ -339,7 +370,10 @@ class _SportScreenState extends State<SportScreen> {
     try {
       final libs = await getIt<UserViewsRepository>().getUserViews();
       final lib = libs.where((l) => isSportLibraryName(l.name)).firstOrNull;
-      if (lib == null) return;
+      if (lib == null) {
+        if (mounted) setState(() => _replaysFailed = false);
+        return;
+      }
       final client = getIt<MediaServerClient>();
       final res = await client.itemsApi.getItems(
         parentId: lib.id,
@@ -366,9 +400,15 @@ class _SportScreenState extends State<SportScreen> {
           imageUrl: _replayImage(client, m),
         ));
       }
-      if (mounted) setState(() => _replays = list);
+      if (mounted) {
+        setState(() {
+          _replays = list;
+          _replaysFailed = false;
+        });
+      }
     } catch (e) {
       debugPrint('[Sport] médiathèque Sport: $e');
+      if (mounted) setState(() => _replaysFailed = true);
     }
   }
 
@@ -741,6 +781,7 @@ class _SportScreenState extends State<SportScreen> {
               scale: s,
               options: const ['Tout', 'En direct', 'Bientôt', 'À revoir', 'Mes suivis'],
               selected: _filter.index,
+              focusNodes: _filterFocus,
               onSelect: (i) => setState(() => _filter = SportFilter.values[i]),
             ),
           VjodFocusable(
@@ -969,7 +1010,24 @@ class _SportScreenState extends State<SportScreen> {
           onTap: () => unawaited(_openTvSports()),
         ),
       ];
-      if (_live.isEmpty) {
+      if (_liveFailed) {
+        final empty = _live.isEmpty && !all;
+        out.add(
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: 8 * s),
+            child: VjodRetry(
+              art: empty ? VjodEmptyArt.server : null,
+              title: empty ? 'Ma TV ne répond pas' : null,
+              message: _live.isEmpty
+                  ? 'Ma TV n’a pas donné les matchs du jour.'
+                  : 'Ma TV ne répond plus : ces matchs ne sont peut-être plus à jour.',
+              alignment: CrossAxisAlignment.start,
+              scale: s,
+              onRetry: () => unawaited(_loadLive()),
+            ),
+          ),
+        );
+      } else if (_live.isEmpty) {
         out.add(
           all
               ? _note('Aucun match aujourd’hui dans les sports que tu suis.', s)
@@ -980,7 +1038,7 @@ class _SportScreenState extends State<SportScreen> {
                   action: 'Matchs à revoir',
                   icon: Icons.replay_rounded,
                   scale: s,
-                  onAction: () => setState(() => _filter = SportFilter.replay),
+                  onAction: () => _goTo(SportFilter.replay),
                 ),
         );
       }
@@ -1013,8 +1071,29 @@ class _SportScreenState extends State<SportScreen> {
 
     if (all || _filter == SportFilter.replay) {
       final any = _replays.isNotEmpty || _tvReplays.isNotEmpty;
-      if (any || !all) out.add(_section('À revoir', s));
-      if (!any && !all) {
+      final failed = _replaysFailed || _tvReplaysFailed;
+      if (any || !all || failed) out.add(_section('À revoir', s));
+      if (failed) {
+        out.add(
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: 8 * s),
+            child: VjodRetry(
+              message: any
+                  ? 'Certains matchs à revoir n’ont pas pu être chargés.'
+                  : 'Les matchs à revoir n’ont pas pu être chargés.',
+              alignment: CrossAxisAlignment.start,
+              scale: s,
+              onRetry: () {
+                unawaited(_loadReplays());
+                unawaited(_loadTvReplays());
+              },
+            ),
+          ),
+        );
+      }
+      if (!any && failed) {
+        // La panne est dite : pas de « rien encore ».
+      } else if (!any && !all) {
         out.add(_note('Les matchs récupérés par Sportarr arriveront ici.', s));
       } else if (any) {
         out.addAll(_cards([

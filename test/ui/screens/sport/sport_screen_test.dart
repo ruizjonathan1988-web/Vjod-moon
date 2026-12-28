@@ -3,12 +3,16 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:moonfin/data/models/aggregated_library.dart';
+import 'package:moonfin/data/repositories/user_views_repository.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_sports.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/ui/navigation/tab_scroll_memory.dart';
 import 'package:moonfin/ui/screens/sport/sport_screen.dart';
 import 'package:moonfin/util/platform_detection.dart';
+import 'package:server_core/server_core.dart';
 
 import '../../widgets/bottom_nav/bottom_nav_fakes.dart';
 
@@ -17,6 +21,10 @@ class _MaTv extends MaTvClient {
   int asked = 0;
   int opened = 0;
   bool down = false;
+
+  @override
+  bool get isConfigured => true;
+
   Completer<void>? slowChannels;
   List<SportEvent> events = const [];
 
@@ -38,6 +46,19 @@ class _MaTv extends MaTvClient {
     await slowChannels?.future;
     return null;
   }
+}
+
+class _Client extends Fake implements MediaServerClient {}
+
+/// Une médiathèque qui ne répond pas, puis répond sans rayon Sport.
+class _Views extends ChangeNotifier implements UserViewsRepository {
+  bool down = true;
+
+  @override
+  Future<List<AggregatedLibrary>> getUserViews() async => down ? throw Exception('muette') : [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 SportEvent _match(int n) => SportEvent(
@@ -119,6 +140,60 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(tv.asked, 3);
+    await close(tester);
+  });
+
+  testWidgets('Ma TV en panne ne passe pas pour une journée sans match', (tester) async {
+    tv.down = true;
+    await show(tester);
+    // Sous « Tout », puis sous « En direct ».
+    expect(find.text('Ma TV n’a pas donné les matchs du jour.'), findsOneWidget);
+    expect(find.textContaining('Aucun match aujourd’hui'), findsNothing);
+    await tester.tap(find.text('En direct'));
+    await tester.pump();
+    expect(find.text('MA TV NE RÉPOND PAS'), findsOneWidget);
+    expect(find.text('PAS DE MATCH AUJOURD’HUI'), findsNothing);
+
+    // « Réessayer » : elle répond, sans match cette fois.
+    tv
+      ..down = false
+      ..events = const [];
+    await tester.tap(find.text('Réessayer'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('MA TV NE RÉPOND PAS'), findsNothing);
+    expect(find.text('PAS DE MATCH AUJOURD’HUI'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('les matchs à revoir en panne le disent, et « Réessayer » suffit', (tester) async {
+    final getIt = GetIt.instance;
+    final views = _Views();
+    await getIt.unregister<UserViewsRepository>();
+    getIt
+      ..registerSingleton<UserViewsRepository>(views)
+      ..registerSingleton<MediaServerClient>(_Client());
+    await show(tester);
+    await tester.tap(find.text('À revoir').first);
+    await tester.pump();
+    expect(find.text('Les matchs à revoir n’ont pas pu être chargés.'), findsOneWidget);
+    views.down = false;
+    await tester.tap(find.text('Réessayer'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Les matchs à revoir n’ont pas pu être chargés.'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('à la télécommande, « Matchs à revoir » garde la sélection à l’écran', (tester) async {
+    PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic);
+    PlatformDetection.setTvMode(true);
+    tv.events = const [];
+    await show(tester);
+    await tester.tap(find.text('En direct'));
+    await tester.pump();
+    await tester.tap(find.text('Matchs à revoir'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(FocusManager.instance.primaryFocus!.debugLabel, 'sport replay');
     await close(tester);
   });
 
@@ -213,21 +288,23 @@ void main() {
   }
 
   testWidgets('« Réessayer » relance l’alerte', (tester) async {
+    // Le bouton du message en bas : la page a le sien, pour ses matchs.
+    final retry = find.descendant(of: find.byType(SnackBar), matching: find.text('Réessayer'));
     tv.down = true;
     await show(tester, watch: 'm3');
     await tester.pump(const Duration(seconds: 21));
     await tester.pump(const Duration(seconds: 1));
     tv.down = false;
-    await tester.tap(find.text('Réessayer'));
+    await tester.tap(retry);
     await tester.pump(const Duration(seconds: 1));
     expect(tv.opened, 1);
     // Les chaînes ne répondent pas non plus : on peut encore réessayer, et le
     // message s'en va tout seul.
-    expect(find.text('Réessayer'), findsOneWidget);
+    expect(retry, findsOneWidget);
     for (var i = 0; i < 12; i++) {
       await tester.pump(const Duration(seconds: 1));
     }
-    expect(find.text('Réessayer'), findsNothing);
+    expect(retry, findsNothing);
     await close(tester);
   });
 

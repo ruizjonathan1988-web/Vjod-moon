@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/ui/navigation/tab_scroll_memory.dart';
@@ -9,17 +10,34 @@ import 'package:moonfin/ui/screens/vjod_tv/direct_widgets.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_retry.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_wide_card.dart';
 import 'package:moonfin/util/platform_detection.dart';
+import 'package:server_core/server_core.dart';
 
 import '../../widgets/bottom_nav/bottom_nav_fakes.dart';
+
+/// Un serveur muet, qui compte ce qu'on lui demande.
+class _Client extends Fake implements MediaServerClient {
+  int asked = 0;
+
+  @override
+  ItemsApi get itemsApi {
+    asked++;
+    throw Exception('muet');
+  }
+}
 
 /// Un Ma TV de 40 chaînes, qui compte ce qu'on lui demande.
 class _MaTv extends MaTvClient {
   int asked = 0;
   bool silent = false;
+
+  /// La liste des thèmes, gardée, répond encore.
+  bool themesKept = false;
   List<MaTvChannel>? channelsNow;
 
+  bool linked = true;
+
   @override
-  bool get isConfigured => true;
+  bool get isConfigured => linked;
 
   static const _theme = MaTvCategory(id: 't', label: 'Générales', kind: 'theme', count: 40);
 
@@ -44,9 +62,9 @@ class _MaTv extends MaTvClient {
 
   @override
   Future<List<MaTvCategory>?> categories({bool fresh = false}) async =>
-      silent ? null : const [_theme];
+      silent && !themesKept ? null : const [_theme];
   @override
-  Future<List<MaTvCategory>?> categoriesSaved() async => silent ? null : const [_theme];
+  Future<List<MaTvCategory>?> categoriesSaved() async => silent && !themesKept ? null : const [_theme];
   @override
   Future<List<MaTvChannel>?> channelsSaved(String category) async => null;
   @override
@@ -252,6 +270,34 @@ void main() {
     expect(lines, findsNWidgets(6));
     expect(find.text('Aussi en ce moment'), findsOneWidget);
     expect(find.text('Émission 7'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('pas encore reliée, « Réessayer » relit ses réglages', (tester) async {
+    final server = _Client();
+    GetIt.instance.registerSingleton<MediaServerClient>(server);
+    tv
+      ..silent = true
+      ..linked = false;
+    await show(tester, size: const Size(960, 900));
+    final before = server.asked;
+    await tester.tap(find.descendant(of: find.byType(VjodRetry), matching: find.text('Réessayer')).first);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(server.asked, before + 1);
+    await close(tester);
+  });
+
+  testWidgets('les thèmes gardés ne cachent pas une panne', (tester) async {
+    tv
+      ..silent = true
+      ..themesKept = true;
+    await show(tester, size: const Size(960, 900));
+    expect(find.text('RIEN À MONTRER'), findsNothing);
+    await tester.tap(find.text('Plus'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    await tester.tap(find.text('En ce moment'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    expect(find.text('MA TV NE RÉPOND PAS'), findsOneWidget);
     await close(tester);
   });
 
