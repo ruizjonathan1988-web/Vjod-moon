@@ -244,4 +244,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(vjodWhatsNewOkKey), findsNothing);
   });
+
+  for (final size in [const Size(1440, 900), const Size(360, 640)]) {
+    testWidgets('ce qui change, ${size.width.round()} de large : une marge de chaque côté', (tester) async {
+      await open(tester, size, maybeShowVjodWhatsNew);
+      final panel = tester.getRect(
+        find.ancestor(of: find.byKey(vjodWhatsNewListKey), matching: find.byType(ConstrainedBox)).last,
+      );
+      final list = tester.getRect(find.byKey(vjodWhatsNewListKey));
+      final ok = tester.getRect(find.byKey(vjodWhatsNewOkKey));
+      expect(list.left - panel.left, greaterThanOrEqualTo(24));
+      expect(panel.right - list.right, greaterThanOrEqualTo(24));
+      expect(panel.right - ok.right, greaterThanOrEqualTo(24));
+    });
+  }
 }
