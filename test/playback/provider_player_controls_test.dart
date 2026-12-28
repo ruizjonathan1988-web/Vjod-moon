@@ -592,8 +592,9 @@ void main() {
     await h.settle(tester);
     await tester.tap(find.text('Bonjour'));
     await h.settle(tester);
-    final delay = FakeVodEngine.log.lastWhere((l) => l.startsWith('delay')).split(' ').last;
-    expect(double.parse(delay), closeTo(62, 1));
+    expect(find.textContaining(RegExp(r'^\+6[1-3],\d s$')), findsOneWidget);
+    // Le moteur n'en sait rien : il rouvrirait le film.
+    expect(FakeVodEngine.log.where((l) => l.startsWith('delay') && l != 'delay 0.0'), isEmpty);
     // Calée, la réplique est à l'image.
     expect(find.text('Bonjour'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -602,7 +603,12 @@ void main() {
     await openMenu(tester, Icons.subtitles_outlined);
     await tester.tap(find.text('Essayer un autre sous-titre'));
     await h.settle(tester);
-    expect(FakeVodEngine.log.last, 'delay 0.0');
+    await tester.pump(const Duration(seconds: 5));
+    await h.settle(tester);
+    await openMenu(tester, Icons.subtitles_outlined);
+    expect(find.text('Décalage : Aucun'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await h.settle(tester);
     await h.leave(tester);
   });
 }

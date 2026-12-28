@@ -41,11 +41,9 @@ abstract final class TrackPicker {
   /// so the full player and the mini player show the same values while the
   /// video moves between them.
   static double audioDelay = 0;
-  static double subtitleDelay = 0;
 
   static void resetDelays() {
     audioDelay = 0;
-    subtitleDelay = 0;
   }
 
   static bool canDownloadRemoteSubtitles(AggregatedItem item) {
@@ -116,7 +114,7 @@ abstract final class TrackPicker {
             -PlaybackManager.secondarySubtitleMaxDelaySeconds,
             PlaybackManager.secondarySubtitleMaxDelaySeconds,
           )
-        : delayLimitsFor(backend, audio: audio);
+        : delayLimitsFor(backend, audio: audio, embedded: !audio && _isEmbedded(manager, choices));
     final delay = secondary
         ? manager.secondarySubtitleDelaySeconds
         : audio
@@ -125,7 +123,7 @@ abstract final class TrackPicker {
         ? backend.subtitleDelaySeconds
         : backend is HtmlVideoBackend
         ? backend.subtitleDelaySeconds
-        : subtitleDelay;
+        : manager.subtitleDelaySeconds;
     final delayLabel = audio ? l10n.audioDelay : l10n.subtitleDelay;
     String formatDelay(double seconds) => !audio
         ? formatSubtitleDelay(seconds, l10n)
@@ -257,6 +255,8 @@ abstract final class TrackPicker {
               : 'secondary_subtitle_$target',
           () => manager.changeSecondarySubtitleTrack(target),
         );
+        // Le décalage trouvé pour un fichier ne vaut rien pour un autre.
+        if (result != choices.selectedIndex) unawaited(manager.setSecondarySubtitleDelay(0));
       } catch (error) {
         GetIt.instance<LogService>().playback(
           'Could not change the secondary subtitle track',
@@ -293,6 +293,7 @@ abstract final class TrackPicker {
           'subtitle_$streamIndex',
           () => manager.changeSubtitleTrack(streamIndex),
         );
+        if (result != choices.selectedIndex) _forgetDelay(manager, delay);
         onSubtitlesChanged?.call();
       }
     } else if (streamIndex != null) {
@@ -324,7 +325,23 @@ abstract final class TrackPicker {
     return SubtitleLineSource(
       load: () => fetchServerSubtitleLines(url),
       position: () => manager.state.position,
+      stillPlaying: () => identical(manager.queueService.currentItem, item),
     );
+  }
+
+  /// Le sous-titre affiché est-il lu dans le fichier du film, plutôt que dans
+  /// un fichier à part ?
+  static bool _isEmbedded(PlaybackManager manager, TrackChoices choices) {
+    final selected = choices.selectedIndex;
+    final resolution = manager.currentResolution;
+    if (selected == null || selected == 0 || resolution == null) return false;
+    final index = choices.optionStreams[selected - 1]['Index'];
+    return !resolution.externalSubtitles.any((s) => s.streamIndex == index);
+  }
+
+  /// Le décalage trouvé pour un fichier ne vaut rien pour un autre.
+  static void _forgetDelay(PlaybackManager manager, double delay) {
+    if (delay != 0) unawaited(manager.setSubtitleDelay(0));
   }
 
   static Future<bool> _runDirectly(
@@ -378,8 +395,7 @@ abstract final class TrackPicker {
       audioDelay = delay;
       manager.backend?.setAudioDelay(delay);
     } else {
-      subtitleDelay = delay;
-      manager.backend?.setSubtitleDelay(delay);
+      unawaited(manager.setSubtitleDelay(delay));
     }
   }
 
@@ -494,6 +510,7 @@ abstract final class TrackPicker {
                 refreshStreams: true,
               ),
             ).then((_) {
+              _forgetDelay(manager, manager.subtitleDelaySeconds);
               if (context.mounted) onSubtitlesChanged?.call();
             }),
           );

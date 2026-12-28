@@ -679,6 +679,7 @@ class HtmlVideoBackend extends PlayerBackend {
           }
           element.setAttribute('default', '');
           _drawTrack(element.track);
+          _shiftCues(_externalTracks[i].url, element.track);
         } else {
           element.removeAttribute('default');
           // Chromium turns on any subtitle track the page has never set a

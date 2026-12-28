@@ -13,7 +13,11 @@ class SubtitleLineSource {
   /// Null : ce sous-titre ne donne pas ses répliques.
   final Future<SubtitleCues?> Function() load;
   final Duration Function() position;
-  const SubtitleLineSource({required this.load, required this.position});
+
+  /// Faux quand la lecture est passée à autre chose : ces répliques ne valent
+  /// plus rien.
+  final bool Function()? stillPlaying;
+  const SubtitleLineSource({required this.load, required this.position, this.stillPlaying});
 }
 
 /// Le décalage, en secondes, qui met [cue] à [heard]. Au dixième près.

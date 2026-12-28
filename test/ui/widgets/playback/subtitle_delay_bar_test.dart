@@ -69,6 +69,7 @@ void main() {
     await tester.tap(find.text('+10 s'));
     await tester.pump();
     expect(changes, [600]);
+    expect(find.textContaining('pas de plus de 600 s'), findsOneWidget);
   });
 
   testWidgets('une réplique choisie à la télécommande cale tout', (tester) async {
@@ -90,6 +91,25 @@ void main() {
     expect(changes, [62.3]);
     expect(find.text('+62,3 s'), findsOneWidget);
     expect(find.text('Réplique 121'), findsNothing);
+  });
+
+  testWidgets('passé à l\'épisode suivant, la barre se referme sans rien décaler', (tester) async {
+    var playing = true;
+    final changes = await open(
+      tester,
+      lines: SubtitleLineSource(
+        load: () async => _cues(),
+        position: () => const Duration(minutes: 5),
+        stillPlaying: () => playing,
+      ),
+    );
+    await tester.tap(find.text('Caler sur une réplique'));
+    await tester.pumpAndSettle();
+    playing = false;
+    await tester.tap(find.text('Réplique 30'));
+    await tester.pumpAndSettle();
+    expect(changes, isEmpty);
+    expect(find.byType(SubtitleDelayBar), findsNothing);
   });
 
   testWidgets('sans répliques, la barre le dit et les boutons restent', (tester) async {

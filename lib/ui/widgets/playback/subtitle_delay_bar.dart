@@ -71,13 +71,20 @@ class _SubtitleDelayBarState extends State<SubtitleDelayBar> {
   static const _steps = [-10.0, -1.0, -0.1, 0.1, 1.0, 10.0];
   late double _delay = widget.initialDelay;
   bool _loading = false;
-  bool _noLines = false;
+  String? _note;
 
   void _set(double delay) {
     var next = (delay * 10).roundToDouble() / 10;
     final min = widget.minDelay, max = widget.maxDelay;
     if (min != null && next < min) next = min;
     if (max != null && next > max) next = max;
+    // Un décalage rogné sans rien dire passerait pour un calage raté.
+    final short = (next - delay).abs() > 0.05;
+    setState(() {
+      _note = short
+          ? 'Ce sous-titre ne se décale pas de plus de ${(delay < 0 ? min : max)!.abs().round()} s : essaies-en un autre, ou télécharges-en un.'
+          : null;
+    });
     if (next == _delay) return;
     setState(() => _delay = next);
     widget.onDelayChanged(next);
@@ -87,16 +94,18 @@ class _SubtitleDelayBarState extends State<SubtitleDelayBar> {
     if (_loading) return;
     setState(() {
       _loading = true;
-      _noLines = false;
+      _note = null;
     });
     final cues = await source.load();
     if (!mounted) return;
     setState(() {
       _loading = false;
-      _noLines = cues == null;
+      if (cues == null) _note = 'Le serveur n\'a pas donné les répliques : sers-toi des boutons.';
     });
     // Refermée pendant l'attente : rien ne s'ouvre par-dessus le film.
     if (cues == null || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    bool gone() => !(source.stillPlaying?.call() ?? true);
+    if (gone()) return Navigator.of(context).pop();
     final delay = await pickSubtitleLine(
       context,
       cues: cues,
@@ -104,7 +113,9 @@ class _SubtitleDelayBarState extends State<SubtitleDelayBar> {
       delay: _delay,
       useRootNavigator: widget.useRootNavigator,
     );
-    if (delay != null && mounted) _set(delay);
+    if (delay == null || !mounted) return;
+    if (gone()) return Navigator.of(context).pop();
+    _set(delay);
   }
 
   @override
@@ -165,12 +176,12 @@ class _SubtitleDelayBarState extends State<SubtitleDelayBar> {
                 ),
             ],
           ),
-          if (_noLines)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 4),
+          if (_note case final note?)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
               child: Text(
-                'Le serveur n\'a pas donné les répliques : sers-toi des boutons.',
-                style: TextStyle(color: Colors.white70, fontSize: AppTypography.fontSizeXs),
+                note,
+                style: const TextStyle(color: Colors.white70, fontSize: AppTypography.fontSizeXs),
               ),
             ),
           Wrap(

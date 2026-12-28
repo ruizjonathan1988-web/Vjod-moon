@@ -72,6 +72,11 @@ class _TestBackend extends Fake implements PlayerBackend {
   @override
   Future<void> setSecondarySubtitleDelay(double seconds) async {}
 
+  final delays = <double>[];
+
+  @override
+  Future<void> setSubtitleDelay(double seconds) async => delays.add(seconds);
+
   @override
   Future<void> stop() async {}
 
@@ -268,6 +273,24 @@ void main() {
       sessions,
       isNot(contains(backend.played.last['subtitleDelaySessionId'])),
     );
+  });
+
+  test('a delay made up for one subtitle file does not reach the next episode', () async {
+    final (manager, backend) = await playing([
+      episode('e1', _streams),
+      episode('e2', _streams),
+      episode('e3', _streams),
+    ]);
+    await manager.setSubtitleDelay(1.5);
+    await manager.nextInQueue();
+    expect(manager.subtitleDelaySeconds, 1.5);
+    await manager.setSubtitleDelay(60);
+    await manager.nextInQueue();
+    expect(manager.subtitleDelaySeconds, 0);
+    expect(backend.delays, [1.5, 60, 0]);
+    final sessions = [for (final p in backend.played) p['subtitleDelaySessionId']];
+    expect(sessions[1], sessions[0]);
+    expect(sessions[2], isNot(sessions[1]));
   });
 
   test('an episode starts at the speed kept for its series', () async {

@@ -16,6 +16,7 @@ class _Aether extends Fake implements AetherBackend {}
 void main() {
   test('Media3 subtitles can go ten minutes either way', () {
     expect(delayLimitsFor(_Media3(), audio: false), (-600.0, 600.0));
+    expect(delayLimitsFor(_Media3(), audio: false, embedded: true), (-10.0, 10.0));
     expect(delayLimitsFor(_Media3(), audio: true), (-2.0, 2.0));
   });
 
