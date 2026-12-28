@@ -246,6 +246,7 @@ void main() {
   });
 
   testWidgets('« ce qui change » à la télécommande : bas va jusqu’à la fin, OK ferme',
+      variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.macOS}),
       (tester) async {
     SharedPreferences.setMockInitialValues({'vjod_seen_version': '5.90'});
     const size = Size(960, 540);
@@ -259,6 +260,21 @@ void main() {
         )
         .position;
     expect(position.maxScrollExtent, greaterThan(0));
+    // Une seule barre, y compris sur ordinateur.
+    expect(
+      find.ancestor(
+        of: find.byKey(vjodWhatsNewListKey),
+        matching: find.byType(Scrollbar),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(vjodWhatsNewListKey),
+        matching: find.byType(Scrollbar),
+      ),
+      findsNothing,
+    );
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();

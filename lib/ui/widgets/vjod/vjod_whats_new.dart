@@ -109,31 +109,37 @@ class _WhatsNewState extends State<_WhatsNew> {
             child: Scrollbar(
               controller: _scroll,
               thumbVisibility: true,
-              child: SingleChildScrollView(
-                key: vjodWhatsNewListKey,
-                controller: _scroll,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (final release in releases) ...[
-                        if (releases.length > 1)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 6, bottom: 6),
-                            child: Text(
-                              'VJOD ${release.version}',
-                              style: text.titleSmall,
+              // On a computer the app would add a second bar over this one.
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(
+                  context,
+                ).copyWith(scrollbars: false),
+                child: SingleChildScrollView(
+                  key: vjodWhatsNewListKey,
+                  controller: _scroll,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final release in releases) ...[
+                          if (releases.length > 1)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6, bottom: 6),
+                              child: Text(
+                                'VJOD ${release.version}',
+                                style: text.titleSmall,
+                              ),
                             ),
-                          ),
-                        for (final change in release.changes)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: Text('• $change', style: text.bodyMedium),
-                          ),
+                          for (final change in release.changes)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text('• $change', style: text.bodyMedium),
+                            ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),
