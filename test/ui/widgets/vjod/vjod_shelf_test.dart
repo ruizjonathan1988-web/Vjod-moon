@@ -334,4 +334,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.element(find.byType(OfflineAwareImage)), same(poster));
   });
+
+  testWidgets('choisir une série ne recharge pas son affiche', (tester) async {
+    final node = FocusNode();
+    addTearDown(node.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 120,
+            child: VjodShelfPoster(
+              imageUrl: '/aucune/affiche.webp',
+              title: 'Un titre',
+              width: 90,
+              scale: 0.8,
+              focusNode: node,
+              onTap: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    final poster = tester.element(find.byType(OfflineAwareImage));
+    node.requestFocus();
+    await tester.pumpAndSettle();
+    expect(tester.element(find.byType(OfflineAwareImage)), same(poster));
+    node.unfocus();
+    await tester.pumpAndSettle();
+    expect(tester.element(find.byType(OfflineAwareImage)), same(poster));
+  });
 }

@@ -462,7 +462,10 @@ class VjodShelfPoster extends StatelessWidget {
                         scale: plank,
                       ),
                     ),
+                  // Une clé fixe : l'affiche ne se recharge pas quand la lumière
+                  // arrive.
                   Positioned.fill(
+                    key: const ValueKey('affiche'),
                     child: AnimatedScale(
                       scale: focused ? 1.04 : 1,
                       alignment: Alignment.bottomCenter,
