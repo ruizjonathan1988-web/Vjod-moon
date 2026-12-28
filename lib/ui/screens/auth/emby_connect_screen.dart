@@ -14,6 +14,7 @@ import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../navigation/destinations.dart';
+import '../../navigation/direct_arrival.dart';
 import '../../widgets/login_scaffold.dart';
 import '../../widgets/server_type_icon.dart';
 import '../../widgets/focus/request_initial_focus.dart';
@@ -120,7 +121,7 @@ class _EmbyConnectScreenState extends State<EmbyConnectScreen> {
 
     if (result.isSuccess && result.success != null) {
       if (result.success!.switched) {
-        context.go(Destinations.home);
+        DirectArrival.goHome(context);
       } else {
         context.go(
           '${Destinations.server}?serverId=${result.success!.serverId}',

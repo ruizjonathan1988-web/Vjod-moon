@@ -390,7 +390,7 @@ void main() {
     testWidgets('une panne est dite, et « Réessayer » recharge', (tester) async {
       down = true;
       await genres(tester);
-      expect(find.text('Le serveur n’a pas donné la liste des genres.'), findsOneWidget);
+      expect(find.text('Le serveur n’a pas donné les genres.'), findsOneWidget);
       down = false;
       await tester.tap(find.text('Réessayer'));
       await tester.pumpAndSettle();

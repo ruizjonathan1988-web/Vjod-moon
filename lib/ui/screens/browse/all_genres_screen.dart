@@ -31,6 +31,7 @@ import '../../../l10n/app_localizations.dart';
 import 'package:moonfin/util/state_mounted.dart';
 import '../../../util/genre_fr.dart';
 import '../../../util/vjod_rayon_art.dart';
+import '../../../util/vjod_text.dart';
 
 Color get _navyBackground => AppColorScheme.background;
 const _horizontalPadding = 60.0;
@@ -73,12 +74,6 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   List<GenreCardData> _genres = [];
   bool _isLoading = true;
 
-  /// Le serveur n'a pas répondu : à dire, au lieu de « aucun genre ».
-  bool _failed = false;
-
-  /// Rechargé par « Réessayer », qui tenait la sélection.
-  bool _retried = false;
-
   /// Tout (0), les films (1) ou les séries (2).
   int _kind = 0;
   final _kindFocus = [
@@ -106,6 +101,20 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
 
   /// A grouping toggle starts a second load, so the first stops writing.
   int _loadToken = 0;
+
+  /// Le serveur n'a pas donné les genres : à ne pas confondre avec une
+  /// bibliothèque qui n'en a pas.
+  bool _failed = false;
+  final _retryFocus = FocusNode(debugLabel: 'genresRetry');
+
+  Future<void> _retry() async {
+    setState(() => _isLoading = true);
+    await _load();
+    if (!mounted || !PlatformDetection.isTV || _failed || _genres.isEmpty) return;
+    // Le bouton est parti avec la sélection.
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted && _firstGenre.context != null) _firstGenre.requestFocus();
+  }
 
   void _onChanged() {
     if (!mounted) return;
@@ -142,6 +151,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     for (final n in _kindFocus) {
       n.dispose();
     }
+    _retryFocus.dispose();
     super.dispose();
   }
 
@@ -229,16 +239,14 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     }
 
     if (token != _loadToken) return;
-    _failed = failed;
     _isLoading = false;
-    if (!_disposed && mounted) setState(() {});
-    if (_retried) {
-      _retried = false;
-      // « Réessayer » part avec la sélection : elle va au premier genre.
-      if (PlatformDetection.isTV && _drawn && _genres.isNotEmpty) {
+    _failed = failed;
+    if (!_disposed && mounted) {
+      setState(() {});
+      if (failed && PlatformDetection.isTV) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && FocusScope.of(context).focusedChild == null) {
-            _firstGenre.requestFocus();
+          if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
+            _retryFocus.requestFocus();
           }
         });
       }
@@ -557,19 +565,22 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
       return const SkeletonLibraryGrid(aspectRatio: 16 / 9);
     }
 
-    if (_failed && _genres.isEmpty) {
-      final french = AppLocalizations.of(context).localeName.startsWith('fr');
+    // Même avec des genres d'avant : ils ne suivent pas le réglage changé.
+    if (_failed) {
       return Center(
-        child: VjodRetry(
-          message: french
-              ? 'Le serveur n’a pas donné la liste des genres.'
-              : 'The server did not send the list of genres.',
-          autofocus: PlatformDetection.isTV,
-          onRetry: () {
-            _retried = true;
-            setState(() => _isLoading = true);
-            _load();
-          },
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: VjodRetry(
+            message: vjodText(
+              context,
+              fr: 'Le serveur n’a pas donné les genres.',
+              en: 'The server did not send the genres.',
+              ru: 'Сервер не прислал жанры.',
+              zh: '服务器未返回类型列表。',
+            ),
+            focusNode: _retryFocus,
+            onRetry: _retry,
+          ),
         ),
       );
     }

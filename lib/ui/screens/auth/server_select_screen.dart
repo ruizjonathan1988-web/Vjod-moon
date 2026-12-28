@@ -28,6 +28,7 @@ import '../../../util/server_url.dart';
 import '../../../util/vjod_home_server.dart';
 import '../../../util/web_diagnostics_failure.dart';
 import '../../navigation/destinations.dart';
+import '../../navigation/direct_arrival.dart';
 import '../../widgets/adaptive/adaptive_dialog.dart';
 import '../../widgets/allow_self_signed_dialog.dart';
 import '../../widgets/client_certificate_dialog.dart';
@@ -291,7 +292,7 @@ class _ServerSelectScreenState extends State<ServerSelectScreen> {
       }
 
       if (mounted) {
-        context.go(Destinations.home);
+        DirectArrival.goHome(context);
       }
       return true;
     } catch (_) {

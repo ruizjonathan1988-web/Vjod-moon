@@ -645,7 +645,9 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> submitRequest({
+  /// Vrai quand Seerr a accepté la demande. Faux avec [requestError] quand elle
+  /// a échoué, et sans quand une autre action était en cours : rien n'est parti.
+  Future<bool> submitRequest({
     bool is4k = false,
     List<int>? seasons,
     bool allSeasons = false,
@@ -654,7 +656,7 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
     int? serverId,
   }) async {
     if (_state.isRequesting) {
-      return;
+      return false;
     }
 
     _state = _state.copyWith(isRequesting: true, requestError: null, requestSuccess: null);
@@ -678,8 +680,11 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
       await _reloadDetails('Request submitted');
     } catch (e) {
       _setRequestFailure(e);
+      notifyListeners();
+      return false;
     }
     notifyListeners();
+    return true;
   }
 
   Future<void> loadQuota() async {
@@ -881,6 +886,7 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
   /// Keeps the typed kind when Seerr refused the mutation so the UI can show a
   /// translated reason instead of a raw exception.
   void _setRequestFailure(Object error) {
+    vjodLogError('Seerr : demande', error);
     _state = error is SeerrRequestException
         ? _state.copyWith(
             isRequesting: false,
@@ -956,9 +962,11 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
   bool get canRequest {
     final user = _state.currentUser;
     if (user == null) return false;
+    // Le droit de demander des films ne vaut pas pour les séries.
     return user.hasPermission(SeerrPermission.request) ||
-        user.hasPermission(SeerrPermission.requestMovie) ||
-        user.hasPermission(SeerrPermission.requestTv);
+        user.hasPermission(
+          _state.isTv ? SeerrPermission.requestTv : SeerrPermission.requestMovie,
+        );
   }
 
   bool get canRequest4k {

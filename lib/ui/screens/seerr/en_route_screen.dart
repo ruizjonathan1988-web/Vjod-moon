@@ -64,6 +64,22 @@ class EnRouteScreen extends StatefulWidget {
 class _EnRouteScreenState extends State<EnRouteScreen> {
   List<_EnRouteEntry>? _entries;
   bool _failed = false;
+  final _retryFocus = FocusNode(debugLabel: 'enRouteRetry');
+  final _firstFocus = FocusNode(debugLabel: 'enRouteFirst');
+
+  Future<void> _retry() async {
+    setState(() => _failed = false);
+    await _load();
+    if (!mounted || !PlatformDetection.isTV) return;
+    // Le bouton est parti avec la sélection : elle revient dans la page.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (_entries == null) {
+      _retryFocus.requestFocus();
+    } else if (_entries!.isNotEmpty) {
+      _firstFocus.requestFocus();
+    }
+  }
 
   /// La fiche d'un titre ou un film posé par-dessus : la liste attend.
   final _whileSeen = WhileSeen();
@@ -88,6 +104,8 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
   @override
   void dispose() {
     _whileSeen.dispose();
+    _retryFocus.dispose();
+    _firstFocus.dispose();
     super.dispose();
   }
 
@@ -113,17 +131,10 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
   // VJOD 5.42 : un seul chargement à la fois. Avec une seedbox lente, le
   // rafraîchissement toutes les 8 s lançait un nouveau chargement avant la
   // fin du précédent, et la page restait sur sa roue.
-  bool _busy = false;
+  Future<void>? _running;
 
-  Future<void> _load() async {
-    if (_busy) return;
-    _busy = true;
-    try {
-      await _loadOnce();
-    } finally {
-      _busy = false;
-    }
-  }
+  Future<void> _load() =>
+      _running ??= _loadOnce().whenComplete(() => _running = null);
 
   Future<void> _loadOnce() async {
     try {
@@ -341,14 +352,15 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
     if (entries == null) {
       content = _failed
           ? Center(
-              child: VjodRetry(
-                message: l10n.enRouteFailed,
-                scale: s,
-                autofocus: isTv,
-                onRetry: () {
-                  setState(() => _failed = false);
-                  unawaited(_load());
-                },
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: VjodRetry(
+                  message: l10n.enRouteFailed,
+                  scale: s,
+                  autofocus: isTv,
+                  focusNode: _retryFocus,
+                  onRetry: _retry,
+                ),
               ),
             )
           : const Center(child: CircularProgressIndicator());
@@ -402,6 +414,7 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
     Widget tile(_EnRouteEntry e) => _EnRouteTile(
       key: ValueKey(e.entry.key),
       entry: e,
+      focusNode: identical(e, first) ? _firstFocus : null,
       autofocus: PlatformDetection.isTV && identical(e, first),
       compact: compact,
       tight: cardW < 300,
@@ -498,6 +511,7 @@ class _Message extends StatelessWidget {
 /// sinon une ligne.
 class _EnRouteTile extends StatelessWidget {
   final _EnRouteEntry entry;
+  final FocusNode? focusNode;
   final bool autofocus;
   final bool compact;
 
@@ -509,6 +523,7 @@ class _EnRouteTile extends StatelessWidget {
   const _EnRouteTile({
     super.key,
     required this.entry,
+    this.focusNode,
     required this.autofocus,
     required this.compact,
     required this.tight,
@@ -703,6 +718,7 @@ class _EnRouteTile extends StatelessWidget {
       excludeSemantics: true,
       onTap: onOpen,
       child: VjodFocusable(
+        focusNode: focusNode,
         autofocus: autofocus,
         onTap: onOpen,
         // Entier à l'écran, anneau et marge compris.

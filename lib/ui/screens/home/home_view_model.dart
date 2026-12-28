@@ -29,6 +29,7 @@ import '../../../data/services/tv_channels_service.dart';
 import '../../../data/services/watch_next_service.dart';
 import '../../../data/services/user_data_sync.dart';
 import '../../../data/viewmodels/media_bar_view_model.dart';
+import '../../util/favorite_label.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../l10n/current_app_localizations.dart';
 import '../../../preference/home_section_config.dart';
@@ -4046,8 +4047,7 @@ class HomeViewModel extends ChangeNotifier {
     HomeSectionType type,
     AppLocalizations l10n,
   ) {
-    final filter = _favoriteFilterForSection(type);
-    return 'Favorite ${filter.displayName}';
+    return favoriteRowLabel(_favoriteFilterForSection(type), l10n);
   }
 
   Future<void> _loadResumeAndNextUpInBackground() {
