@@ -563,7 +563,8 @@ static void test_analog_via_core(const char *core_path, const char *rom_path,
     if (strncmp(g_last_message, "stub analog", 11) == 0) break;
     msleep(20);
   }
-  msleep(20);
+  // The core rewrites the message every frame: stop it before reading.
+  lh_stop(host);
 
   int lx, ly, rx, ry, l2, r2, db, ds, mx, gx, px, py, pp, pc, p2;
   int parsed = sscanf(g_last_message,
@@ -596,7 +597,6 @@ static void test_analog_via_core(const char *core_path, const char *rom_path,
     CHECK(p2 == 0, "a second pointer index is never pressed");
   }
 
-  lh_stop(host);
   lh_destroy(host);
 }
 
