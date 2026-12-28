@@ -16,6 +16,7 @@ import '../../util/vjod_text.dart';
 import '../navigation/app_router.dart' show PlayerRouteObserver, appRouter;
 import '../screensaver/screensaver_controller.dart';
 import 'track_selector_dialog.dart';
+import 'vjod/vjod_empty.dart';
 
 /// Checks for an update and shows the dialog or an appropriate snackbar.
 Future<void> checkAndShowUpdateResult(BuildContext context) async {
@@ -77,6 +78,17 @@ Future<void> showAppUpdateDialog(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // Assez haut pour ne rien prendre aux nouveautés ni aux boutons.
+        if (MediaQuery.sizeOf(ctx).height >= 520)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Image.asset(
+              VjodEmptyArt.update.asset,
+              height: 84,
+              fit: BoxFit.contain,
+              excludeFromSemantics: true,
+            ),
+          ),
         // What the new version brings, as the build wrote it on the release.
         // The list scrolls in the room left by the buttons, which stay on
         // screen however long it is (a Fold folded is tall and narrow).

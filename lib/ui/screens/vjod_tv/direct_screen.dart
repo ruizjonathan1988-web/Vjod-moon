@@ -25,6 +25,7 @@ import '../../navigation/destinations.dart';
 import '../../widgets/bottom_nav/bottom_navbar.dart' show bottomNavContentPadding;
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
+import '../../widgets/vjod/vjod_empty.dart';
 import '../../widgets/vjod/vjod_retry.dart';
 import '../../widgets/vjod/vjod_section.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
@@ -639,14 +640,27 @@ class _DirectScreenState extends State<DirectScreen> {
         child: waiting
             ? const CircularProgressIndicator()
             : !_client.isConfigured
-            ? Text(
-                'Ma TV n’est pas reliée.',
-                style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 18 * s),
+            ? VjodRetry(
+                art: VjodEmptyArt.direct,
+                title: 'Aucune chaîne pour l’instant',
+                message: 'Ma TV n’est pas reliée. Dès qu’elle le sera, tes chaînes s’afficheront ici.',
+                onRetry: _retry,
+                scale: s,
+                autofocus: PlatformDetection.isTV,
+              )
+            : _failed || (_filter == DirectFilter.catchUp && _replayFailed)
+            ? VjodRetry(
+                art: VjodEmptyArt.server,
+                title: 'Ma TV ne répond pas',
+                message: 'Tes chaînes reviendront dès qu’elle sera de nouveau en ligne.',
+                onRetry: _retry,
+                scale: s,
+                autofocus: PlatformDetection.isTV,
               )
             : VjodRetry(
-                message: _failed || (_filter == DirectFilter.catchUp && _replayFailed)
-                    ? 'Ma TV ne répond pas.'
-                    : 'Rien à montrer pour le moment.',
+                art: VjodEmptyArt.direct,
+                title: 'Rien à montrer',
+                message: 'Aucun programme pour le moment.',
                 onRetry: _retry,
                 scale: s,
                 autofocus: PlatformDetection.isTV,

@@ -26,6 +26,7 @@ import '../../../util/while_seen.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
+import '../../widgets/vjod/vjod_empty.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../settings/sport_config_screen.dart';
 import '../vjod_tv/ma_tv_player_screen.dart';
@@ -968,7 +969,21 @@ class _SportScreenState extends State<SportScreen> {
           onTap: () => unawaited(_openTvSports()),
         ),
       ];
-      if (_live.isEmpty) out.add(_note('Aucun match aujourd’hui dans les sports que tu suis.', s));
+      if (_live.isEmpty) {
+        out.add(
+          all
+              ? _note('Aucun match aujourd’hui dans les sports que tu suis.', s)
+              : VjodEmpty(
+                  art: VjodEmptyArt.sport,
+                  title: 'Pas de match aujourd’hui',
+                  message: 'Aucun match dans les sports que tu suis.',
+                  action: 'Matchs à revoir',
+                  icon: Icons.replay_rounded,
+                  scale: s,
+                  onAction: () => setState(() => _filter = SportFilter.replay),
+                ),
+        );
+      }
       out.addAll(_cards(cards, wideH, s, row: all, width: wideW, last: wideW * 0.6, wide: wide));
     }
 

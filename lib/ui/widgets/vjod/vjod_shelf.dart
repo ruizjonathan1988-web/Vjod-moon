@@ -5,6 +5,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 
 import '../offline_aware_image.dart';
 import 'vjod_card_lines.dart';
+import 'vjod_empty.dart';
 import 'vjod_plank.dart';
 import 'vjod_section.dart';
 import 'vjod_widgets.dart';
@@ -288,40 +289,34 @@ class VjodFilmFrame extends StatelessWidget {
           decoration: focused
               ? BoxDecoration(border: Border.all(color: const Color(0xE0E8D2A8), width: 1.5))
               : BoxDecoration(color: Color(dimmed ? 0x85000000 : 0x24000000)),
-          child: _VjodArt(imageUrl: imageUrl, title: title, scale: s),
+          child: _VjodArt(imageUrl: imageUrl, missing: VjodEmptyArt.film),
         ),
       ),
     ],
   );
 }
 
-/// L'affiche, ou son titre quand elle manque.
+/// L'affiche, ou un dessin quand elle manque : le titre est écrit dessous.
 class _VjodArt extends StatelessWidget {
   final String? imageUrl;
-  final String title;
-  final double scale;
-  const _VjodArt({required this.imageUrl, required this.title, required this.scale});
+  final VjodEmptyArt missing;
+  const _VjodArt({required this.imageUrl, required this.missing});
 
   @override
   Widget build(BuildContext context) {
-    final s = scale;
-    final name = Container(
+    final none = ColoredBox(
       color: const Color(0xFF1B1C22),
-      alignment: Alignment.center,
-      padding: EdgeInsets.all(8 * s),
-      child: Text(
-        title,
-        maxLines: 5,
-        textAlign: TextAlign.center,
-        overflow: TextOverflow.ellipsis,
-        style: vjodDisplay(18 * s, height: 1.15),
+      child: FractionallySizedBox(
+        widthFactor: 0.6,
+        heightFactor: 0.6,
+        child: Image.asset(missing.asset, fit: BoxFit.contain, excludeFromSemantics: true),
       ),
     );
     final url = imageUrl;
     return SizedBox.expand(
       child: url == null
-          ? name
-          : OfflineAwareImage(imageUrl: url, fit: BoxFit.cover, errorWidget: (_, _, _) => name),
+          ? none
+          : OfflineAwareImage(imageUrl: url, fit: BoxFit.cover, errorWidget: (_, _, _) => none),
     );
   }
 }
@@ -526,7 +521,7 @@ class VjodShelfPoster extends StatelessWidget {
             child: DecoratedBox(
               position: DecorationPosition.foreground,
               decoration: BoxDecoration(color: Color(dimmed && !focused ? 0x85000000 : 0)),
-              child: _VjodArt(imageUrl: imageUrl, title: title, scale: s),
+              child: _VjodArt(imageUrl: imageUrl, missing: VjodEmptyArt.serie),
             ),
           ),
         ),

@@ -258,7 +258,7 @@ void main() {
   testWidgets('Ma TV muette le dit, et « Réessayer » suffit', (tester) async {
     tv.silent = true;
     await show(tester, television: true, size: const Size(1150, 647));
-    expect(find.text('Ma TV ne répond pas.'), findsOneWidget);
+    expect(find.text('MA TV NE RÉPOND PAS'), findsOneWidget);
     final retry = find.descendant(of: find.byType(VjodRetry), matching: find.text('Réessayer'));
     expect(chosen(tester, retry), isTrue);
     tv.silent = false;

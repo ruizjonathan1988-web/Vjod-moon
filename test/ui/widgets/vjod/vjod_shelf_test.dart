@@ -263,10 +263,9 @@ void main() {
           ),
         ),
       );
-      // Dessiné à la place de l'affiche absente, et sous elle.
-      expect(find.text('Un titre'), findsNWidgets(2));
+      expect(find.text('Un titre'), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('Un titre').last).dy,
+        tester.getTopLeft(find.text('Un titre')).dy,
         lessThan(tester.getTopLeft(find.text('Regarder')).dy),
       );
     }
