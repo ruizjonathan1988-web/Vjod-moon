@@ -1230,6 +1230,12 @@ class _ContentRowsState extends State<_ContentRows>
   static const double _wideArtworkModernScale = 2.5;
 
   static const double _kHomeRowLabelInset = 16.0;
+  static const _vjodRowHeaderPadding = EdgeInsets.fromLTRB(
+    _kHomeRowLabelInset,
+    22,
+    8,
+    6,
+  );
   static const double _kHomeRowTrailingInset = 20.0;
   static const double _focusedRowExtraSpacing = 20.0;
   static const Duration _focusedRowSpacingDuration = Duration(
@@ -1255,6 +1261,7 @@ class _ContentRowsState extends State<_ContentRows>
   final Map<String, ScrollController> _rowHorizontalControllers = {};
   final Map<String, double> _rowHorizontalOffsetsById = {};
   List<HomeRow>? _cachedExtentRows;
+  double? _cachedExtentHeaderHeight;
   PosterSize? _cachedExtentPosterSize;
   double? _cachedExtentDesktopScale;
   bool? _cachedExtentFullScreenRows;
@@ -1274,6 +1281,7 @@ class _ContentRowsState extends State<_ContentRows>
   final Map<String, String> _dynamicBackdrops = {};
   final Set<String> _fetchingBackdrops = {};
   final Map<int, double> _staticRowHeightCache = {};
+  final Map<int, double> _rowNeedsCache = {};
   final ValueNotifier<int?> _activeFocusedRowNotifier = ValueNotifier(null);
   // Id of the row that last held focus. Unlike _activeFocusedRowIndex (which is
   // nulled when focus leaves for a pushed route), this survives navigation so
@@ -1476,6 +1484,7 @@ class _ContentRowsState extends State<_ContentRows>
 
   void _invalidateStaticRowHeightCache() {
     _staticRowHeightCache.clear();
+    _rowNeedsCache.clear();
   }
 
   void _invalidateRowTargetOffsetCache() {
@@ -3415,9 +3424,10 @@ class _ContentRowsState extends State<_ContentRows>
             headroom;
       }
     } else if (row.id == HomeViewModel.vjodMoodRowId) {
-      return _libraryRowExtent(
-        _vjodMoodChipRowHeight(metadataScale),
-        metadataScale: metadataScale,
+      final chips = _vjodMoodChipRowHeight(metadataScale);
+      return _staticRowHeightCache[rowIndex] = homeRowExtentFor(
+        estimated: _libraryRowExtent(chips, metadataScale: metadataScale),
+        needed: _noteRowNeeds(rowIndex, row, chips),
       );
     } else if (row.rowType == HomeRowType.liveTv ||
         row.rowType == HomeRowType.libraryTilesSmall) {
@@ -3493,9 +3503,29 @@ class _ContentRowsState extends State<_ContentRows>
         totalHeight += (classicPadding - 10.0).clamp(0.0, 120.0);
       }
     }
+    totalHeight = homeRowExtentFor(
+      estimated: totalHeight,
+      needed: _noteRowNeeds(rowIndex, row, childHeight),
+    );
     _staticRowHeightCache[rowIndex] = totalHeight;
     return totalHeight;
   }
+
+  /// What the row can't do without: VJOD's header, larger than the one the
+  /// estimates above were made for, and what it holds. Zero under the other
+  /// themes, whose header they know.
+  double _noteRowNeeds(int rowIndex, HomeRow row, double childHeight) =>
+      _rowNeedsCache[rowIndex] = _vjodTheme
+          ? _vjodRowHeaderHeight(row) + childHeight
+          : 0.0;
+
+  double _vjodRowHeaderHeight(HomeRow? row) =>
+      _vjodRowHeaderPadding.vertical +
+      VjodRowHeader.heightFor(
+        context,
+        scale: _vjodRowScale,
+        withChoices: _isTop10WithSwitch(row),
+      );
 
   double _tvTargetTopForRow(int rowIndex) {
     final defaultTop = _overlayBottom + 8.0;
@@ -4590,7 +4620,11 @@ class _ContentRowsState extends State<_ContentRows>
     final navbarPosition = prefs.get(UserPreferences.navbarPosition);
     final viewportHeight = MediaQuery.sizeOf(context).height;
 
+    // The header follows the window's width and the text size.
+    final headerHeight = _vjodTheme ? _vjodRowHeaderHeight(null) : 0.0;
+
     if (_cachedRowExtents != null &&
+        _cachedExtentHeaderHeight == headerHeight &&
         listEquals(_cachedExtentRows, rows) &&
         _cachedExtentPosterSize == posterSize &&
         _cachedExtentDesktopScale == desktopScale &&
@@ -4610,6 +4644,7 @@ class _ContentRowsState extends State<_ContentRows>
       extents.add(_estimatedRowExtent(i, rows[i], posterSize, prefs));
     }
     _rowImageUrlCache.clear();
+    _cachedExtentHeaderHeight = headerHeight;
     _cachedExtentRows = rows;
     _cachedExtentPosterSize = posterSize;
     _cachedExtentDesktopScale = desktopScale;
@@ -5244,9 +5279,13 @@ class _ContentRowsState extends State<_ContentRows>
                     final contentHeight = _rowContentHeight(row, posterSize, prefs);
                     final targetExtent = rowExtents[rowIndex];
                     final isRowsV2 = _isRowModern(row, prefs);
-                    final extraTopPadding = isRowsV2
-                        ? ((targetExtent - contentHeight) * 0.1).clamp(0.0, double.infinity)
-                        : ((targetExtent - contentHeight) / 2.0).clamp(0.0, double.infinity);
+                    final extraTopPadding = homeRowTopAir(
+                      wanted:
+                          (targetExtent - contentHeight) *
+                          (isRowsV2 ? 0.1 : 0.5),
+                      extent: targetExtent,
+                      needed: _rowNeedsCache[rowIndex] ?? 0.0,
+                    );
 
                     final paddedRowChild = extraTopPadding > 0.0
                         ? Padding(
@@ -7095,7 +7134,7 @@ class _ContentRowsState extends State<_ContentRows>
           mainAxisSize: MainAxisSize.min,
           children: [
             Padding(
-              padding: EdgeInsets.fromLTRB(_kHomeRowLabelInset, 22, 8, 6),
+              padding: _vjodRowHeaderPadding,
               child: VjodRowHeader(
                 title: title,
                 subtitle: subtitle,

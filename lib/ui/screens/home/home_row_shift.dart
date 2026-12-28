@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/animation.dart';
 import 'package:flutter/foundation.dart';
 
@@ -197,3 +199,17 @@ double homeInfoCollapseOffset({
   0.0,
   double.infinity,
 );
+
+/// The place a row takes in the list: the [estimated] one, unless its header
+/// and what it holds need more. Too short, the row ran over the next one.
+double homeRowExtentFor({
+  required double estimated,
+  required double needed,
+}) => math.max(estimated, needed);
+
+/// The air above a row, [wanted] at most: never what its content [needed].
+double homeRowTopAir({
+  required double wanted,
+  required double extent,
+  required double needed,
+}) => math.max(0.0, math.min(wanted, extent - needed));
