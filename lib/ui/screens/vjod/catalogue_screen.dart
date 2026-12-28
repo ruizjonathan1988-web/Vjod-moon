@@ -2,15 +2,18 @@
 // server's libraries only, and people took them for everything there is.
 // Now they show what is popular, each poster saying how to watch it (on the
 // server, at once from the IPTV provider, or to ask for), with a filter on
-// top. The server's full library, with its sorting, stays one press away.
+// top. « Sur le serveur » lists the server's whole library, with its sorting.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:moonfin_design/moonfin_design.dart';
+import 'package:server_core/server_core.dart' show MediaServerClient;
 
+import '../../../data/models/aggregated_item.dart';
 import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
 import '../../../data/services/seerr/for_you_service.dart';
@@ -18,6 +21,7 @@ import '../../../data/services/vjod/catalogue_availability.dart';
 import '../../../data/services/vjod/direct_hub.dart';
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_replay.dart';
+import '../../../data/services/vjod/server_library.dart';
 import '../../../data/services/vjod/simple_mode.dart';
 import '../../../data/services/vjod/xtream_catalog.dart' show XtreamCatalog;
 import '../../../l10n/app_localizations.dart';
@@ -78,6 +82,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
 
   /// VJOD 5.33 : Films et Séries rangés pareil, avec deux filtres de plus.
   /// Shown: Tout, Sur le serveur, IPTV, Télé et replay, Bientôt, À demander.
+  static const _serverFilter = 1;
   static const _tvFilter = 3;
   static const _soonFilter = 4;
   static const _askFilter = 5;
@@ -117,6 +122,26 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   bool _upcomingLoading = false;
   bool _upcomingFailed = false;
 
+  // « Sur le serveur » : toute la bibliothèque, et non les seuls titres
+  // populaires déjà chargés.
+  List<AggregatedItem>? _library;
+  int _libraryTotal = 0;
+  int? _libraryNext;
+
+  /// Combien de titres du serveur ont été lus, et combien le contrôle parental
+  /// en cache.
+  int _libraryRead = 0;
+  int _libraryHidden = 0;
+  ServerLibrarySort _librarySort = ServerLibrarySort.recent;
+  bool _libraryFailed = false;
+
+  /// La lecture en cours, ou ratée, est celle de la suite.
+  bool _libraryMore = false;
+  bool _libraryLoading = false;
+
+  /// La dernière lecture demandée : une réponse plus ancienne est jetée.
+  int _libraryAsk = 0;
+
   // A weak device (old Fire TV) loads one page at a time: fewer posters to
   // fetch and decode at once.
   static bool get _light =>
@@ -139,9 +164,10 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   // Une sélection par film, et non par place : quand Ma TV répond, un film
   // change de rangée et la télécommande doit rester sur lui, pas sur celui
   // qui prend sa place.
-  final Map<int, FocusNode> _posters = {};
+  // Le numéro TMDB, ou l'identifiant du serveur pour sa bibliothèque.
+  final Map<Object, FocusNode> _posters = {};
 
-  FocusNode _posterNode(int id) =>
+  FocusNode _posterNode(Object id) =>
       _posters[id] ??= FocusNode(debugLabel: 'affiche $id');
 
   void _regroup() {
@@ -317,8 +343,69 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     }
   }
 
+  /// Lit la bibliothèque du serveur depuis le début, ou sa suite ([more]). Ce
+  /// qui est à l'écran y reste tant que la réponse n'est pas là.
+  Future<void> _loadLibrary({bool more = false}) async {
+    final start = more ? _libraryNext : 0;
+    if (start == null || (more && _libraryLoading)) return;
+    final ask = ++_libraryAsk;
+    setState(() {
+      _libraryLoading = true;
+      _libraryMore = more;
+      _libraryFailed = false;
+    });
+    try {
+      final page = await ServerLibrary.current().page(
+        series: widget.isTv,
+        sort: _librarySort,
+        start: start,
+        // Une relecture garde la longueur de la liste : on ne remonte pas.
+        count: more ? ServerLibrary.pageSize : math.max(ServerLibrary.pageSize, _libraryRead),
+      );
+      if (!mounted || ask != _libraryAsk) return;
+      setState(() {
+        final had = more ? _library ?? const <AggregatedItem>[] : const <AggregatedItem>[];
+        final seen = {for (final item in had) item.id};
+        _library = [...had, for (final item in page.items) if (seen.add(item.id)) item];
+        _libraryHidden = page.hidden + (more ? _libraryHidden : 0);
+        _libraryTotal = page.total - _libraryHidden;
+        _libraryNext = page.next;
+        _libraryRead = page.next ?? page.total;
+        _libraryLoading = false;
+      });
+      _regroup();
+    } catch (e) {
+      debugPrint('[Catalogue] Bibliothèque du serveur : $e');
+      if (!mounted || ask != _libraryAsk) return;
+      setState(() {
+        _libraryLoading = false;
+        _libraryFailed = true;
+      });
+    }
+  }
+
+  void _sortLibrary(ServerLibrarySort sort) {
+    if (sort == _librarySort) return;
+    setState(() {
+      _librarySort = sort;
+      // L'ancien ordre sous le nouveau tri tromperait.
+      _library = null;
+      _libraryNext = null;
+      _libraryRead = 0;
+    });
+    unawaited(_loadLibrary());
+  }
+
+  void _openLibraryItem(AggregatedItem item) {
+    context.push(
+      Destinations.item(item.id, serverId: item.serverId.isEmpty ? null : item.serverId),
+    );
+  }
+
   void _pickFilter(int i) {
+    final again = i == _filter;
     setState(() => _filter = i);
+    if (i == _serverFilter && (!again || _libraryFailed)) unawaited(_loadLibrary());
     if (i == _tvFilter || i == 0) unawaited(_loadTv());
     if (i == _soonFilter) unawaited(_loadUpcoming());
     if (_failed) _retry();
@@ -515,13 +602,16 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   };
 
   String _detailOf(SeerrDiscoverItem item, String locale) {
-    final note = item.voteAverage ?? 0;
     final date = item.releaseDate ?? item.firstAirDate ?? '';
-    return [
-      if (note > 0) '★ ${note.toStringAsFixed(1).replaceAll('.', locale.startsWith('fr') ? ',' : '.')}',
-      if (date.length >= 4) date.substring(0, 4),
-    ].join(' · ');
+    return _noteAndYear(item.voteAverage, date.length >= 4 ? date.substring(0, 4) : null, locale);
   }
+
+  /// « ★ 8,1 · 2024 ».
+  String _noteAndYear(double? note, String? year, String locale) => [
+    if (note != null && note > 0)
+      '★ ${note.toStringAsFixed(1).replaceAll('.', locale.startsWith('fr') ? ',' : '.')}',
+    ?year,
+  ].join(' · ');
 
   void _open(SeerrDiscoverItem item) {
     context.push(
@@ -638,8 +728,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     );
 
     Widget content;
-    if (_items.isEmpty && _filter != _tvFilter) {
-      // « Télé et replay » vient de Ma TV : il marche même sans Seerr.
+    if (_items.isEmpty && _filter != _tvFilter && _filter != _serverFilter) {
+      // « Télé et replay » vient de Ma TV, « Sur le serveur » de Jellyfin :
+      // ils marchent même sans Seerr.
       // Au démarrage Seerr peut ne pas répondre tout de suite : on propose
       // de réessayer au lieu de laisser la page vide.
       content = _failed
@@ -665,70 +756,91 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       final shown = [for (final t in tagged) if (catalogueFilterKeeps(_logicFilter, t.$2)) t];
       final room = box.maxWidth - 2 * left;
       final kind = widget.isTv ? VjodShelfKind.series : VjodShelfKind.films;
+      final films = kind == VjodShelfKind.films;
+      final narrow = width < 600;
+      final film = vjodFilmGrid(room, s, narrow: narrow);
+      final serie = vjodSeriesGrid(room, s, narrow: narrow);
+      Widget posters(
+        int count,
+        ({
+          Object id,
+          String? image,
+          String title,
+          String detail,
+          bool dimmed,
+          String? label,
+          Color? color,
+          Widget? action,
+          VoidCallback onTap,
+        }) Function(int i) at, {
+        bool first = false,
+      }) => VjodShelves(
+        kind: kind,
+        width: room,
+        cell: films ? film.cell : serie.cell,
+        lastCell: films ? null : serie.poster,
+        posterHeight: (films ? film.frame : serie.poster) * 1.5,
+        scale: s,
+        count: count,
+        card: (i) {
+          final c = at(i);
+          final node = _posterNode(c.id);
+          // L'affiche emporte sa sélection quand elle change de rangée.
+          final key = GlobalObjectKey(node);
+          final autofocus = first && i == 0 && PlatformDetection.isTV;
+          return films
+              ? VjodFilmFrame(
+                  key: key,
+                  imageUrl: c.image,
+                  title: c.title,
+                  detail: c.detail,
+                  dimmed: c.dimmed,
+                  label: c.label,
+                  labelColor: c.color,
+                  action: c.action,
+                  frameWidth: film.frame,
+                  scale: s,
+                  focusNode: node,
+                  autofocus: autofocus,
+                  onTap: c.onTap,
+                )
+              : VjodShelfPoster(
+                  key: key,
+                  imageUrl: c.image,
+                  title: c.title,
+                  detail: c.detail,
+                  dimmed: c.dimmed,
+                  label: c.label,
+                  labelColor: c.color,
+                  action: c.action,
+                  width: serie.poster,
+                  scale: s,
+                  focusNode: node,
+                  autofocus: autofocus,
+                  onTap: c.onTap,
+                );
+        },
+      );
+
       Widget shelves(
         List<(SeerrDiscoverItem, CatalogueAvailability)> list, {
         bool first = false,
         bool labels = false,
-      }) {
-        final films = kind == VjodShelfKind.films;
-        final narrow = width < 600;
-        final film = vjodFilmGrid(room, s, narrow: narrow);
-        final serie = vjodSeriesGrid(room, s, narrow: narrow);
-        return VjodShelves(
-          kind: kind,
-          width: room,
-          cell: films ? film.cell : serie.cell,
-          lastCell: films ? null : serie.poster,
-          posterHeight: (films ? film.frame : serie.poster) * 1.5,
-          scale: s,
-          count: list.length,
-          card: (i) {
-            final (item, a) = list[i];
-            final (label, color) = _labelOf(l10n, onServer, a);
-            final node = _posterNode(item.id);
-            // L'affiche emporte sa sélection quand elle change de rangée.
-            final key = GlobalObjectKey(node);
-            final poster = item.posterPath == null ? null : '$_tmdbPoster${item.posterPath}';
-            final title = item.title ?? item.name ?? '';
-            final detail = _detailOf(item, l10n.localeName);
-            final dimmed = catalogueFilterKeeps(3, a);
-            final word = labels || a == CatalogueAvailability.requested ? label : null;
-            final action = simple ? _SimpleActionLabel(action: simpleActionFor(a), scale: s) : null;
-            final autofocus = first && i == 0 && PlatformDetection.isTV;
-            return films
-                ? VjodFilmFrame(
-                    key: key,
-                    imageUrl: poster,
-                    title: title,
-                    detail: detail,
-                    dimmed: dimmed,
-                    label: word,
-                    labelColor: color,
-                    action: action,
-                    frameWidth: film.frame,
-                    scale: s,
-                    focusNode: node,
-                    autofocus: autofocus,
-                    onTap: () => _tap(item, a),
-                  )
-                : VjodShelfPoster(
-                    key: key,
-                    imageUrl: poster,
-                    title: title,
-                    detail: detail,
-                    dimmed: dimmed,
-                    label: word,
-                    labelColor: color,
-                    action: action,
-                    width: serie.poster,
-                    scale: s,
-                    focusNode: node,
-                    autofocus: autofocus,
-                    onTap: () => _tap(item, a),
-                  );
-          },
+      }) => posters(list.length, first: first, (i) {
+        final (item, a) = list[i];
+        final (label, color) = _labelOf(l10n, onServer, a);
+        return (
+          id: item.id,
+          image: item.posterPath == null ? null : '$_tmdbPoster${item.posterPath}',
+          title: item.title ?? item.name ?? '',
+          detail: _detailOf(item, l10n.localeName),
+          dimmed: catalogueFilterKeeps(3, a),
+          label: labels || a == CatalogueAvailability.requested ? label : null,
+          color: color,
+          action: simple ? _SimpleActionLabel(action: simpleActionFor(a), scale: s) : null,
+          onTap: () => _tap(item, a),
         );
-      }
+      });
 
       Widget section(String title) => Padding(
         padding: EdgeInsets.only(top: 24 * s, bottom: 10 * s),
@@ -819,6 +931,87 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
               alignment: CrossAxisAlignment.start,
             )));
           }
+        }
+      } else if (_filter == _serverFilter) {
+        final library = _library;
+        children.add(Wrap(
+          spacing: 20 * s,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            VjodSegmented(
+              scale: s,
+              options: [
+                vjodText(context, fr: 'Ajouts récents', en: 'Recently added', ru: 'Недавние', zh: '最近添加'),
+                vjodText(context, fr: 'De A à Z', en: 'A to Z', ru: 'По алфавиту', zh: '按名称'),
+                vjodText(context, fr: 'Mieux notés', en: 'Top rated', ru: 'По оценке', zh: '评分最高'),
+                vjodText(context, fr: 'Par année', en: 'By year', ru: 'По году', zh: '按年份'),
+              ],
+              selected: _librarySort.index,
+              onSelect: (i) => _sortLibrary(ServerLibrarySort.values[i]),
+            ),
+            if (library != null && _libraryTotal > 1)
+              Text(
+                '$_libraryTotal ${(widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toLowerCase()}',
+                style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 18 * s),
+              ),
+          ],
+        ));
+        final failed = !_libraryFailed
+            ? null
+            : note(VjodRetry(
+                message: vjodText(
+                  context,
+                  fr: 'Le serveur ne répond pas',
+                  en: 'The server isn’t answering',
+                  ru: 'Сервер не отвечает',
+                  zh: '服务器没有响应',
+                ),
+                onRetry: () => unawaited(_loadLibrary(more: _libraryMore)),
+                scale: s,
+                alignment: CrossAxisAlignment.start,
+              ));
+        // Une relecture ratée se dit en haut, une suite ratée en bas.
+        if (failed != null && !_libraryMore) children.add(failed);
+        if (library != null && library.isNotEmpty) {
+          final images = GetIt.instance<MediaServerClient>().imageApi;
+          children.add(posters(library.length, first: true, (i) {
+            final item = library[i];
+            // La suite arrive avant qu'on touche le bas de la liste.
+            if (i >= library.length - 15 && _libraryNext != null && !_libraryLoading && !_libraryFailed) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && !_libraryFailed) unawaited(_loadLibrary(more: true));
+              });
+            }
+            final tag = item.primaryImageTag;
+            return (
+              id: item.id,
+              image: tag == null ? null : images.getPrimaryImageUrl(item.id, maxWidth: 342, tag: tag),
+              title: item.name,
+              detail: _noteAndYear(item.communityRating, item.productionYear?.toString(), l10n.localeName),
+              dimmed: false,
+              label: null,
+              color: null,
+              action: null,
+              onTap: () => _openLibraryItem(item),
+            );
+          }));
+        }
+        if (failed != null) {
+          if (_libraryMore) children.add(failed);
+        } else if (library == null || (_libraryLoading && _libraryMore)) {
+          children.add(note(const CircularProgressIndicator()));
+        } else if (library.isEmpty) {
+          children.add(note(Text(
+            vjodText(
+              context,
+              fr: 'Rien sur le serveur pour le moment.',
+              en: 'Nothing on the server yet.',
+              ru: 'На сервере пока ничего нет.',
+              zh: '服务器上暂无内容。',
+            ),
+            style: TextStyle(color: vjodInk.withValues(alpha: 0.6), fontSize: 16 * s),
+          )));
         }
       } else if (_filter == _soonFilter) {
         final soon = _upcoming;
@@ -912,7 +1105,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       } else {
         children.add(shelves(shown, first: true));
       }
-      if (!_end && _filter != _tvFilter && _filter != _soonFilter) {
+      if (!_end && _filter != _tvFilter && _filter != _soonFilter && _filter != _serverFilter) {
         children.add(Padding(
           padding: EdgeInsets.only(top: 24 * s),
           child: Align(

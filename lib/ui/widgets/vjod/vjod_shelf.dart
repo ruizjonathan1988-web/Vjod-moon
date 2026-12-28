@@ -32,12 +32,12 @@ enum VjodShelfKind { films, series }
   return (columns: columns, gap: gap < 0 ? 0 : gap);
 }
 
-/// La grille des films : cinq cadres de front, trois sur un téléphone. Chaque
-/// cadre laisse à son titre la largeur de sa case.
+/// La grille des films : cinq cadres de front, trois sur un téléphone, à la
+/// taille des affiches de Séries. Chaque cadre laisse à son titre la largeur de
+/// sa case.
 ({double cell, double frame}) vjodFilmGrid(double width, double scale, {required bool narrow}) {
   final cell = width / (narrow ? 3 : 5);
-  final wanted = narrow ? cell - 10 * scale : cell * 0.55;
-  return (cell: cell, frame: wanted.clamp(40.0, narrow ? 120 * scale : 240 * scale));
+  return (cell: cell, frame: vjodSeriesGrid(width, scale, narrow: narrow).poster);
 }
 
 /// Les séries sur leurs étagères : cinq de front, trois sur un téléphone. La

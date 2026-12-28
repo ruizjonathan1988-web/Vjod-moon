@@ -265,7 +265,8 @@ class OfflineItemsApi implements ItemsApi {
       }
       return 0;
     });
-    if (sortOrder == 'Descending') {
+    // Un ordre par clé : le premier vaut pour toute la liste.
+    if (sortOrder?.startsWith('Descending') ?? false) {
       return sorted.reversed.toList();
     }
     return sorted;
