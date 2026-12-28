@@ -5,6 +5,7 @@ import '../../../data/services/games/local_games.dart';
 import '../../../util/game_library.dart';
 import '../../../util/games/recent_games.dart';
 import '../game/game_poster_card.dart';
+import '../vjod/vjod_plank.dart';
 import '../vjod/vjod_widgets.dart';
 import 'game_cartridge.dart';
 import 'local_game_cover.dart';
@@ -186,15 +187,15 @@ class VjodCartridgeRow extends StatelessWidget {
     // La place de grandir un peu quand un jeu est choisi.
     final top = 16 * scale;
     return SizedBox(
-      height: top + slot + GameShelfLight.gap * scale + 42 * textScale,
+      height: top + slot + VjodPlankLight.gap * scale + 42 * textScale,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
           Positioned(
             left: 6 * scale,
             right: 6 * scale,
-            top: top + slot - GameShelfPlank.behind * scale,
-            child: GameShelfPlank(scale: scale),
+            top: top + slot - VjodPlank.behind * scale,
+            child: VjodPlank(scale: scale),
           ),
           Positioned.fill(
             child: ListView.builder(

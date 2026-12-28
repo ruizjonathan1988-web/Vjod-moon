@@ -18,6 +18,7 @@ import 'package:moonfin/ui/widgets/games/vjod_console_bar.dart';
 import 'package:moonfin/ui/widgets/games/vjod_recent_games.dart';
 import 'package:moonfin/ui/widgets/games/game_cartridge.dart';
 import 'package:moonfin/ui/widgets/games/vjod_game_shelves.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_plank.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_widgets.dart';
 import 'package:moonfin/util/games/merged_game_library.dart';
 import 'package:moonfin/util/platform_detection.dart';
@@ -486,10 +487,10 @@ void main() {
     await press(LogicalKeyboardKey.arrowDown);
     expect(chosen(VjodRecentGames), isTrue);
     // Une seule lumière, sous le jeu choisi.
-    expect(find.byType(GameShelfLight), findsOneWidget);
+    expect(find.byType(VjodPlankLight), findsOneWidget);
     await press(LogicalKeyboardKey.arrowUp);
     expect(chosen(VjodConsoleBar), isTrue);
-    expect(find.byType(GameShelfLight), findsNothing);
+    expect(find.byType(VjodPlankLight), findsNothing);
   });
 
   testWidgets('« Plus » propose de demander un jeu et de régler RomM', (
