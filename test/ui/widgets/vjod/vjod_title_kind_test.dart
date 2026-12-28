@@ -56,6 +56,20 @@ void main() {
     expect(expansion.showsDetails('s:a:4'), isTrue, reason: 'une autre rangée');
   });
 
+  testWidgets('la sélection qui bouge fait oublier la souris', (tester) async {
+    final expansion = ModernCardExpansion();
+    expansion.hoveredKey.value = 's:b:3';
+    expansion.forgetHover();
+    expect(expansion.hoveredKey.value, 's:b:3', reason: 'pas pendant une construction');
+    await tester.pump();
+    expect(expansion.showsDetails('s:a:3'), isTrue);
+    expansion.hoveredKey.value = 's:b:3';
+    expansion.forgetHover();
+    expansion.dispose();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
   Widget card(VjodTitleKind? kind, {required bool chosen, double plank = 0, double ratio = 2 / 3}) =>
       _app(
         MediaCard(

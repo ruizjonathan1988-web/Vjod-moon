@@ -2805,7 +2805,7 @@ class _ContentRowsState extends State<_ContentRows>
     required double v2FocusedWidth,
     required bool useSeriesThumbs,
   }) {
-    if (!mounted || PlatformDetection.useMobileUi || _keepsUpright) return;
+    if (!mounted || PlatformDetection.useMobileUi) return;
 
     if (_v2FocusPrefetchedUrls.length > 800) {
       _v2FocusPrefetchedUrls.clear();
@@ -2844,6 +2844,7 @@ class _ContentRowsState extends State<_ContentRows>
     required double v2FocusedWidth,
     required bool useSeriesThumbs,
   }) {
+    if (_keepsUpright(row, widget.prefs)) return;
     final last = _lastModernFocus;
     _lastModernFocus = (row.id, focusedIndex);
     final light = VjodLight.on;
@@ -2885,7 +2886,7 @@ class _ContentRowsState extends State<_ContentRows>
     required double v2FocusedWidth,
     required bool useSeriesThumbs,
   }) {
-    if (row.isAudio || row.items.isEmpty) return;
+    if (row.isAudio || row.items.isEmpty || _keepsUpright(row, widget.prefs)) return;
     final focusedRow = _activeFocusedRowIndex ?? 0;
     if ((rowIndex - focusedRow).abs() > _v2LeadPrefetchRowDistance) return;
     _prefetchV2FocusedImage(
@@ -4776,7 +4777,12 @@ class _ContentRowsState extends State<_ContentRows>
   /// Chez VJOD, l'affiche choisie reste debout, avec sa lumière, au-dessus de
   /// ses notes et de son résumé. Dans les autres thèmes, elle s'ouvre en large ;
   /// au doigt aussi, où ce texte n'a que la largeur de la carte.
-  static bool get _keepsUpright => _vjodTheme && !PlatformDetection.useMobileUi;
+  /// Une bibliothèque n'a son image qu'en large, et un extrait se joue en large.
+  static bool _keepsUpright(HomeRow row, UserPreferences prefs) =>
+      _vjodTheme &&
+      !PlatformDetection.useMobileUi &&
+      row.rowType != HomeRowType.libraryTiles &&
+      !prefs.get(UserPreferences.episodePreviewEnabled);
 
   double _v2MetadataBudgetFor(HomeRow row, UserPreferences prefs) =>
       row.rowType == HomeRowType.libraryTiles
@@ -6550,6 +6556,7 @@ class _ContentRowsState extends State<_ContentRows>
             ? (isModernMyMediaStatic ? ImageType.thumb : ImageType.poster)
             : _homeRowImageTypeForRow(row, prefs));
     final plankScale = _plankScaleFor(row, prefs);
+    final keepsUpright = _keepsUpright(row, prefs);
     final desktopScale = _desktopUiScaleFactor();
     final metadataScale = desktopScale;
     final platformScale = _rowPlatformScale(row, desktopScale);
@@ -6708,6 +6715,7 @@ class _ContentRowsState extends State<_ContentRows>
             final previewKey = _previewKeyFor(item, rowIndex);
             final delayExpansion =
                 prefs.get(UserPreferences.delayCardExpansionOnRapidScroll);
+            _v2Expansion.forgetHover();
             _v2Expansion.settle(
               previewKey,
               delayExpansion: delayExpansion && !PlatformDetection.useMobileUi,
@@ -6768,7 +6776,7 @@ class _ContentRowsState extends State<_ContentRows>
           late final String? imageUrl;
           final showsV2Details =
               isRowsV2 && effectiveV2Focused && !row.isAudio && !isModernMyMediaStatic;
-          final canUseExpandedV2Card = showsV2Details && !_keepsUpright;
+          final canUseExpandedV2Card = showsV2Details && !keepsUpright;
 
           if (isRowsV2) {
             if (isModernMyMediaStatic) {
@@ -6858,6 +6866,8 @@ class _ContentRowsState extends State<_ContentRows>
                   const TextStyle(fontSize: 12);
               final subtitleColor = isNeon
                   ? AppColorScheme.onSurface
+                  : _vjodTheme
+                  ? VjodTitleKind.series.textColor
                   : Theme.of(context).colorScheme.onSurface.withAlpha(180);
               final subtitleStyle = baseTextStyle.copyWith(
                 color: subtitleColor,
@@ -6992,7 +7002,7 @@ class _ContentRowsState extends State<_ContentRows>
                     focusColor: (row.rowType == HomeRowType.genres && row.id == 'genres')
                         ? ThemeRegistry.active.borders.focusBorder.color
                         : focusColor,
-                    cardFocusExpansion: _isHomeRowsStyleV2() && !(isRowsV2 && _keepsUpright)
+                    cardFocusExpansion: _isHomeRowsStyleV2() && !(isRowsV2 && keepsUpright)
                         ? false
                         : cardExpansion && !showPreviewVideo,
                     externalIsFocused: effectiveV2Focused,
@@ -7070,7 +7080,7 @@ class _ContentRowsState extends State<_ContentRows>
                       details: effectiveV2Focused
                           ? SelectorBuilder<bool>(
                               listenable: _v2Expansion.listenable,
-                              select: () => !_keepsUpright || _v2Expansion.showsDetails(previewKey),
+                              select: () => !keepsUpright || _v2Expansion.showsDetails(previewKey),
                               builder: (_, shown) => !shown
                                   ? const SizedBox.shrink()
                                   : _buildV2ExtendedSection(
@@ -7090,6 +7100,9 @@ class _ContentRowsState extends State<_ContentRows>
                                 leadingInset: _kHomeRowLabelInset,
                                 trailingInset: _kHomeRowTrailingInset,
                               ),
+                              // Au bout de la rangée, le résumé garde la
+                              // largeur qu'il aurait sous une carte large.
+                              minWidth: keepsUpright ? v2FocusedWidth : 0,
                               isAudioRow: row.isAudio,
                             ),
                             )
@@ -7134,6 +7147,7 @@ class _ContentRowsState extends State<_ContentRows>
     String itemKey, {
     required double cardWidth,
     required double detailsWidth,
+    required double minWidth,
     required bool isAudioRow,
   }) {
     return ValueListenableBuilder<Map<String, Map<String, double>>>(
@@ -7142,6 +7156,7 @@ class _ContentRowsState extends State<_ContentRows>
         prefs: widget.prefs,
         cardWidth: cardWidth,
         detailsWidth: detailsWidth,
+        minDetailsWidth: minWidth,
         overview: isAudioRow ? null : item.overview,
         communityRating: item.communityRating,
         criticRating: item.criticRating,
