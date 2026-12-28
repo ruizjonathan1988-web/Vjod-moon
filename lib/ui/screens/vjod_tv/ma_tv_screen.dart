@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../widgets/vjod/vjod_section.dart';
 import '../../../data/services/sport/sport_hub.dart';
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_health.dart';
@@ -100,11 +101,14 @@ class _MaTvEntryScreenState extends State<MaTvEntryScreen> {
           backgroundColor: Colors.black,
           body: NavigationLayout(
             activeRoute: Destinations.liveTvGuide,
-            child: Center(
-              child: Text(
-                _tn('La TV en direct n\'est pas ouverte pour ce profil.\nDemande à l\'administrateur de Jellyfin de l\'autoriser.', 'Live TV isn\'t open for this profile.\nAsk the Jellyfin administrator to allow it.', 'Прямой эфир закрыт для этого профиля.\nПопроси администратора Jellyfin открыть его.', '此账户未开放直播电视。\n请让 Jellyfin 管理员开启。'),
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: MaTvColors.mute, fontSize: 17),
+            child: VjodSectionPage(
+              VjodSection.direct,
+              child: Center(
+                child: Text(
+                  _tn('La TV en direct n\'est pas ouverte pour ce profil.\nDemande à l\'administrateur de Jellyfin de l\'autoriser.', 'Live TV isn\'t open for this profile.\nAsk the Jellyfin administrator to allow it.', 'Прямой эфир закрыт для этого профиля.\nПопроси администратора Jellyfin открыть его.', '此账户未开放直播电视。\n请让 Jellyfin 管理员开启。'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: MaTvColors.mute, fontSize: 17),
+                ),
               ),
             ),
           ),
@@ -560,11 +564,14 @@ class _MaTvBrowserScreenState extends State<MaTvBrowserScreen> {
         backgroundColor: const Color(0xFF0B0B0D),
         body: NavigationLayout(
           activeRoute: Destinations.liveTvGuide,
-          child: Focus(
-            focusNode: _focus,
-            autofocus: true,
-            onKeyEvent: _onKey,
-            child: SafeArea(child: _body()),
+          child: VjodSectionPage(
+            VjodSection.direct,
+            child: Focus(
+              focusNode: _focus,
+              autofocus: true,
+              onKeyEvent: _onKey,
+              child: SafeArea(child: _body()),
+            ),
           ),
         ),
       ),
