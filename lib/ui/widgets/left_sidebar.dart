@@ -1280,6 +1280,7 @@ class _LeftSidebarState extends State<LeftSidebar> with RouteAware {
                     await SettingsPanel.open(
                       context,
                       const SettingsSidePanel(),
+                      roomy: true,
                     );
                     if (!mounted) return;
                     _markNavigationAwayFromSidebar();

@@ -1,11 +1,10 @@
-// VJOD 5.33 : « Direct », la TV et le Replay au même endroit, au style de
-// Films et Séries : le grand titre, les filtres en pilules, puis des rangées
-// de cartes. Le guide, la liste des chaînes et tout le replay restent à un
-// appui (boutons du haut) : rien de ce qui existait n'est perdu.
+// VJOD 5.33 : « Direct », la TV et le Replay au même endroit. Nouveau design :
+// la chaîne choisie en grand, tes chaînes à côté, puis des rangées d'images.
+// Le guide reste en vue ; « En ce moment », les enregistrements, tout le
+// replay, la multivue et l'Arena sont dans « Plus ».
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -15,6 +14,7 @@ import '../../../data/services/vjod/arena/arena.dart';
 import '../../../data/services/vjod/direct_hub.dart';
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_health.dart';
+import '../../../data/services/vjod/ma_tv_multiview.dart';
 import '../../../data/services/vjod/ma_tv_recordings.dart';
 import '../../../data/services/vjod/ma_tv_replay.dart';
 import '../../../preference/preference_constants.dart';
@@ -22,9 +22,15 @@ import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/while_seen.dart';
 import '../../navigation/destinations.dart';
+import '../../widgets/bottom_nav/bottom_navbar.dart' show bottomNavContentPadding;
 import '../../widgets/navigation_layout.dart';
-import '../../widgets/vjod/vjod_wide_card.dart';
+import '../../widgets/vjod/vjod_action_sheet.dart';
+import '../../widgets/vjod/vjod_retry.dart';
+import '../../widgets/vjod/vjod_section.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
+import '../../../l10n/app_localizations.dart';
+import 'direct_widgets.dart';
+import 'ma_tv_multiview_screen.dart';
 import 'ma_tv_player_screen.dart';
 import 'ma_tv_replay_screen.dart' show playReplay;
 import 'ma_tv_recordings_screen.dart' show MaTvRecordingsScreen, maTvRecordProgram;
@@ -53,11 +59,20 @@ class _DirectScreenState extends State<DirectScreen> {
   List<MaTvCategory> _themes = const [];
   int _theme = 0;
   List<MaTvChannel> _themeChans = const [];
+
+  /// Le thème dont [_themeChans] sont les chaînes.
+  String? _themeOf;
   bool _themeLoading = false;
   int _themeRequest = 0;
   List<ReplayItem> _catchUp = const [];
   Map<String, String> _replayNames = const {};
   bool _loading = true;
+
+  /// Ma TV n'a rien rendu : ni chaînes, ni thèmes.
+  bool _failed = false;
+  bool _themeFailed = false;
+  bool _replayLoading = true;
+  bool _replayFailed = false;
   final _whileSeen = WhileSeen();
 
   @override
@@ -66,6 +81,8 @@ class _DirectScreenState extends State<DirectScreen> {
     unawaited(_load());
     unawaited(_loadReplay());
     unawaited(_loadArena());
+    // Si la multivue tient sur cet appareil, pour « Plus ».
+    unawaited(MaTvMultiview.resolve());
     // What is on changes: the cards follow, once a minute, while they show.
     _whileSeen.every(const Duration(minutes: 1), _everyMinute);
     MaTvHealth.instance.down.addListener(_onHealth);
@@ -86,6 +103,11 @@ class _DirectScreenState extends State<DirectScreen> {
   void _onHealth() {
     if (!mounted || MaTvHealth.instance.down.value) return;
     _whileSeen.run(_reload);
+  }
+
+  void _retry() {
+    setState(() => _loading = _replayLoading = true);
+    _reload();
   }
 
   void _reload() {
@@ -120,7 +142,12 @@ class _DirectScreenState extends State<DirectScreen> {
       ?early,
       if (themeChanged) _openTheme(_theme),
     ]);
-    if (mounted) setState(() => _loading = false);
+    if (mounted) {
+      setState(() {
+        _loading = false;
+        _failed = cats == null;
+      });
+    }
     await _loadRecordings();
   }
 
@@ -178,6 +205,7 @@ class _DirectScreenState extends State<DirectScreen> {
     setState(() {
       _theme = i;
       _themeLoading = true;
+      _themeFailed = false;
     });
     List<MaTvChannel>? chans;
     if (c.kind == 'fav' || c.kind == 'recent') {
@@ -185,13 +213,23 @@ class _DirectScreenState extends State<DirectScreen> {
     } else {
       chans = await _client.channelsSaved(c.id);
       if (mounted && request == _themeRequest && chans != null && chans.isNotEmpty) {
-        setState(() => _themeChans = chans!.take(40).toList());
+        setState(() {
+          _themeChans = chans!.take(40).toList();
+          _themeOf = c.id;
+        });
       }
       chans = await _client.channels(c.id);
     }
     if (!mounted || request != _themeRequest) return;
     setState(() {
-      _themeChans = (chans ?? const <MaTvChannel>[]).take(40).toList();
+      // Sans réponse, les chaînes gardées restent ; sinon la panne se dit.
+      if (chans != null) {
+        _themeChans = chans.take(40).toList();
+        _themeOf = c.id;
+      } else if (_themeOf != c.id) {
+        _themeChans = const [];
+      }
+      _themeFailed = chans == null && _themeChans.isEmpty;
       _themeLoading = false;
     });
   }
@@ -203,7 +241,12 @@ class _DirectScreenState extends State<DirectScreen> {
     final saved = await replay.pageSaved(kids: kids);
     if (saved != null && mounted) _setReplay(saved);
     final page = await replay.page(kids: kids);
-    if (page != null && mounted) _setReplay(page);
+    if (!mounted) return;
+    if (page != null) _setReplay(page);
+    setState(() {
+      _replayLoading = false;
+      _replayFailed = page == null;
+    });
   }
 
   void _setReplay(ReplayPage p) {
@@ -250,92 +293,142 @@ class _DirectScreenState extends State<DirectScreen> {
       ..showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  /// « Plus » : ce qui ne tient pas en vue.
+  Future<void> _more() async {
+    final tiles = _multiviewList.isEmpty ? 0 : MaTvMultiview.tiles;
+    final picked = await showVjodActionSheet(
+      context,
+      title: AppLocalizations.of(context).more,
+      actions: [
+        const VjodSheetAction('now', Icons.live_tv_rounded, 'En ce moment'),
+        const VjodSheetAction('rec', Icons.fiber_manual_record_rounded, 'Enregistrements'),
+        const VjodSheetAction('replay', Icons.replay_rounded, 'Tout le replay'),
+        if (tiles > 0) const VjodSheetAction('multi', Icons.grid_view_rounded, 'Multivue'),
+        if (_arena.isNotEmpty)
+          const VjodSheetAction('arena', Icons.emoji_events_outlined, 'La chaîne Arena, en direct'),
+      ],
+    );
+    if (!mounted || picked == null) return;
+    switch (picked) {
+      case 'now':
+        setState(() => _filter = DirectFilter.now);
+      case 'rec':
+        _openRecordings();
+      case 'replay':
+        context.navigateTopLevel(Destinations.replay);
+      case 'multi':
+        await _openMultiview(tiles);
+      case 'arena':
+        if (_arena.isNotEmpty) _openArena(_arena.first);
+    }
+  }
+
+  void _openArena(ArenaLive l) =>
+      context.push(Destinations.arenaChannelOf(cup: l.cup, match: l.match));
+
+  List<MaTvChannel> get _multiviewList => _mine.isNotEmpty ? _mine : _themeChans;
+
+  /// « Plein écran » sur une case rend sa chaîne : elle s'ouvre dans le
+  /// lecteur.
+  Future<void> _openMultiview(int tiles) async {
+    final list = _multiviewList;
+    if (list.isEmpty) return;
+    final last = MaTvMemory.lastChannel;
+    final pick = await Navigator.of(context, rootNavigator: true).push<MaTvChannel>(
+      maTvRoute((_) => MaTvMultiviewScreen(
+        channels: list,
+        first: list.firstWhere((c) => c.id == last, orElse: () => list.first),
+        tiles: tiles,
+      )),
+    );
+    if (!mounted || pick == null) return;
+    final i = list.indexWhere((c) => c.id == pick.id);
+    await _play(i < 0 ? [pick, ...list] : list, i < 0 ? 0 : i);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColorScheme.background,
       body: NavigationLayout(
         activeRoute: Destinations.direct,
-        child: _body(context),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const VjodSectionGlow(VjodSection.direct),
+            LayoutBuilder(builder: _body),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _body(BuildContext context) {
+  Widget _body(BuildContext context, BoxConstraints box) {
     final prefs = GetIt.instance<UserPreferences>();
     final isMobile = PlatformDetection.useMobileUi;
-    final width = MediaQuery.sizeOf(context).width;
-    final s = isMobile ? 0.8 : (width / 1280).clamp(0.6, 1.2);
+    final s = isMobile ? 0.8 : (MediaQuery.sizeOf(context).width / 1280).clamp(0.6, 1.2);
+    // La place qui reste à côté du menu, quand il est sur le côté.
+    final width = box.maxWidth;
     final navbarIsTop = prefs.get(UserPreferences.navbarPosition) == NavbarPosition.top;
     final navbarHeight = navbarIsTop ? (PlatformDetection.isTV ? 95.0 : (isMobile ? 60.0 : 80.0)) : 0.0;
-    final left = isMobile ? 16.0 : 64 * s;
+    final navbarIsLeft = prefs.get(UserPreferences.navbarPosition) == NavbarPosition.left;
+    final left = isMobile ? 16.0 : (navbarIsLeft ? 120.0 : 64 * s);
     final top = MediaQuery.paddingOf(context).top + navbarHeight + 12;
     final now = DateTime.now();
     final hm = DateFormat.Hm();
-    // Wide cards: three and a bit across a TV, under two on a phone.
-    final cardW = isMobile ? (width - 2 * left) * 0.62 : 300 * s;
-    final chanW = isMobile ? (width - 2 * left) * 0.44 : 220 * s;
+    // Un peu plus de trois images sur une télé, moins de deux sur un
+    // téléphone, trois sur le Fold ouvert.
+    final cardW = isMobile
+        ? (width < 600 ? (width - 2 * left) * 0.62 : (width - 2 * left) * 0.31)
+        : 300 * s;
 
     final last = MaTvMemory.lastChannel;
     final nowRow = directLastFirst(directNowRow(_mine, now), last);
     final nextRow = directNextRow(_mine, now);
 
+    final pills = directPills(_filter);
     final header = Padding(
-      padding: EdgeInsets.fromLTRB(left, top, left, 8 * s),
+      padding: EdgeInsets.fromLTRB(left, top, left, 10 * s),
       child: Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: 20 * s,
         runSpacing: 10,
         children: [
           Text('DIRECT', style: vjodDisplay(48 * s)),
-          VjodSegmented(
-            scale: s,
-            options: const ['Tout', 'En ce moment', 'Rattraper', 'Chaînes'],
-            selected: _filter.index,
-            onSelect: (i) => setState(() => _filter = DirectFilter.values[i]),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: width - 2 * left),
+            child: VjodSegmented(
+              scale: s,
+              options: [for (final f in pills) f.label],
+              selected: pills.indexOf(_filter),
+              onSelect: (i) => setState(() => _filter = pills[i]),
+            ),
           ),
           VjodFocusable(
+            touchTarget: true,
             onTap: () => context.navigateTopLevel(Destinations.liveTvGuide),
             builder: (context, focused) => VjodButton(
-              label: 'Guide et chaînes',
-              icon: Icons.view_list_rounded,
-              light: focused,
-              compact: isMobile,
+              label: 'Guide',
+              icon: Icons.calendar_month_outlined,
+              compact: true,
+              ringed: focused,
               scale: s,
               onTap: () => context.navigateTopLevel(Destinations.liveTvGuide),
             ),
           ),
           VjodFocusable(
-            onTap: _openRecordings,
+            touchTarget: true,
+            onTap: () => unawaited(_more()),
             builder: (context, focused) => VjodButton(
-              label: 'Enregistrements',
-              icon: Icons.fiber_manual_record_rounded,
-              light: focused,
-              compact: isMobile,
+              label: AppLocalizations.of(context).more,
+              icon: Icons.more_horiz_rounded,
+              compact: true,
+              ringed: focused,
               scale: s,
-              onTap: _openRecordings,
-            ),
-          ),
-          VjodFocusable(
-            onTap: () => context.navigateTopLevel(Destinations.replay),
-            builder: (context, focused) => VjodButton(
-              label: 'Tout le replay',
-              icon: Icons.replay_rounded,
-              light: focused,
-              compact: isMobile,
-              scale: s,
-              onTap: () => context.navigateTopLevel(Destinations.replay),
+              onTap: () => unawaited(_more()),
             ),
           ),
         ],
-      ),
-    );
-
-    final lead = Padding(
-      padding: EdgeInsets.fromLTRB(left, 0, left, 6 * s),
-      child: Text(
-        'La télé et le replay au même endroit.',
-        style: TextStyle(color: vjodInk.withValues(alpha: 0.55), fontSize: 17 * s),
       ),
     );
 
@@ -347,288 +440,264 @@ class _DirectScreenState extends State<DirectScreen> {
       return f;
     }
 
-    if (directShowsNow(_filter) && nowRow.isNotEmpty) {
-      rows.add(_Row(
-        title: 'En ce moment',
+    // La grande image et les premières chaînes, puis les autres en rangée.
+    void stage(String key, List<MaTvChannel> list, String others, {MaTvCategory? cat, bool all = true}) {
+      final shown = _filter == DirectFilter.all ? 5 : 6;
+      rows.add(DirectStage(
+        key: ValueKey(key),
+        channels: list.take(shown).toList(),
+        now: now,
         scale: s,
         left: left,
-        children: [
-          for (final (i, c) in nowRow.indexed)
-            VjodWideCard(
-              width: cardW,
-              scale: s,
-              autofocus: i == 0 && takeFocus(),
-              image: c.now!.image.isNotEmpty ? c.now!.image : null,
-              logo: c.logo,
-              fallback: c.name,
-              corner: '${c.number} · ${c.name}',
-              live: true,
-              progress: directProgress(c.now!, now),
-              status: i == 0 && c.id == last
-                  ? 'Reprendre ${c.name} · ${directRemaining(c.now!, now)}'
-                  : '${c.name} · ${directRemaining(c.now!, now)}',
-              statusColor: const Color(0xFFFF5A5F),
-              title: c.now!.title,
-              onTap: () => _play(nowRow, i),
-            ),
-        ],
+        stacked: width < 600,
+        autofocus: takeFocus(),
+        last: last,
+        onPlay: (i) => unawaited(_play(list, i, cat: cat)),
+      ));
+      if (!all || list.length <= shown) return;
+      rows.add(DirectRow(
+        title: others,
+        scale: s,
+        left: left,
+        cardWidth: cardW,
+        count: list.length - shown,
+        card: (i) => _channelCard(list, shown + i, now, cardW, s, cat: cat),
       ));
     }
+
+    if (directShowsNow(_filter) && nowRow.isNotEmpty) {
+      stage('mes-chaines', nowRow, 'Aussi en ce moment', all: _filter == DirectFilter.now);
+    }
     if (directShowsNow(_filter) && _arena.isNotEmpty) {
-      rows.add(_Row(
+      rows.add(DirectRow(
         title: 'VJOD Arena',
         scale: s,
         left: left,
-        children: [
-          for (final l in _arena)
-            VjodWideCard(
-              width: cardW,
-              scale: s,
-              fallback: 'ARENA',
-              corner: 'ARENA',
-              live: true,
-              status: '${l.roundName} · ${l.game}',
-              statusColor: const Color(0xFFFF5A5F),
-              title: '${l.a} contre ${l.b}',
-              onTap: () => context.push(Destinations.arenaChannelOf(cup: l.cup, match: l.match)),
-            ),
-        ],
+        cardWidth: cardW,
+        count: _arena.length,
+        card: (i) {
+          final l = _arena[i];
+          return DirectCard(
+            width: cardW,
+            scale: s,
+            autofocus: i == 0 && takeFocus(),
+            title: '${l.a} contre ${l.b}',
+            line: 'En direct · ${l.roundName} · ${l.game}',
+            onTap: () => _openArena(l),
+          );
+        },
       ));
     }
     if (directShowsNext(_filter) && nextRow.isNotEmpty) {
-      rows.add(_Row(
+      final focusFirst = takeFocus();
+      rows.add(DirectRow(
         title: 'Juste après',
         scale: s,
         left: left,
-        children: [
-          for (final (i, c) in nextRow.indexed)
-            VjodWideCard(
-              width: cardW,
-              scale: s,
-              autofocus: i == 0 && takeFocus(),
-              image: c.next!.image.isNotEmpty ? c.next!.image : null,
-              logo: c.logo,
-              fallback: c.name,
-              corner: '${c.number} · ${c.name}',
-              status: _recs?.of(c.id, c.next!.start) != null
-                  ? '⏺ Enregistrement prévu · ${hm.format(c.next!.start)}'
-                  : 'À ${hm.format(c.next!.start)} sur ${c.name}',
-              statusColor: _recs?.of(c.id, c.next!.start) != null
-                  ? vjodRed
-                  : AppColorScheme.statusRequested,
-              title: c.next!.title,
-              // VJOD 5.37 : pas encore commencé, donc on peut le programmer
-              // (la seedbox enregistre, même télé éteinte) ou regarder la
-              // chaîne tout de suite.
-              onTap: () => unawaited(_recordNext(nextRow, i)),
-            ),
-        ],
+        cardWidth: cardW,
+        count: nextRow.length,
+        card: (i) {
+          final c = nextRow[i];
+          final p = c.next!;
+          final recorded = _recs?.of(c.id, p.start) != null;
+          return DirectCard(
+            width: cardW,
+            scale: s,
+            autofocus: i == 0 && focusFirst,
+            title: p.title,
+            line: recorded
+                ? 'Enregistrement prévu · ${hm.format(p.start)}'
+                : '${hm.format(p.start)} sur ${c.name}',
+            lineIcon: recorded ? Icons.fiber_manual_record_rounded : null,
+            lineColor: recorded ? vjodRed : null,
+            image: p.image,
+            logo: c.logo,
+            // VJOD 5.37 : pas encore commencé, donc on peut le programmer
+            // (la seedbox enregistre, même télé éteinte) ou regarder la
+            // chaîne tout de suite.
+            onTap: () => unawaited(_recordNext(nextRow, i)),
+          );
+        },
       ));
     }
     if (directShowsCatchUp(_filter) && _catchUp.isNotEmpty) {
-      rows.add(_Row(
+      final focusFirst = takeFocus();
+      rows.add(DirectRow(
         title: 'Rattraper',
         scale: s,
         left: left,
-        children: [
-          for (final (i, e) in _catchUp.indexed)
-            VjodWideCard(
+        cardWidth: cardW,
+        count: _catchUp.length + 1,
+        card: (i) {
+          if (i == _catchUp.length) {
+            return DirectCard(
               width: cardW,
               scale: s,
-              autofocus: i == 0 && takeFocus(),
-              image: e.image.isNotEmpty ? e.image : null,
-              fallback: e.show,
-              corner: 'REPLAY · ${_replayNames[e.chan] ?? e.chan}',
-              status: e.dayLabel.isEmpty ? 'Replay' : 'Replay · ${e.dayLabel}',
-              statusColor: AppColorScheme.statusAvailable,
-              title: e.show,
-              onTap: () => unawaited(playReplay(context, e)),
-            ),
-          VjodWideCard(
+              title: 'Tout le replay',
+              line: 'Chaîne par chaîne, par catégorie',
+              onTap: () => context.navigateTopLevel(Destinations.replay),
+            );
+          }
+          final e = _catchUp[i];
+          return DirectCard(
             width: cardW,
             scale: s,
-            fallback: 'TOUT LE REPLAY →',
-            status: 'Chaîne par chaîne, par catégorie',
-            statusColor: vjodInk.withValues(alpha: 0.6),
-            title: 'Tout le replay',
-            onTap: () => context.navigateTopLevel(Destinations.replay),
-          ),
-        ],
+            autofocus: i == 0 && focusFirst,
+            title: e.show,
+            line: [
+              _replayNames[e.chan] ?? e.chan,
+              if (e.dayLabel.isNotEmpty) e.dayLabel,
+            ].join(' · '),
+            image: e.image,
+            onTap: () => unawaited(playReplay(context, e)),
+          );
+        },
+      ));
+    } else if (_replayFailed && (_filter == DirectFilter.catchUp || rows.isNotEmpty) && directShowsCatchUp(_filter)) {
+      rows.add(DirectRowTitle('Rattraper', scale: s, left: left));
+      rows.add(Padding(
+        padding: EdgeInsets.symmetric(horizontal: left, vertical: 8 * s),
+        child: VjodRetry(
+          message: 'Ma TV n’a pas donné le replay.',
+          onRetry: _retryReplay,
+          scale: s,
+          alignment: CrossAxisAlignment.start,
+          autofocus: takeFocus(),
+        ),
       ));
     }
     if (directShowsChannels(_filter) && _themes.isNotEmpty) {
       final cat = _themes[_theme];
-      rows.add(Padding(
-        padding: EdgeInsets.only(top: 22 * s),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      final alone = _filter == DirectFilter.channels;
+      if (!alone) rows.add(DirectRowTitle('Choisir une chaîne', scale: s, left: left));
+      rows.add(SizedBox(
+        height: isMobile ? 64 : 64 * s,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.none,
+          padding: EdgeInsets.symmetric(horizontal: left, vertical: 8 * s),
           children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(left, 0, left, 10 * s),
-              child: Text('Choisir une chaîne', style: TextStyle(color: vjodInk, fontSize: 24 * s, fontWeight: FontWeight.w700)),
-            ),
-            SizedBox(
-              height: 52 * s,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: EdgeInsets.symmetric(horizontal: left),
-                children: [
-                  for (final (i, t) in _themes.indexed)
-                    Padding(
-                      padding: EdgeInsets.only(right: 10 * s),
-                      child: VjodFocusable(
-                        autofocus: i == 0 && takeFocus(),
-                        onTap: () => unawaited(_openTheme(i)),
-                        builder: (context, focused) => _Chip(
-                          label: t.label,
-                          selected: i == _theme,
-                          focused: focused,
-                          scale: s,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            SizedBox(height: 12 * s),
-            if (_themeLoading && _themeChans.isEmpty)
+            for (final (i, t) in _themes.indexed)
               Padding(
-                padding: EdgeInsets.symmetric(horizontal: left, vertical: 20 * s),
-                child: const CircularProgressIndicator(),
-              )
-            else
-              _Row(
-                title: null,
-                scale: s,
-                left: left,
-                children: [
-                  for (final (i, c) in _themeChans.indexed)
-                    VjodWideCard(
-                      width: chanW,
-                      scale: s,
-                      logo: c.logo,
-                      fallback: c.name,
-                      corner: '${c.number}',
-                      live: c.now != null,
-                      progress: c.now == null ? null : directProgress(c.now!, now),
-                      status: c.now?.title ?? 'Programme non annoncé',
-                      statusColor: c.now == null ? vjodInk.withValues(alpha: 0.5) : const Color(0xFFFF5A5F),
-                      title: '${c.number} · ${c.name}',
-                      onTap: () => _play(_themeChans, i, cat: cat),
-                    ),
-                ],
+                padding: EdgeInsets.only(right: 10 * s),
+                child: VjodFocusable(
+                  touchTarget: true,
+                  autofocus: i == 0 && takeFocus(),
+                  onTap: () => unawaited(_openTheme(i)),
+                  builder: (context, focused) => _Chip(
+                    label: t.label,
+                    selected: i == _theme,
+                    focused: focused,
+                    scale: s,
+                  ),
+                ),
               ),
           ],
         ),
       ));
+      if (_themeLoading && (_themeChans.isEmpty || _themeOf != cat.id)) {
+        rows.add(Padding(
+          padding: EdgeInsets.symmetric(horizontal: left, vertical: 20 * s),
+          child: const Align(alignment: Alignment.centerLeft, child: CircularProgressIndicator()),
+        ));
+      } else if (_themeFailed) {
+        rows.add(Padding(
+          padding: EdgeInsets.symmetric(horizontal: left, vertical: 8 * s),
+          child: VjodRetry(
+            message: 'Ma TV n’a pas donné ces chaînes.',
+            onRetry: () => unawaited(_openTheme(_theme)),
+            scale: s,
+            alignment: CrossAxisAlignment.start,
+          ),
+        ));
+      } else if (_themeChans.isEmpty) {
+        rows.add(Padding(
+          padding: EdgeInsets.symmetric(horizontal: left, vertical: 16 * s),
+          child: Text(
+            'Aucune chaîne ici pour le moment.',
+            style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 16 * s),
+          ),
+        ));
+      } else if (alone) {
+        stage('theme-${cat.id}', _themeChans, 'Les autres chaînes', cat: cat);
+      } else {
+        rows.add(DirectRow(
+          key: ValueKey('rangee-${cat.id}'),
+          scale: s,
+          left: left,
+          cardWidth: cardW,
+          count: _themeChans.length,
+          card: (i) => _channelCard(_themeChans, i, now, cardW, s, cat: cat),
+        ));
+      }
     }
 
     final Widget content;
     if (rows.isEmpty) {
+      final waiting = _filter == DirectFilter.catchUp ? _replayLoading : _loading;
       content = Center(
-        child: _loading
+        child: waiting
             ? const CircularProgressIndicator()
-            : Text(
-                _client.isConfigured ? 'Rien à montrer pour le moment.' : 'Ma TV n’est pas reliée.',
+            : !_client.isConfigured
+            ? Text(
+                'Ma TV n’est pas reliée.',
                 style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 18 * s),
+              )
+            : VjodRetry(
+                message: _failed || (_filter == DirectFilter.catchUp && _replayFailed)
+                    ? 'Ma TV ne répond pas.'
+                    : 'Rien à montrer pour le moment.',
+                onRetry: _retry,
+                scale: s,
+                autofocus: PlatformDetection.isTV,
               ),
       );
     } else {
       content = ListView(
         controller: _tabScroll,
-        padding: EdgeInsets.only(bottom: 40 * s),
+        padding: EdgeInsets.only(bottom: bottomNavContentPadding(context, 40 * s)),
         children: rows,
       );
     }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [header, lead, Expanded(child: content)],
-    );
-  }
-}
-
-class _Row extends StatelessWidget {
-  final String? title;
-  final double scale;
-  final double left;
-
-  /// Toutes de la même largeur.
-  final List<VjodWideCard> children;
-
-  const _Row({required this.title, required this.scale, required this.left, required this.children});
-
-  @override
-  Widget build(BuildContext context) {
-    final s = scale;
-    return Padding(
-      padding: EdgeInsets.only(top: title == null ? 0 : 22 * s),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (title != null)
-            Padding(
-              padding: EdgeInsets.fromLTRB(left, 0, left, 10 * s),
-              child: Text(title!, style: TextStyle(color: vjodInk, fontSize: 24 * s, fontWeight: FontWeight.w700)),
-            ),
-          if (children.isNotEmpty) _cards(s),
-        ],
-      ),
+      children: [header, Expanded(child: content)],
     );
   }
 
-  /// Seules les cartes qu'on approche sont construites. Une liste de côté ne
-  /// connaît pas sa hauteur : une carte vide, invisible, la donne.
-  Widget _cards(double s) {
-    final width = children.first.width;
-    final extent = width + 16 * s;
-    final edge = EdgeInsets.symmetric(horizontal: left, vertical: 6 * s);
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Visibility(
-          visible: false,
-          maintainState: true,
-          maintainAnimation: true,
-          maintainSize: true,
-          child: ExcludeFocus(
-            // Toute la largeur : c'est la rangée entière qui en dépend.
-            child: Container(
-              width: double.infinity,
-              alignment: Alignment.topLeft,
-              padding: EdgeInsets.symmetric(vertical: 6 * s),
-              child: VjodWideCard(
-                width: width,
-                scale: s,
-                fallback: '',
-                // Ce rond rouge peut agrandir sa ligne.
-                status: children.any((c) => c.status.startsWith('⏺')) ? '⏺ À' : 'À',
-                statusColor: vjodInk,
-                title: 'À',
-                onTap: () {},
-              ),
-            ),
-          ),
-        ),
-        Positioned.fill(
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            padding: edge,
-            itemExtent: extent,
-            // Quelques cartes d'avance, pour la touche « droite » maintenue.
-            scrollCacheExtent: ScrollCacheExtent.pixels(extent * 3),
-            itemCount: children.length,
-            itemBuilder: (context, i) => OverflowBox(
-              alignment: Alignment.topLeft,
-              minWidth: 0,
-              minHeight: 0,
-              maxHeight: double.infinity,
-              child: children[i],
-            ),
-          ),
-        ),
-      ],
+  void _retryReplay() {
+    setState(() {
+      _replayLoading = true;
+      _replayFailed = false;
+    });
+    unawaited(_loadReplay());
+  }
+
+  /// Une chaîne en image large : ce qui y passe, ou son logo.
+  Widget _channelCard(
+    List<MaTvChannel> list,
+    int i,
+    DateTime now,
+    double width,
+    double scale, {
+    MaTvCategory? cat,
+  }) {
+    final c = list[i];
+    final p = directOnNow(c, now);
+    return DirectCard(
+      width: width,
+      scale: scale,
+      title: p?.title ?? c.name,
+      line: [
+        '${c.number}',
+        if (p != null) c.name else 'Programme non annoncé',
+        if (p != null) directRemaining(p, now),
+      ].join(' · '),
+      image: p?.image ?? '',
+      logo: c.logo,
+      progress: p == null ? null : directProgress(p, now),
+      onTap: () => unawaited(_play(list, i, cat: cat)),
     );
   }
 }

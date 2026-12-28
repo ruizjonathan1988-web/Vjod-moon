@@ -64,6 +64,12 @@ class VjodRayonTile extends StatelessWidget {
   /// Au milieu d'une tuile sans dessin.
   final IconData? icon;
 
+  /// Combien de titres sont prêts, à droite du nom (« 15 », « 15+ »).
+  final String? ready;
+
+  /// Le même nombre, lu à voix haute : « 15 titres prêts ».
+  final String? readyLabel;
+
   /// Le grand rayon du moment : titre en Anton.
   final bool large;
   final bool autofocus;
@@ -81,6 +87,8 @@ class VjodRayonTile extends StatelessWidget {
     this.art,
     this.logoUrl,
     this.icon,
+    this.ready,
+    this.readyLabel,
     this.large = false,
     this.autofocus = false,
     this.focusNode,
@@ -93,7 +101,7 @@ class VjodRayonTile extends StatelessWidget {
     final logo = logoUrl;
     return Semantics(
       button: true,
-      label: title,
+      label: [title, ?readyLabel].join(', '),
       excludeSemantics: true,
       onTap: onTap,
       child: VjodFocusable(
@@ -189,7 +197,28 @@ class VjodRayonTile extends StatelessWidget {
           ),
         Padding(
           padding: EdgeInsets.all(12 * s),
-          child: Align(alignment: Alignment.bottomLeft, child: _name()),
+          child: Align(
+            alignment: Alignment.bottomLeft,
+            child: ready == null
+                ? _name()
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(child: _name()),
+                      SizedBox(width: 8 * s),
+                      Icon(Icons.play_arrow_rounded, size: 18 * s, color: AppColorScheme.statusAvailable),
+                      Text(
+                        ready!,
+                        style: TextStyle(
+                          color: AppColorScheme.statusAvailable,
+                          fontSize: 16 * s,
+                          height: 1.15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
         ),
       ],
     );

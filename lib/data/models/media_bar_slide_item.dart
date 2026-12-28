@@ -18,6 +18,17 @@ class MediaBarSlideItem {
   /// Les genres à afficher : en français, sans doublon.
   List<String> get displayGenres => vjodGenres(genres);
   final Duration? runtime;
+
+  /// « 1 h 47 », ou null pour une série, dont la durée ne dit rien.
+  String? get lengthLabel {
+    final d = runtime;
+    if (d == null || d.inMinutes <= 0 || itemType == 'Series') return null;
+    final m = d.inMinutes.remainder(60);
+    return d.inHours == 0
+        ? '$m min'
+        : '${d.inHours} h ${m.toString().padLeft(2, '0')}';
+  }
+
   final double? communityRating;
   final int? criticRating;
   final String? tmdbId;

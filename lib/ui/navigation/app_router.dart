@@ -606,6 +606,7 @@ final appRouter = GoRouter(
           key: ValueKey('game-lib-$libraryId'),
           libraryId: libraryId,
           title: state.uri.queryParameters['title'],
+          withMenu: true,
         );
       },
     ),

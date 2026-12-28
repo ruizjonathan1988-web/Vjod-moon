@@ -12,8 +12,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart'
     show Finder, LiveWidgetController, find;
+import 'package:get_it/get_it.dart';
 import 'package:moonfin/app.dart' show MoonfinApp;
 import 'package:moonfin/main.dart' as app;
+import 'package:moonfin/preference/seerr_preferences.dart';
 import 'package:moonfin/ui/navigation/app_router.dart';
 import 'package:moonfin/ui/navigation/destinations.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_whats_new.dart';
@@ -40,6 +42,10 @@ final _ecrans = <String, String>{
   'fiche-film': Destinations.item(_id('phare')),
   'fiche-serie': Destinations.item(_id('elyria')),
   'en-route': Destinations.enRoute,
+  'jeux': Destinations.gamesLibrary('jeux'),
+  'reglages': Destinations.settings,
+  // En dernier : c'est là qu'on relie les chaînes.
+  'direct': Destinations.direct,
 };
 
 /// Ce que chaque écran doit montrer pour compter comme ouvert.
@@ -50,14 +56,10 @@ final _attendus = <String, RegExp>{
   'series': RegExp('elyria|étage 9|coup de feu|plein cadre|buzzer', caseSensitive: false),
   'fiche-film': RegExp('gardienne de phare', caseSensitive: false),
   'fiche-serie': RegExp('menacé par les ténèbres', caseSensitive: false),
+  'jeux': RegExp('super cosmo', caseSensitive: false),
+  'reglages': RegExp('image et son', caseSensitive: false),
+  'direct': RegExp('grand quiz', caseSensitive: false),
 };
-
-/// Défauts déjà connus d'écrans en travaux ailleurs (le menu, l'Accueil,
-/// « En route ») : écrits au rapport, sans faire échouer l'essai. À vider
-/// quand ces écrans seront refaits.
-final _connus = RegExp(
-  r'vjod_widgets\.dart:278|home_screen\.dart:7059|(accueil|en-route) : la télécommande bouge à peine',
-);
 
 /// Une taille de fenêtre, en points : l'écran simulé en a deux par point.
 class _Forme {
@@ -217,6 +219,11 @@ Future<void> _parcours() async {
     );
 
     for (final e in _ecrans.entries) {
+      if (e.key == 'direct') {
+        await GetIt.instance<SeerrPreferences>().setVjodTvSourcesJson(
+          jsonEncode({'url': _serveur, 'key': 'essai'}),
+        );
+      }
       for (final f in formes) {
         ici = '${f.nom} ${e.key}';
         if (formes.length > 1) await forme(f);
@@ -281,11 +288,6 @@ Future<void> _parcours() async {
     }
   } catch (e) {
     defauts.add('$ici : essai interrompu, $e');
-  }
-  final connus = defauts.where(_connus.hasMatch).toList();
-  defauts.removeWhere(_connus.hasMatch);
-  if (connus.isNotEmpty) {
-    note('Déjà connus, hors de cet essai :\n${connus.map((d) => '- $d').join('\n')}');
   }
   note(
     defauts.isEmpty

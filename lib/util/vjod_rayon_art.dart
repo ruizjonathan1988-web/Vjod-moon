@@ -75,6 +75,9 @@ const _genres = <String, String>{
 /// La tuile « Tous les genres » d'Explorer.
 const vjodAllGenresArt = '$_dossier/prisme.webp';
 
+/// La tuile « Livres, BD et musique » d'Explorer.
+const vjodBooksMusicArt = '$_dossier/casque.webp';
+
 /// Le dessin de la collection [id], ou null si elle n'en a pas.
 String? vjodCollectionArt(String id) => _chemin(_rayons[id]);
 

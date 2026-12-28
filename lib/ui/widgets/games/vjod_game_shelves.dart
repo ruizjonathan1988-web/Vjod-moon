@@ -17,8 +17,9 @@ import '../../../util/games/romm.dart';
 import '../../../util/games/romm_service.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../game/game_poster_card.dart';
-import '../game/retro_artwork_shape.dart';
 import '../vjod/vjod_widgets.dart';
+import 'game_cartridge.dart';
+import 'vjod_recent_games.dart';
 
 /// Une source de jeux : une bibliothèque et l'API qui la sert.
 ///
@@ -306,7 +307,7 @@ class VjodGameShelvesLoader {
   }
 }
 
-/// Une rangée de jaquettes, au style de Films et Séries (titre Anton).
+/// Une rangée de jeux, en cartouches de leur console.
 ///
 /// À la télécommande : Haut depuis une jaquette va sur « Tout voir » de sa
 /// rangée, Bas depuis « Tout voir » revient sur cette jaquette. Sans ça, le
@@ -370,10 +371,9 @@ class _VjodGameShelfRowState extends State<VjodGameShelfRow> {
     final shelf = widget.shelf;
     final s = widget.scale;
     final side = widget.side;
-    final cardW = 128 * s;
-    final imageH = cardW * RetroArtworkShape.portraitHeightRatio;
-    final textScale = MediaQuery.textScalerOf(context).scale(1);
-    final rowH = imageH * 1.1 + 6 + 42 * textScale;
+    final family = gameFamilyOfSystem(shelf.system);
+    final cardW = VjodCartridgeRow.unit * s * family.widthFactor;
+    final imageH = cardW * family.ratio;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -384,10 +384,13 @@ class _VjodGameShelfRowState extends State<VjodGameShelfRow> {
               Expanded(
                 child: Text.rich(
                   TextSpan(children: [
-                    TextSpan(text: vjodShelfTitle(shelf.system).toUpperCase(), style: vjodDisplay(24 * s)),
+                    TextSpan(
+                      text: vjodShelfTitle(shelf.system),
+                      style: TextStyle(color: vjodInk, fontSize: 24 * s, fontWeight: FontWeight.w700),
+                    ),
                     TextSpan(
                       text: '   ${shelf.system.gameCount} jeux',
-                      style: TextStyle(color: vjodInk.withValues(alpha: 0.55), fontSize: 14 * s, fontWeight: FontWeight.w600),
+                      style: TextStyle(color: vjodInk.withValues(alpha: 0.55), fontSize: 16 * s),
                     ),
                   ]),
                   maxLines: 1,
@@ -420,17 +423,14 @@ class _VjodGameShelfRowState extends State<VjodGameShelfRow> {
             ],
           ),
         ),
-        SizedBox(
-          height: rowH,
-          child: ListView.separated(
-            // Retrouve sa place quand on remonte jusqu'à elle.
-            key: PageStorageKey<String>('jeux-${shelf.libraryId}-${shelf.system.id}'),
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            padding: EdgeInsets.fromLTRB(side, imageH * 0.05, side, 0),
-            itemCount: shelf.games.length,
-            separatorBuilder: (_, _) => SizedBox(width: 14 * s),
-            itemBuilder: (context, i) {
+        VjodCartridgeRow(
+          // Retrouve sa place quand on remonte jusqu'à elle.
+          listKey: PageStorageKey<String>('jeux-${shelf.libraryId}-${shelf.system.id}'),
+          count: shelf.games.length,
+          scale: s,
+          side: side,
+          imageHeight: imageH,
+          card: (i) {
               final g = shelf.games[i];
               return GamePosterCard(
                 key: ValueKey('shelf-${shelf.libraryId}-${g.game.id}'),
@@ -445,10 +445,10 @@ class _VjodGameShelfRowState extends State<VjodGameShelfRow> {
                 imageHeight: imageH,
                 autofocus: widget.autofocus && i == 0,
                 onKeyEvent: _cardKey,
+                family: family,
                 onTap: () => widget.onOpenGame(shelf, g.game),
               );
-            },
-          ),
+          },
         ),
       ],
     );

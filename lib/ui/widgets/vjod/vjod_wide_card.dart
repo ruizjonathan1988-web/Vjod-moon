@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
+import '../offline_aware_image.dart';
 import 'vjod_widgets.dart';
 
 /// A wide card: the picture (or the channel's logo, or its name in VJOD's
@@ -155,4 +156,170 @@ class VjodWideCard extends StatelessWidget {
     padding: EdgeInsets.all(12 * s),
     child: Text(fallback.toUpperCase(), maxLines: 3, overflow: TextOverflow.ellipsis, style: vjodDisplay(26 * s)),
   );
+}
+
+/// L'image large d'un titre, d'une émission ou d'une partie : le titre et sa
+/// ligne sont écrits dans le bas, déjà assombri, et la barre d'avancement
+/// ambre passe dessous. Le même dessin sert à « Reprendre », « Aussi pour ce
+/// soir », « En ce moment » et Direct.
+class VjodWideFace extends StatelessWidget {
+  final double width;
+  final double scale;
+  final String title;
+
+  /// Sous le titre : « S1 É4 · reste 19 min », « À demander ».
+  final String? line;
+  final IconData? lineIcon;
+  final Color? lineColor;
+
+  final String? image;
+
+  /// L'image est une affiche debout : elle se pose à droite, entière.
+  final bool upright;
+
+  /// Le logo d'une chaîne, quand l'émission n'a pas d'image.
+  final String? logo;
+  final double? progress;
+  final bool focused;
+
+  const VjodWideFace({
+    super.key,
+    required this.width,
+    required this.scale,
+    required this.title,
+    this.line,
+    this.lineIcon,
+    this.lineColor,
+    this.image,
+    this.upright = false,
+    this.logo,
+    this.progress,
+    this.focused = false,
+  });
+
+  /// L'ambre de ce qui avance : la même partout.
+  static const progressColor = Color(0xFFE9A83F);
+
+  static double heightFor(double width) => width * 9 / 16;
+
+  bool _filled(String? url) => url != null && url.isNotEmpty;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = scale;
+    final height = heightFor(width);
+    final decode = (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 1280);
+    // Une image absente ou en panne laisse le fond : le titre est déjà écrit.
+    Widget art(String url, BoxFit fit, {int? cacheWidth}) => OfflineAwareImage(
+      imageUrl: url,
+      fit: fit,
+      memCacheWidth: cacheWidth ?? decode,
+      errorWidget: (_, _, _) => const SizedBox.shrink(),
+    );
+    final Widget? picture = _filled(image)
+        ? upright
+              ? Align(
+                  alignment: Alignment.centerRight,
+                  child: SizedBox(
+                    width: height * 2 / 3,
+                    height: height,
+                    child: art(image!, BoxFit.cover, cacheWidth: (decode * 0.4).round().clamp(64, 1280)),
+                  ),
+                )
+              : art(image!, BoxFit.cover)
+        : _filled(logo)
+        ? Padding(
+            padding: EdgeInsets.fromLTRB(28 * s, 18 * s, 28 * s, height * 0.42),
+            child: art(logo!, BoxFit.contain),
+          )
+        : null;
+    final radius = BorderRadius.circular(10 * s);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: const Color(0xFF17181D),
+        borderRadius: radius,
+        boxShadow: vjodFocusRing(s, on: focused),
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: radius,
+        border: Border.all(color: vjodInk.withValues(alpha: 0.14)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ?picture,
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.bottomCenter,
+                end: Alignment.topCenter,
+                colors: [Color(0xE6050609), Color(0x99050609), Color(0x00050609)],
+                stops: [0, 0.35, 0.8],
+              ),
+            ),
+          ),
+          Positioned(
+            left: 15 * s,
+            right: 15 * s,
+            bottom: (progress == null ? 12 : 11) * s,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: vjodInk, fontSize: 18 * s, height: 1.3, fontWeight: FontWeight.w600),
+                ),
+                if (_filled(line))
+                  Row(
+                    children: [
+                      if (lineIcon != null) ...[
+                        Icon(lineIcon, size: 18 * s, color: lineColor ?? vjodInk),
+                        SizedBox(width: 6 * s),
+                      ],
+                      Flexible(
+                        child: Text(
+                          line!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: vjodInk.withValues(alpha: lineIcon == null ? 0.72 : 1),
+                            fontSize: 16 * s,
+                            height: 1.3,
+                            fontWeight: lineIcon == null ? FontWeight.w400 : FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                if (progress case final p?) ...[
+                  SizedBox(height: 7 * s),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(2 * s),
+                    child: SizedBox(
+                      height: 4 * s,
+                      child: ColoredBox(
+                        color: const Color(0x59EDEBE6),
+                        child: FractionallySizedBox(
+                          alignment: AlignmentDirectional.centerStart,
+                          widthFactor: p.clamp(0.0, 1.0),
+                          child: const ColoredBox(color: progressColor),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

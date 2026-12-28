@@ -73,6 +73,29 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
 
   List<GenreCardData> _genres = [];
   bool _isLoading = true;
+
+  /// Tout (0), les films (1) ou les séries (2).
+  int _kind = 0;
+  final _kindFocus = [
+    for (final n in ['Tout', 'Films', 'Séries']) FocusNode(debugLabel: 'genres$n'),
+  ];
+
+  List<String> get _itemTypes => switch (_kind) {
+    1 => const ['Movie'],
+    2 => const ['Series'],
+    _ => _videoGenreItemTypes,
+  };
+
+  void _pickKind(int kind) {
+    if (kind == _kind) return;
+    setState(() {
+      _kind = kind;
+      _genres = [];
+      _isLoading = true;
+    });
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    _load();
+  }
   bool _lastGroupCollections = false;
   final Set<String> _usedArtworkIds = {};
 
@@ -125,6 +148,9 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     _prefs.removeListener(_onChanged);
     _scrollController.dispose();
     _firstGenre.dispose();
+    for (final n in _kindFocus) {
+      n.dispose();
+    }
     _retryFocus.dispose();
     super.dispose();
   }
@@ -154,8 +180,9 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
           startIndex: startIndex,
           limit: _genresPageSize,
           fields: 'ItemCounts,PrimaryImageTag,ImageTags,BackdropImageTags,PrimaryImageAspectRatio',
-          includeItemTypes: _videoGenreItemTypes,
+          includeItemTypes: _itemTypes,
         );
+        if (token != _loadToken) return;
 
         total ??= response['TotalRecordCount'] as int?;
         final pageItems = (response['Items'] as List?) ?? const [];
@@ -172,7 +199,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
             final data = g;
             final itemCount = browsableGenreCount(
               data,
-              normalizedItemTypes: _videoGenreItemTypes,
+              normalizedItemTypes: _itemTypes,
             );
             return (
               data: data,
@@ -276,8 +303,8 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     try {
       final groupCollections = _lastGroupCollections;
       final includeItemTypes = groupCollections
-          ? const ['Movie', 'Series', 'BoxSet']
-          : _videoGenreItemTypes;
+          ? [..._itemTypes, 'BoxSet']
+          : _itemTypes;
 
       // This genre has art of its own, so the count is all that is missing.
       if (!genre.isGenreFallback || _artOf(genre) != null) {
@@ -505,6 +532,26 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
                   ],
                 ),
               ),
+              if (vjodRayonsDrawn)
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isMobile ? 16.0 : _horizontalPadding,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: VjodSegmented(
+                      options: [
+                        AppLocalizations.of(context).all,
+                        AppLocalizations.of(context).movies,
+                        AppLocalizations.of(context).series,
+                      ],
+                      selected: _kind,
+                      focusNodes: _kindFocus,
+                      scale: 0.85 * desktopScale,
+                      onSelect: _pickKind,
+                    ),
+                  ),
+                ),
               Expanded(child: _buildBody()),
             ],
           ),
@@ -585,7 +632,11 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
                 UserPreferences.cardFocusExpansion,
               ),
               onTap: () => context.push(
-                Destinations.genre(genre.name, genreId: genre.id),
+                Destinations.genre(
+                  genre.name,
+                  genreId: genre.id,
+                  includeType: _kind == 0 ? null : _itemTypes.single,
+                ),
               ),
               onLongPress: () {
                 final serverId = GetIt.instance<UserRepository>().currentUser?.serverId ?? '';
