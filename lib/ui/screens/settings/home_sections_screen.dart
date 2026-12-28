@@ -10,6 +10,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:server_core/server_core.dart';
 
+import '../../util/favorite_label.dart';
 import '../../../data/models/aggregated_item.dart';
 import '../../../data/repositories/multi_server_repository.dart';
 import '../../../data/repositories/seerr_repository.dart';
@@ -1797,21 +1798,21 @@ class _HomeSectionsScreenState extends State<HomeSectionsScreen>
         HomeSectionType.audioAlbums => l10n.albums,
         HomeSectionType.audioPlaylists => l10n.audioPlaylists,
         HomeSectionType.favoriteMovies =>
-          'Favorite ${FavoriteTypeFilter.movie.displayName}',
+          favoriteRowLabel(FavoriteTypeFilter.movie, l10n),
         HomeSectionType.favoriteSeries =>
-          'Favorite ${FavoriteTypeFilter.series.displayName}',
+          favoriteRowLabel(FavoriteTypeFilter.series, l10n),
         HomeSectionType.favoriteEpisodes =>
-          'Favorite ${FavoriteTypeFilter.episode.displayName}',
+          favoriteRowLabel(FavoriteTypeFilter.episode, l10n),
         HomeSectionType.favoritePeople =>
-          'Favorite ${FavoriteTypeFilter.person.displayName}',
+          favoriteRowLabel(FavoriteTypeFilter.person, l10n),
         HomeSectionType.favoriteArtists =>
-          'Favorite ${FavoriteTypeFilter.musicArtist.displayName}',
+          favoriteRowLabel(FavoriteTypeFilter.musicArtist, l10n),
         HomeSectionType.favoriteMusicVideos =>
-          'Favorite ${FavoriteTypeFilter.musicVideo.displayName}',
+          favoriteRowLabel(FavoriteTypeFilter.musicVideo, l10n),
         HomeSectionType.favoriteAlbums =>
-          'Favorite ${FavoriteTypeFilter.musicAlbum.displayName}',
+          favoriteRowLabel(FavoriteTypeFilter.musicAlbum, l10n),
         HomeSectionType.favoriteSongs =>
-          'Favorite ${FavoriteTypeFilter.audio.displayName}',
+          favoriteRowLabel(FavoriteTypeFilter.audio, l10n),
         HomeSectionType.collections => l10n.collections,
         HomeSectionType.genres => l10n.genres,
         HomeSectionType.studios => l10n.studios,

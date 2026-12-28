@@ -111,9 +111,19 @@ void main() {
     VjodSnapshots.directoryForTests = saved;
   });
 
-  tearDown(() {
+  tearDown(() async {
     VjodSnapshots.directoryForTests = null;
-    saved.deleteSync(recursive: true);
+    // La page est gardée sans qu'on l'attende : son écriture peut encore être
+    // en cours et empêcher d'effacer le dossier.
+    for (var tries = 0; ; tries++) {
+      try {
+        saved.deleteSync(recursive: true);
+        break;
+      } on FileSystemException {
+        if (tries == 100) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
   });
 
   test('la réponse de l’ancien tri arrive en dernier : elle est laissée', () async {
