@@ -15,6 +15,8 @@ import 'package:moonfin/data/repositories/seerr_repository.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/data/services/seerr/seerr_error.dart';
+import 'package:moonfin/data/services/vjod/iptv_episodes.dart';
+import 'package:moonfin/data/services/vjod/tv_playlists.dart';
 import 'package:moonfin/data/services/vjod/xtream_catalog.dart';
 import 'package:moonfin/data/viewmodels/item_detail_view_model.dart';
 import 'package:moonfin/data/viewmodels/seerr_media_detail_view_model.dart';
@@ -30,9 +32,32 @@ import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+const _english = XtreamTitle(
+  kind: XtreamKind.series,
+  id: '10',
+  name: 'The Islands',
+  tag: 'EN',
+  poster: '',
+  extension: '',
+  searchKey: 'the islands',
+  tmdbId: '42',
+);
+
+const _french = XtreamTitle(
+  kind: XtreamKind.series,
+  id: '9',
+  name: 'Les Îles',
+  tag: 'FR',
+  poster: '',
+  extension: '',
+  searchKey: 'les iles',
+  tmdbId: '42',
+);
+
 class _Vm extends Mock implements ItemDetailViewModel {
+  List<XtreamTitle> copies = const [];
   @override
-  List<XtreamTitle> get providerCopies => const [];
+  List<XtreamTitle> get providerCopies => copies;
   @override
   int get libraryHeight => 0;
 }
@@ -339,5 +364,77 @@ void main() {
     await open(tester, rights: SeerrPermission.requestMovie);
     expect(find.textContaining('Demander'), findsNothing);
     expect(find.text('Saison 1'), findsWidgets);
+  });
+
+  AggregatedItem iptvEpisode(int season, int number, {double percent = 0}) => AggregatedItem(
+    id: 'iptv:s${season}e$number',
+    serverId: iptvEpisodeServer,
+    rawData: {
+      'Id': 'iptv:s${season}e$number',
+      'Type': 'Episode',
+      'Name': 'S$season partie $number',
+      'ParentIndexNumber': season,
+      'IndexNumber': number,
+      'UserData': {'Played': false, if (percent > 0) 'PlayedPercentage': percent},
+      'VjodIptv': {'ep': 's${season}e$number', 'ext': 'mkv', 'season': season, 'number': number},
+    },
+  );
+
+  testWidgets('une saison qu’une autre version de l’IPTV a se regarde, sans demande', (tester) async {
+    when(() => vm.iptvSeries).thenReturn(_french);
+    when(() => vm.iptvCopyWithSeason(3)).thenReturn(_english);
+    when(() => vm.showIptvSeries(_english)).thenAnswer((_) async {
+      when(() => vm.seriesEpisodes).thenReturn([iptvEpisode(1, 1, percent: 40), iptvEpisode(3, 1)]);
+      return true;
+    });
+    await open(tester);
+    expect(find.text('Saison 2 · Demander'), findsOneWidget);
+    await press(tester, find.text('Saison 3 · en anglais'));
+    expect(find.byType(SeerrRequestDialog), findsNothing);
+    expect(find.text('S3 partie 1'), findsOneWidget);
+    expect(opened, isEmpty);
+  });
+
+  testWidgets('cette version ne répond pas : la fiche le dit', (tester) async {
+    when(() => vm.iptvSeries).thenReturn(_french);
+    when(() => vm.iptvCopyWithSeason(3)).thenReturn(_english);
+    when(() => vm.showIptvSeries(_english)).thenAnswer((_) async => false);
+    await open(tester);
+    await press(tester, find.text('Saison 3 · en anglais'));
+    expect(find.textContaining('ne répond pas'), findsOneWidget);
+    await goAway(tester);
+  });
+
+  testWidgets('choisir une version montre ses épisodes, sans relancer le dernier vu', (tester) async {
+    vm.copies = const [_french, _english];
+    final seerrPrefs = GetIt.instance<SeerrPreferences>();
+    when(() => seerrPrefs.vjodProviderLanguages).thenReturn(const ['FR', 'EN']);
+    when(() => seerrPrefs.maTvQuality).thenReturn('auto');
+    when(() => seerrPrefs.maTvCeiling).thenReturn('');
+    when(() => vm.providerCatalog).thenReturn(XtreamCatalog.forPlaylists(const [
+      TvPlaylist(
+        id: 'm',
+        name: 'Ma TV',
+        url: 'https://exemple.test/tv/xc',
+        kind: TvPlaylistKind.xtream,
+        username: 'vjod',
+        password: 'k',
+      ),
+    ]));
+    when(() => vm.isSeerrOnly).thenReturn(true);
+    when(() => vm.readyNow).thenReturn([]);
+    when(() => vm.iptvSeries).thenReturn(_french);
+    when(() => vm.seriesEpisodes).thenReturn([iptvEpisode(1, 1, percent: 40), iptvEpisode(1, 2)]);
+    when(() => vm.showIptvSeries(_english, quality: any(named: 'quality'), source: any(named: 'source')))
+        .thenAnswer((_) async => true);
+    await open(tester);
+    if (find.text('En anglais').evaluate().isEmpty) {
+      await press(tester, find.text('Sources & langues'));
+    }
+    await press(tester, find.text('En anglais').last);
+    verify(() => vm.showIptvSeries(_english, quality: '', source: null)).called(1);
+    expect(opened, isEmpty, reason: 'le lecteur ne s’ouvre pas tout seul');
+    expect(find.textContaining('Choisis ta saison'), findsOneWidget);
+    await goAway(tester);
   });
 }

@@ -1,12 +1,17 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
 import 'package:moonfin/data/services/seerr/my_requests.dart';
 import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/preference_constants.dart';
+import 'package:moonfin/preference/seerr_preferences.dart';
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/screens/seerr/en_route_screen.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_journey_bar.dart';
@@ -16,7 +21,10 @@ import 'package:server_core/server_core.dart';
 
 import '../../widgets/bottom_nav/bottom_nav_fakes.dart';
 
-class _Jellyfin extends Fake implements MediaServerClient {}
+class _Jellyfin extends Fake implements MediaServerClient {
+  @override
+  String get baseUrl => 'https://jelly.test';
+}
 
 class _Seerr extends Fake implements SeerrRepository {
   _Seerr(this.requests);
@@ -47,6 +55,7 @@ SeerrRequest _request(
   String title,
   int status, {
   int? media,
+  int? tmdb,
   List<SeerrDownloadingItem>? downloads,
   List<int> seasons = const [],
 }) => SeerrRequest(
@@ -59,6 +68,7 @@ SeerrRequest _request(
   ],
   media: SeerrMedia(
     id: id,
+    tmdbId: tmdb,
     title: title,
     status: media,
     mediaAddedAt: media == null ? null : DateTime.now().toIso8601String(),
@@ -119,6 +129,7 @@ void main() {
     required Size size,
     bool tv = false,
     bool down = false,
+    bool maTv = false,
   }) async {
     final (:prefs, playback: _) = await setUpBottomNav();
     ThemeRegistry.setActiveById(ThemeRegistry.vjodId);
@@ -131,6 +142,11 @@ void main() {
     GetIt.instance
       ..registerLazySingletonAsync<SeerrRepository>(() async => seerr)
       ..registerSingleton<MediaServerClient>(_Jellyfin());
+    if (maTv) {
+      await GetIt.instance<SeerrPreferences>().setVjodTvSourcesJson(
+        jsonEncode({'url': 'https://ma.test', 'key': 'essai'}),
+      );
+    }
     addTearDown(() async {
       PlatformDetection.setTvMode(false);
       await tearDownBottomNav();
@@ -239,4 +255,52 @@ void main() {
     }
     expect(find.text('Prêts'), findsOneWidget);
   });
+
+  const why = 'nom du fichier différent du titre dans Radarr, à confirmer à la main';
+  for (final (name, size, tv) in [
+    ('la télé', const Size(1150, 647), true),
+    ('le Fold ouvert', const Size(832, 1000), false),
+    ('un petit téléphone', const Size(320, 1400), false),
+  ]) {
+    testWidgets('sur $name : téléchargé mais refusé au rangement, la raison se lit', (tester) async {
+      await http.runWithClient(
+        () => open(
+          tester,
+          requests: [
+            _request(1, 'Le Noël d’Angela', SeerrRequest.statusApproved, tmdb: 11),
+            _request(2, 'La Cage', SeerrRequest.statusApproved, tmdb: 12, seasons: const [2]),
+            _request(3, 'Marée haute', SeerrRequest.statusApproved, tmdb: 13),
+            _request(4, 'Klaus', SeerrRequest.statusApproved, tmdb: 14),
+          ],
+          size: size,
+          tv: tv,
+          maTv: true,
+        ),
+        () => MockClient((r) async => r.url.path == '/tv/api/downloads'
+            ? http.Response.bytes(
+                utf8.encode(jsonEncode({
+                  'items': [
+                    {'type': 'movie', 'tmdb': 11, 'progress': 1, 'blocked': why, 'stored': false},
+                    {'type': 'tv', 'tmdb': 12, 'season': 2, 'progress': 1, 'blocked': null, 'stored': true},
+                    {'type': 'movie', 'tmdb': 14, 'progress': 1, 'blocked': null, 'stored': true},
+                    {'type': 'movie', 'tmdb': 13, 'progress': 0.5, 'blocked': null, 'stored': false},
+                  ],
+                })),
+                200,
+              )
+            : http.Response('', 404)),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.text('Pas rangé'), findsOneWidget);
+      expect(find.text(why), findsOneWidget);
+      expect(find.text('100 %'), findsNothing);
+      expect(find.text('50 %'), findsOneWidget);
+      expect(find.text('Épisodes rangés'), findsOneWidget);
+      expect(find.text('Prêts'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Klaus')).dy,
+        lessThan(tester.getTopLeft(find.text('Le Noël d’Angela')).dy),
+      );
+    });
+  }
 }
