@@ -666,12 +666,14 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         bool small = false,
         bool labels = false,
       }) {
-        final cardW = (small ? 128 : 152) * s;
+        final gap = (isMobile ? 14 : 26) * s;
+        final wanted = (small ? 128 : 152) * s;
+        final cardW = isMobile ? vjodShelfNarrowCard(room, wanted, gap) : wanted;
         return VjodShelves(
           kind: kind,
           width: room,
           cardWidth: cardW,
-          minGap: (isMobile ? 14 : 26) * s,
+          minGap: gap,
           scale: s,
           lit: first,
           still: _light,
