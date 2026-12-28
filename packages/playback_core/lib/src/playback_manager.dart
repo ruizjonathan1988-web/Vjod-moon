@@ -2329,6 +2329,8 @@ class PlaybackManager implements AudioOwnable {
     _viewerPaused = false;
     _clearPendingItemOverrides();
     _vetoedAudioCodecs.clear();
+    // Another title may have played elsewhere on the same engine meanwhile.
+    _speedDecided = false;
     if (!carryTrackSelections) {
       _lastItemId = null;
       _lastExplicitAudioLanguage = null;

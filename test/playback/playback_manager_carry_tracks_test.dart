@@ -283,5 +283,11 @@ void main() {
     expect(backend.speeds, isEmpty);
     await manager.playItems([episode('e1', _streams)]);
     expect(backend.speeds, [1.5]);
+
+    // The same item again, after the IPTV player left the engine at 2x.
+    final again = manager.queueService.currentItem;
+    backend.speeds.add(2);
+    await manager.playItems([again]);
+    expect(backend.speeds.last, 1.5);
   });
 }

@@ -513,7 +513,12 @@ void registerPlaybackModule() {
   // série repart à la vitesse normale. À plusieurs, c'est celle du groupe.
   manager.playbackSpeedSelector = (item) {
     if (item is! AggregatedItem) return null;
-    if (item.type != 'Episode' && item.type != 'Movie') return null;
+    // Un livre audio ou un titre écouté garde l'allure de son lecteur.
+    if (item.type == 'AudioBook' ||
+        item.type == 'Audio' ||
+        item.rawData['MediaType'] == 'Audio') {
+      return null;
+    }
     if (_getIt.isRegistered<SyncPlayManager>() &&
         _getIt<SyncPlayManager>().state.enabled) {
       return 1.0;

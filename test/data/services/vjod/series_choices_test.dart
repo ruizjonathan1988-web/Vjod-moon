@@ -28,7 +28,7 @@ void main() {
   ];
 
   test('le choix fait sur l\'IPTV vaut pour la même série sur le serveur', () {
-    choices.rememberSubtitles(SeriesChoices.keys(name: 'Élite', tmdb: '7'), iptvFull);
+    choices.rememberSubtitles(SeriesChoices.keys(name: 'Élite (2018)', tmdb: '7'), iptvFull);
     final pref = choices.subtitlesFor('id-du-serveur', 'Elite');
     expect(matchSeriesTrackIndex(streams: server, pref: pref), 4);
     expect(choices.subtitlesFor('autre', 'Autre série').isEmpty, isTrue);

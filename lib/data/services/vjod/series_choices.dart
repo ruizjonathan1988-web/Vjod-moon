@@ -36,8 +36,10 @@ class SeriesChoices {
   }
 
   static List<String> keys({String name = '', String tmdb = ''}) {
-    // Garde les autres alphabets : une série russe a aussi un nom.
-    final folded = foldForSearch(name).replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), '');
+    // Sans l'année, que l'IPTV ajoute souvent et le serveur non. Garde les
+    // autres alphabets : une série russe a aussi un nom.
+    final bare = name.replaceFirst(RegExp(r'\s*[(\[]\d{4}[)\]]\s*$'), '');
+    final folded = foldForSearch(bare).replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), '');
     return [
       if (folded.isNotEmpty) 'n_$folded',
       if (tmdb.trim().isNotEmpty) 't_${tmdb.trim()}',
