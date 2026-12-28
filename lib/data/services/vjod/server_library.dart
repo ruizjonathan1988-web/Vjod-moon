@@ -4,13 +4,14 @@ import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../models/aggregated_item.dart';
+import '../../utils/blocked_ratings.dart';
 import '../library_scope_service.dart';
 
 enum ServerLibrarySort {
-  recent('DateCreated,SortName', 'Descending'),
+  recent('DateCreated,SortName', 'Descending,Ascending'),
   name('SortName', 'Ascending'),
-  rating('CommunityRating,SortName', 'Descending'),
-  year('ProductionYear,SortName', 'Descending');
+  rating('CommunityRating,SortName', 'Descending,Ascending'),
+  year('ProductionYear,SortName', 'Descending,Ascending');
 
   const ServerLibrarySort(this.by, this.order);
   final String by;
@@ -30,8 +31,9 @@ enum ServerLibrarySort {
   }
 }
 
-/// Une page de la bibliothèque. [next] : où commence la suite, null à la fin.
-typedef ServerLibraryPage = ({List<AggregatedItem> items, int total, int? next});
+/// Une page de la bibliothèque. [hidden] : les titres que le contrôle parental
+/// en a retirés ; [next] : où commence la suite, null à la fin.
+typedef ServerLibraryPage = ({List<AggregatedItem> items, int total, int hidden, int? next});
 
 class ServerLibrary {
   final MediaServerClient client;
@@ -51,33 +53,52 @@ class ServerLibrary {
 
   static const pageSize = 60;
 
+  /// [count] titres à partir de [start]. Quand le contrôle parental retire une
+  /// page entière, la suivante est lue : une page vide est toujours la fin.
   Future<ServerLibraryPage> page({
     required bool series,
     required ServerLibrarySort sort,
     int start = 0,
+    int count = pageSize,
   }) async {
     final types = [series ? 'Series' : 'Movie'];
     final visible = await scope?.visibleLibraryIds(types);
-    if (visible != null && visible.length > 1) {
-      // Quelques bibliothèques en vue, d'autres cachées : le serveur ne sait
-      // pas les trier ensemble, on les lit entières et on les réunit.
-      final all = await Future.wait([
-        for (final id in visible) _read(types, sort, parentId: id),
-      ]);
-      final seen = <String>{};
-      final items = [
-        for (final part in all)
-          for (final item in part.items)
-            if (seen.add(item.id)) item,
-      ]..sort(sort.compare);
-      return (items: items, total: items.length, next: null);
+    var from = start;
+    var hidden = 0;
+    while (true) {
+      final part = await _slice(types, sort, visible, from, count);
+      final items = withoutBlockedItems(part.items);
+      hidden += part.items.length - items.length;
+      from += part.raw;
+      final next = part.raw == 0 || from >= part.total ? null : from;
+      if (items.isNotEmpty || next == null) {
+        return (items: items, total: part.total, hidden: hidden, next: next);
+      }
     }
-    final part = await _read(types, sort, parentId: visible?.single, start: start, limit: pageSize);
-    final reached = start + part.raw;
+  }
+
+  Future<({List<AggregatedItem> items, int raw, int total})> _slice(
+    List<String> types,
+    ServerLibrarySort sort,
+    List<String>? visible,
+    int start,
+    int count,
+  ) async {
+    if (visible == null || visible.length < 2) {
+      return _read(types, sort, parentId: visible?.firstOrNull, start: start, limit: count);
+    }
+    // Quelques bibliothèques en vue, d'autres cachées : le serveur ne sait pas
+    // trier les premières ensemble. Les [start] + [count] premiers titres de
+    // chacune suffisent pour connaître ceux de l'ensemble.
+    final all = await Future.wait([
+      for (final id in visible) _read(types, sort, parentId: id, start: 0, limit: start + count),
+    ]);
+    final merged = [for (final part in all) ...part.items]..sort(sort.compare);
+    final items = merged.skip(start).take(count).toList();
     return (
-      items: part.items,
-      total: part.total,
-      next: part.raw == 0 || reached >= part.total ? null : reached,
+      items: items,
+      raw: items.length,
+      total: all.fold(0, (sum, part) => sum + part.total),
     );
   }
 
@@ -85,8 +106,8 @@ class ServerLibrary {
     List<String> types,
     ServerLibrarySort sort, {
     String? parentId,
-    int? start,
-    int? limit,
+    required int start,
+    required int limit,
   }) async {
     final res = await client.itemsApi.getItems(
       parentId: parentId,
@@ -94,10 +115,11 @@ class ServerLibrary {
       recursive: true,
       collapseBoxSetItems: false,
       sortBy: sort.by,
-      sortOrder: sort.order,
+      // Emby ne connaît qu'un seul ordre pour toute la demande.
+      sortOrder: client.serverType == ServerType.jellyfin ? sort.order : sort.order.split(',').first,
       startIndex: start,
       limit: limit,
-      fields: 'DateCreated,SortName',
+      fields: 'DateCreated,SortName,CommunityRating,ProductionYear,OfficialRating',
       enableImageTypes: 'Primary',
       imageTypeLimit: 1,
       enableTotalRecordCount: true,

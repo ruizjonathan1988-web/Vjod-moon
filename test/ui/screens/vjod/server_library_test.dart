@@ -12,6 +12,7 @@ import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/data/services/vjod/ma_tv.dart';
 import 'package:moonfin/data/services/vjod/server_library.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/screens/vjod/catalogue_screen.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_shelf.dart';
 import 'package:moonfin/util/platform_detection.dart';
@@ -38,7 +39,7 @@ class _Items extends Fake implements ItemsApi {
   /// Les titres de chaque bibliothèque ; '' pour tout le serveur.
   Map<String, List<Map<String, dynamic>>> titles = {};
   bool down = false;
-  final asked = <({int start, String? sort, List<String>? types, String? parent})>[];
+  final asked = <({int start, int? limit, String? sort, String? order, List<String>? types, String? parent})>[];
 
   @override
   dynamic noSuchMethod(Invocation call) {
@@ -50,6 +51,8 @@ class _Items extends Fake implements ItemsApi {
     if (a[#includeItemTypes] case ['BoxSet']) return Future.value(<String, dynamic>{});
     asked.add((
       start: start,
+      limit: limit,
+      order: a[#sortOrder] as String?,
       sort: a[#sortBy] as String?,
       types: a[#includeItemTypes] as List<String>?,
       parent: a[#parentId] as String?,
@@ -69,15 +72,17 @@ class _Client extends Fake implements MediaServerClient {
   final _Items itemsApi = _Items();
 
   @override
-  ImageApi get imageApi => throw UnimplementedError();
-}
+  ServerType serverType = ServerType.jellyfin;
 
-class _ClientWithImages extends _Client {
   @override
-  ImageApi get imageApi => _Images();
+  final ImageApi imageApi = _Images();
 }
 
-class _Images extends Fake implements ImageApi {}
+class _Images extends Fake implements ImageApi {
+  @override
+  String getPrimaryImageUrl(String itemId, {int? maxWidth, int? maxHeight, String? tag}) =>
+      '/affiches/$itemId-$tag.jpg';
+}
 
 class _Scope extends Fake implements LibraryScopeService {
   final List<String>? ids;
@@ -87,21 +92,23 @@ class _Scope extends Fake implements LibraryScopeService {
   Future<List<String>?> visibleLibraryIds(List<String> types) async => ids;
 }
 
-Map<String, dynamic> _film(int i, {String? name, String? added}) => {
+Map<String, dynamic> _film(int i, {String? added, String? rating}) => {
   'Id': 'f$i',
-  'Name': name ?? 'Film $i',
+  'Name': 'Film $i',
+  'ImageTags': {'Primary': 'a'},
+  'OfficialRating': rating,
   'ProductionYear': 2000 + i % 20,
   'CommunityRating': 7.5,
   'DateCreated': added ?? '2026-01-01',
 };
 
 void main() {
-  late _ClientWithImages client;
+  late _Client client;
   late _Seerr seerr;
 
   setUp(() async {
     await setUpBottomNav();
-    client = _ClientWithImages();
+    client = _Client();
     seerr = _Seerr();
     GetIt.instance
       ..registerSingleton<MediaServerClient>(client)
@@ -239,19 +246,75 @@ void main() {
     expect(find.text('9 films'), findsOneWidget);
   });
 
+  check('« Tout » puis retour : la liste garde sa longueur', (tester) async {
+    client.itemsApi.titles = {'': [for (var i = 0; i < 150; i++) _film(i)]};
+    await open(tester);
+    await tester.tap(find.text('Sur le serveur'));
+    await settle(tester);
+    for (var i = 0; i < 5; i++) {
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -700));
+      await settle(tester);
+    }
+    expect(client.itemsApi.asked.last.start, 120);
+    for (var i = 0; i < 6; i++) {
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 900));
+      await settle(tester);
+    }
+    await tester.tap(find.text('Tout'));
+    await settle(tester);
+    // La relecture rate : dit en haut, et « Réessayer » relit depuis le début.
+    client.itemsApi.down = true;
+    await tester.tap(find.text('Sur le serveur'));
+    await settle(tester);
+    expect(
+      tester.getTopLeft(find.text('Réessayer')).dy,
+      lessThan(tester.getTopLeft(find.text('Film 0')).dy),
+    );
+    client.itemsApi.down = false;
+    await tester.tap(find.text('Réessayer'));
+    await settle(tester);
+    expect((client.itemsApi.asked.last.start, client.itemsApi.asked.last.limit), (0, 150));
+  });
+
+  test('le contrôle parental cache aussi ces titres, sans arrêter la liste', () async {
+    await GetIt.instance<UserPreferences>().set(UserPreferences.blockedParentalRatings, 'FR-16');
+    client.itemsApi.titles = {
+      '': [
+        for (var i = 0; i < 70; i++) _film(i, rating: 'FR-16'),
+        for (var i = 70; i < 80; i++) _film(i, rating: 'FR-10'),
+      ],
+    };
+    final page = await ServerLibrary(client).page(series: false, sort: ServerLibrarySort.name);
+    expect(page.items.first.id, 'f70');
+    expect((page.items.length, page.hidden, page.next), (10, 70, null));
+  });
+
+  test('à note égale, de A à Z ; un seul ordre pour Emby', () async {
+    client.itemsApi.titles = {'': [_film(1)]};
+    await ServerLibrary(client).page(series: false, sort: ServerLibrarySort.rating);
+    expect(client.itemsApi.asked.last.order, 'Descending,Ascending');
+    client.serverType = ServerType.emby;
+    await ServerLibrary(client).page(series: false, sort: ServerLibrarySort.rating);
+    expect(client.itemsApi.asked.last.order, 'Descending');
+  });
+
   test('les bibliothèques cachées restent cachées, les autres sont réunies', () async {
     client.itemsApi.titles = {
       'a': [_film(1, added: '2026-03-01'), _film(2, added: '2026-01-01')],
-      'b': [_film(3, added: '2026-02-01'), _film(1, added: '2026-03-01')],
+      'b': [_film(3, added: '2026-02-01')],
     };
     final both = await ServerLibrary(client, scope: _Scope(['a', 'b']))
         .page(series: false, sort: ServerLibrarySort.recent);
     expect([for (final i in both.items) i.id], ['f1', 'f3', 'f2']);
     expect((both.total, both.next), (3, null));
 
+    final second = await ServerLibrary(client, scope: _Scope(['a', 'b']))
+        .page(series: false, sort: ServerLibrarySort.recent, start: 1, count: 1);
+    expect((second.items.single.id, second.next), ('f3', 2));
+
     final one = await ServerLibrary(client, scope: _Scope(['b']))
         .page(series: false, sort: ServerLibrarySort.name);
     expect(client.itemsApi.asked.last.parent, 'b');
-    expect(one.items, hasLength(2));
+    expect(one.items, hasLength(1));
   });
 }

@@ -4,6 +4,7 @@
 // server, at once from the IPTV provider, or to ask for), with a filter on
 // top. « Sur le serveur » lists the server's whole library, with its sorting.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
@@ -126,8 +127,16 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   List<AggregatedItem>? _library;
   int _libraryTotal = 0;
   int? _libraryNext;
+
+  /// Combien de titres du serveur ont été lus, et combien le contrôle parental
+  /// en cache.
+  int _libraryRead = 0;
+  int _libraryHidden = 0;
   ServerLibrarySort _librarySort = ServerLibrarySort.recent;
   bool _libraryFailed = false;
+
+  /// La lecture en cours, ou ratée, est celle de la suite.
+  bool _libraryMore = false;
   bool _libraryLoading = false;
 
   /// La dernière lecture demandée : une réponse plus ancienne est jetée.
@@ -342,6 +351,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     final ask = ++_libraryAsk;
     setState(() {
       _libraryLoading = true;
+      _libraryMore = more;
       _libraryFailed = false;
     });
     try {
@@ -349,16 +359,21 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         series: widget.isTv,
         sort: _librarySort,
         start: start,
+        // Une relecture garde la longueur de la liste : on ne remonte pas.
+        count: more ? ServerLibrary.pageSize : math.max(ServerLibrary.pageSize, _libraryRead),
       );
       if (!mounted || ask != _libraryAsk) return;
       setState(() {
         final had = more ? _library ?? const <AggregatedItem>[] : const <AggregatedItem>[];
         final seen = {for (final item in had) item.id};
         _library = [...had, for (final item in page.items) if (seen.add(item.id)) item];
-        _libraryTotal = page.total;
+        _libraryHidden = page.hidden + (more ? _libraryHidden : 0);
+        _libraryTotal = page.total - _libraryHidden;
         _libraryNext = page.next;
+        _libraryRead = page.next ?? page.total;
         _libraryLoading = false;
       });
+      _regroup();
     } catch (e) {
       debugPrint('[Catalogue] Bibliothèque du serveur : $e');
       if (!mounted || ask != _libraryAsk) return;
@@ -376,6 +391,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       // L'ancien ordre sous le nouveau tri tromperait.
       _library = null;
       _libraryNext = null;
+      _libraryRead = 0;
     });
     unawaited(_loadLibrary());
   }
@@ -387,8 +403,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   }
 
   void _pickFilter(int i) {
+    final again = i == _filter;
     setState(() => _filter = i);
-    if (i == _serverFilter) unawaited(_loadLibrary());
+    if (i == _serverFilter && (!again || _libraryFailed)) unawaited(_loadLibrary());
     if (i == _tvFilter || i == 0) unawaited(_loadTv());
     if (i == _soonFilter) unawaited(_loadUpcoming());
     if (_failed) _retry();
@@ -940,6 +957,22 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
               ),
           ],
         ));
+        final failed = !_libraryFailed
+            ? null
+            : note(VjodRetry(
+                message: vjodText(
+                  context,
+                  fr: 'Le serveur ne répond pas',
+                  en: 'The server isn’t answering',
+                  ru: 'Сервер не отвечает',
+                  zh: '服务器没有响应',
+                ),
+                onRetry: () => unawaited(_loadLibrary(more: _libraryMore)),
+                scale: s,
+                alignment: CrossAxisAlignment.start,
+              ));
+        // Une relecture ratée se dit en haut, une suite ratée en bas.
+        if (failed != null && !_libraryMore) children.add(failed);
         if (library != null && library.isNotEmpty) {
           final images = GetIt.instance<MediaServerClient>().imageApi;
           children.add(posters(library.length, first: true, (i) {
@@ -964,20 +997,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             );
           }));
         }
-        if (_libraryFailed) {
-          children.add(note(VjodRetry(
-            message: vjodText(
-              context,
-              fr: 'Le serveur ne répond pas',
-              en: 'The server isn’t answering',
-              ru: 'Сервер не отвечает',
-              zh: '服务器没有响应',
-            ),
-            onRetry: () => unawaited(_loadLibrary(more: _library != null && _libraryNext != null)),
-            scale: s,
-            alignment: CrossAxisAlignment.start,
-          )));
-        } else if (library == null || (_libraryLoading && _libraryNext != null)) {
+        if (failed != null) {
+          if (_libraryMore) children.add(failed);
+        } else if (library == null || (_libraryLoading && _libraryMore)) {
           children.add(note(const CircularProgressIndicator()));
         } else if (library.isEmpty) {
           children.add(note(Text(
