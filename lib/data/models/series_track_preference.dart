@@ -5,10 +5,15 @@ class SeriesTrackPreference {
   final String title;
   final int relativeIndex;
 
+  /// Whether the track only carries the foreign dialogue. Null when the choice
+  /// was kept before this was recorded.
+  final bool? forced;
+
   const SeriesTrackPreference({
     required this.language,
     this.title = '',
     this.relativeIndex = 0,
+    this.forced,
   });
 
   static const empty = SeriesTrackPreference(language: '');
@@ -25,6 +30,7 @@ class SeriesTrackPreference {
         'language': language,
         'title': title,
         'relativeIndex': relativeIndex,
+        if (forced != null) 'forced': forced,
       };
 
   factory SeriesTrackPreference.fromJson(Map<String, dynamic> json) {
@@ -32,6 +38,7 @@ class SeriesTrackPreference {
       language: json['language'] as String? ?? '',
       title: json['title'] as String? ?? '',
       relativeIndex: json['relativeIndex'] as int? ?? 0,
+      forced: json['forced'] as bool?,
     );
   }
 

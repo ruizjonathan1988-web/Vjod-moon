@@ -2,6 +2,7 @@ import 'package:get_it/get_it.dart';
 import 'package:playback_core/playback_core.dart';
 
 import '../data/models/series_track_preference.dart';
+import '../data/services/vjod/series_choices.dart';
 import '../preference/preference_constants.dart';
 import '../preference/user_preferences.dart';
 import 'audio_track_logic.dart';
@@ -12,6 +13,7 @@ import 'subtitle_track_logic.dart';
 int? highlightedAudioIndex({
   required List<Map<String, dynamic>> audioStreams,
   String? seriesId,
+  String? seriesName,
   int? selectedIndex,
   int? activePlaybackIndex,
 }) {
@@ -23,7 +25,7 @@ int? highlightedAudioIndex({
   final manager = GetIt.instance<PlaybackManager>();
 
   if (seriesId != null && seriesId.isNotEmpty) {
-    final seriesPref = prefs.getSeriesAudioPreference(seriesId);
+    final seriesPref = SeriesChoices.instance.audioFor(seriesId, seriesName);
     if (seriesPref.isNotEmpty) {
       final matched = matchSeriesTrackIndex(
         streams: audioStreams,
@@ -56,6 +58,7 @@ int? highlightedSubtitleIndex({
   required List<Map<String, dynamic>> subtitleStreams,
   required List<Map<String, dynamic>> audioStreams,
   String? seriesId,
+  String? seriesName,
   int? selectedIndex,
   int? activePlaybackIndex,
   int? activeAudioIndex,
@@ -68,7 +71,7 @@ int? highlightedSubtitleIndex({
   final manager = GetIt.instance<PlaybackManager>();
 
   final seriesPref = seriesId != null && seriesId.isNotEmpty
-      ? prefs.getSeriesSubtitlePreference(seriesId)
+      ? SeriesChoices.instance.subtitlesFor(seriesId, seriesName)
       : SeriesTrackPreference.empty;
   if (seriesPref.isNone) return -1;
   if (seriesPref.isNotEmpty) {

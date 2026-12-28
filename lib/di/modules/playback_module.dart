@@ -10,6 +10,7 @@ import 'package:server_core/server_core.dart';
 import '../../data/models/aggregated_item.dart';
 import '../../data/models/series_track_preference.dart';
 import '../../data/repositories/offline_repository.dart';
+import '../../data/services/vjod/series_choices.dart';
 import '../../data/services/audiobook_bookmarks_service.dart';
 import '../../data/services/audiobook_notes_service.dart';
 import '../../data/services/audiobook_resume_service.dart';
@@ -403,16 +404,23 @@ void registerPlaybackModule() {
 
   // The streams of one kind belonging to whatever is playing, or null when
   // that isn't an episode and so has no series to remember a choice for.
-  ({String seriesId, List<Map<String, dynamic>> streams})? seriesStreams(
+  ({String seriesId, String? name, List<Map<String, dynamic>> streams})?
+  seriesStreams(
     String kind,
   ) {
     final item = manager.queueService.currentItem;
     if (item is! AggregatedItem) return null;
     final seriesId = item.seriesId;
     if (seriesId == null || seriesId.isEmpty) return null;
-    final raw = item.rawData['MediaStreams'] as List? ?? const [];
+    // Ce que le serveur a donné pour la lecture : un épisode de la file peut
+    // être arrivé sans la liste de ses pistes, et le choix se perdait.
+    final playing = manager.currentResolution?.mediaStreams ?? const [];
+    final raw = playing.isNotEmpty
+        ? playing
+        : item.rawData['MediaStreams'] as List? ?? const [];
     return (
       seriesId: seriesId,
+      name: item.seriesName,
       streams: raw
           .whereType<Map>()
           .map((e) => e.cast<String, dynamic>())
@@ -428,22 +436,37 @@ void registerPlaybackModule() {
     _getIt<UserPreferences>().setItemAudioStreamIndex(itemId, index);
   };
 
+  // Le 2e sous-titre choisi suit à l'épisode suivant de la même série.
+  ({String seriesId, Map<String, dynamic> selection})? carriedSecondary;
+  void carrySecondary(Map<String, dynamic> selection) {
+    final item = manager.queueService.currentItem;
+    final seriesId = item is AggregatedItem ? item.seriesId : null;
+    if (seriesId == null || seriesId.isEmpty) return;
+    carriedSecondary = (seriesId: seriesId, selection: selection);
+  }
+
   manager.onSecondarySubtitleTrackSelected = (itemId, index, stream) async {
     final streams = manager.currentResolution?.mediaStreams
             .where((s) => s['Type'] == 'Subtitle')
             .toList() ??
         const <Map<String, dynamic>>[];
-    await prefs.setItemSecondarySubtitleSelection(
-      itemId,
-      stream == null
-          ? const {'off': true}
-          : secondarySubtitleTrackSelection(streams, index),
-    );
+    final selection = stream == null
+        ? const <String, dynamic>{'off': true}
+        : secondarySubtitleTrackSelection(streams, index);
+    carrySecondary(selection);
+    await prefs.setItemSecondarySubtitleSelection(itemId, selection);
   };
   manager.secondarySubtitleTrackSelector = (itemId, streams) {
     if (itemId.isEmpty) return null;
+    final own = prefs.getItemSecondarySubtitleSelection(itemId);
+    if (own != null) carrySecondary(own);
+    final item = manager.queueService.currentItem;
+    final carried = carriedSecondary;
     return restoreSecondarySubtitleTrack(
-      prefs.getItemSecondarySubtitleSelection(itemId),
+      own ??
+          (item is AggregatedItem && item.seriesId == carried?.seriesId
+              ? carried?.selection
+              : null),
       streams,
       isCompatible: (stream) {
         final index = stream['Index'];
@@ -467,6 +490,10 @@ void registerPlaybackModule() {
     // leaves nothing to recognise it by later, so the last choice stays.
     if (pref.isEmpty) return;
     _getIt<UserPreferences>().setSeriesSubtitlePreference(series.seriesId, pref);
+    SeriesChoices.instance.rememberSubtitles(
+      SeriesChoices.keys(name: series.name ?? ''),
+      pref,
+    );
   };
   manager.onAudioTrackSelected = (itemId, index) {
     final series = seriesStreams('audio');
@@ -477,7 +504,14 @@ void registerPlaybackModule() {
     );
     if (pref.isEmpty) return;
     _getIt<UserPreferences>().setSeriesAudioPreference(series.seriesId, pref);
+    SeriesChoices.instance.rememberAudio(
+      SeriesChoices.keys(name: series.name ?? ''),
+      pref,
+    );
   };
+  manager.playbackSpeedSelector = (item) => item is AggregatedItem
+      ? SeriesChoices.instance.speed(SeriesChoices.keysOf(item))
+      : null;
 
   manager.setBackend(initialBackend);
   final watchedMedia3 = media3Backend;
@@ -613,8 +647,9 @@ void registerPlaybackModule() {
     if (currentItem is AggregatedItem &&
         currentItem.seriesId != null &&
         currentItem.seriesId!.isNotEmpty) {
-      final seriesAudioPref = prefs.getSeriesAudioPreference(
+      final seriesAudioPref = SeriesChoices.instance.audioFor(
         currentItem.seriesId!,
+        currentItem.seriesName,
       );
       if (seriesAudioPref.isNotEmpty) {
         final matchedIndex = matchSeriesTrackIndex(
@@ -650,12 +685,14 @@ void registerPlaybackModule() {
 
     final currentItem = manager.queueService.currentItem;
     String? seriesId;
+    String? seriesName;
     if (currentItem is AggregatedItem) {
       seriesId = currentItem.seriesId;
+      seriesName = currentItem.seriesName;
     }
 
     final seriesSubPref = seriesId != null && seriesId.isNotEmpty
-        ? prefs.getSeriesSubtitlePreference(seriesId)
+        ? SeriesChoices.instance.subtitlesFor(seriesId, seriesName)
         : SeriesTrackPreference.empty;
     if (seriesSubPref.isNone) return -1;
     if (seriesSubPref.isNotEmpty) {

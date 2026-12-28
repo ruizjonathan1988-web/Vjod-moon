@@ -411,13 +411,30 @@ int? matchSeriesTrackIndex({
   final exact = _titleMatch(matchingStreams, targetTitle, loose: false);
   if (exact != null) return exact;
 
+  // The place is only trusted to tell apart tracks of the same kind: a full
+  // track must not turn into the forced one that took its place.
+  final sameKind = pref.forced == null
+      ? matchingStreams
+      : matchingStreams.where((s) => _isForced(s) == pref.forced).toList();
   if (pref.relativeIndex >= 0 && pref.relativeIndex < matchingStreams.length) {
-    return matchingStreams[pref.relativeIndex]['Index'] as int?;
+    final atPlace = matchingStreams[pref.relativeIndex];
+    if (sameKind.isEmpty || sameKind.contains(atPlace)) {
+      return atPlace['Index'] as int?;
+    }
+  }
+  if (pref.forced != null && sameKind.isNotEmpty) {
+    return (_titleMatch(sameKind, targetTitle) ?? sameKind.first['Index'])
+        as int?;
   }
 
   return _titleMatch(matchingStreams, targetTitle) ??
       matchingStreams.first['Index'] as int?;
 }
+
+/// The flag, or the name when a player hands over tracks without flags.
+bool _isForced(Map<String, dynamic> stream) =>
+    stream['IsForced'] == true ||
+    RegExp(r'\bforc(ed|és?)(?!\w)').hasMatch(_normalizedStreamTitle(stream));
 
 /// The first stream whose title reads as [targetTitle], or null. A [loose]
 /// match also accepts one title containing the other, for releases that word
@@ -472,5 +489,8 @@ SeriesTrackPreference createSeriesTrackPreferenceFromStream({
     language: language,
     title: title,
     relativeIndex: relativeIndex,
+    forced: selectedStream['Type'] == 'Audio'
+        ? null
+        : _isForced(selectedStream),
   );
 }

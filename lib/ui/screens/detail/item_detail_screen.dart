@@ -5,6 +5,7 @@ import '../../theme/focus_foreground.dart';
 import '../../widgets/baked_blur_image.dart';
 import '../../widgets/bounded_network_image.dart';
 import '../../widgets/floating_notification.dart';
+import '../../../data/services/vjod/series_choices.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
 import '../../../data/services/vjod/ma_tv_reports.dart';
@@ -9299,7 +9300,10 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     if (targetItem != null) {
       final seriesId = targetItem.seriesId;
       if (seriesId != null && seriesId.isNotEmpty) {
-        final seriesSubPref = prefs.getSeriesSubtitlePreference(seriesId);
+        final seriesSubPref = SeriesChoices.instance.subtitlesFor(
+          seriesId,
+          targetItem.seriesName,
+        );
         if (seriesSubPref.isNone) {
           return -1;
         } else if (seriesSubPref.isNotEmpty) {
@@ -11450,6 +11454,10 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
           final pref = createSeriesTrackPreferenceFromStream(
             streams: streams,
             selectedIndex: streamIndex,
+          );
+          SeriesChoices.instance.rememberSubtitles(
+            SeriesChoices.keysOf(item),
+            pref,
           );
           await prefs.setSeriesSubtitlePreference(item.seriesId!, pref);
         }
