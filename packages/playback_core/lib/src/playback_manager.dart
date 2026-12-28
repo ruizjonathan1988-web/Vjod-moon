@@ -213,6 +213,11 @@ class PlaybackManager implements AudioOwnable {
   int? _lastExplicitAudioIndex;
   String? _lastExplicitAudioTitle;
   String? _lastExplicitSubtitleLanguage;
+
+  /// The picked subtitle track itself. The language alone can't tell a full
+  /// track from a forced one, which most files list first.
+  Map<String, dynamic>? _lastExplicitSubtitleStream;
+  int _lastExplicitSubtitleOrdinal = 0;
   bool? _lastExplicitSubtitleEnabled;
   Duration _lastKnownPosition = Duration.zero;
 
@@ -268,6 +273,11 @@ class PlaybackManager implements AudioOwnable {
   int _playbackSessionToken = 0;
   // Unlike the request token, this survives stream and player rebuilds.
   int _subtitleDelaySessionId = 0;
+
+  /// The delay session the last started item played under, picked up again
+  /// when another episode of the same series follows it.
+  int? _playedSubtitleDelaySessionId;
+  int _subtitleDelaySessionCounter = 0;
   Future<void>? _externalSubsLoaded;
   Duration _deferredStartPosition = Duration.zero;
   bool _deferPlaybackToExternalPlayer = false;
@@ -619,6 +629,10 @@ class PlaybackManager implements AudioOwnable {
   void Function(String itemId, int subtitleStreamIndex)? onSubtitleTrackSelected;
   void Function(String itemId, int audioStreamIndex)? onAudioTrackSelected;
 
+  /// The speed an item should start at, or null to leave the player's own.
+  double? Function(dynamic item)? playbackSpeedSelector;
+  bool _speedDecided = false;
+
   Stream<PlaybackBringupState> get bringupStateStream =>
       _bringupStateController.stream;
   Stream<void> get sessionEndedStream => _sessionEndedController.stream;
@@ -639,7 +653,7 @@ class PlaybackManager implements AudioOwnable {
 
   /// How far the secondary track can be shifted against the video, either
   /// way.
-  static const secondarySubtitleMaxDelaySeconds = 5.0;
+  static const secondarySubtitleMaxDelaySeconds = 600.0;
 
   /// Where the secondary track sits by default, as a fraction of the height.
   static const defaultSecondarySubtitleOffset = 0.08;
@@ -2315,16 +2329,18 @@ class PlaybackManager implements AudioOwnable {
     _viewerPaused = false;
     _clearPendingItemOverrides();
     _vetoedAudioCodecs.clear();
+    // Another title may have played elsewhere on the same engine meanwhile.
+    _speedDecided = false;
     if (!carryTrackSelections) {
       _lastItemId = null;
       _lastExplicitAudioLanguage = null;
       _lastExplicitAudioIndex = null;
       _lastExplicitAudioTitle = null;
-      _lastExplicitSubtitleLanguage = null;
+      _forgetExplicitSubtitle();
       _lastExplicitSubtitleEnabled = null;
+      _secondarySubtitleDelaySeconds = 0;
     }
     _secondarySubtitleStreamIndex = null;
-    _secondarySubtitleDelaySeconds = 0;
     _isAutoNexting = false;
     _isManualNexting = false;
     suppressAutoNext = false;
@@ -2359,9 +2375,9 @@ class PlaybackManager implements AudioOwnable {
     // A stop, or another title picked, while the previous one was closing.
     if (intent != _viewerIntentGeneration) return;
     _secondarySubtitleStreamIndex = null;
-    _secondarySubtitleDelaySeconds = 0;
     _resetBackendSelectionLock();
     if (!carryTrackSelections) {
+      _secondarySubtitleDelaySeconds = 0;
       _audioStreamIndex = audioStreamIndex;
       _subtitleStreamIndex = subtitleStreamIndex;
       _audioSelectionExplicit = audioSelectionExplicit;
@@ -2420,6 +2436,49 @@ class PlaybackManager implements AudioOwnable {
       enableDirectStream: enableDirectStream,
       enableTranscoding: enableTranscoding,
     );
+  }
+
+  void _startSubtitleDelaySession() =>
+      _subtitleDelaySessionId = ++_subtitleDelaySessionCounter;
+
+  void _forgetSubtitleDelay() {
+    if (_subtitleDelaySeconds == 0) return;
+    _subtitleDelaySeconds = 0;
+    // Some players keep the delay from one file to the next. One that is
+    // already gone has nothing left to reset.
+    unawaited(_backend?.setSubtitleDelay(0).catchError((Object _) {}));
+  }
+
+  /// Up to this much, a delay is the series' own and holds for the next
+  /// episode. Past it, it made up for one subtitle file cut differently, and
+  /// would only throw the next file off.
+  static const heldSubtitleDelayMaxSeconds = 5.0;
+
+  double _subtitleDelaySeconds = 0;
+
+  /// The delay the viewer set on the subtitles, positive to show them later.
+  double get subtitleDelaySeconds => _subtitleDelaySeconds;
+
+  Future<void> setSubtitleDelay(double seconds) async {
+    _subtitleDelaySeconds = seconds;
+    await _backend?.setSubtitleDelay(seconds);
+  }
+
+  bool _isSameSeries(dynamic a, dynamic b) {
+    final series = _seriesIdOf(a);
+    return series != null && series == _seriesIdOf(b);
+  }
+
+  String? _seriesIdOf(dynamic item) {
+    if (item == null || item is String) return null;
+    try {
+      final data = item is Map ? item : item.rawData as Map?;
+      final id = data?['SeriesId']?.toString();
+      return id == null || id.isEmpty ? null : id;
+    } catch (_) {
+      // An item of another shape belongs to no series.
+      return null;
+    }
   }
 
   bool _isPreroll(dynamic item) {
@@ -2528,10 +2587,30 @@ class PlaybackManager implements AudioOwnable {
     final sessionToken = ++_playbackSessionToken;
     final itemId = _traceItemId(item);
     final changedItem = _lastItemId != null && _lastItemId != itemId;
+    // Reopening the same title keeps the speed it plays at.
+    if (!identical(item, _lastPlayedItem)) _speedDecided = false;
     if (changedItem) {
       _secondarySubtitleStreamIndex = null;
-      _secondarySubtitleDelaySeconds = 0;
+      final playedDelaySession = _playedSubtitleDelaySessionId;
+      if (playedDelaySession != null &&
+          _isSameSeries(_lastPlayedItem, item) &&
+          _subtitleDelaySeconds.abs() <= heldSubtitleDelayMaxSeconds) {
+        // The viewer's delays hold from one episode to the next.
+        _subtitleDelaySessionId = playedDelaySession;
+        if (_secondarySubtitleDelaySeconds.abs() > heldSubtitleDelayMaxSeconds) {
+          _secondarySubtitleDelaySeconds = 0;
+        }
+      } else {
+        // Never a number already used, or a later title would inherit the
+        // delay of an earlier one.
+        _startSubtitleDelaySession();
+        _secondarySubtitleDelaySeconds = 0;
+      }
     }
+    if (_playedSubtitleDelaySessionId != _subtitleDelaySessionId) {
+      _forgetSubtitleDelay();
+    }
+    _playedSubtitleDelaySessionId = _subtitleDelaySessionId;
     final appliedOverrides = _applyPendingItemOverridesIfNeeded(itemId);
     if (!appliedOverrides && changedItem) {
       _translateTrackSelectionsForNewItem(item);
@@ -2770,11 +2849,7 @@ class PlaybackManager implements AudioOwnable {
           }
         }
       } else if (_lastExplicitSubtitleLanguage != null) {
-        final matchedIdx = _matchStreamIndexByLanguage(
-          resolution.mediaStreams,
-          _lastExplicitSubtitleLanguage,
-          'Subtitle',
-        );
+        final matchedIdx = _matchExplicitSubtitle(resolution.mediaStreams);
         if (matchedIdx != null && _subtitleStreamIndex != matchedIdx) {
           _subtitleStreamIndex = matchedIdx;
           if (resolution.playMethod == StreamPlayMethod.transcode) {
@@ -2841,7 +2916,7 @@ class PlaybackManager implements AudioOwnable {
     if (_subtitleStreamIndex != null && _subtitleSelectionExplicit) {
       if (_subtitleStreamIndex == -1) {
         _lastExplicitSubtitleEnabled = false;
-        _lastExplicitSubtitleLanguage = null;
+        _forgetExplicitSubtitle();
       } else {
         _lastExplicitSubtitleEnabled = true;
         final subtitleStreams = resolution.mediaStreams.where((s) => s['Type'] == 'Subtitle').toList();
@@ -2850,7 +2925,7 @@ class PlaybackManager implements AudioOwnable {
           orElse: () => const <String, dynamic>{},
         );
         if (stream.isNotEmpty) {
-          _lastExplicitSubtitleLanguage = _extractLanguage(stream);
+          _rememberExplicitSubtitle(stream, subtitleStreams);
         }
       }
     }
@@ -2978,6 +3053,22 @@ class PlaybackManager implements AudioOwnable {
       if (sessionToken != _playbackSessionToken) {
         _cleanupPreemptedSession(item, resolution, startPosition);
         return;
+      }
+      if (!_speedDecided) {
+        _speedDecided = true;
+        final speed = playbackSpeedSelector?.call(item);
+        if (speed != null && speed != _backend!.playbackSpeed) {
+          try {
+            await setPlaybackSpeed(speed);
+          } catch (error) {
+            // The item plays either way, only not at that speed.
+            _diagnosticLogger?.call('Playback speed not applied: $error');
+          }
+          if (sessionToken != _playbackSessionToken) {
+            _cleanupPreemptedSession(item, resolution, startPosition);
+            return;
+          }
+        }
       }
       await _syncBackendRepeatModeIfSupported();
       if (sessionToken != _playbackSessionToken) {
@@ -3980,11 +4071,11 @@ class PlaybackManager implements AudioOwnable {
           orElse: () => const <String, dynamic>{},
         );
         if (selectedStream.isNotEmpty) {
-          _lastExplicitSubtitleLanguage = _extractLanguage(selectedStream);
+          _rememberExplicitSubtitle(selectedStream, streams);
         }
       }
     } else {
-      _lastExplicitSubtitleLanguage = null;
+      _forgetExplicitSubtitle();
     }
 
     await _applySubtitleRendererModeForStream(streamIndex);
@@ -3995,6 +4086,17 @@ class PlaybackManager implements AudioOwnable {
     // the list first and carries the index into it.
     if (refreshStreams && !_isOfflinePlayback) {
       await _reResolveAtCurrentPosition();
+      // Told again now that the list carries the track: before, there was
+      // nothing to recognise it by for the next episode.
+      if (userInitiated &&
+          currentItem != null &&
+          identical(queueService.currentItem, currentItem) &&
+          _subtitleStreamIndex == streamIndex) {
+        onSubtitleTrackSelected?.call(
+          MediaStreamResolver.extractItemId(currentItem),
+          streamIndex,
+        );
+      }
       return;
     }
 
@@ -4076,7 +4178,7 @@ class PlaybackManager implements AudioOwnable {
     final previousWasBurned = _subtitleIsBurnedIntoVideo(_subtitleStreamIndex);
     _subtitleStreamIndex = -1;
     _lastExplicitSubtitleEnabled = false;
-    _lastExplicitSubtitleLanguage = null;
+    _forgetExplicitSubtitle();
 
     final currentItem = queueService.currentItem;
     if (currentItem != null) {
@@ -4479,7 +4581,7 @@ class PlaybackManager implements AudioOwnable {
     _lastExplicitAudioLanguage = null;
     _lastExplicitAudioIndex = null;
     _lastExplicitAudioTitle = null;
-    _lastExplicitSubtitleLanguage = null;
+    _forgetExplicitSubtitle();
     _lastExplicitSubtitleEnabled = null;
     _audioStreamIndex = null;
     _subtitleStreamIndex = null;
@@ -4550,7 +4652,7 @@ class PlaybackManager implements AudioOwnable {
     final existingStop = _stopInFlight;
     if (existingStop != null) {
       await existingStop;
-      if (!preserveSubtitleDelay) _subtitleDelaySessionId++;
+      if (!preserveSubtitleDelay) _startSubtitleDelaySession();
       return false;
     }
 
@@ -4567,7 +4669,7 @@ class PlaybackManager implements AudioOwnable {
         'releaseServerResources=$releaseServerResources '
         'position=${_lastKnownPosition.inMilliseconds}ms',
       );
-      if (!preserveSubtitleDelay) _subtitleDelaySessionId++;
+      if (!preserveSubtitleDelay) _startSubtitleDelaySession();
       _deferredStartPosition = Duration.zero;
       _deferPlaybackToExternalPlayer = false;
       _endLiveStallWatch();
@@ -4754,6 +4856,53 @@ class PlaybackManager implements AudioOwnable {
     return const [];
   }
 
+  void _rememberExplicitSubtitle(
+    Map<String, dynamic> stream,
+    List<Map<String, dynamic>> streams,
+  ) {
+    _lastExplicitSubtitleLanguage = _extractLanguage(stream);
+    _lastExplicitSubtitleStream = stream;
+    final ordinal = streams
+        .where((s) => _isSameKindOfSubtitle(s, stream))
+        .toList()
+        .indexWhere((s) => s['Index'] == stream['Index']);
+    _lastExplicitSubtitleOrdinal = ordinal < 0 ? 0 : ordinal;
+  }
+
+  void _forgetExplicitSubtitle() {
+    _lastExplicitSubtitleLanguage = null;
+    _lastExplicitSubtitleStream = null;
+    _lastExplicitSubtitleOrdinal = 0;
+  }
+
+  /// The track of [streams] closest to the subtitles the viewer picked: the
+  /// same name, else the same kind (full, forced, hearing impaired) at the
+  /// same place, else anything in that language.
+  int? _matchExplicitSubtitle(List<Map<String, dynamic>> streams) {
+    final language = _lastExplicitSubtitleLanguage;
+    final picked = _lastExplicitSubtitleStream;
+    if (picked != null) {
+      final title = _extractTrackTitle(picked)?.trim().toLowerCase();
+      final sameKind = streams
+          .where((s) => _isSameKindOfSubtitle(s, picked))
+          .toList();
+      if (sameKind.isNotEmpty) {
+        final at = _lastExplicitSubtitleOrdinal;
+        final atPlace = sameKind[at < sameKind.length ? at : 0];
+        final named = sameKind.where(
+          (s) =>
+              title != null &&
+              _extractTrackTitle(s)?.trim().toLowerCase() == title,
+        );
+        return (named.isEmpty || named.contains(atPlace)
+                ? atPlace
+                : named.first)['Index']
+            as int?;
+      }
+    }
+    return _matchStreamIndexByLanguage(streams, language, 'Subtitle');
+  }
+
   void _translateTrackSelectionsForNewItem(dynamic item) {
     final newStreams = _extractMediaStreams(item);
     if (newStreams.isEmpty) {
@@ -4781,11 +4930,7 @@ class PlaybackManager implements AudioOwnable {
     if (_lastExplicitSubtitleEnabled == false) {
       _subtitleStreamIndex = -1;
     } else if (_lastExplicitSubtitleLanguage != null) {
-      _subtitleStreamIndex = _matchStreamIndexByLanguage(
-        newStreams,
-        _lastExplicitSubtitleLanguage,
-        'Subtitle',
-      );
+      _subtitleStreamIndex = _matchExplicitSubtitle(newStreams);
     } else {
       _subtitleStreamIndex = null;
     }
@@ -4945,6 +5090,15 @@ bool _languagesMatch(Map? stream, String? targetLanguage) {
   return iso3Candidate.isNotEmpty && iso3Candidate == iso3Target;
 }
 
+/// Whether [a] and [b] are subtitles in the same language and of the same
+/// kind: full, forced or for the hearing impaired.
+bool _isSameKindOfSubtitle(Map a, Map b) =>
+    a['Type'] == 'Subtitle' &&
+    b['Type'] == 'Subtitle' &&
+    _languagesMatch(a, _extractLanguage(b)) &&
+    (a['IsForced'] == true) == (b['IsForced'] == true) &&
+    (a['IsHearingImpaired'] == true) == (b['IsHearingImpaired'] == true);
+
 int? _matchStreamIndexByLanguage(
   List<Map<String, dynamic>> streams,
   String? lang,
@@ -4953,20 +5107,27 @@ int? _matchStreamIndexByLanguage(
   String? preferredTitle,
 }) {
   final candidates = streams.where((s) => s['Type'] == type).toList();
-  // Tier 1: exact index that also language-matches.
-  if (preferredIndex != null) {
-    final i = candidates.indexWhere(
-      (s) => s['Index'] == preferredIndex && _languagesMatch(s, lang),
-    );
-    if (i >= 0) return candidates[i]['Index'] as int?;
-  }
-  // Tier 2: same track name that language-matches (handles track-number shifts).
+  // Tier 1: same track name that language-matches, the one still in its place
+  // when several carry it. The place alone isn't enough to go first: two
+  // French dubs often swap theirs from one episode to the next.
   if (preferredTitle != null && preferredTitle.isNotEmpty) {
     final normTitle = preferredTitle.trim().toLowerCase();
-    final i = candidates.indexWhere(
+    final named = candidates.where(
       (s) =>
           _languagesMatch(s, lang) &&
           _extractTrackTitle(s)?.trim().toLowerCase() == normTitle,
+    );
+    if (named.isNotEmpty) {
+      return named.firstWhere(
+        (s) => s['Index'] == preferredIndex,
+        orElse: () => named.first,
+      )['Index'] as int?;
+    }
+  }
+  // Tier 2: same index that also language-matches.
+  if (preferredIndex != null) {
+    final i = candidates.indexWhere(
+      (s) => s['Index'] == preferredIndex && _languagesMatch(s, lang),
     );
     if (i >= 0) return candidates[i]['Index'] as int?;
   }

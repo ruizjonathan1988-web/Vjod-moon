@@ -153,6 +153,20 @@ void main() {
     expect(rows.single.items.last.seerrStatus, isNull);
   });
 
+  test('a request dropped since the row was read no longer shows', () {
+    final rows = tidyHomeRows(
+      [
+        row('gems', HomeRowType.pluginDynamic, [
+          seerr('5', status: SeerrMediaStatus.pending),
+          seerr('6', status: SeerrMediaStatus.available),
+        ]),
+      ],
+      unrequestedKeys: const {'movie:5', 'movie:6'},
+    );
+    expect(rows.single.items.first.seerrStatus, isNull);
+    expect(rows.single.items.last.seerrStatus, SeerrMediaStatus.available);
+  });
+
   test('a status Seerr already gave is kept', () {
     final rows = tidyHomeRows(
       [

@@ -53,6 +53,10 @@ class BoundedNetworkImage extends StatelessWidget {
   /// [fadeInDuration] and [onLoadFinished].
   final double blurSigma;
 
+  /// Un voile posé par le dessin de l'image lui-même : une couche de moins
+  /// qu'un calque de couleur par-dessus. Sans effet avec [blurSigma].
+  final Color? tint;
+
   const BoundedNetworkImage({
     super.key,
     required this.imageUrl,
@@ -69,6 +73,7 @@ class BoundedNetworkImage extends StatelessWidget {
     this.memCacheWidth,
     this.priority = ImageFetchPriority.normal,
     this.blurSigma = 0,
+    this.tint,
   });
 
   /// The decoded pixel width upstream uses for every bounded image: the painted
@@ -153,6 +158,8 @@ class BoundedNetworkImage extends StatelessWidget {
         image: bounded,
         fit: fit,
         alignment: alignment,
+        color: tint,
+        colorBlendMode: BlendMode.srcATop,
         frameBuilder: onLoadFinished == null
             ? null
             : (context, child, frame, wasSynchronouslyLoaded) {
@@ -176,7 +183,12 @@ class BoundedNetworkImage extends StatelessWidget {
       cacheManager: cacheManager,
       fit: fit,
       alignment: alignment,
+      color: tint,
+      colorBlendMode: BlendMode.srcATop,
       fadeInDuration: fadeInDuration,
+      // The default fades the empty placeholder out for a whole second: nobody
+      // sees it, but each frame redraws the screen for every poster landing.
+      fadeOutDuration: Duration.zero,
       memCacheWidth: decodeWidth,
       memCacheHeight: decodeHeight,
       imageBuilder: onLoadFinished == null
@@ -186,7 +198,13 @@ class BoundedNetworkImage extends StatelessWidget {
               // CachedNetworkImage hands this builder the unwrapped provider,
               // so memCacheWidth above never reaches it and the bound has to
               // be applied again or the decode runs at the full source size.
-              return Image(image: bounded, fit: fit, alignment: alignment);
+              return Image(
+                image: bounded,
+                fit: fit,
+                alignment: alignment,
+                color: tint,
+                colorBlendMode: BlendMode.srcATop,
+              );
             },
       errorWidget: errorBuilder == null && onLoadFinished == null
           ? null

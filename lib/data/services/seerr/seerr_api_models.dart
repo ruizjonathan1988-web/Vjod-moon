@@ -69,6 +69,9 @@ class SeerrRequest {
       _$SeerrRequestFromJson(json);
 
   Map<String, dynamic> toJson() => _$SeerrRequestToJson(this);
+
+  /// Waiting for an answer, or approved and on its way.
+  bool get isUnderWay => status == statusPending || status == statusApproved;
 }
 
 @JsonSerializable()

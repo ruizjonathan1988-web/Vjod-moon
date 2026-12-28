@@ -284,6 +284,11 @@ flutter:
     # pubspec the one place the beta number is written.
     - pubspec.yaml
     - assets/images/
+    - assets/explorer/
+    - assets/halos/
+    - assets/coques/
+    - assets/consoles/
+    - assets/vides/
     - assets/sounds/
     - assets/icons/
     - assets/icons/ratings/

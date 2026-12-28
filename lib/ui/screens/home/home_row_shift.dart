@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/animation.dart';
 import 'package:flutter/foundation.dart';
 
@@ -167,3 +169,56 @@ double? homeOffsetKeepingRow({
   final target = offset + moved;
   return target < 0.0 ? 0.0 : target;
 }
+
+/// Whether the rows leave the pinned info band an empty room above them.
+///
+/// Under VJOD's banner that room was a hole in the middle of Home, as the
+/// banner ends well above the foot of a tall window. The band is drawn over
+/// the foot of the banner instead. With a [remote] the banner fills the
+/// screen: the hole is never seen, and the room keeps the first row clear of
+/// the banner. So does a banner too short to hold the band: it could never
+/// come back from under it.
+bool homeKeepsInfoRoom({
+  required bool underVjodBar,
+  required bool remote,
+  required double barHeight,
+  required double bandBottom,
+  required double transition,
+}) => !underVjodBar || remote || barHeight <= bandBottom + transition;
+
+/// Scrolled up past this, the info band makes way for the banner again.
+///
+/// Without room of its own, the band already shows once the first row is
+/// right under it, before the banner has left the screen.
+double homeInfoCollapseOffset({
+  required double barHeight,
+  required double bandBottom,
+  required bool keepsRoom,
+  required double transition,
+}) => (barHeight - (keepsRoom ? 0.0 : bandBottom) - transition / 2).clamp(
+  0.0,
+  double.infinity,
+);
+
+/// The place a row takes in the list: the [estimated] one, unless its header
+/// and what it holds need more. Too short, the row ran over the next one.
+double homeRowExtentFor({
+  required double estimated,
+  required double needed,
+}) => math.max(estimated, needed);
+
+/// The air above a row, [wanted] at most: never what its content [needed].
+double homeRowTopAir({
+  required double wanted,
+  required double extent,
+  required double needed,
+}) => math.max(0.0, math.min(wanted, extent - needed));
+
+/// The air on each side of the row in use, [wanted] at most: the row's place
+/// does not grow with it, so it only takes what [topAir] and the content leave.
+double homeRowFocusAir({
+  required double wanted,
+  required double extent,
+  required double topAir,
+  required double needed,
+}) => math.max(0.0, math.min(wanted, (extent - topAir - needed) / 2));

@@ -1,9 +1,21 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
+import 'package:moonfin/data/models/series_track_preference.dart';
 import 'package:moonfin/data/services/vjod/iptv_progress.dart';
+import 'package:moonfin/data/services/vjod/iptv_subtitles.dart';
+import 'package:moonfin/data/services/vjod/ma_tv.dart';
+import 'package:moonfin/data/services/vjod/series_choices.dart';
+import 'package:moonfin/data/services/vjod/tv_sources.dart';
+import 'package:moonfin/data/services/vjod/xtream_catalog.dart';
 import 'package:moonfin/ui/screens/vjod/provider_player_screen.dart';
+import 'package:moonfin/ui/screens/vjod/vod_engine.dart';
+import 'package:moonfin/util/vjod_player_extras.dart';
 
 import '../util/provider_player_harness.dart';
 
@@ -29,8 +41,10 @@ void main() {
   }
 
   Future<void> openMenu(WidgetTester tester, IconData icon) async {
-    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
-    await h.settle(tester);
+    if (find.byIcon(icon).evaluate().isEmpty) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await h.settle(tester);
+    }
     await tester.tap(find.byIcon(icon));
     await h.settle(tester);
   }
@@ -101,6 +115,138 @@ void main() {
     await h.settle(tester, 12);
     expect(engine().opened.single.url, 'https://exemple.test/ep/9-2.mkv');
     expect(tester.widget<ProviderPlayerScreen>(find.byType(ProviderPlayerScreen)).watch?.id, 's2');
+    await h.leave(tester);
+  });
+
+  const french = VodTrack('1', 'fre', 'VF');
+  const english = VodTrack('2', 'eng', 'VO');
+  const forced = VodTrack('3', 'fre', 'Forcés');
+  const full = VodTrack('4', 'fre', 'Complets');
+
+  testWidgets('l\'épisode suivant garde le son, les sous-titres, la vitesse et le décalage', (tester) async {
+    await episode(tester);
+    engine()
+      ..audio = [french, english]
+      ..subtitles = [forced, full]
+      ..tracks();
+    await tester.pump();
+    await openMenu(tester, Icons.audiotrack_outlined);
+    await tester.tap(find.text('Anglais · VO'));
+    await h.settle(tester);
+    await openMenu(tester, Icons.subtitles_outlined);
+    await tester.tap(find.text('Français · Complets'));
+    await h.settle(tester);
+    await openMenu(tester, Icons.subtitles_outlined);
+    await tester.tap(find.text('Caler les sous-titres'));
+    await h.settle(tester);
+    await tester.tap(find.text('+1 s'));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await h.settle(tester);
+    if (find.text('1x').evaluate().isEmpty) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await h.settle(tester);
+    }
+    await tester.tap(find.text('1x'));
+    await h.settle(tester);
+    await tester.tap(find.text(speedLabel(1.25)));
+    await h.settle(tester);
+    await h.play(tester, _m(44, 22), _m(44, 26));
+    await tester.pump(const Duration(seconds: 7)); // Les boutons s'effacent.
+    await tester.pump();
+    await tester.tap(find.textContaining('Lire ('));
+    await h.settle(tester, 12);
+    expect(FakeVodEngine.made, hasLength(2));
+    FakeVodEngine.log.clear();
+    // L'épisode 2 range ses pistes dans un autre ordre.
+    engine()
+      ..audio = [const VodTrack('1', 'eng', 'VO'), const VodTrack('2', 'fre', 'VF')]
+      ..audioId = '2'
+      ..subtitles = [const VodTrack('3', 'fre', 'Complets'), const VodTrack('4', 'fre', 'Forcés')]
+      ..show(_episode);
+    await tester.pump();
+    engine().tracks();
+    await tester.pump();
+    expect(engine().audioId, '1');
+    expect(engine().subtitleId, '3');
+    expect(FakeVodEngine.log, containsAll(['speed 1.25', 'delay 1.0']));
+    await h.leave(tester);
+
+    // Un film ouvert ensuite repart de zéro.
+    FakeVodEngine.log.clear();
+    await h.open(tester, fakeFilmUrl, watch: fakeFilm);
+    engine().show(_two);
+    await tester.pump();
+    expect(FakeVodEngine.log, containsAll(['speed 1.0', 'delay 0.0']));
+    await h.leave(tester);
+  });
+
+  testWidgets('un choix fait sur le serveur vaut pour l\'épisode lu par l\'IPTV', (tester) async {
+    final keys = SeriesChoices.keys(name: 'Série');
+    SeriesChoices.instance
+      ..rememberAudio(keys, const SeriesTrackPreference(language: 'eng', title: 'English 5.1'))
+      ..rememberSubtitles(keys, const SeriesTrackPreference(language: 'fra', title: 'fr', forced: false))
+      ..rememberSpeed(keys, 1.5);
+    await episode(tester);
+    engine()
+      ..audio = [french, english]
+      ..subtitles = [forced, full]
+      ..tracks();
+    await tester.pump();
+    expect(engine().audioId, '2');
+    expect(engine().subtitleId, '4');
+    expect(FakeVodEngine.log, contains('speed 1.5'));
+    await h.leave(tester);
+  });
+
+  testWidgets('sous-titres coupés sur le serveur : l\'IPTV ne garde pas un vieux choix', (tester) async {
+    await episode(tester);
+    const unnamed = VodTrack('9', '', '');
+    engine()
+      ..audio = [english]
+      ..subtitles = [unnamed]
+      ..tracks();
+    await tester.pump();
+    await openMenu(tester, Icons.subtitles_outlined);
+    await tester.tap(find.text('Sous-titres 1'));
+    await h.settle(tester);
+    expect(engine().subtitleId, '9');
+    await h.leave(tester);
+    SeriesChoices.instance.rememberSubtitlesFor('id', 'Série', SeriesTrackPreference.none);
+    await h.open(tester, 'https://exemple.test/ep/1-2.mkv', watch: fakeEpisodeWatch(2));
+    engine()
+      ..audio = [english]
+      ..subtitles = [unnamed]
+      ..subtitleId = '9'
+      ..show(_episode);
+    engine().tracks();
+    await tester.pump();
+    expect(engine().subtitleId, isNull);
+    await h.leave(tester);
+  });
+
+  testWidgets('sous-titres désactivés à la main : ils le restent à l\'épisode suivant', (tester) async {
+    await episode(tester);
+    engine()
+      ..audio = [english]
+      ..subtitles = [full]
+      ..subtitleId = '4'
+      ..tracks();
+    await tester.pump();
+    await openMenu(tester, Icons.subtitles_outlined);
+    await tester.tap(find.text('Désactivés'));
+    await h.settle(tester);
+    await h.leave(tester);
+    // Quitté, puis l'épisode suivant ouvert depuis la fiche.
+    await h.open(tester, 'https://exemple.test/ep/1-2.mkv', watch: fakeEpisodeWatch(2));
+    engine()
+      ..audio = [english]
+      ..subtitles = [full]
+      ..subtitleId = '4'
+      ..show(_episode);
+    engine().tracks();
+    await tester.pump();
+    expect(engine().subtitleId, isNull);
     await h.leave(tester);
   });
 
@@ -185,14 +331,23 @@ void main() {
 
   testWidgets('vitesse et décalage des sous-titres : remis à chaque ouverture', (tester) async {
     await film(tester);
+    engine()
+      ..subtitles = [const VodTrack('3', 'fre', 'Complets')]
+      ..subtitleId = '3'
+      ..tracks();
+    await tester.pump();
     await openMenu(tester, Icons.subtitles_outlined);
-    await tester.scrollUntilVisible(find.textContaining('Décalage'), 100, scrollable: find.byType(Scrollable).last);
-    await tester.tap(find.textContaining('Décalage'));
+    await tester.tap(find.text('Caler les sous-titres'));
     await h.settle(tester);
+    // Rattraper une minute, sans que la barre se referme.
+    for (var i = 0; i < 6; i++) {
+      await tester.tap(find.text('+10 s'));
+      await tester.pump();
+    }
     FakeVodEngine.log.clear();
     engine().show(_two);
     await tester.pump();
-    expect(FakeVodEngine.log, containsAll(['delay 0.5', 'speed 1.0']));
+    expect(FakeVodEngine.log, containsAll(['delay 60.0', 'speed 1.0']));
     await tester.tapAt(const Offset(5, 5));
     await h.settle(tester);
     await h.leave(tester);
@@ -404,5 +559,130 @@ void main() {
       expect(find.byType(ProviderPlayerScreen), findsNothing);
       await tester.pump(const Duration(seconds: 10));
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
+
+  testWidgets('un sous-titre téléchargé se cale sur la réplique, et le suivant repart de zéro', (tester) async {
+    final asked = <String>[];
+    ProviderPlayerScreen.subtitlesForTest = IptvSubtitles(
+      maTv: MaTvClient(server: const TvSourcesServer(url: 'https://h.example', key: 'K')),
+      httpClient: MockClient((r) async {
+        asked.add(r.url.path.split('/').last);
+        return http.Response(
+          jsonEncode({'srt': '1\n00:19:00,000 --> 00:19:03,000\nBonjour\n', 'pick': asked.length, 'more': true}),
+          200,
+        );
+      }),
+    );
+    await film(tester);
+    await openMenu(tester, Icons.subtitles_outlined);
+    expect(asked, ['subs_warm']);
+    expect(find.text('Caler les sous-titres'), findsNothing);
+    await tester.tap(find.text('Français'));
+    await h.settle(tester);
+    expect(asked, ['subs_warm', 'subs']);
+    // Le message du bas s'en va.
+    await tester.pump(const Duration(seconds: 5));
+    await h.settle(tester);
+
+    await openMenu(tester, Icons.subtitles_outlined);
+    await tester.tap(find.text('Caler les sous-titres'));
+    await h.settle(tester);
+    engine().setPlaying(false);
+    await tester.pump();
+    await tester.tap(find.text('Caler sur une réplique'));
+    await h.settle(tester);
+    await tester.tap(find.text('Bonjour'));
+    await h.settle(tester);
+    expect(find.textContaining(RegExp(r'^\+6[1-3],\d s$')), findsOneWidget);
+    // Le moteur n'en sait rien : il rouvrirait le film.
+    expect(FakeVodEngine.log.where((l) => l.startsWith('delay') && l != 'delay 0.0'), isEmpty);
+    // Calée, la réplique est à l'image.
+    expect(find.text('Bonjour'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await h.settle(tester);
+
+    await openMenu(tester, Icons.subtitles_outlined);
+    await tester.tap(find.text('Essayer un autre sous-titre'));
+    await h.settle(tester);
+    await tester.pump(const Duration(seconds: 5));
+    await h.settle(tester);
+    await openMenu(tester, Icons.subtitles_outlined);
+    expect(find.text('Décalage : Aucun'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await h.settle(tester);
+    await h.leave(tester);
+  });
+
+  testWidgets('autre version : le sous-titre téléchargé reste, son décalage non', (tester) async {
+    h.catalog.copies = [fakeCopy('f1'), fakeCopy('f2', tag: 'EN')];
+    ProviderPlayerScreen.subtitlesForTest = IptvSubtitles(
+      maTv: MaTvClient(server: const TvSourcesServer(url: 'https://h.example', key: 'K')),
+      httpClient: MockClient((_) async => http.Response(
+        jsonEncode({'srt': '1\n00:19:00,000 --> 00:19:03,000\nBonjour\n', 'pick': 0, 'more': false}),
+        200,
+      )),
+    );
+    await film(tester);
+    await openMenu(tester, Icons.subtitles_outlined);
+    await tester.tap(find.text('Français'));
+    await h.settle(tester);
+    await tester.pump(const Duration(seconds: 5));
+    await h.settle(tester);
+    await openMenu(tester, Icons.subtitles_outlined);
+    await tester.tap(find.text('Caler les sous-titres'));
+    await h.settle(tester);
+    await tester.tap(find.text('+10 s'));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await h.settle(tester);
+
+    await openMenu(tester, Icons.video_library_outlined);
+    await tester.pump(const Duration(seconds: 2));
+    await h.settle(tester);
+    await tester.tap(find.textContaining('Anglais').last);
+    await h.settle(tester);
+    expect(find.textContaining('repart de zéro'), findsOneWidget);
+    engine().show(_two);
+    await tester.pump(const Duration(seconds: 5));
+    await h.settle(tester);
+    await openMenu(tester, Icons.subtitles_outlined);
+    expect(find.text('Décalage : Aucun'), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await h.settle(tester);
+    await h.leave(tester);
+  });
+
+  testWidgets('qualité baissée toute seule : la barre de calage se ferme et le décalage repart de zéro', (tester) async {
+    h.catalog.copies = [
+      XtreamTitle.fromMaTv({
+        'kind': 'movie', 'id': 'f1', 'name': 'Film', 'tag': 'FR', 'tmdb': '42',
+        'qualities': ['4K', '1080p', '720p', 'SD'],
+      }),
+    ];
+    await film(tester);
+    engine()
+      ..subtitles = [const VodTrack('3', 'fre', 'Complets')]
+      ..subtitleId = '3'
+      ..tracks();
+    await tester.pump();
+    await openMenu(tester, Icons.subtitles_outlined);
+    await tester.tap(find.text('Caler les sous-titres'));
+    await h.settle(tester);
+    await tester.tap(find.text('+10 s'));
+    await tester.pump();
+    final opened = engine().opened.length;
+    engine().buffer(true);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 36));
+    await h.settle(tester);
+    expect(engine().opened, hasLength(opened + 1));
+    expect(find.text('+10 s'), findsNothing);
+    expect(find.textContaining('repart de zéro'), findsOneWidget);
+    FakeVodEngine.log.clear();
+    engine().show(_two);
+    await tester.pump();
+    expect(FakeVodEngine.log, contains('delay 0.0'));
+    await h.leave(tester);
   });
 }

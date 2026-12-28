@@ -7,6 +7,7 @@ import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:moonfin/auth/repositories/session_repository.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
 import 'package:moonfin/data/services/home_highlights.dart';
+import 'package:moonfin/data/services/seerr/for_you_service.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -32,6 +33,7 @@ void main() {
   late SeerrRepository repo;
   late List<String> asked;
   late bool down;
+  late int requests;
 
   setUp(() async {
     // Le test parle à un vrai petit serveur, sur cette machine.
@@ -39,6 +41,7 @@ void main() {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     asked = [];
     down = false;
+    requests = 0;
     server.listen((request) {
       final path = request.uri.path;
       final Object body;
@@ -46,7 +49,9 @@ void main() {
         body = {'enabled': true, 'authenticated': true};
       } else {
         asked.add(path.split('/Api/').last);
-        body = path.contains('/tv/')
+        body = path.contains('/request')
+            ? {'id': ++requests, 'status': 2, 'type': 'movie'}
+            : path.contains('/tv/')
             ? {
                 'id': 7,
                 'name': 'Une série',
@@ -118,6 +123,24 @@ void main() {
     expect(card.name, 'Une série');
     expect(age.certification, '12');
     expect(asked, ['tv/7']);
+  });
+
+  test('demande annulée ou refusée : le titre n’est plus dit demandé', () async {
+    final known = ForYouService.instance..reset();
+    addTearDown(known.reset);
+    final hd = await repo.createRequest(mediaId: 1, mediaType: 'movie');
+    final uhd = await repo.createRequest(
+      mediaId: 1,
+      mediaType: 'movie',
+      is4k: true,
+    );
+    down = true;
+    await expectLater(repo.deleteRequest(hd.id), throwsA(anything));
+    down = false;
+    await repo.deleteRequest(hd.id);
+    expect(known.requestedKeys, {'movie:1'}, reason: 'la 4K tient encore');
+    await repo.declineRequest(uhd.id);
+    expect(known.requestedKeys, isEmpty);
   });
 
   test('une panne n’est pas gardée : l’âge est redemandé', () async {

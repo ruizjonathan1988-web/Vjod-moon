@@ -19,7 +19,9 @@ import 'marquee_text.dart';
 import 'media_badge.dart';
 import 'seerr/seerr_status_dot.dart';
 import '../mixins/focus_state_mixin.dart';
+import 'vjod/vjod_plank.dart';
 import 'vjod/vjod_source_color.dart';
+import 'vjod/vjod_title_kind.dart';
 
 class MediaCard extends StatefulWidget {
   /// How much a focused card grows. A card with a title grows from the bottom
@@ -139,6 +141,29 @@ class MediaCard extends StatefulWidget {
   /// movies, which have no series to inherit a verdict from.
   final String? animeMarkerItemId;
 
+  /// L'habit de VJOD : le cadre d'un film, le coffret d'une série, la coque
+  /// d'un jeu, et leur couleur une fois choisis. Null : la carte ordinaire.
+  final VjodTitleKind? kind;
+
+  /// La coque du jeu, à la place de l'affiche ([VjodTitleKind.game]).
+  final Widget? gameArt;
+
+  /// L'échelle de la tablette sous la carte ; zéro sans tablette.
+  final double plankScale;
+
+  /// Du bas de l'affiche au titre, au-dessus d'une tablette.
+  static double plankGap(double plankScale) => 24 * plankScale;
+
+  /// Ce qu'une rangée posée sur une tablette prend en plus.
+  static double plankRoom(double plankScale) =>
+      plankScale == 0 ? 0 : plankGap(plankScale) - _labelGap;
+
+  /// Le bord du cadre d'un film, autour de son affiche.
+  static const frameInset = 5.0;
+
+  /// Un titre habillé grandit comme dans son onglet.
+  static const dressedFocusScale = 1.04;
+
   /// Extra widgets layered over the poster image (inside its clip), e.g.
   /// format badges. Position each with [Positioned].
   final List<Widget> imageOverlays;
@@ -190,6 +215,9 @@ class MediaCard extends StatefulWidget {
     this.isGenreFallback = false,
     this.isBanner = false,
     this.animeMarkerItemId,
+    this.kind,
+    this.gameArt,
+    this.plankScale = 0,
   });
 
   /// The genre name grows with the card, so it reads well both on a poster
@@ -369,18 +397,22 @@ class _MediaCardState extends State<MediaCard> with FocusStateMixin {
       fontSize: MediaCard._titleFontSize(baseTextStyle),
       shadows: const [Shadow(blurRadius: 4, color: Colors.black54)],
     );
-    final subtitleStyle = baseTextStyle.copyWith(
-      color: subtitleColor,
-      shadows: const [Shadow(blurRadius: 4, color: Colors.black54)],
-    );
-    final textScaler = MediaQuery.textScalerOf(context);
-    final titleLineHeight = MediaCard._lineHeight(textScaler, titleStyle);
-    final subtitleLineHeight = MediaCard._lineHeight(textScaler, subtitleStyle);
     final externallyDriven = widget.externalIsFocused != null;
     final hasNodeFocus = widget.focusNode?.hasFocus ?? false;
     final effectiveFocused = externallyDriven
         ? (widget.externalIsFocused! || hovered)
         : (focused || hasNodeFocus);
+    final kind = widget.kind;
+    final labelGap = widget.plankScale > 0
+        ? MediaCard.plankGap(widget.plankScale)
+        : MediaCard._labelGap;
+    final subtitleStyle = baseTextStyle.copyWith(
+      color: kind != null && effectiveFocused ? kind.textColor : subtitleColor,
+      shadows: const [Shadow(blurRadius: 4, color: Colors.black54)],
+    );
+    final textScaler = MediaQuery.textScalerOf(context);
+    final titleLineHeight = MediaCard._lineHeight(textScaler, titleStyle);
+    final subtitleLineHeight = MediaCard._lineHeight(textScaler, subtitleStyle);
     final showMarquee = hovered || effectiveFocused;
     final cardActive =
         widget.cardFocusExpansion &&
@@ -411,7 +443,11 @@ class _MediaCardState extends State<MediaCard> with FocusStateMixin {
                 _withTvParallax(
                   active: cardActive,
                   child: AnimatedScale(
-                    scale: cardActive ? MediaCard.focusScale : 1.0,
+                    scale: !cardActive
+                        ? 1.0
+                        : kind != null
+                        ? MediaCard.dressedFocusScale
+                        : MediaCard.focusScale,
                     duration: navigationAnimationDuration,
                     curve: PlatformDetection.isAppleTV
                         ? Curves.easeOutCubic
@@ -445,6 +481,9 @@ class _MediaCardState extends State<MediaCard> with FocusStateMixin {
                       overlayOccupiesTopLeft: widget.overlayOccupiesTopLeft,
                       animeMarkerItemId: widget.animeMarkerItemId,
                       isGenreFallback: widget.isGenreFallback,
+                      kind: kind,
+                      gameArt: widget.gameArt,
+                      plankScale: widget.plankScale,
                     ),
                   ),
                 ),
@@ -467,7 +506,7 @@ class _MediaCardState extends State<MediaCard> with FocusStateMixin {
                   ],
                 ] else ...[
                   if (widget.title != null) ...[
-                    const SizedBox(height: MediaCard._labelGap),
+                    SizedBox(height: labelGap),
                     SizedBox(
                       height: titleLineHeight,
                       width: cardWidth,
@@ -708,6 +747,9 @@ class _CardImage extends StatelessWidget {
   final bool overlayOccupiesTopLeft;
   final bool isGenreFallback;
   final String? animeMarkerItemId;
+  final VjodTitleKind? kind;
+  final Widget? gameArt;
+  final double plankScale;
 
   const _CardImage({
     this.imageUrl,
@@ -735,6 +777,9 @@ class _CardImage extends StatelessWidget {
     this.overlayOccupiesTopLeft = false,
     this.isGenreFallback = false,
     this.animeMarkerItemId,
+    this.kind,
+    this.gameArt,
+    this.plankScale = 0,
   });
 
   /// How far the focus ring sits outside the artwork. The ring is 3px thick
@@ -746,8 +791,15 @@ class _CardImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = isCircular ? 999.0 : 8.0;
-    final showBorder = !suppressFocusBorder && (focused || hovered);
+    final lit = !suppressFocusBorder && (focused || hovered);
+    // Seule une affiche debout s'habille ; une image large ne prend que la
+    // lumière et la couleur de son contour.
+    final dress = aspectRatio < 1 ? kind : null;
+    final framed = dress == VjodTitleKind.film;
+    // Le film a son filet doré, le jeu le liseré de sa coque.
+    final showBorder = lit && (dress == null || dress == VjodTitleKind.series);
     final borderColor =
+        (dress == null ? kind?.color : null) ??
         focusColor ??
         (GlassFocusHalo.appleStyleActive
             ? Colors.white
@@ -780,169 +832,241 @@ class _CardImage extends StatelessWidget {
                 ),
               ),
             ),
-          ClipRRect(
-            borderRadius: isCircular
-                ? AppRadius.circular(radius)
-                : borders.cardRadius,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Container(
-                  color: (itemType == 'Network' || itemType == 'Studio')
-                      ? Theme.of(context).colorScheme.surfaceContainerHighest
-                      : (imageUrl != null
-                            ? Theme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerHighest
-                                  .withValues(alpha: 0.2)
-                            : Colors.transparent),
-                  padding: (itemType == 'Network' || itemType == 'Studio')
-                      ? const EdgeInsets.all(8.0)
-                      : EdgeInsets.zero,
-                  child: imageUrl != null
-                      ? Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            BoundedNetworkImage(
-                              imageUrl: imageUrl!,
-                              fit:
-                                  (itemType == 'Network' ||
-                                      itemType == 'Studio')
-                                  ? BoxFit.contain
-                                  : BoxFit.cover,
-                              fadeInDuration: Duration.zero,
-                              maxWidth: MediaCard.decodeMaxWidthFor(
-                                aspectRatio,
+          // Des clés fixes : la lumière vient et part sans recharger l'image.
+          // Une coque debout a la sienne, à sa taille.
+          if (kind != null && lit && dress != VjodTitleKind.game)
+            Positioned(
+              key: const ValueKey('halo'),
+              left: -VjodTitleHalo.reach,
+              top: -VjodTitleHalo.reach,
+              right: -VjodTitleHalo.reach,
+              bottom: -VjodTitleHalo.reach,
+              child: IgnorePointer(child: VjodTitleHalo(kind!)),
+            ),
+          if (dress == VjodTitleKind.series)
+            const Positioned(
+              key: ValueKey('tranches'),
+              top: 0,
+              right: -7,
+              bottom: 0,
+              child: VjodSpines(),
+            ),
+          if (framed)
+            const Positioned.fill(
+              key: ValueKey('cadre'),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  // Un bord, pas un fond : l'affiche le cacherait, et il
+                  // serait dessiné pour rien.
+                  border: Border.fromBorderSide(
+                    BorderSide(color: Color(0xFF2A2A30), width: MediaCard.frameInset),
+                  ),
+                ),
+              ),
+            ),
+          Positioned.fill(
+            key: const ValueKey('image'),
+            left: framed ? MediaCard.frameInset : 0,
+            top: framed ? MediaCard.frameInset : 0,
+            right: framed ? MediaCard.frameInset : 0,
+            bottom: framed ? MediaCard.frameInset : 0,
+            child: ClipRRect(
+              // Le liseré et la lumière d'une coque dépassent.
+              clipBehavior: dress == VjodTitleKind.game ? Clip.none : Clip.antiAlias,
+              borderRadius: isCircular
+                  ? AppRadius.circular(radius)
+                  : dress != null
+                  ? BorderRadius.zero
+                  : borders.cardRadius,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (kind == VjodTitleKind.game && gameArt != null)
+                    gameArt!
+                  else
+                    Container(
+                    color: (itemType == 'Network' || itemType == 'Studio')
+                        ? Theme.of(context).colorScheme.surfaceContainerHighest
+                        : (imageUrl != null
+                              ? Theme.of(context)
+                                    .colorScheme
+                                    .surfaceContainerHighest
+                                    .withValues(alpha: 0.2)
+                              : Colors.transparent),
+                    padding: (itemType == 'Network' || itemType == 'Studio')
+                        ? const EdgeInsets.all(8.0)
+                        : EdgeInsets.zero,
+                    child: imageUrl != null
+                        ? Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              BoundedNetworkImage(
+                                imageUrl: imageUrl!,
+                                tint: framed && !lit ? const Color(0x24000000) : null,
+                                fit:
+                                    (itemType == 'Network' ||
+                                        itemType == 'Studio')
+                                    ? BoxFit.contain
+                                    : BoxFit.cover,
+                                fadeInDuration: Duration.zero,
+                                maxWidth: MediaCard.decodeMaxWidthFor(
+                                  aspectRatio,
+                                ),
+                                errorBuilder: (_, _, _) => _PlaceholderIcon(
+                                  itemType: itemType,
+                                  title: title,
+                                ),
                               ),
-                              errorBuilder: (_, _, _) => _PlaceholderIcon(
-                                itemType: itemType,
-                                title: title,
-                              ),
-                            ),
-                            if (isGenreFallback) ...[
-                              Container(
-                                color: Colors.black.withValues(alpha: 0.45),
-                              ),
-                              if (title != null && title!.isNotEmpty)
-                                LayoutBuilder(
-                                  builder: (context, constraints) {
-                                    final fontSize =
-                                        MediaCard.genreLabelFontSize(
-                                          constraints.maxWidth,
-                                        );
-                                    return Center(
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(12.0),
-                                        child: FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          child: Text(
-                                            title!.toUpperCase(),
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                              fontSize: fontSize,
-                                              fontWeight: FontWeight.bold,
-                                              letterSpacing:
-                                                  MediaCard.genreLabelLetterSpacing(
-                                                    fontSize,
-                                                  ),
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .onSurface
-                                                  .withValues(alpha: 0.9),
+                              if (isGenreFallback) ...[
+                                Container(
+                                  color: Colors.black.withValues(alpha: 0.45),
+                                ),
+                                if (title != null && title!.isNotEmpty)
+                                  LayoutBuilder(
+                                    builder: (context, constraints) {
+                                      final fontSize =
+                                          MediaCard.genreLabelFontSize(
+                                            constraints.maxWidth,
+                                          );
+                                      return Center(
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(12.0),
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Text(
+                                              title!.toUpperCase(),
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                fontSize: fontSize,
+                                                fontWeight: FontWeight.bold,
+                                                letterSpacing:
+                                                    MediaCard.genreLabelLetterSpacing(
+                                                      fontSize,
+                                                    ),
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .onSurface
+                                                    .withValues(alpha: 0.9),
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    );
-                                  },
-                                ),
+                                      );
+                                    },
+                                  ),
+                              ],
                             ],
+                          )
+                        : _PlaceholderIcon(itemType: itemType, title: title),
+                  ),
+                    if (isFavorite ||
+                      _showSeerrMediaTypeBadge ||
+                      animeMarkerItemId != null)
+                    Positioned(
+                      top: overlayOccupiesTopLeft ? 32 : 6,
+                      left: 6,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (_showSeerrMediaTypeBadge) ...[
+                            SeerrMediaTypeBadge(mediaType: seerrMediaType),
+                            // Side by side the two tags cover each other on a
+                            // narrow poster, so the status goes under the type.
+                            if (_showSeerrStatusIndicator) ...[
+                              const SizedBox(height: 4),
+                              _statusTag(),
+                            ],
+                            if (animeMarkerItemId != null || isFavorite)
+                              const SizedBox(height: 4),
                           ],
-                        )
-                      : _PlaceholderIcon(itemType: itemType, title: title),
-                ),
-                if (isFavorite ||
-                    _showSeerrMediaTypeBadge ||
-                    animeMarkerItemId != null)
-                  Positioned(
-                    top: overlayOccupiesTopLeft ? 32 : 6,
-                    left: 6,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (_showSeerrMediaTypeBadge) ...[
-                          SeerrMediaTypeBadge(mediaType: seerrMediaType),
-                          // Side by side the two tags cover each other on a
-                          // narrow poster, so the status goes under the type.
-                          if (_showSeerrStatusIndicator) ...[
-                            const SizedBox(height: 4),
-                            _statusTag(),
-                          ],
-                          if (animeMarkerItemId != null || isFavorite)
-                            const SizedBox(height: 4),
+                          // The gap sits inside the pill rather than in a sibling
+                          // box, because the pill draws nothing until an audio
+                          // verdict resolves and an empty one must take no space.
+                          if (animeMarkerItemId != null)
+                            AnimeItemAudioBadge(
+                              itemId: animeMarkerItemId!,
+                              scale: 0.85,
+                              padding: isFavorite
+                                  ? const EdgeInsets.only(bottom: 4)
+                                  : EdgeInsets.zero,
+                            ),
+                          if (isFavorite)
+                            const MediaFavoriteBadge(size: 22),
                         ],
-                        // The gap sits inside the pill rather than in a sibling
-                        // box, because the pill draws nothing until an audio
-                        // verdict resolves and an empty one must take no space.
-                        if (animeMarkerItemId != null)
-                          AnimeItemAudioBadge(
-                            itemId: animeMarkerItemId!,
-                            scale: 0.85,
-                            padding: isFavorite
-                                ? const EdgeInsets.only(bottom: 4)
-                                : EdgeInsets.zero,
-                          ),
-                        if (isFavorite)
-                          const MediaFavoriteBadge(size: 22),
-                      ],
+                      ),
                     ),
-                  ),
-                if (_showSeerrStatusIndicator && !_showSeerrMediaTypeBadge)
-                  Positioned(
-                    top: 6,
-                    right: 6,
-                    child: _statusTag(),
-                  )
-                else if (!_showSeerrStatusIndicator && _showWatchedIndicator)
-                  Positioned(top: 6, right: 6, child: _buildWatchedIndicator()),
-                if (isProviderStream)
-                  Positioned(
-                    left: 6,
-                    bottom: playedPercentage != null && playedPercentage! > 0
-                        ? 16
-                        : 6,
-                    child: const ProviderStreamBadge(),
-                  ),
-                if (playedPercentage != null && playedPercentage! > 0)
-                  Positioned(
-                    left: 6,
-                    right: 6,
-                    bottom: 6,
-                    child: ClipRRect(
-                      borderRadius: AppRadius.circular(3),
-                      child: LinearProgressIndicator(
-                        value: playedPercentage! / 100,
-                        minHeight: 6,
-                        backgroundColor: AppColorScheme.scrim.withValues(
-                          alpha: 0.54,
-                        ),
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          AppColorScheme.accent,
+                  if (_showSeerrStatusIndicator && !_showSeerrMediaTypeBadge)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: _statusTag(),
+                    )
+                  else if (!_showSeerrStatusIndicator && _showWatchedIndicator)
+                    Positioned(top: 6, right: 6, child: _buildWatchedIndicator()),
+                  if (isProviderStream)
+                    Positioned(
+                      left: 6,
+                      bottom: playedPercentage != null && playedPercentage! > 0
+                          ? 16
+                          : 6,
+                      child: const ProviderStreamBadge(),
+                    ),
+                  if (playedPercentage != null && playedPercentage! > 0)
+                    Positioned(
+                      left: 6,
+                      right: 6,
+                      bottom: 6,
+                      child: ClipRRect(
+                        borderRadius: AppRadius.circular(3),
+                        child: LinearProgressIndicator(
+                          value: playedPercentage! / 100,
+                          minHeight: 6,
+                          backgroundColor: AppColorScheme.scrim.withValues(
+                            alpha: 0.54,
+                          ),
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            AppColorScheme.accent,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ...imageOverlays,
-              ],
+                  ...imageOverlays,
+                ],
+              ),
             ),
           ),
+          if (framed && lit)
+            const Positioned(
+              key: ValueKey('filet'),
+              left: MediaCard.frameInset,
+              top: MediaCard.frameInset,
+              right: MediaCard.frameInset,
+              bottom: MediaCard.frameInset,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border.fromBorderSide(BorderSide(color: Color(0xE0E8D2A8), width: 1.5)),
+                  ),
+                ),
+              ),
+            ),
+          if (kind != null && lit && plankScale > 0)
+            Positioned(
+              key: const ValueKey('reglette'),
+              left: 0,
+              right: 0,
+              bottom: -(VjodPlank.below + 3.5) * plankScale,
+              height: 3.5 * plankScale,
+              child: ColoredBox(color: Color.lerp(kind!.color, Colors.white, 0.18)!),
+            ),
           if (showBorder)
             Positioned(
               top: -_focusRingInset,
               bottom: -_focusRingInset,
               left: -_focusRingInset,
-              right: -_focusRingInset,
+              // Le coffret d'une série finit avec ses tranches.
+              right: -_focusRingInset - (dress == VjodTitleKind.series ? VjodSpines.width : 0),
               child: IgnorePointer(
                 child: Container(
                   decoration: BoxDecoration(

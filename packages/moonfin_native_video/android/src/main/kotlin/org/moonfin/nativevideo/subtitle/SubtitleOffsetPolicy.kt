@@ -2,8 +2,12 @@ package org.moonfin.nativevideo.subtitle
 
 // Kept free of Android and media3 imports so these run under plain JVM tests.
 
-/** The furthest the user can push subtitles either way. */
-internal const val MAX_MANUAL_SUBTITLE_DELAY_MS = 5000L
+/**
+ * The furthest the user can push subtitles either way. Ten minutes: a
+ * downloaded file made for another cut can be a whole minute off, or more.
+ * Matches subtitleDelayLimitSeconds on the Dart side.
+ */
+internal const val MAX_MANUAL_SUBTITLE_DELAY_MS = 600_000L
 
 private const val MIME_MEDIA3_CUES = "application/x-media3-cues"
 

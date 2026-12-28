@@ -9,6 +9,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/repositories/mdblist_repository.dart';
 import '../../../data/repositories/seerr_repository.dart';
+import '../../../data/services/seerr/for_you_service.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
 import '../../../data/viewmodels/seerr_discover_view_model.dart';
 import '../../../preference/preference_constants.dart';
@@ -132,6 +133,7 @@ class _SeerrDiscoverScreenState extends State<SeerrDiscoverScreen> {
   void initState() {
     super.initState();
     _prefs.addListener(_onPrefsChanged);
+    ForYouService.instance.requestedChanges.addListener(_onRequested);
     _initialFocusNode.addListener(_onInitialFocusNodeChanged);
     _initViewModel();
     if (_wantsInitialFocus) {
@@ -192,6 +194,7 @@ class _SeerrDiscoverScreenState extends State<SeerrDiscoverScreen> {
     }
     _viewModel?.removeListener(_onChanged);
     _prefs.removeListener(_onPrefsChanged);
+    ForYouService.instance.requestedChanges.removeListener(_onRequested);
     _initialFocusNode.removeListener(_onInitialFocusNodeChanged);
     _initialFocusNode.dispose();
     _loadingHoldFocusNode.dispose();
@@ -264,6 +267,10 @@ class _SeerrDiscoverScreenState extends State<SeerrDiscoverScreen> {
     _restoreNavbarToNormalPosition();
     NavigationLayout.focusNavbarNotifier.value?.call();
     return KeyEventResult.handled;
+  }
+
+  void _onRequested() {
+    if (mounted) setState(() {});
   }
 
   void _onPrefsChanged() {
@@ -722,7 +729,7 @@ class _SeerrDiscoverScreenState extends State<SeerrDiscoverScreen> {
             width: 130,
             aspectRatio: 2 / 3,
             seerrMediaType: item.mediaType,
-            seerrStatus: item.mediaInfo?.status,
+            seerrStatus: item.shownStatus,
             focusColor: focusColor,
             cardFocusExpansion: cardExpansion,
             suppressFocusGlow: suppressFocusGlow,
@@ -883,7 +890,7 @@ class _SeerrDiscoverScreenState extends State<SeerrDiscoverScreen> {
                 width: width,
                 aspectRatio: expanded ? 16 / 9 : 2 / 3,
                 seerrMediaType: item.mediaType,
-                seerrStatus: item.mediaInfo?.status,
+                seerrStatus: item.shownStatus,
                 focusColor: focusColor,
                 cardFocusExpansion: false,
                 suppressFocusGlow: suppressFocusGlow,

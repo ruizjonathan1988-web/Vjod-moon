@@ -101,6 +101,7 @@ void main() {
 
   group('RomM 2 — consoles', () {
     test('les dossiers RomM donnent les consoles de VJOD', () {
+      expect(rommSystemFor(fsSlug: 'sfam'), 'snes');
       expect(rommSystemFor(fsSlug: 'snes'), 'snes');
       expect(rommSystemFor(fsSlug: 'psx'), 'psx');
       expect(rommSystemFor(fsSlug: 'genesis'), 'segaMD');

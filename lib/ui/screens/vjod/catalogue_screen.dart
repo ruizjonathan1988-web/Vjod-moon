@@ -2,21 +2,26 @@
 // server's libraries only, and people took them for everything there is.
 // Now they show what is popular, each poster saying how to watch it (on the
 // server, at once from the IPTV provider, or to ask for), with a filter on
-// top. The server's full library, with its sorting, stays one press away.
+// top. « Sur le serveur » lists the server's whole library, with its sorting.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:moonfin_design/moonfin_design.dart';
+import 'package:server_core/server_core.dart' show MediaServerClient;
 
+import '../../../data/models/aggregated_item.dart';
 import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
+import '../../../data/services/seerr/for_you_service.dart';
 import '../../../data/services/vjod/catalogue_availability.dart';
 import '../../../data/services/vjod/direct_hub.dart';
 import '../../../data/services/vjod/ma_tv.dart';
 import '../../../data/services/vjod/ma_tv_replay.dart';
+import '../../../data/services/vjod/server_library.dart';
 import '../../../data/services/vjod/simple_mode.dart';
 import '../../../data/services/vjod/xtream_catalog.dart' show XtreamCatalog;
 import '../../../l10n/app_localizations.dart';
@@ -28,9 +33,12 @@ import '../../../util/vjod_text.dart';
 import '../../../util/while_seen.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
-import '../../widgets/offline_aware_image.dart';
 import '../../widgets/vjod/provider_play.dart';
+import '../../widgets/vjod/vjod_action_sheet.dart';
+import '../../widgets/vjod/vjod_shelf.dart';
+import '../../widgets/vjod/vjod_sources_panel.dart' show VjodFicheGlow;
 import '../../widgets/vjod/vjod_card_lines.dart';
+import '../../widgets/vjod/vjod_empty.dart';
 import '../../widgets/vjod/vjod_retry.dart';
 import '../../widgets/vjod/vjod_wide_card.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
@@ -41,6 +49,10 @@ import '../../navigation/tab_scroll_memory.dart';
 import '../../widgets/vjod/vjod_source_color.dart';
 
 const _tmdbPoster = 'https://image.tmdb.org/t/p/w342';
+
+/// Les filtres en vue : Tout, Sur le serveur, IPTV, et celui choisi dans
+/// « Plus ».
+List<int> cataloguePills(int selected) => [0, 1, 2, if (selected > 2) selected];
 
 class CatalogueScreen extends StatefulWidget {
   final bool isTv;
@@ -70,8 +82,10 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
 
   /// VJOD 5.33 : Films et Séries rangés pareil, avec deux filtres de plus.
   /// Shown: Tout, Sur le serveur, IPTV, Télé et replay, Bientôt, À demander.
+  static const _serverFilter = 1;
   static const _tvFilter = 3;
   static const _soonFilter = 4;
+  static const _askFilter = 5;
 
   /// What [catalogueFilterKeeps] understands (0 all, 1 server, 2 IPTV,
   /// 3 to ask for); the two new filters draw their own content.
@@ -108,6 +122,26 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   bool _upcomingLoading = false;
   bool _upcomingFailed = false;
 
+  // « Sur le serveur » : toute la bibliothèque, et non les seuls titres
+  // populaires déjà chargés.
+  List<AggregatedItem>? _library;
+  int _libraryTotal = 0;
+  int? _libraryNext;
+
+  /// Combien de titres du serveur ont été lus, et combien le contrôle parental
+  /// en cache.
+  int _libraryRead = 0;
+  int _libraryHidden = 0;
+  ServerLibrarySort _librarySort = ServerLibrarySort.recent;
+  bool _libraryFailed = false;
+
+  /// La lecture en cours, ou ratée, est celle de la suite.
+  bool _libraryMore = false;
+  bool _libraryLoading = false;
+
+  /// La dernière lecture demandée : une réponse plus ancienne est jetée.
+  int _libraryAsk = 0;
+
   // A weak device (old Fire TV) loads one page at a time: fewer posters to
   // fetch and decode at once.
   static bool get _light =>
@@ -123,7 +157,43 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   void _onIptvAnswers() {
     _iptvRedraw ??= Timer(const Duration(milliseconds: 900), () {
       _iptvRedraw = null;
-      if (mounted) setState(() {});
+      if (mounted) _regroup();
+    });
+  }
+
+  // Une sélection par film, et non par place : quand Ma TV répond, un film
+  // change de rangée et la télécommande doit rester sur lui, pas sur celui
+  // qui prend sa place.
+  // Le numéro TMDB, ou l'identifiant du serveur pour sa bibliothèque.
+  final Map<Object, FocusNode> _posters = {};
+
+  FocusNode _posterNode(Object id) =>
+      _posters[id] ??= FocusNode(debugLabel: 'affiche $id');
+
+  void _regroup() {
+    final held = [for (final n in _posters.values) if (n.hasFocus) n].firstOrNull;
+    final place = held?.rect.center;
+    setState(() {});
+    if (held == null || place == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      bool built(FocusNode n) => n.context?.mounted ?? false;
+      var kept = held;
+      if (!built(held)) {
+        // Partie trop loin pour exister : l'affiche qui a pris sa place.
+        final near = _posters.values.where(built).toList();
+        if (near.isEmpty) return;
+        double far(FocusNode n) => (n.rect.center - place).distanceSquared;
+        kept = near.reduce((a, b) => far(b) < far(a) ? b : a);
+      }
+      final at = kept.context!;
+      if (!kept.hasFocus) kept.requestFocus();
+      for (final policy in const [
+        ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      ]) {
+        unawaited(Scrollable.ensureVisible(at, alignmentPolicy: policy));
+      }
     });
   }
 
@@ -135,6 +205,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   void initState() {
     super.initState();
     XtreamCatalog.loaded.addListener(_onIptvAnswers);
+    ForYouService.instance.requestedChanges.addListener(_regroup);
     unawaited(_load(_firstPages));
     unawaited(_loadTv());
     _whileSeen.every(const Duration(minutes: 4), _refreshTv);
@@ -272,8 +343,69 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     }
   }
 
+  /// Lit la bibliothèque du serveur depuis le début, ou sa suite ([more]). Ce
+  /// qui est à l'écran y reste tant que la réponse n'est pas là.
+  Future<void> _loadLibrary({bool more = false}) async {
+    final start = more ? _libraryNext : 0;
+    if (start == null || (more && _libraryLoading)) return;
+    final ask = ++_libraryAsk;
+    setState(() {
+      _libraryLoading = true;
+      _libraryMore = more;
+      _libraryFailed = false;
+    });
+    try {
+      final page = await ServerLibrary.current().page(
+        series: widget.isTv,
+        sort: _librarySort,
+        start: start,
+        // Une relecture garde la longueur de la liste : on ne remonte pas.
+        count: more ? ServerLibrary.pageSize : math.max(ServerLibrary.pageSize, _libraryRead),
+      );
+      if (!mounted || ask != _libraryAsk) return;
+      setState(() {
+        final had = more ? _library ?? const <AggregatedItem>[] : const <AggregatedItem>[];
+        final seen = {for (final item in had) item.id};
+        _library = [...had, for (final item in page.items) if (seen.add(item.id)) item];
+        _libraryHidden = page.hidden + (more ? _libraryHidden : 0);
+        _libraryTotal = page.total - _libraryHidden;
+        _libraryNext = page.next;
+        _libraryRead = page.next ?? page.total;
+        _libraryLoading = false;
+      });
+      _regroup();
+    } catch (e) {
+      debugPrint('[Catalogue] Bibliothèque du serveur : $e');
+      if (!mounted || ask != _libraryAsk) return;
+      setState(() {
+        _libraryLoading = false;
+        _libraryFailed = true;
+      });
+    }
+  }
+
+  void _sortLibrary(ServerLibrarySort sort) {
+    if (sort == _librarySort) return;
+    setState(() {
+      _librarySort = sort;
+      // L'ancien ordre sous le nouveau tri tromperait.
+      _library = null;
+      _libraryNext = null;
+      _libraryRead = 0;
+    });
+    unawaited(_loadLibrary());
+  }
+
+  void _openLibraryItem(AggregatedItem item) {
+    context.push(
+      Destinations.item(item.id, serverId: item.serverId.isEmpty ? null : item.serverId),
+    );
+  }
+
   void _pickFilter(int i) {
+    final again = i == _filter;
     setState(() => _filter = i);
+    if (i == _serverFilter && (!again || _libraryFailed)) unawaited(_loadLibrary());
     if (i == _tvFilter || i == 0) unawaited(_loadTv());
     if (i == _soonFilter) unawaited(_loadUpcoming());
     if (_failed) _retry();
@@ -342,7 +474,11 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     _whileSeen.dispose();
     _moreRetryFocus.dispose();
     _tabScroll.dispose();
+    for (final n in _posters.values) {
+      n.dispose();
+    }
     XtreamCatalog.loaded.removeListener(_onIptvAnswers);
+    ForYouService.instance.requestedChanges.removeListener(_regroup);
     _iptvRedraw?.cancel();
     super.dispose();
   }
@@ -393,11 +529,10 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           added++;
         }
       }
-      setState(() {
-        _nextPage = from + pages;
-        _end = added == 0;
-        _loading = false;
-      });
+      _nextPage = from + pages;
+      _end = added == 0;
+      _loading = false;
+      _regroup();
     } catch (e) {
       debugPrint('[Catalogue] Failed to load: $e');
       if (mounted) {
@@ -413,8 +548,14 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
   String get _mediaType => widget.isTv ? 'tv' : 'movie';
 
   CatalogueAvailability _availabilityOf(SeerrDiscoverItem item) => catalogueAvailability(
-    seerrStatus: item.mediaInfo?.status,
+    seerrStatus: ForYouService.instance.shownStatus(
+      item.mediaInfo?.status,
+      _mediaType,
+      item.id,
+    ),
     hasIptv: providerCopyNow(series: widget.isTv, tmdbId: '${item.id}') != null,
+    // La liste, chargée avant, ignore encore ce qui vient d'être demandé.
+    askedHere: ForYouService.instance.isRequested(_mediaType, item.id),
   );
 
   /// Simple mode: « Regarder » on an IPTV film plays it at once; anything
@@ -429,6 +570,48 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     }
     _open(item);
   }
+
+  /// « Plus » : les filtres qu'on ne voit pas et la bibliothèque entière.
+  Future<void> _more(List<String> names, String wholeLibrary) async {
+    final library = widget.libraryRoute;
+    final picked = await showVjodActionSheet(
+      context,
+      title: AppLocalizations.of(context).more,
+      actions: [
+        VjodSheetAction('$_tvFilter', Icons.live_tv_rounded, names[_tvFilter]),
+        VjodSheetAction('$_soonFilter', Icons.calendar_month_outlined, names[_soonFilter]),
+        VjodSheetAction('$_askFilter', Icons.add_rounded, names[_askFilter]),
+        if (library != null) VjodSheetAction('library', Icons.video_library_outlined, wholeLibrary),
+      ],
+    );
+    if (!mounted || picked == null) return;
+    if (picked == 'library' && library != null) {
+      unawaited(context.push(library));
+      return;
+    }
+    final filter = int.tryParse(picked);
+    if (filter != null) _pickFilter(filter);
+  }
+
+  /// D'où vient un titre, quand la liste mélange tout (« Bientôt »).
+  (String, Color) _labelOf(AppLocalizations l10n, String onServer, CatalogueAvailability a) => switch (a) {
+    CatalogueAvailability.server => (onServer, AppColorScheme.statusAvailable),
+    CatalogueAvailability.iptv => ('IPTV', vjodIptvColor),
+    CatalogueAvailability.requested => (l10n.seerrTagRequested, AppColorScheme.statusRequested),
+    CatalogueAvailability.toRequest => (l10n.vjodToRequest, AppColorScheme.accent),
+  };
+
+  String _detailOf(SeerrDiscoverItem item, String locale) {
+    final date = item.releaseDate ?? item.firstAirDate ?? '';
+    return _noteAndYear(item.voteAverage, date.length >= 4 ? date.substring(0, 4) : null, locale);
+  }
+
+  /// « ★ 8,1 · 2024 ».
+  String _noteAndYear(double? note, String? year, String locale) => [
+    if (note != null && note > 0)
+      '★ ${note.toStringAsFixed(1).replaceAll('.', locale.startsWith('fr') ? ',' : '.')}',
+    ?year,
+  ].join(' · ');
 
   void _open(SeerrDiscoverItem item) {
     context.push(
@@ -446,7 +629,13 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       backgroundColor: AppColorScheme.background,
       body: NavigationLayout(
         activeRoute: Destinations.catalogue,
-        child: LayoutBuilder(builder: _buildBody),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            VjodFicheGlow(series: widget.isTv),
+            LayoutBuilder(builder: _buildBody),
+          ],
+        ),
       ),
     );
   }
@@ -465,10 +654,28 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     final top = MediaQuery.paddingOf(context).top + navbarHeight + 12;
 
     final onServer = vjodText(context, fr: 'Sur le serveur', en: 'On the server', ru: 'На сервере', zh: '服务器上');
-    final iptv = vjodText(context, fr: 'À regarder (IPTV)', en: 'Watch now (IPTV)', ru: 'Смотреть (IPTV)', zh: '立即观看（IPTV）');
     final library = widget.libraryRoute;
     // Simple mode: no filter, posters say Regarder or Demander.
     final simple = vjodSimpleMode();
+
+    final wholeLibrary = vjodText(
+      context,
+      fr: 'Toute ma bibliothèque',
+      en: 'My whole library',
+      ru: 'Вся моя библиотека',
+      zh: '我的全部片库',
+    );
+    // Tous les filtres, dans l'ordre de [_filter]. Trois restent en vue, les
+    // autres sont dans « Plus » ; celui qu'on y choisit s'ajoute à la suite.
+    final names = [
+      l10n.all,
+      onServer,
+      'IPTV',
+      vjodText(context, fr: 'Télé et replay', en: 'TV and replay', ru: 'ТВ и повтор', zh: '电视与回看'),
+      l10n.vjodTabSoon,
+      l10n.vjodToRequest,
+    ];
+    final pills = cataloguePills(_filter);
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(left, top, left, 16 * s),
@@ -481,34 +688,34 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             (widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toUpperCase(),
             style: vjodDisplay(48 * s),
           ),
-          // Largeur bornée : sur un écran étroit les filtres passent à la
-          // ligne au lieu de sortir de l'écran.
-          if (!simple) ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: width - 2 * left),
-            child: VjodSegmented(
-            scale: s,
-            options: [
-              l10n.all,
-              onServer,
-              iptv,
-              vjodText(context, fr: 'Télé et replay', en: 'TV and replay', ru: 'ТВ и повтор', zh: '电视与回看'),
-              l10n.vjodTabSoon,
-              l10n.vjodToRequest,
-            ],
-            selected: _filter,
-            onSelect: _pickFilter,
-          )),
-          if (library != null)
+          if (!simple) ...[
+            // Largeur bornée : sur un écran étroit les filtres passent à la
+            // ligne au lieu de sortir de l'écran.
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: width - 2 * left),
+              child: VjodSegmented(
+                scale: s,
+                options: [for (final f in pills) names[f]],
+                selected: pills.indexOf(_filter),
+                onSelect: (i) => _pickFilter(pills[i]),
+              ),
+            ),
+            VjodFocusable(
+              onTap: () => unawaited(_more(names, wholeLibrary)),
+              builder: (context, focused) => VjodButton(
+                label: l10n.more,
+                icon: Icons.more_horiz_rounded,
+                compact: true,
+                ringed: focused,
+                scale: s,
+                onTap: () => unawaited(_more(names, wholeLibrary)),
+              ),
+            ),
+          ] else if (library != null)
             VjodFocusable(
               onTap: () => context.push(library),
               builder: (context, focused) => VjodButton(
-                label: vjodText(
-                  context,
-                  fr: 'Toute ma bibliothèque',
-                  en: 'My whole library',
-                  ru: 'Вся моя библиотека',
-                  zh: '我的全部片库',
-                ),
+                label: wholeLibrary,
                 icon: Icons.video_library_outlined,
                 compact: true,
                 ringed: focused,
@@ -516,36 +723,27 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
                 onTap: () => context.push(library),
               ),
             ),
-          if (!simple) Text(
-            vjodText(
-              context,
-              // VJOD 5.41 : la phrase suit le filtre choisi.
-              fr: const [
-                'Tout le catalogue : ce qu\'on a, ce qu\'on regarde tout de suite, ce qu\'on peut demander.',
-                'Ce qui est déjà sur le serveur, prêt à lire.',
-                'À regarder tout de suite avec l\'IPTV.',
-                'Ce qui passe à la télé maintenant, juste après, et le replay.',
-                'Ce qui sort bientôt.',
-                'Ce qu\'on peut demander : il arrivera sur le serveur.',
-              ][_filter.clamp(0, 5)],
-              en: 'The whole catalogue: what we have, what plays right now, what you can ask for.',
-              ru: 'Весь каталог: что у нас есть, что можно смотреть сразу и что можно запросить.',
-              zh: '完整片库：已有的、可立即观看的、可以申请的。',
-            ),
-            style: TextStyle(color: vjodInk.withValues(alpha: 0.55), fontSize: 17 * s),
-          ),
         ],
       ),
     );
 
     Widget content;
-    if (_items.isEmpty && _filter != _tvFilter) {
-      // « Télé et replay » vient de Ma TV : il marche même sans Seerr.
+    if (_items.isEmpty && _filter != _tvFilter && _filter != _serverFilter) {
+      // « Télé et replay » vient de Ma TV, « Sur le serveur » de Jellyfin :
+      // ils marchent même sans Seerr.
       // Au démarrage Seerr peut ne pas répondre tout de suite : on propose
       // de réessayer au lieu de laisser la page vide.
       content = _failed
           ? Center(
               child: VjodRetry(
+                art: VjodEmptyArt.server,
+                title: vjodText(
+                  context,
+                  fr: 'Le serveur ne répond pas',
+                  en: 'The server isn’t answering',
+                  ru: 'Сервер не отвечает',
+                  zh: '服务器没有响应',
+                ),
                 message: l10n.enRouteFailed,
                 onRetry: _retry,
                 scale: s,
@@ -554,28 +752,96 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             )
           : const Center(child: CircularProgressIndicator());
     } else {
-      final cardW = 165 * s;
       final tagged = [for (final item in _items) (item, _availabilityOf(item))];
       final shown = [for (final t in tagged) if (catalogueFilterKeeps(_logicFilter, t.$2)) t];
       final room = box.maxWidth - 2 * left;
-      Widget grid(List<(SeerrDiscoverItem, CatalogueAvailability)> list, {bool first = false}) => VjodCardLines(
+      final kind = widget.isTv ? VjodShelfKind.series : VjodShelfKind.films;
+      final films = kind == VjodShelfKind.films;
+      final narrow = width < 600;
+      final film = vjodFilmGrid(room, s, narrow: narrow);
+      final serie = vjodSeriesGrid(room, s, narrow: narrow);
+      Widget posters(
+        int count,
+        ({
+          Object id,
+          String? image,
+          String title,
+          String detail,
+          bool dimmed,
+          String? label,
+          Color? color,
+          Widget? action,
+          VoidCallback onTap,
+        }) Function(int i) at, {
+        bool first = false,
+      }) => VjodShelves(
+        kind: kind,
         width: room,
-        cardWidth: cardW,
-        spacing: 15 * s,
-        runSpacing: 18 * s,
-        count: list.length,
+        cell: films ? film.cell : serie.cell,
+        lastCell: films ? null : serie.poster,
+        posterHeight: (films ? film.frame : serie.poster) * 1.5,
+        scale: s,
+        count: count,
         card: (i) {
-          final (item, a) = list[i];
-          return _CatalogueCard(
-            item: item,
-            availability: a,
-            width: cardW,
-            scale: s,
-            autofocus: first && i == 0 && PlatformDetection.isTV,
-            onTap: () => _tap(item, a),
-          );
+          final c = at(i);
+          final node = _posterNode(c.id);
+          // L'affiche emporte sa sélection quand elle change de rangée.
+          final key = GlobalObjectKey(node);
+          final autofocus = first && i == 0 && PlatformDetection.isTV;
+          return films
+              ? VjodFilmFrame(
+                  key: key,
+                  imageUrl: c.image,
+                  title: c.title,
+                  detail: c.detail,
+                  dimmed: c.dimmed,
+                  label: c.label,
+                  labelColor: c.color,
+                  action: c.action,
+                  frameWidth: film.frame,
+                  scale: s,
+                  focusNode: node,
+                  autofocus: autofocus,
+                  onTap: c.onTap,
+                )
+              : VjodShelfPoster(
+                  key: key,
+                  imageUrl: c.image,
+                  title: c.title,
+                  detail: c.detail,
+                  dimmed: c.dimmed,
+                  label: c.label,
+                  labelColor: c.color,
+                  action: c.action,
+                  width: serie.poster,
+                  scale: s,
+                  focusNode: node,
+                  autofocus: autofocus,
+                  onTap: c.onTap,
+                );
         },
       );
+
+      Widget shelves(
+        List<(SeerrDiscoverItem, CatalogueAvailability)> list, {
+        bool first = false,
+        bool labels = false,
+      }) => posters(list.length, first: first, (i) {
+        final (item, a) = list[i];
+        final (label, color) = _labelOf(l10n, onServer, a);
+        return (
+          id: item.id,
+          image: item.posterPath == null ? null : '$_tmdbPoster${item.posterPath}',
+          title: item.title ?? item.name ?? '',
+          detail: _detailOf(item, l10n.localeName),
+          dimmed: catalogueFilterKeeps(3, a),
+          label: labels || a == CatalogueAvailability.requested ? label : null,
+          color: color,
+          action: simple ? _SimpleActionLabel(action: simpleActionFor(a), scale: s) : null,
+          onTap: () => _tap(item, a),
+        );
+      });
+
       Widget section(String title) => Padding(
         padding: EdgeInsets.only(top: 24 * s, bottom: 10 * s),
         child: Text(title, style: TextStyle(color: vjodInk, fontSize: 22 * s, fontWeight: FontWeight.w700)),
@@ -593,12 +859,12 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         if (now.isNotEmpty) {
           children
             ..add(section(vjodText(context, fr: 'À regarder tout de suite', en: 'Watch right now', ru: 'Смотреть сейчас', zh: '立即观看')))
-            ..add(grid(now, first: true));
+            ..add(shelves(now, first: true));
         }
         if (later.isNotEmpty) {
           children
             ..add(section(l10n.vjodToRequest))
-            ..add(grid(later, first: now.isEmpty));
+            ..add(shelves(later, first: now.isEmpty));
         }
       } else if (_filter == _tvFilter) {
         // VJOD 5.39 : sur téléphone, des vignettes deux par ligne comme les
@@ -666,6 +932,87 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             )));
           }
         }
+      } else if (_filter == _serverFilter) {
+        final library = _library;
+        children.add(Wrap(
+          spacing: 20 * s,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            VjodSegmented(
+              scale: s,
+              options: [
+                vjodText(context, fr: 'Ajouts récents', en: 'Recently added', ru: 'Недавние', zh: '最近添加'),
+                vjodText(context, fr: 'De A à Z', en: 'A to Z', ru: 'По алфавиту', zh: '按名称'),
+                vjodText(context, fr: 'Mieux notés', en: 'Top rated', ru: 'По оценке', zh: '评分最高'),
+                vjodText(context, fr: 'Par année', en: 'By year', ru: 'По году', zh: '按年份'),
+              ],
+              selected: _librarySort.index,
+              onSelect: (i) => _sortLibrary(ServerLibrarySort.values[i]),
+            ),
+            if (library != null && _libraryTotal > 1)
+              Text(
+                '$_libraryTotal ${(widget.isTv ? l10n.vjodTabSeries : l10n.vjodTabMovies).toLowerCase()}',
+                style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 18 * s),
+              ),
+          ],
+        ));
+        final failed = !_libraryFailed
+            ? null
+            : note(VjodRetry(
+                message: vjodText(
+                  context,
+                  fr: 'Le serveur ne répond pas',
+                  en: 'The server isn’t answering',
+                  ru: 'Сервер не отвечает',
+                  zh: '服务器没有响应',
+                ),
+                onRetry: () => unawaited(_loadLibrary(more: _libraryMore)),
+                scale: s,
+                alignment: CrossAxisAlignment.start,
+              ));
+        // Une relecture ratée se dit en haut, une suite ratée en bas.
+        if (failed != null && !_libraryMore) children.add(failed);
+        if (library != null && library.isNotEmpty) {
+          final images = GetIt.instance<MediaServerClient>().imageApi;
+          children.add(posters(library.length, first: true, (i) {
+            final item = library[i];
+            // La suite arrive avant qu'on touche le bas de la liste.
+            if (i >= library.length - 15 && _libraryNext != null && !_libraryLoading && !_libraryFailed) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && !_libraryFailed) unawaited(_loadLibrary(more: true));
+              });
+            }
+            final tag = item.primaryImageTag;
+            return (
+              id: item.id,
+              image: tag == null ? null : images.getPrimaryImageUrl(item.id, maxWidth: 342, tag: tag),
+              title: item.name,
+              detail: _noteAndYear(item.communityRating, item.productionYear?.toString(), l10n.localeName),
+              dimmed: false,
+              label: null,
+              color: null,
+              action: null,
+              onTap: () => _openLibraryItem(item),
+            );
+          }));
+        }
+        if (failed != null) {
+          if (_libraryMore) children.add(failed);
+        } else if (library == null || (_libraryLoading && _libraryMore)) {
+          children.add(note(const CircularProgressIndicator()));
+        } else if (library.isEmpty) {
+          children.add(note(Text(
+            vjodText(
+              context,
+              fr: 'Rien sur le serveur pour le moment.',
+              en: 'Nothing on the server yet.',
+              ru: 'На сервере пока ничего нет.',
+              zh: '服务器上暂无内容。',
+            ),
+            style: TextStyle(color: vjodInk.withValues(alpha: 0.6), fontSize: 16 * s),
+          )));
+        }
       } else if (_filter == _soonFilter) {
         final soon = _upcoming;
         if (_upcomingFailed && (soon == null || soon.isEmpty)) {
@@ -675,10 +1022,22 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             scale: s,
             alignment: CrossAxisAlignment.start,
           )));
-        } else if (soon == null) {
+        } else if (soon == null || (soon.isEmpty && _upcomingLoading)) {
           children.add(note(const CircularProgressIndicator()));
         } else {
-          children.add(grid([for (final item in soon) (item, _availabilityOf(item))], first: true));
+          if (soon.isEmpty) {
+            children.add(note(Text(
+              vjodText(
+                context,
+                fr: 'Rien à venir pour le moment.',
+                en: 'Nothing coming up right now.',
+                ru: 'Пока ничего не ожидается.',
+                zh: '目前没有即将上映的内容。',
+              ),
+              style: TextStyle(color: vjodInk.withValues(alpha: 0.6), fontSize: 16 * s),
+            )));
+          }
+          children.add(shelves([for (final item in soon) (item, _availabilityOf(item))], first: true, labels: true));
           children.add(Padding(
             padding: EdgeInsets.only(top: 24 * s),
             child: Align(
@@ -699,8 +1058,15 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         }
       } else if (_filter == 0) {
         final server = [for (final t in shown) if (t.$2 == CatalogueAvailability.server) t];
-        final rest = [for (final t in shown) if (t.$2 != CatalogueAvailability.server) t];
-        if (server.isNotEmpty) children..add(section(onServer))..add(grid(server, first: true));
+        final now = [for (final t in shown) if (t.$2 == CatalogueAvailability.iptv) t];
+        final rest = [for (final t in shown) if (catalogueFilterKeeps(3, t.$2)) t];
+        // Ce qui est sur le serveur ouvre la page, sans titre : c'est prêt.
+        if (server.isNotEmpty) children.add(shelves(server, first: true));
+        if (now.isNotEmpty) {
+          children
+            ..add(section(vjodText(context, fr: 'À regarder tout de suite', en: 'Watch right now', ru: 'Смотреть сейчас', zh: '立即观看')))
+            ..add(shelves(now, first: server.isEmpty));
+        }
         // « Tout » shows a line of what is on TV or in replay, the filter
         // has the rest.
         final tv = _tvCards(s, isMobile ? (width - 2 * left) * 0.44 : 300 * s);
@@ -719,8 +1085,8 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         }
         if (rest.isNotEmpty) {
           children
-            ..add(section(vjodText(context, fr: 'À découvrir', en: 'To discover', ru: 'Открыть для себя', zh: '发现更多')))
-            ..add(grid(rest, first: server.isEmpty));
+            ..add(section(l10n.vjodToRequest))
+            ..add(shelves(rest, first: server.isEmpty && now.isEmpty));
         }
       } else if (shown.isEmpty) {
         children.add(Padding(
@@ -737,9 +1103,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           ),
         ));
       } else {
-        children.add(grid(shown, first: true));
+        children.add(shelves(shown, first: true));
       }
-      if (!_end && _filter != _tvFilter && _filter != _soonFilter) {
+      if (!_end && _filter != _tvFilter && _filter != _soonFilter && _filter != _serverFilter) {
         children.add(Padding(
           padding: EdgeInsets.only(top: 24 * s),
           child: Align(
@@ -772,6 +1138,9 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       // liste : fixes, ils prenaient la moitié de l'écran du Fold fermé.
       content = VjodCardPage(
         controller: _tabScroll,
+        // La rangée du dessous existe toujours avant que la télécommande y
+        // descende.
+        cacheExtent: 700 * s,
         margin: left,
         parts: [
           if (isMobile) Padding(padding: EdgeInsets.fromLTRB(0, top, 0, 16 * s), child: header.child),
@@ -784,98 +1153,6 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [header, Expanded(child: content)],
-    );
-  }
-}
-
-class _CatalogueCard extends StatelessWidget {
-  final SeerrDiscoverItem item;
-  final CatalogueAvailability availability;
-  final double width;
-  final double scale;
-  final bool autofocus;
-  final VoidCallback onTap;
-
-  const _CatalogueCard({
-    required this.item,
-    required this.availability,
-    required this.width,
-    required this.scale,
-    required this.autofocus,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final s = scale;
-    final (label, color) = switch (availability) {
-      CatalogueAvailability.server => (
-        vjodText(context, fr: 'Sur le serveur', en: 'On the server', ru: 'На сервере', zh: '服务器上'),
-        AppColorScheme.statusAvailable,
-      ),
-      CatalogueAvailability.iptv => ('IPTV', vjodIptvColor),
-      CatalogueAvailability.requested => (l10n.seerrTagRequested, AppColorScheme.statusRequested),
-      CatalogueAvailability.toRequest => (l10n.vjodToRequest, AppColorScheme.accent),
-    };
-    final poster = item.posterPath;
-    return VjodFocusable(
-      autofocus: autofocus,
-      onTap: onTap,
-      builder: (context, focused) => SizedBox(
-        width: width,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              height: width * 1.5,
-              decoration: BoxDecoration(
-                color: AppColorScheme.surface,
-                borderRadius: BorderRadius.circular(4),
-                boxShadow: vjodFocusRing(s, on: focused),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: poster == null
-                  ? const SizedBox.shrink()
-                  : OfflineAwareImage(imageUrl: '$_tmdbPoster$poster', fit: BoxFit.cover),
-            ),
-            SizedBox(height: 6 * s),
-            if (vjodSimpleMode())
-              _SimpleActionLabel(action: simpleActionFor(availability), scale: s)
-            else
-            Row(
-              children: [
-                Container(
-                  width: 7 * s,
-                  height: 7 * s,
-                  decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                ),
-                SizedBox(width: 6 * s),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: color == AppColorScheme.accent ? vjodInk : color,
-                      fontSize: 15 * s,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            Text(
-              item.title ?? item.name ?? '',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 14 * s),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

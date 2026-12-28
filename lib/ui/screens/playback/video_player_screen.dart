@@ -18,6 +18,7 @@ import 'package:screen_brightness_platform_interface/screen_brightness_platform_
 import 'package:volume_controller/volume_controller.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../../../data/services/vjod/series_choices.dart';
 import '../../../data/services/seerr/taste_profile.dart';
 import '../../../data/services/vjod/vjod_alerts.dart';
 import '../../../data/services/vjod/vjod_votes.dart';
@@ -7959,6 +7960,15 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     );
   }
 
+  /// A speed picked by the viewer, kept for the next episodes of the series.
+  Future<void> _pickSpeed(double speed) async {
+    await _manager.setPlaybackSpeed(speed);
+    final item = _queue.currentItem;
+    if (item is AggregatedItem) {
+      SeriesChoices.instance.rememberSpeedFor(item, speed);
+    }
+  }
+
   static const _speedSteps = <double>[0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
   /// Nudges the playback speed one step along the same ladder the speed
@@ -7978,7 +7988,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     unawaited(() async {
       final changed = await _runSinglePlayerMutation(
         'speed_$speed',
-        () async => _manager.setPlaybackSpeed(speed),
+        () => _pickSpeed(speed),
       );
       if (changed && mounted) {
         setState(() {});
@@ -8032,7 +8042,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       final speed = _speedSteps[result];
       final changed = await _runSinglePlayerMutation(
         'speed_$speed',
-        () async => _manager.setPlaybackSpeed(speed),
+        () => _pickSpeed(speed),
         suppressBackFor: const Duration(seconds: 3),
       );
       if (changed && mounted) {

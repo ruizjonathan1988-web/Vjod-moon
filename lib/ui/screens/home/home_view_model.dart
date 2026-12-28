@@ -16,6 +16,7 @@ import 'package:collection/collection.dart';
 import '../../../data/models/aggregated_item.dart';
 import '../../../data/models/aggregated_library.dart';
 import '../../../data/models/home_row.dart';
+import '../../../data/models/media_bar_slide_item.dart';
 import '../../../data/repositories/mdblist_repository.dart';
 import '../../../data/repositories/multi_server_repository.dart';
 import '../../../data/repositories/user_views_repository.dart';
@@ -28,6 +29,7 @@ import '../../../data/services/tv_channels_service.dart';
 import '../../../data/services/watch_next_service.dart';
 import '../../../data/services/user_data_sync.dart';
 import '../../../data/viewmodels/media_bar_view_model.dart';
+import '../../util/favorite_label.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../l10n/current_app_localizations.dart';
 import '../../../preference/home_section_config.dart';
@@ -63,6 +65,7 @@ import '../../../util/game_library.dart';
 import '../../../util/games/game_ready.dart';
 import '../../../util/games/recent_games.dart';
 import '../../../util/vjod_timings.dart';
+import 'home_resume_key.dart';
 import 'continue_merge.dart';
 import '../../../data/services/vjod/replay_alerts.dart';
 import '../../../data/services/vjod/ma_tv_reports.dart';
@@ -165,13 +168,58 @@ class HomeViewModel extends ChangeNotifier {
         frenchClassicsRowId,
       },
       requestedKeys: ForYouService.instance.requestedKeys,
+      unrequestedKeys: ForYouService.instance.unrequestedKeys,
       requestableFlag: forYouFlag,
     );
   }
 
   /// Les rangées telles que l'Accueil les montre : [rows] rangés par
   /// [arrangeHomeRows] (heure, rangées masquées ou montées, « Plus d'idées »).
-  List<HomeRow> get homeRows => _arranged(rows);
+  /// Sans celle que porte la bannière ([bannerRow]).
+  List<HomeRow> get homeRows => _arranged(_allRows);
+
+  /// Dit si la bannière porte une rangée sous « Ce soir ». Posé par l'écran :
+  /// oui sur la télé et l'ordinateur, non au téléphone, où elle n'a pas la
+  /// place.
+  bool Function()? bannerTakesRow;
+
+  /// La rangée portée par la bannière, retirée de [homeRows].
+  HomeRow? get bannerRow => bannerTakesRow?.call() ?? false
+      ? homeBannerRow(
+          _allRows,
+          hidden: {
+            ..._hiddenRowIds,
+            // Les extraits à la sélection ne se jouent que dans une carte
+            // classique : « Reprendre » reste alors une rangée ordinaire.
+            if (_prefs.get(UserPreferences.episodePreviewEnabled)) 'resume',
+          },
+        )
+      : null;
+
+  Set<String> get _hiddenRowIds => {
+    for (final id in _prefs.get(UserPreferences.vjodHomeHidden).split('|'))
+      if (id.isNotEmpty) id,
+  };
+
+  /// [rows] et « Aussi pour ce soir ». Gardés tant que ni les rangées ni les
+  /// idées ne changent : l'écran compare les listes d'une image à l'autre.
+  List<HomeRow> get _allRows {
+    final source = rows;
+    final ideas = _mediaBarViewModel.items;
+    final cached = _withAlso;
+    if (cached != null &&
+        identical(_withAlsoSource, source) &&
+        identical(_withAlsoIdeas, ideas)) {
+      return cached;
+    }
+    _withAlsoSource = source;
+    _withAlsoIdeas = ideas;
+    return _withAlso = withAlsoTonight(source, alsoTonightRow(ideas));
+  }
+
+  List<HomeRow>? _withAlso;
+  List<HomeRow>? _withAlsoSource;
+  List<MediaBarSlideItem>? _withAlsoIdeas;
 
   // « Plus d'idées », rangées masquées ou montées, ordre selon l'heure.
   bool _allIdeas = false;
@@ -183,18 +231,20 @@ class HomeViewModel extends ChangeNotifier {
     final now = DateTime.now();
     final hidden = _prefs.get(UserPreferences.vjodHomeHidden);
     final raised = _prefs.get(UserPreferences.vjodHomeRaised);
-    final key = '${now.hour}|${now.weekday}|$_allIdeas|$hidden|$raised';
+    final banner = bannerRow?.id;
+    final key = '${now.hour}|${now.weekday}|$_allIdeas|$hidden|$raised|$banner';
     if (identical(_arrangeSource, tidy) && _arrangeKey == key && _arrangeRows != null) {
       return _arrangeRows!;
     }
     _arrangeSource = tidy;
     _arrangeKey = key;
     return _arrangeRows = arrangeHomeRows(
-      tidy,
+      banner == null ? tidy : [for (final r in tidy) if (r.id != banner) r],
       now: now,
-      hidden: {for (final id in hidden.split('|')) if (id.isNotEmpty) id},
+      hidden: _hiddenRowIds,
       order: _homeOrder,
       showAll: _allIdeas,
+      bannerHolds: banner != null,
     );
   }
 
@@ -227,7 +277,9 @@ class HomeViewModel extends ChangeNotifier {
     final ids = [for (final r in homeRowsForArranging) r.id];
     final from = ids.indexOf(id);
     final to = from + by;
-    if (from < 0 || to < 0 || to >= ids.length) return;
+    // La rangée de la bannière reste en tête : rien ne passe au-dessus.
+    final top = bannerRow == null ? 0 : 1;
+    if (from < top || to < top || to >= ids.length) return;
     ids
       ..removeAt(from)
       ..insert(to, id);
@@ -246,11 +298,16 @@ class HomeViewModel extends ChangeNotifier {
   }
 
   /// Toutes les rangées, dans l'ordre de l'Accueil, masquées et pas encore
-  /// chargées comprises : tout se choisit.
-  List<HomeRow> get homeRowsForArranging => [
-    for (final r in orderHomeRows(rows, now: DateTime.now(), order: _homeOrder))
-      if (r.id != homeMoreRowId) r,
-  ];
+  /// chargées comprises : tout se choisit. Celle de la bannière est en tête,
+  /// comme à l'écran.
+  List<HomeRow> get homeRowsForArranging {
+    final banner = bannerRow;
+    return [
+      ?banner,
+      for (final r in orderHomeRows(_allRows, now: DateTime.now(), order: _homeOrder))
+        if (r.id != homeMoreRowId && r.id != banner?.id) r,
+    ];
+  }
 
   bool isHomeRowHidden(String id) => _prefs.get(UserPreferences.vjodHomeHidden).split('|').contains(id);
 
@@ -404,12 +461,17 @@ class HomeViewModel extends ChangeNotifier {
     return '$_serverId|$userId|$sections|$multiServer|$merge|$blocked|offline:$offline|fields:$shape$kids';
   }
 
+  /// A Home nothing was kept for is still loading the rows on screen. Saved
+  /// now, by « Reprendre » arriving first, it would open next time on that row
+  /// alone and take every other for an empty one.
+  bool _firstRowsPending = false;
+
   /// Called again when the resume and next up rows refresh on their own, or
   /// the next cold start paints the ones from before the last episode
   /// finished.
   void _saveRowCache() {
     // The store keeps one Home: the next profile's, once this one has left.
-    if (_disposedVjod) return;
+    if (_disposedVjod || _firstRowsPending) return;
     unawaited(_cacheStore.write(_homeCacheKey(), _rows));
   }
 
@@ -986,6 +1048,7 @@ class HomeViewModel extends ChangeNotifier {
           StartupTimeline.mark('Rangées affichées (mémoire) : ${cached.length}');
           notifyListeners();
         }
+        _firstRowsPending = !hydratedFromCache;
       }
 
       final activeConfigs = _prefs.activeHomeSectionConfigs;
@@ -1375,11 +1438,17 @@ class HomeViewModel extends ChangeNotifier {
       }
 
       _loadDeferredSection = loadConfigItem;
-      await mapBounded<HomeSectionConfig, void>(
-        sectionsToLoad,
-        3,
-        (cfg) => loadConfigItem(cfg),
-      );
+      final (:seen, :rest) = _seenFirst(sectionsToLoad);
+      await mapBounded<HomeSectionConfig, void>(seen, 3, loadConfigItem);
+      if (_disposedVjod) return;
+      if (rest.isNotEmpty) StartupTimeline.mark('Rangées à l’écran chargées');
+      // Kept without waiting for the hidden rows: Home closed before them
+      // would start from nothing again.
+      if (_firstRowsPending) {
+        _firstRowsPending = false;
+        if (_kidsMode == kids) _saveRowCache();
+      }
+      await mapBounded<HomeSectionConfig, void>(rest, 3, loadConfigItem);
       if (_disposedVjod) return;
 
       // Otherwise these rows are the other side's, and a load follows.
@@ -1445,7 +1514,7 @@ class HomeViewModel extends ChangeNotifier {
   /// neither the count on that card nor « Ranger l'Accueil » changes, and it
   /// loads once it comes near the screen.
   void _leaveUnseenForLater(List<HomeSectionConfig> due) {
-    final shown = {for (final row in homeRows) row.id};
+    final shown = {?bannerRow?.id, for (final row in homeRows) row.id};
     final unseen = {
       for (final row in rows)
         if (row.items.isNotEmpty && !shown.contains(row.id)) row.id,
@@ -1461,6 +1530,49 @@ class HomeViewModel extends ChangeNotifier {
       _deferredSections[held.single.id] = cfg;
       return true;
     });
+  }
+
+  /// [due] in the order Home shows their rows, split between those on screen
+  /// and the rest: behind « Plus d'idées », or hidden by the viewer. On a
+  /// first opening nothing is held back, and the twenty rows nobody sees
+  /// loaded alongside the eight that are waited for. A section with no row to
+  /// stand for it, or whose row waits unseen as it was empty last time, goes
+  /// with the one it follows.
+  ({List<HomeSectionConfig> seen, List<HomeSectionConfig> rest}) _seenFirst(
+    List<HomeSectionConfig> due,
+  ) {
+    final onScreen = [?bannerRow, ...homeRows];
+    var last = -1;
+    final ranked = <({HomeSectionConfig cfg, int rank, int at})>[];
+    for (final (at, cfg) in due.indexed) {
+      // The banner claims rows it never builds.
+      if (cfg.type != HomeSectionType.mediaBar &&
+          _rows.any(
+            (row) =>
+                _rowBelongsToConfig(row, cfg) &&
+                !_isEmptySectionPlaceholder(row),
+          )) {
+        final place = onScreen.indexWhere(
+          (row) => _rowBelongsToConfig(row, cfg),
+        );
+        last = place < 0 ? onScreen.length : place;
+      }
+      ranked.add((cfg: cfg, rank: last, at: at));
+    }
+    ranked.sort((a, b) {
+      final byRank = a.rank.compareTo(b.rank);
+      return byRank != 0 ? byRank : a.at.compareTo(b.at);
+    });
+    return (
+      seen: [
+        for (final r in ranked)
+          if (r.rank < onScreen.length) r.cfg,
+      ],
+      rest: [
+        for (final r in ranked)
+          if (r.rank >= onScreen.length) r.cfg,
+      ],
+    );
   }
 
   /// Sections that load whether or not their rows show. Some draw a row per
@@ -1888,7 +2000,7 @@ class HomeViewModel extends ChangeNotifier {
 
   /// On an IPTV card of the row: what to open (`kind`, `id`, `name`,
   /// `poster`, `tmdb`, `ext`).
-  static const iptvResumeKey = 'IptvResume';
+  static const iptvResumeKey = homeResumeKey;
 
   /// What Kids Mode lets a child carry on with. The provider's catalogue has
   /// no ratings, so none of its films or series; of the replays, only those
@@ -1915,6 +2027,41 @@ class HomeViewModel extends ChangeNotifier {
     ];
   }
 
+  /// Ma TV efface un enregistrement au bout de quelques jours, pas sa place :
+  /// [list] sans ceux qui n'existent plus. [ask] n'est appelé que s'il y en
+  /// a ; sans réponse rapide, tout reste. [forget] : ceux dont la place ne
+  /// sert plus, et prendrait celle d'un vrai titre dans la liste de Ma TV.
+  @visibleForTesting
+  static Future<List<IptvProgress>> withoutDeletedRecordings(
+    List<IptvProgress> list,
+    Future<MaTvRecordings?> Function() ask, {
+    void Function(IptvProgress place)? forget,
+  }) async {
+    if (list.every((p) => p.recording == null)) return list;
+    final recs = await ask().timeout(const Duration(milliseconds: 1500), onTimeout: () => null);
+    if (recs == null) return list;
+    // Une liste vide peut être un accroc de Ma TV : rien n'est oublié.
+    if (recs.items.isNotEmpty) {
+      final known = {for (final r in recs.items) r.id};
+      for (final p in list) {
+        if (p.recording != null && !known.contains(p.recording)) forget?.call(p);
+      }
+    }
+    final there = {for (final r in recs.items) if (r.playable) r.id};
+    return [
+      for (final p in list)
+        if (p.recording == null || there.contains(p.recording)) p,
+    ];
+  }
+
+  /// « Replay · reste 12 min » ; un enregistrement en cours n'a pas de reste.
+  @visibleForTesting
+  static String resumeReplayLine(IptvProgress p) {
+    final what = p.recording == null ? 'Replay' : 'Enregistrement';
+    if (p.duration <= Duration.zero) return what;
+    return '$what · reste ${(p.duration - p.position).inMinutes.clamp(1, 999)} min';
+  }
+
   /// The IPTV films and series this profile has under way (Ma TV keeps them
   /// on the seedbox), as cards; a press picks up where it was left.
   Future<HomeRow?> _loadIptvResumeRow() async {
@@ -1926,7 +2073,11 @@ class HomeViewModel extends ChangeNotifier {
       );
       list = _prefs.get(UserPreferences.kidsModeEnabled)
           ? await _fitForKids(all)
-          : all;
+          : await withoutDeletedRecordings(
+              all,
+              () => MaTvRecorder().list(),
+              forget: (p) => unawaited(IptvProgressStore.remove(p.kind, p.id)),
+            );
     } catch (_) {
       return null;
     }
@@ -1938,7 +2089,7 @@ class HomeViewModel extends ChangeNotifier {
         'Type': 'Folder',
         'Overview': '',
         'BackdropPath': p.poster,
-        vjodWhyKey: 'Replay · reste ${(p.duration - p.position).inMinutes.clamp(1, 999)} min',
+        vjodWhyKey: resumeReplayLine(p),
         'UserData': {'PlayedPercentage': p.fraction * 100, 'LastPlayedDate': p.at.toUtc().toIso8601String()},
         iptvResumeKey: {'kind': 'replay', 'id': p.id, 'name': p.name, 'poster': p.poster},
       },
@@ -1996,7 +2147,13 @@ class HomeViewModel extends ChangeNotifier {
           'PosterPath': cover,
           vjodWhyKey: 'Jeu · reprendre la partie',
           'UserData': {'LastPlayedDate': g.at!.toUtc().toIso8601String()},
-          iptvResumeKey: {'kind': 'game', 'route': g.route, 'name': g.title, 'poster': cover},
+          iptvResumeKey: {
+            'kind': 'game',
+            'route': g.route,
+            'name': g.title,
+            'poster': cover,
+            'system': g.system,
+          },
         },
       ));
     }
@@ -3936,8 +4093,7 @@ class HomeViewModel extends ChangeNotifier {
     HomeSectionType type,
     AppLocalizations l10n,
   ) {
-    final filter = _favoriteFilterForSection(type);
-    return 'Favorite ${filter.displayName}';
+    return favoriteRowLabel(_favoriteFilterForSection(type), l10n);
   }
 
   Future<void> _loadResumeAndNextUpInBackground() {

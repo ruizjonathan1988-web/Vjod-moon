@@ -5,6 +5,7 @@ import '../../theme/focus_foreground.dart';
 import '../../widgets/baked_blur_image.dart';
 import '../../widgets/bounded_network_image.dart';
 import '../../widgets/floating_notification.dart';
+import '../../../data/services/vjod/series_choices.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/iptv_progress.dart';
 import '../../../data/services/vjod/ma_tv_reports.dart';
@@ -24,6 +25,7 @@ import '../../../data/repositories/anime_marker_repository.dart';
 import '../../widgets/identify_dialog.dart';
 import '../../widgets/media_badge.dart';
 import 'detail_admin_actions.dart';
+import 'detail_error_view.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -59,6 +61,7 @@ import '../../navigation/playback_launcher.dart';
 import 'detail_buttons.dart';
 import '../../../util/audio_languages.dart';
 import '../../../util/vjod_text.dart';
+import '../../../data/models/tmdb_item_ref.dart';
 import '../../../data/models/upcoming_episode_info.dart';
 import '../../../preference/detail_metadata_layout.dart';
 import '../../../preference/detail_section_layout.dart';
@@ -75,7 +78,6 @@ import '../../widgets/skeleton/skeleton_shimmer.dart';
 import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
 import '../../../l10n/app_localizations.dart';
-import '../../util/error_message.dart';
 import '../../widgets/quick_return_wrapper.dart';
 import '../../widgets/progress_snack_bar.dart';
 import '../../../util/remote_subtitle_labels.dart';
@@ -146,6 +148,8 @@ import 'detail_layout_metrics.dart';
 import '../../widgets/vjod/aura_drawer.dart' show showAuraPropose;
 import '../../../data/services/vjod/aura/aura_service.dart' show vjodAuraOn;
 import '../../../util/vjod_light.dart';
+import '../../widgets/vjod/vjod_source_color.dart';
+import '../../widgets/vjod/vjod_sources_panel.dart';
 
 const _textShadows = [Shadow(blurRadius: 4, color: Colors.black54)];
 
@@ -751,6 +755,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
       selectedMediaSourceId: _selectedMediaSourceId,
       initialFocusNode: _ensureInitialFocusNode(),
       onSelectedMediaSourceChanged: (id) {
+        if (!mounted) return;
         setState(() => _selectedMediaSourceId = id);
         _viewModel.load(mediaSourceId: id);
       },
@@ -780,6 +785,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
       selectedMediaSourceId: _selectedMediaSourceId,
       initialFocusNode: _ensureInitialFocusNode(),
       onSelectedMediaSourceChanged: (id) {
+        if (!mounted) return;
         setState(() => _selectedMediaSourceId = id);
         _viewModel.load(mediaSourceId: id);
       },
@@ -826,27 +832,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
           ],
         ),
       ),
-      ItemDetailState.error => Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const AdaptiveIcon(
-              Icons.error_outline,
-              color: Colors.white54,
-              size: 48,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              describeError(_viewModel.error!, AppLocalizations.of(context)),
-              style: const TextStyle(color: Colors.white54),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: _viewModel.load,
-              child: Text(AppLocalizations.of(context).retry),
-            ),
-          ],
-        ),
+      ItemDetailState.error => DetailErrorView(
+        error: _viewModel.error,
+        onRetry: _viewModel.load,
+        fromLibrary: TmdbItemRef.tryParse(widget.itemId) == null,
+        autoReload: !widget.autoPlay,
       ),
       ItemDetailState.ready => switch (_prefs.effectiveDetailScreenStyle) {
         DetailScreenStyle.classic => _DetailContent(
@@ -4676,6 +4666,14 @@ class DetailMetadataRow extends StatelessWidget {
   }
 }
 
+/// La fiche de la maquette laisse la place aux boutons habituels en mode
+/// simple, en mode enfant, et quand on a rangé ses boutons soi-même.
+bool vjodFicheAllowed(UserPreferences prefs) =>
+    !vjodSimpleMode() &&
+    !prefs.get(UserPreferences.kidsModeEnabled) &&
+    prefs.get(detailButtonLayout.orderPreference).isEmpty &&
+    prefs.get(UserPreferences.detailButtonsMaxVisible) == 0;
+
 class DetailActionButtons extends StatefulWidget {
   final ItemDetailViewModel viewModel;
   final String? itemId;
@@ -4733,6 +4731,28 @@ class DetailActionButtons extends StatefulWidget {
   /// shuffle action for playlist items (e.g. honoring active sorting or filtering).
   final List<AggregatedItem>? playlistTracksOverride;
 
+  /// La fiche VJOD d'un film ou d'une série : un gros bouton, puis « Ma
+  /// liste », « Sources & langues » et « Plus », qui range tout le reste.
+  /// Sans effet en mode simple ou quand la personne a rangé ses boutons.
+  final bool vjodFiche;
+
+  /// Dessine le volet « Sources & langues » seul, à droite de la fiche, au
+  /// lieu des boutons.
+  final bool vjodSourcesOnly;
+
+  /// Amène aux saisons de la fiche, une version venant d'être choisie.
+  final VoidCallback? onShowEpisodes;
+
+  /// Le volet est ouvert à côté : le bouton qui l'ouvre n'a pas lieu d'être.
+  final bool sourcesBeside;
+
+  /// Rouvre le volet fermé. Null : les sources s'ouvrent dans une fenêtre.
+  final VoidCallback? onOpenSources;
+
+  /// Ferme le volet (croix), et le premier de ses choix.
+  final VoidCallback? onCloseSources;
+  final FocusNode? sourcesFocusNode;
+
   const DetailActionButtons({
     super.key,
     required this.viewModel,
@@ -4757,6 +4777,13 @@ class DetailActionButtons extends StatefulWidget {
     this.actionsExpanded,
     this.onActionsExpandedChanged,
     this.playlistTracksOverride,
+    this.vjodFiche = false,
+    this.vjodSourcesOnly = false,
+    this.onShowEpisodes,
+    this.sourcesBeside = false,
+    this.onOpenSources,
+    this.onCloseSources,
+    this.sourcesFocusNode,
   });
 
   @override
@@ -5870,15 +5897,37 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
   /// says « Reprendre » and the player picks up there.
   IptvProgress? _iptvProgress;
   String? _iptvProgressFor;
+  String _iptvProgressTmdb = '';
+  int _iptvProgressAsk = 0;
+  StreamSubscription<void>? _iptvProgressSub;
 
   void _askIptvProgress(XtreamTitle copy) {
     if (copy.kind != XtreamKind.movie || _iptvProgressFor == copy.id) return;
-    final id = copy.id;
-    _iptvProgressFor = id;
+    _iptvProgressFor = copy.id;
+    _iptvProgressTmdb = copy.tmdbId;
     _iptvProgress = null;
-    unawaited(IptvProgressStore.get('movie', id, tmdb: copy.tmdbId).then((p) {
-      if (mounted && _iptvProgressFor == id && p != null) setState(() => _iptvProgress = p);
-    }));
+    unawaited(_readIptvProgress());
+  }
+
+  /// Demande à Ma TV où en est le film du bouton. Sans réponse, le bouton
+  /// garde ce qu'il disait.
+  Future<void> _readIptvProgress() async {
+    final id = _iptvProgressFor;
+    if (id == null) return;
+    final ask = ++_iptvProgressAsk;
+    final r = await IptvProgressStore.read('movie', id, tmdb: _iptvProgressTmdb);
+    // Une demande plus récente est partie : c'est elle qui dit vrai.
+    if (!mounted || ask != _iptvProgressAsk || !r.answered) return;
+    setState(() => _iptvProgress = r.progress);
+  }
+
+  /// Une place vient d'être enregistrée. Le lecteur envoie la dernière en se
+  /// fermant, donc après le retour ici ; pendant le film, rien à relire.
+  void _onIptvPlaceSaved(void _) {
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    unawaited(_readIptvProgress());
+    // Les épisodes d'une série Ma TV : « vu » et « où j'en suis ».
+    unawaited(viewModel.refreshIptvEpisodes());
   }
 
   /// Plays the title from the IPTV provider when it has it: a film at once,
@@ -5888,11 +5937,15 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
   /// nothing is preferred) lets the viewer pick language and quality.
   /// Plays one version of the title: a film in the IPTV player (audio
   /// language, subtitles), a series on its seasons.
+  /// [chosen] : la version vient d'être choisie dans « Sources & langues ».
+  /// Une série montre alors ses saisons et attend qu'on prenne un épisode ;
+  /// seul « Regarder » reprend là où on en était.
   void _openProviderCopy(
     BuildContext context,
     XtreamTitle copy,
     String quality, {
     int? source,
+    bool chosen = false,
   }) {
     final catalog = viewModel.providerCatalog;
     if (catalog == null) return;
@@ -5900,7 +5953,9 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     final q = copy.qualities.length > 1 ? quality : '';
     // Comme « Lire » sur une série du serveur : l'épisode où on en est, déjà
     // listé dans la fiche.
+    final browse = chosen && widget.vjodFiche;
     if (copy.kind == XtreamKind.series &&
+        !browse &&
         q.isEmpty &&
         source == null &&
         viewModel.iptvSeries?.id == copy.id) {
@@ -5918,6 +5973,12 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       // part. Celle-ci ne s'ouvre plus qu'en secours, fournisseur muet.
       unawaited(viewModel.showIptvSeries(copy, quality: q, source: source).then((shown) {
         if (!context.mounted) return;
+        // Un autre choix a suivi : c'est lui qui s'affiche.
+        if (shown == null) return;
+        if (shown && browse) {
+          _showEpisodes(copy);
+          return;
+        }
         if (shown) {
           // « Regarder » lance l'épisode où on en est dans cette version.
           final next = iptvNextEpisode(viewModel.seriesEpisodes);
@@ -5940,14 +6001,29 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         );
       }));
     } else {
-      context.push(
-        Destinations.providerPlayer(
-          url: catalog.movieUrl(copy, quality: q, source: source),
-          title: providerPlayerTitle(copy, quality: quality),
-          watch: IptvWatch.movie(copy),
-        ),
+      unawaited(
+        context
+            .push(
+              Destinations.providerPlayer(
+                url: catalog.movieUrl(copy, quality: q, source: source),
+                title: providerPlayerTitle(copy, quality: quality),
+                watch: IptvWatch.movie(copy),
+              ),
+            )
+            // Une place enregistrée pendant le film a pu changer le bouton.
+            .then((_) => mounted ? _readIptvProgress() : null),
       );
     }
+  }
+
+  /// Amène aux saisons de la version choisie : la télécommande s'y pose, et
+  /// l'écran y descend.
+  void _showEpisodes(XtreamTitle copy) {
+    final language = copy.tag.isEmpty ? '' : ' (${languageName(copy.tag)})';
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text('Choisis ta saison et ton épisode$language.')),
+    );
+    widget.onShowEpisodes?.call();
   }
 
   /// The title's other languages at the provider, one button each beside the
@@ -5985,7 +6061,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         _DetailActionButton(
           label: quality.isEmpty ? lang : '$lang · $quality',
           icon: Icons.translate_rounded,
-          onPressed: () => _openProviderCopy(context, c, quality),
+          onPressed: () => _openProviderCopy(context, c, quality, chosen: true),
         ),
       );
       if (out.length == 2) break;
@@ -6056,6 +6132,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         picked.copy,
         picked.file.quality,
         source: picked.file.source,
+        chosen: true,
       );
     }
   }
@@ -6203,7 +6280,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
             ),
           );
       if (picked != null && context.mounted) {
-        open(picked.copy, picked.quality);
+        _openProviderCopy(context, picked.copy, picked.quality, chosen: true);
       }
     }
 
@@ -6344,16 +6421,20 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       if (!mounted) return;
       setState(() {});
     });
+    _iptvProgressSub = IptvProgressStore.revision.stream.listen(_onIptvPlaceSaved);
     _checkOffline();
     _maybeTriggerAutoPlay();
   }
 
   @override
   void dispose() {
+    unawaited(_iptvProgressSub?.cancel());
     _downloadService?.removeListener(_onDownloadChanged);
     _userSub?.cancel();
     _localTvPlayFocusNode.dispose();
     _overflowMoreFocusNode.dispose();
+    _vjodListFocus.dispose();
+    _vjodSourcesFocus.dispose();
     _overflowFirstExtraFocusNode.dispose();
     for (final node in _primaryFocusNodes) {
       node.dispose();
@@ -7337,14 +7418,14 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
           ? l10n.play
           : l10n.resume;
     } else if (hasProgress) {
-      playButtonLabel = l10n.resumeFrom(
-        _formatResumePosition(item.playbackPosition),
-      );
+      playButtonLabel = _DetailActionButtonState._vjodButtons
+          ? l10n.vjodResumeAt(vjodPosition(item.playbackPosition ?? Duration.zero))
+          : l10n.resumeFrom(_formatResumePosition(item.playbackPosition));
     } else {
       playButtonLabel = l10n.play;
     }
 
-    _ensureTvPlayFocus(item.id);
+    if (!widget.vjodSourcesOnly) _ensureTvPlayFocus(item.id);
 
     final playButton = _DetailActionButton(
       label: playButtonLabel,
@@ -7748,6 +7829,21 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     } else {
       primaryAction = playButton;
     }
+
+    if (_usesVjodFiche(prefs)) {
+      return _buildVjodFiche(
+        context,
+        item: item,
+        prefs: prefs,
+        primary: primaryAction,
+        byButton: byButton,
+        cancelByButton: cancelByButton,
+        providerExtras: providerExtras,
+        audioLabel: audioLanguagesLabel(audioStreams),
+        resume: hasProgress,
+      );
+    }
+    if (widget.vjodSourcesOnly) return const SizedBox.shrink();
 
     var allButtons = <Widget>[
       ?primaryAction,
@@ -8433,6 +8529,14 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       }
     }
 
+    return _withDownloads(context, rowContent, buttonRunSpacing);
+  }
+
+  Widget _withDownloads(
+    BuildContext context,
+    Widget rowContent,
+    double buttonRunSpacing,
+  ) {
     // Under the row rather than in it, so a bar never takes a focus slot. The
     // row is left exactly as it was when nothing is downloading, since a Column
     // around it would re-align it.
@@ -8472,6 +8576,296 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       },
       child: withDownloads,
     );
+  }
+
+  // ---- VJOD : la fiche d'un film ou d'une série ----
+
+  final FocusNode _vjodListFocus = FocusNode(debugLabel: 'vjodList');
+  final FocusNode _vjodSourcesFocus = FocusNode(debugLabel: 'vjodSources');
+
+  bool _usesVjodFiche(UserPreferences prefs) =>
+      widget.vjodFiche &&
+      _DetailActionButtonState._vjodButtons &&
+      vjodFicheAllowed(prefs);
+
+  /// Ce que la bibliothèque a : une ligne par version du fichier, avec sa
+  /// qualité et ses langues.
+  List<VjodSource> _vjodServerSources(
+    BuildContext context,
+    AggregatedItem item, {
+    required String? audioLabel,
+    required bool resume,
+  }) {
+    if (viewModel.isSeerrOnly) return const [];
+    final sources = item.type == 'Movie'
+        ? item.mediaSources
+        : const <Map<String, dynamic>>[];
+    if (sources.length < 2) {
+      final height = viewModel.libraryHeight;
+      final quality =
+          item.videoResolution ?? (height > 0 ? qualityOfHeight(height) : null);
+      return [
+        VjodSource(
+          label: [
+            'Serveur',
+            if (quality != null && quality.isNotEmpty) quality,
+            ?audioLabel?.replaceAll(' · ', ' / '),
+          ].join(' · '),
+          color: VjodHeroSource.server.color,
+          selected: true,
+          onTap: () => unawaited(_play(context, item, resume: resume)),
+        ),
+      ];
+    }
+    final selected = selectedMediaSourceForItem(item, widget.selectedMediaSourceId);
+    return [
+      for (final (i, s) in sources.indexed)
+        VjodSource(
+          label:
+              'Serveur · ${s['Name'] as String? ?? AppLocalizations.of(context).versionNumber(i + 1)}',
+          color: VjodHeroSource.server.color,
+          selected: identical(s, selected) || s['Id'] == selected?['Id'],
+          onTap: () => unawaited(
+            _playVersion(item, s['Id']?.toString(), resume: resume),
+          ),
+        ),
+    ];
+  }
+
+  Widget _buildVjodFiche(
+    BuildContext context, {
+    required AggregatedItem item,
+    required UserPreferences prefs,
+    required Widget? primary,
+    required Map<DetailButton, Widget> byButton,
+    required Map<DetailButton, Widget> cancelByButton,
+    required List<Widget> providerExtras,
+    required String? audioLabel,
+    required bool resume,
+  }) {
+    final l10n = AppLocalizations.of(context);
+    VjodSource of(_DetailActionButton b, Color color) => VjodSource(
+      label: b.label,
+      color: color,
+      onTap: b.onPressed,
+      onLongPress: b.onLongPress,
+    );
+    final split = vjodFicheSplit<Widget>(
+      byButton: byButton,
+      cancelByButton: cancelByButton,
+      ordered: _orderedButtons(prefs),
+    );
+    final server = _vjodServerSources(
+      context,
+      item,
+      audioLabel: audioLabel,
+      resume: resume,
+    );
+    final iptv = [
+      for (final b in providerExtras)
+        if (b is _DetailActionButton) of(b, vjodIptvColor),
+    ];
+    final asks = [
+      for (final b in split.asks)
+        if (b is _DetailActionButton) of(b, VjodHeroSource.toRequest.color),
+    ];
+    final ready = [...server, ...iptv];
+    // Le serveur seul, dans une seule version, est déjà dit par le bouton
+    // principal : pas de volet pour le répéter.
+    final hasSources = iptv.isNotEmpty || asks.isNotEmpty || server.length > 1;
+    final askTitle = item.type == 'Series'
+        ? 'Demander ce qui manque'
+        : ready.isEmpty
+        ? 'Demander une version'
+        : 'Demander une version manquante';
+    final width = MediaQuery.sizeOf(context).width;
+    final u = widget.fullWidthPrimary ? 1.0 : (width / 1334).clamp(0.55, 1.4);
+
+    if (widget.vjodSourcesOnly) {
+      if (!hasSources) return const SizedBox.shrink();
+      return VjodSourcesPanel(
+        ready: ready,
+        asks: asks,
+        askTitle: askTitle,
+        scale: u,
+        firstFocus: widget.sourcesFocusNode,
+        onClose: widget.onCloseSources,
+        onLeft: () => widget.tvPlayFocusNode?.requestFocus(),
+        onUp: () => NavigationLayout.focusNavbarNotifier.value?.call(),
+        onDown: widget.downTarget == null ? null : _focusDownTarget,
+      );
+    }
+
+    final list = split.list;
+    final rest = split.more;
+
+    final small = <(FocusNode, Widget)>[
+      if (list != null) (_vjodListFocus, list),
+      if (hasSources && !widget.sourcesBeside)
+        (
+          _vjodSourcesFocus,
+          _DetailActionButton(
+            label: 'Sources & langues',
+            icon: Icons.language_rounded,
+            onPressed:
+                widget.onOpenSources ??
+                () => unawaited(
+                  _showVjodSources(context, ready, asks, askTitle),
+                ),
+          ),
+        ),
+      if (rest.isNotEmpty)
+        (
+          widget.actionRowRightFocusNode ?? _overflowMoreFocusNode,
+          _DetailActionButton(
+            label: l10n.more,
+            icon: Icons.more_horiz_rounded,
+            onPressed: () => unawaited(_showVjodMore(context, rest)),
+          ),
+        ),
+    ];
+    final up =
+        NavigationLayout.focusNavbarNotifier.value != null ||
+            widget.upTarget != null
+        ? _focusUpTarget
+        : null;
+    final down = widget.downTarget != null ? _focusDownTarget : null;
+    final right = widget.onArrowRightAtEnd ?? () {};
+    final gap = 10.0 * u;
+    return _withDownloads(
+      context,
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (primary != null)
+            _wireButton(
+              primary,
+              focusNode: _tvPlayFocusNode,
+              onArrowUp: up,
+              onArrowDown: small.isEmpty
+                  ? down
+                  : () => small.first.$1.requestFocus(),
+              onArrowLeft: _focusSidebar,
+              onArrowRight: right,
+            ),
+          if (primary != null && small.isNotEmpty) SizedBox(height: gap * 1.4),
+          Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final (i, (node, button)) in small.indexed)
+                _wireButton(
+                  button,
+                  focusNode: node,
+                  onArrowUp: primary == null
+                      ? up
+                      : () => _tvPlayFocusNode.requestFocus(),
+                  onArrowDown: down,
+                  onArrowLeft: i == 0
+                      ? _focusSidebar
+                      : () => small[i - 1].$1.requestFocus(),
+                  onArrowRight: i == small.length - 1
+                      ? right
+                      : () => small[i + 1].$1.requestFocus(),
+                ),
+            ],
+          ),
+        ],
+      ),
+      gap,
+    );
+  }
+
+  Future<void> _showVjodSources(
+    BuildContext context,
+    List<VjodSource> ready,
+    List<VjodSource> asks,
+    String askTitle,
+  ) async {
+    final selected = await showStyledPlayerDialog<VoidCallback>(
+      context,
+      title: 'Sources & langues',
+      builder: (dialogContext) {
+        VjodSource closing(VjodSource s) => VjodSource(
+          label: s.label,
+          color: s.color,
+          selected: s.selected,
+          onTap: () => Navigator.pop(dialogContext, s.onTap),
+          onLongPress: s.onLongPress == null
+              ? null
+              : () => Navigator.pop(dialogContext, s.onLongPress),
+        );
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+          child: VjodSourcesPanel(
+            framed: false,
+            ready: [for (final s in ready) closing(s)],
+            asks: [for (final s in asks) closing(s)],
+            askTitle: askTitle,
+          ),
+        );
+      },
+    );
+    if (selected != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => selected());
+    }
+  }
+
+  /// « Plus » : tout ce qui n'est pas sur la fiche, rangé par petits titres.
+  Future<void> _showVjodMore(
+    BuildContext context,
+    Map<DetailButton, List<Widget>> rest,
+  ) async {
+    final rows = <Object>[];
+    for (final group in VjodMoreGroup.values) {
+      final actions = [
+        for (final e in rest.entries)
+          if (VjodMoreGroup.of(e.key) == group)
+            for (final w in e.value) ?_actionForOverflow(context, w),
+      ];
+      if (actions.isNotEmpty) rows.addAll([group.title, ...actions]);
+    }
+    if (rows.isEmpty) return;
+    final selected = await showStyledPlayerDialog<VoidCallback>(
+      context,
+      title: AppLocalizations.of(context).more,
+      builder: (dialogContext) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, row) in rows.indexed)
+              if (row is _DetailActionButton)
+                Builder(
+                  builder: (rowContext) => _SpotlightOverflowTile(
+                    action: row,
+                    autofocus: i == 1,
+                    onTap: () => Navigator.pop(rowContext, row.onPressed),
+                    onLongPress: row.onLongPress == null
+                        ? null
+                        : () => Navigator.pop(rowContext, row.onLongPress),
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+                  child: Text(
+                    row as String,
+                    style: TextStyle(
+                      color: AppColorScheme.onSurface.withValues(alpha: 0.6),
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
+    if (selected != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => selected());
+    }
   }
 
   String _formatResumePosition(Duration? position) {
@@ -8822,7 +9216,9 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     if (pick.leaves) appRouter.go(Destinations.home);
     final result = await viewModel.deleteFromServer(pick.id);
     if (result.ok) homeRefreshBus.requestNowOrAfterNavigation();
-    if (!pick.leaves && result.ok && mounted) unawaited(viewModel.load());
+    if (!pick.leaves && result.ok && mounted) {
+      unawaited(viewModel.reloadAfterSeasonDeleted(pick.id));
+    }
     final activeContext = appRouter.routerDelegate.navigatorKey.currentContext;
     if (activeContext == null || !activeContext.mounted) return;
     final out = ScaffoldMessenger.of(activeContext);
@@ -8931,7 +9327,10 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     if (targetItem != null) {
       final seriesId = targetItem.seriesId;
       if (seriesId != null && seriesId.isNotEmpty) {
-        final seriesSubPref = prefs.getSeriesSubtitlePreference(seriesId);
+        final seriesSubPref = SeriesChoices.instance.subtitlesFor(
+          seriesId,
+          targetItem.seriesName,
+        );
         if (seriesSubPref.isNone) {
           return -1;
         } else if (seriesSubPref.isNotEmpty) {
@@ -8978,7 +9377,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     return shouldForceTranscodeForDolbyVisionQueue(
       context,
       queue,
-      mediaSourceId: mediaSourceId ?? widget.selectedMediaSourceId,
+      mediaSourceId: mediaSourceId ?? _playSourceId,
     );
   }
 
@@ -9116,6 +9515,40 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         }).toList(),
       ),
     );
+  }
+
+  /// La version choisie dans le volet, le temps de la lancer. La fiche ne la
+  /// retient qu'au retour : elle se recharge alors, et ces boutons avec elle.
+  String? _versionToPlay;
+
+  String? get _playSourceId => _versionToPlay ?? widget.selectedMediaSourceId;
+
+  Future<void> _playVersion(
+    AggregatedItem item,
+    String? sourceId, {
+    required bool resume,
+  }) async {
+    if (_playLaunchInFlight) return;
+    final current = selectedMediaSourceForItem(
+      item,
+      widget.selectedMediaSourceId,
+    )?['Id']?.toString();
+    final other = sourceId != null && sourceId != current;
+    if (other) {
+      // Les numéros de piste sont propres à chaque fichier.
+      viewModel.selectedAudioIndex = null;
+      viewModel.selectedSubtitleIndex = null;
+      _versionToPlay = sourceId;
+    }
+    // Pris avant : au retour d'un lecteur qui a tourné l'écran, ces boutons
+    // peuvent avoir été refaits, mais la fiche est toujours là.
+    final retenir = widget.onSelectedMediaSourceChanged;
+    try {
+      await _play(context, item, resume: resume);
+    } finally {
+      _versionToPlay = null;
+    }
+    if (other) retenir(sourceId);
   }
 
   Future<void> _play(
@@ -10049,7 +10482,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
                   context.mounted &&
                   await _shouldForceTranscodeForDolbyVision(context, [
                     selectedEpisode,
-                  ], mediaSourceId: widget.selectedMediaSourceId);
+                  ], mediaSourceId: _playSourceId);
               final directAllowed = !dvForceTranscode && !forceTranscode;
               await _playQueueWithPrerolls(
                 manager,
@@ -10061,7 +10494,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
                 startPosition: startPosition,
                 audioStreamIndex: audioStreamIndex,
                 subtitleStreamIndex: subtitleStreamIndex,
-                mediaSourceId: widget.selectedMediaSourceId,
+                mediaSourceId: _playSourceId,
                 audioSelectionExplicit: viewModel.selectedAudioIndex != null,
                 subtitleSelectionExplicit:
                     viewModel.selectedSubtitleIndex != null,
@@ -10354,7 +10787,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
               useExternalPlayer: useExternalPlayer,
             );
             ensureLaunchStillWanted(launchSession);
-            final selectedMediaSourceId = widget.selectedMediaSourceId;
+            final selectedMediaSourceId = _playSourceId;
             final dvForceTranscode =
                 !isAudio &&
                 context.mounted &&
@@ -10393,6 +10826,8 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       destination: isAudio
           ? Destinations.audioPlayer
           : Destinations.videoPlayer,
+      // Une version choisie dans le volet recharge la fiche elle-même.
+      reloadOnReturn: _versionToPlay == null,
       startPlayback: (session) {
         launchSession = session;
         return preparePlayback();
@@ -10579,10 +11014,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
   List<Map<String, dynamic>> _mediaStreamsForCurrentSelection(
     AggregatedItem item,
   ) {
-    final selectedSource = selectedMediaSourceForItem(
-      item,
-      widget.selectedMediaSourceId,
-    );
+    final selectedSource = selectedMediaSourceForItem(item, _playSourceId);
     return mediaStreamsForItem(item, selectedSource);
   }
 
@@ -10980,7 +11412,6 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     List<Map<String, dynamic>> streams,
     List<Map<String, dynamic>> audioStreams,
   ) async {
-    final prefs = GetIt.instance<UserPreferences>();
     _syncSubtitleSelectionFromActivePlayback();
     final canDownloadRemote = _canDownloadRemoteSubtitles(item);
     final displayStreams = sortedSubtitleStreams(streams);
@@ -11050,7 +11481,11 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
             streams: streams,
             selectedIndex: streamIndex,
           );
-          await prefs.setSeriesSubtitlePreference(item.seriesId!, pref);
+          SeriesChoices.instance.rememberSubtitlesFor(
+            item.seriesId!,
+            item.seriesName,
+            pref,
+          );
         }
       }
     }
@@ -12875,7 +13310,7 @@ class _DetailActionButtonState extends State<_DetailActionButton>
     final width = MediaQuery.sizeOf(context).width;
     final u = isMobile ? 1.0 : (width / 1334).clamp(0.55, 1.4);
     final height = isMobile ? 48.0 : 50.0 * u;
-    final fontSize = isMobile ? 16.0 : 19.0 * u;
+    final fontSize = isMobile ? (widget.isPrimary ? 16.0 : 15.0) : 19.0 * u;
     final iconSize = isMobile ? 20.0 : 20.0 * u;
     final fullWidth =
         widget.isPrimary &&
@@ -12885,12 +13320,9 @@ class _DetailActionButtonState extends State<_DetailActionButton>
             false);
     final ink = AppColorScheme.onSurface;
     final page = AppColorScheme.background;
-    // The mock-up's small squares (+ and the thumb), its plain-word
+    // The mock-up's small squares (the thumb), its plain-word
     // "Not for me", and words without icons for everything else.
     final squares = <IconData>{
-      // Only the list's own "+": a request keeps its words.
-      Icons.add_rounded,
-      Icons.check_rounded,
       Icons.favorite,
       Icons.thumb_up,
       Icons.thumb_down,
@@ -12906,9 +13338,16 @@ class _DetailActionButtonState extends State<_DetailActionButton>
         ? ink
         : ghost
         ? Colors.transparent
-        : AppColorScheme.buttonNormal;
+        : const Color(0x66101116);
     final fg = light ? page : (ghost ? ink.withValues(alpha: 0.6) : ink);
-    final showIcon = widget.isPrimary || square;
+    // Un dessin devant les mots : la liste, les sources et « Plus ».
+    final worded = <IconData>{
+      Icons.add_rounded,
+      Icons.check_rounded,
+      Icons.language_rounded,
+      Icons.more_horiz_rounded,
+    }.contains(widget.icon);
+    final showIcon = widget.isPrimary || square || worded;
     final Widget? icon;
     if (!showIcon) {
       icon = null;
@@ -12925,14 +13364,22 @@ class _DetailActionButtonState extends State<_DetailActionButton>
       width: fullWidth ? double.infinity : (square ? height : null),
       padding: square
           ? EdgeInsets.zero
-          : EdgeInsets.symmetric(horizontal: (isMobile ? 16 : 28) * u),
+          : EdgeInsets.symmetric(
+              horizontal: (isMobile ? (worded ? 11 : 16) : (worded ? 18 : 28)) * u,
+            ),
       decoration: BoxDecoration(
         color: fill,
+        // Un trait fin : les seconds rôles ne pèsent pas autant que « Lire ».
+        border: light || ghost
+            ? null
+            : Border.all(color: ink.withValues(alpha: 0.22)),
         borderRadius: BorderRadius.circular(6 * u),
         boxShadow: showHighlight
             ? [
-                BoxShadow(color: page, spreadRadius: 2.5 * u),
+                // Le premier est peint dessous : dans l'autre sens, l'ivoire
+                // couvrait le noir et « Lire » semblait seulement plus gros.
                 BoxShadow(color: ink, spreadRadius: 5 * u),
+                BoxShadow(color: page, spreadRadius: 2.5 * u),
               ]
             : null,
       ),
@@ -12943,7 +13390,7 @@ class _DetailActionButtonState extends State<_DetailActionButton>
           if (square && icon != null)
             icon
           else ...[
-            if (icon != null) ...[icon, SizedBox(width: 10 * u)],
+            if (icon != null) ...[icon, SizedBox(width: (worded ? 7 : 10) * u)],
             // VJOD 4.50: in the scrolling row of buttons the width is
             // unbounded, and a Flexible there left the IPTV « Regarder » button
             // an empty ivory block in the browser. A plain cap does the job.
@@ -13517,6 +13964,7 @@ class _SpotlightOverflowTile extends StatefulWidget {
 
 class _SpotlightOverflowTileState extends State<_SpotlightOverflowTile> {
   final _focusNode = FocusNode();
+  final _hold = LongPressSelectKeyHandler();
   bool _isFocused = false;
   bool _isHovered = false;
 
@@ -13545,6 +13993,7 @@ class _SpotlightOverflowTileState extends State<_SpotlightOverflowTile> {
 
   @override
   void dispose() {
+    _hold.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -13591,6 +14040,14 @@ class _SpotlightOverflowTileState extends State<_SpotlightOverflowTile> {
       autofocus: widget.autofocus,
       onKeyEvent: (_, event) {
         if (!event.logicalKey.isSelectKey) return KeyEventResult.ignored;
+        final long = widget.onLongPress;
+        if (long != null) {
+          return _hold.handleKeyEvent(
+            event,
+            onTap: widget.onTap,
+            onLongPress: long,
+          );
+        }
         if (event is KeyDownEvent) {
           widget.onTap();
           return KeyEventResult.handled;
@@ -15084,8 +15541,12 @@ Future<void> _quickRequest(
   bool is4k = false,
 }) async {
   final l10n = AppLocalizations.of(context);
-  await seerr.submitRequest(is4k: is4k);
-  if (!context.mounted || seerr.state.requestError != null) return;
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  final sent = await seerr.submitRequest(is4k: is4k);
+  if (!sent && overlay != null) {
+    showSeerrRequestOutcome(overlay, l10n, seerr, sent: false);
+  }
+  if (!sent || !context.mounted) return;
   // A remote can't reach the card, but the page's own primary button turns
   // into Cancel Request, so the way back is still one press away there.
   final touch = PlatformDetection.useMobileUi;
@@ -16527,6 +16988,10 @@ class ExpandableBiography extends StatefulWidget {
   final TextStyle? style;
   final TextAlign? textAlign;
 
+  /// Les lignes visibles tant que le texte est replié. Null : la règle
+  /// générale, 4, ou 2 quand l'interface est agrandie.
+  final int? collapsedLines;
+
   static DateTime? lastCollapseTime;
 
   const ExpandableBiography({
@@ -16540,6 +17005,7 @@ class ExpandableBiography extends StatefulWidget {
     this.onCollapse,
     this.style,
     this.textAlign,
+    this.collapsedLines,
   });
 
   @override
@@ -16591,6 +17057,16 @@ class _ExpandableBiographyState extends State<ExpandableBiography> {
     return false;
   }
 
+  /// Les lignes montrées tant que le résumé est replié.
+  int get _limit =>
+      widget.collapsedLines ??
+      (GetIt.instance<UserPreferences>()
+                  .get(UserPreferences.desktopUiScale)
+                  .scaleFactor >=
+              1.2
+          ? 2
+          : 4);
+
   bool _textOverflows(BoxConstraints constraints, TextStyle? style) {
     final maxWidth = constraints.maxWidth.isFinite
         ? (constraints.maxWidth - (_contentHorizontalPadding * 2)).clamp(
@@ -16601,16 +17077,9 @@ class _ExpandableBiographyState extends State<ExpandableBiography> {
     if (maxWidth <= 0) {
       return false;
     }
-    final limit =
-        (GetIt.instance<UserPreferences>()
-                .get(UserPreferences.desktopUiScale)
-                .scaleFactor >=
-            1.2)
-        ? 2
-        : 4;
     final tp = TextPainter(
       text: TextSpan(text: widget.text, style: style),
-      maxLines: limit,
+      maxLines: _limit,
       textDirection: TextDirection.ltr,
       // UI scaling arrives as a text scaler, so measuring without it reads
       // short at the larger sizes and the text ends up clipped with no way to
@@ -16817,12 +17286,7 @@ class _ExpandableBiographyState extends State<ExpandableBiography> {
                             widget.text,
                             style: style,
                             maxLines:
-                                (GetIt.instance<UserPreferences>()
-                                        .get(UserPreferences.desktopUiScale)
-                                        .scaleFactor >=
-                                    1.2)
-                                ? 2
-                                : 4,
+                                _limit,
                             overflow: TextOverflow.ellipsis,
                             textAlign: widget.textAlign,
                           ),
@@ -18683,3 +19147,69 @@ List<T> vjodFrontRow<T>({
   for (final button in ordered)
     if (keep.contains(button) && button != DetailButton.trailer) ?byButton[button],
 ];
+
+/// Les petits titres de « Plus » sur la fiche VJOD.
+enum VjodMoreGroup {
+  watch('Regarder'),
+  opinion('Mon avis'),
+  sort('Ranger'),
+  manage('Gérer');
+
+  const VjodMoreGroup(this.title);
+  final String title;
+
+  static VjodMoreGroup of(DetailButton b) => switch (b) {
+    DetailButton.restart ||
+    DetailButton.trailer ||
+    DetailButton.audio ||
+    DetailButton.subtitles ||
+    DetailButton.version ||
+    DetailButton.shuffle ||
+    DetailButton.cast ||
+    DetailButton.watchWithGroup => watch,
+    DetailButton.personalRating ||
+    DetailButton.notForMe ||
+    DetailButton.auraPropose ||
+    DetailButton.watched => opinion,
+    DetailButton.favorite ||
+    DetailButton.seerrWatchlist ||
+    DetailButton.playlist ||
+    DetailButton.download ||
+    DetailButton.deleteFiles ||
+    DetailButton.goToSeries => sort,
+    DetailButton.seerrRequest ||
+    DetailButton.seerrRequest4k ||
+    DetailButton.seerrReportIssue ||
+    DetailButton.seerrManage ||
+    DetailButton.deleteFromServer ||
+    DetailButton.admin => manage,
+  };
+}
+
+/// VJOD : où va chaque bouton de la fiche d'un film ou d'une série. « Ma
+/// liste » reste visible, les demandes vont dans « Sources & langues », tout
+/// le reste dans « Plus ». Aucun ne se perd.
+@visibleForTesting
+({T? list, List<T> asks, Map<DetailButton, List<T>> more})
+vjodFicheSplit<T extends Object>({
+  required Map<DetailButton, T> byButton,
+  required Map<DetailButton, T> cancelByButton,
+  required Iterable<DetailButton> ordered,
+}) {
+  const requests = [DetailButton.seerrRequest, DetailButton.seerrRequest4k];
+  final listSlot = byButton.containsKey(DetailButton.favorite)
+      ? DetailButton.favorite
+      : DetailButton.seerrWatchlist;
+  return (
+    list: byButton[listSlot],
+    asks: [for (final b in requests) ?byButton[b]],
+    more: {
+      for (final b in ordered)
+        if ([
+          if (b != listSlot && !requests.contains(b)) ?byButton[b],
+          ?cancelByButton[b],
+        ] case final all when all.isNotEmpty)
+          b: all,
+    },
+  );
+}

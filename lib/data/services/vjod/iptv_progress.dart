@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import 'ma_tv.dart';
+import 'ma_tv_ad_breaks.dart' show recordingIdOfUrl;
 import 'xtream_catalog.dart';
 import '../../../util/vjod_log.dart';
 
@@ -57,6 +58,25 @@ class IptvWatch {
     poster: t.poster,
     ext: t.extension,
   );
+
+  /// Un enregistrement de Ma TV. Sa place est rangée avec celles du replay,
+  /// sous un numéro à part (`rec-…`), que Ma TV accepte déjà.
+  factory IptvWatch.recording(String id, {String name = ''}) =>
+      IptvWatch(kind: 'replay', id: '$_recPrefix$id', name: name);
+
+  /// La même, pour l'enregistrement lu à [url] ; null si ce n'en est pas un.
+  static IptvWatch? recordingAt(String url, {String name = ''}) => switch (recordingIdOfUrl(url)) {
+    final id? => IptvWatch.recording(id, name: name),
+    null => null,
+  };
+
+  static const _recPrefix = 'rec-';
+
+  /// Le numéro de l'enregistrement dont [id] est la place, ou null.
+  static String? recordingOf(String kind, String id) =>
+      kind == 'replay' && id.startsWith(_recPrefix) ? id.substring(_recPrefix.length) : null;
+
+  bool get isRecording => recordingOf(kind, id) != null;
 
   /// Route parameters, prefixed so they never clash with the player's own.
   Map<String, String> toQuery() => {
@@ -128,6 +148,9 @@ class IptvProgress {
   });
 
   bool get isSeries => kind == 'series';
+
+  /// Le numéro de l'enregistrement dont c'est la place, ou null.
+  String? get recording => IptvWatch.recordingOf(kind, id);
 
   /// Whether this place is the episode [season] × [episode] of [epId]: the
   /// same file, or the same episode by its numbers when the series now comes
@@ -216,10 +239,14 @@ class IptvProgressStore {
             if (tmdb.isNotEmpty) 'tmdb': tmdb,
           }))
           .timeout(_timeout);
-      if (r.statusCode != 200) return silent;
+      if (r.statusCode != 200) {
+        vjodLogError('IPTV : lecture de la progression', 'réponse ${r.statusCode}');
+        return silent;
+      }
       final j = jsonDecode(utf8.decode(r.bodyBytes));
       return j is Map ? (answered: true, progress: IptvProgress.fromJson(j['progress'])) : silent;
-    } catch (_) {
+    } catch (e) {
+      vjodLogError('IPTV : lecture de la progression', e);
       return silent;
     }
   }

@@ -207,6 +207,7 @@ String? parseRommCreatedToken(String body) {
 const Map<String, String> _extraSystems = {
   'genesisslashmegadrive': 'segaMD',
   'segacd': '',
+  'sfam': 'snes',
   'ps': 'psx',
   'turbografx16slashpcengine': 'pce',
   'turbografx16': 'pce',

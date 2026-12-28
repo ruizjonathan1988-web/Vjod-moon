@@ -25,6 +25,18 @@ void main() {
     expect(IptvWatch.fromQuery({'url': 'x'}), isNull, reason: 'a playback that keeps nothing');
   });
 
+  test('la place d’un enregistrement : un numéro que Ma TV accepte, et retrouvé au retour', () {
+    final w = IptvWatch.recordingAt('https://x.fr/iptv/tv/rec/0a1b2c3d4e5f.ts?k=1', name: 'Capital')!;
+    // La règle de Ma TV (`_ident` dans vod.py) ; hors d'elle, rien n'est gardé.
+    expect(w.id, matches(RegExp(r'^[a-z]{2,8}-[0-9a-f]{6,16}$')));
+    final back = IptvWatch.fromQuery({'url': 'x', ...w.toQuery()})!;
+    expect(back.isRecording, isTrue);
+    expect(IptvWatch.recordingOf(back.kind, back.id), '0a1b2c3d4e5f');
+    expect(back.name, 'Capital');
+    expect(IptvWatch.recordingAt('https://x.fr/tv/replay/tf1.ts?start=1'), isNull);
+    expect(const IptvWatch(kind: 'replay', id: 'ftv-0123456789').isRecording, isFalse);
+  });
+
   test('a saved place reads from Ma TV', () {
     final p = IptvProgress.fromJson({
       'kind': 'movie',

@@ -128,7 +128,7 @@ internal class SecondarySubtitleOverlay(
 
     /** Positive delay means show the subtitle later, matching the primary track. */
     fun setDelayMs(value: Long) {
-        delayMs = value.coerceIn(-5000L, 5000L)
+        delayMs = clampManualDelayMs(value)
         renderAt(positionMs())
     }
 

@@ -6,6 +6,7 @@ import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/seerr_error.dart';
 import '../../../data/services/vjod/xtream_catalog.dart' show languageName;
 import '../../../l10n/app_localizations.dart';
+import '../../../util/vjod_text.dart';
 import '../floating_notification.dart';
 import '../focusable_dialog_row.dart';
 import '../track_selector_dialog.dart';
@@ -94,7 +95,16 @@ Future<void> showSeerrForYouSheet({
           ),
         FocusableDialogRow(
           icon: Icons.translate_rounded,
-          label: l10n.request4k,
+          // Only season 1 is asked for, as in the first choice.
+          label: isTv
+              ? vjodText(
+                  context,
+                  fr: 'Demander la saison 1 en russe',
+                  en: 'Request season 1 in Russian',
+                  ru: 'Запросить 1-й сезон на русском',
+                  zh: '请求第 1 季（俄语）',
+                )
+              : l10n.request4k,
           onTap: () =>
               Navigator.pop(dialogContext, _ForYouChoice.requestRussian),
         ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../../preference/user_preferences.dart';
 import 'bounded_network_image.dart';
 import 'marquee_text.dart';
@@ -33,8 +34,12 @@ class GenreGridCard extends StatefulWidget {
   final VoidCallback? onLongPress;
   final ValueChanged<bool>? onHover;
   final bool centerTitle;
+  final FocusNode? focusNode;
   final Color? focusColor;
   final bool cardFocusExpansion;
+
+  /// Le dessin du genre livré avec l'appli, à la place de l'image du serveur.
+  final String? artAsset;
 
   const GenreGridCard({
     super.key,
@@ -45,6 +50,8 @@ class GenreGridCard extends StatefulWidget {
     this.centerTitle = false,
     this.focusColor,
     this.cardFocusExpansion = true,
+    this.artAsset,
+    this.focusNode,
   });
 
   @override
@@ -81,6 +88,11 @@ class _GenreGridCardState extends State<GenreGridCard> with FocusStateMixin {
       height: 1.0,
       color: AppColorScheme.onSurface.withAlpha(178),
     );
+    // Un genre de musique compte des albums, pas des titres.
+    final l10n = AppLocalizations.of(context);
+    final countLabel = widget.centerTitle
+        ? l10n.itemCountLabel(widget.genre.itemCount)
+        : l10n.titlesCount(widget.genre.itemCount);
     final titleMaxLines = widget.centerTitle ? 2 : 1;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -93,6 +105,7 @@ class _GenreGridCardState extends State<GenreGridCard> with FocusStateMixin {
         widget.onHover?.call(false);
       },
       child: Focus(
+        focusNode: widget.focusNode,
         onFocusChange: (focused) => setFocused(focused),
         onKeyEvent: (_, event) {
           if (widget.onLongPress != null) {
@@ -164,7 +177,15 @@ class _GenreGridCardState extends State<GenreGridCard> with FocusStateMixin {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      if (imageUrl != null)
+                      if (widget.artAsset != null)
+                        Image.asset(
+                          widget.artAsset!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
+                            color: AppColorScheme.surface.withValues(alpha: 0.35),
+                          ),
+                        )
+                      else if (imageUrl != null)
                         BoundedNetworkImage(
                           imageUrl: imageUrl,
                           fadeInDuration: Duration.zero,
@@ -216,11 +237,11 @@ class _GenreGridCardState extends State<GenreGridCard> with FocusStateMixin {
                               const SizedBox(height: 2),
                               showMarquee
                                   ? MarqueeText(
-                                      text: '${widget.genre.itemCount} items',
+                                      text: countLabel,
                                       style: subtitleStyle,
                                     )
                                   : Text(
-                                      '${widget.genre.itemCount} items',
+                                      countLabel,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: subtitleStyle,

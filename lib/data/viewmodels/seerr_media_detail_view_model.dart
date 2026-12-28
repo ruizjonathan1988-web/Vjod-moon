@@ -365,6 +365,10 @@ enum SeerrCancelOutcome {
   /// The request is gone but its download may go on.
   downloadMayContinue,
 
+  /// The request is gone, its download left alone: the other version of the
+  /// title is still asked for, and stopping one would stop both.
+  otherVersionStillWanted,
+
   /// Only some of the requests are gone.
   partlyCancelled,
 
@@ -607,6 +611,10 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
           }
         }
       }
+      final requests = _state.mediaInfo?.requests ?? const <SeerrRequest>[];
+      if (requests.any((r) => r.isUnderWay)) {
+        ForYouService.instance.noteStillRequested(resolvedMediaType, tmdbId);
+      }
     } catch (e) {
       _state = SeerrMediaDetailState(error: e);
     }
@@ -637,7 +645,9 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> submitRequest({
+  /// Vrai quand Seerr a accepté la demande. Faux avec [requestError] quand elle
+  /// a échoué, et sans quand une autre action était en cours : rien n'est parti.
+  Future<bool> submitRequest({
     bool is4k = false,
     List<int>? seasons,
     bool allSeasons = false,
@@ -646,7 +656,7 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
     int? serverId,
   }) async {
     if (_state.isRequesting) {
-      return;
+      return false;
     }
 
     _state = _state.copyWith(isRequesting: true, requestError: null, requestSuccess: null);
@@ -670,8 +680,11 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
       await _reloadDetails('Request submitted');
     } catch (e) {
       _setRequestFailure(e);
+      notifyListeners();
+      return false;
     }
     notifyListeners();
+    return true;
   }
 
   Future<void> loadQuota() async {
@@ -735,6 +748,8 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
     // Read before, since the reload drops the requests.
     final all = _state.mediaInfo?.requests ?? const <SeerrRequest>[];
     final tvdbId = _state.mediaInfo?.tvdbId ?? _state.externalIds?.tvdbId;
+    final hdHere = _state.mediaInfo?.status == SeerrMediaStatus.available;
+    final uhdHere = _state.mediaInfo?.status4k == SeerrMediaStatus.available;
     final gone = <int>{};
     Object? refusal;
     try {
@@ -750,22 +765,28 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
         ? SeerrCancelOutcome.cancelled
         : SeerrCancelOutcome.failed;
     if (gone.isNotEmpty) {
+      _forgetIfNoneLeft(all, gone);
       // Seerr only deletes the request; Radarr / Sonarr would go on (VJOD 5.15
       // and before): Ma TV stops the download. Without it nothing more happens.
-      final stop = SeerrCancelDownload.forCancel(
+      final plan = SeerrCancelDownload.plan(
         all: all,
         cancelled: gone,
         isMovie: _state.isMovie,
         tmdbId: _state.tmdbId,
         tvdbId: tvdbId,
+        hdHere: hdHere,
+        uhdHere: uhdHere,
       );
       final stopFailed =
-          stop != null &&
-          await SeerrCancelDownload.stop(stop) == SeerrDownloadStop.failed;
+          plan.stop != null &&
+          await SeerrCancelDownload.stop(plan.stop!) == SeerrDownloadStop.failed &&
+          plan.started;
       if (refusal != null) {
         outcome = SeerrCancelOutcome.partlyCancelled;
       } else if (stopFailed) {
         outcome = SeerrCancelOutcome.downloadMayContinue;
+      } else if (plan.leftRunning) {
+        outcome = SeerrCancelOutcome.otherVersionStillWanted;
       }
       await _reloadDetails('Request cancelled');
     }
@@ -782,10 +803,24 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
   }
 
   Future<void> declineRequest(int requestId) async {
-    await _runRequestMutation(
-      () => _repo.declineRequest(requestId),
-      'Request declined',
-    );
+    await _runRequestMutation(() async {
+      final all = _state.mediaInfo?.requests ?? const <SeerrRequest>[];
+      await _repo.declineRequest(requestId);
+      _forgetIfNoneLeft(all, {requestId});
+    }, 'Request declined');
+  }
+
+  /// With [gone] cancelled or declined and no other request under way among
+  /// [all], the title stops showing as requested.
+  void _forgetIfNoneLeft(List<SeerrRequest> all, Set<int> gone) {
+    final mediaType = _state.isTv ? 'tv' : 'movie';
+    // The repository only knows the requests made here: one of someone else
+    // keeps the title requested.
+    if (all.any((r) => !gone.contains(r.id) && r.isUnderWay)) {
+      ForYouService.instance.markRequested(mediaType, _state.tmdbId);
+    } else {
+      ForYouService.instance.forgetRequested(mediaType, _state.tmdbId);
+    }
   }
 
   /// Re-sends a request so Radarr/Sonarr searches for it again, for one that
@@ -851,6 +886,7 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
   /// Keeps the typed kind when Seerr refused the mutation so the UI can show a
   /// translated reason instead of a raw exception.
   void _setRequestFailure(Object error) {
+    vjodLogError('Seerr : demande', error);
     _state = error is SeerrRequestException
         ? _state.copyWith(
             isRequesting: false,
@@ -926,9 +962,11 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
   bool get canRequest {
     final user = _state.currentUser;
     if (user == null) return false;
+    // Le droit de demander des films ne vaut pas pour les séries.
     return user.hasPermission(SeerrPermission.request) ||
-        user.hasPermission(SeerrPermission.requestMovie) ||
-        user.hasPermission(SeerrPermission.requestTv);
+        user.hasPermission(
+          _state.isTv ? SeerrPermission.requestTv : SeerrPermission.requestMovie,
+        );
   }
 
   bool get canRequest4k {

@@ -9,7 +9,11 @@ import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/input_mode_tracker.dart';
 import '../../../util/platform_detection.dart';
 import '../bounded_network_image.dart';
+import '../games/game_cartridge.dart';
 import '../media_card.dart';
+import '../vjod/vjod_plank.dart';
+import '../vjod/vjod_section.dart';
+import '../vjod/vjod_widgets.dart';
 import 'game_card_focus_frame.dart';
 import 'retro_artwork_shape.dart';
 
@@ -53,6 +57,10 @@ class GamePosterCard extends StatefulWidget {
     this.onArtworkError,
     this.badge,
     this.dimmed = false,
+    this.shell,
+    this.shelfScale = 1,
+    this.textWidth,
+    this.caption,
   });
 
   final String? imageUrl;
@@ -95,6 +103,19 @@ class GamePosterCard extends StatefulWidget {
   /// VJOD : un jeu qu'on n'a pas encore, estompé. Un voile de la couleur du
   /// fond donne le même gris qu'un `Opacity`, sans un calque par carte.
   final bool dimmed;
+
+  /// VJOD : la jaquette passe sous la coque de sa console, posée sur la
+  /// tablette de la rangée. Sans jaquette, l'étiquette porte le nom du jeu.
+  final GameShell? shell;
+
+  /// L'échelle de la tablette.
+  final double shelfScale;
+
+  /// La place du titre, quand elle dépasse la coque (une PSP est étroite).
+  final double? textWidth;
+
+  /// VJOD : une ligne sous le titre (la console), qui tient alors sur une.
+  final String? caption;
 
   @override
   State<GamePosterCard> createState() => _GamePosterCardState();
@@ -162,7 +183,7 @@ class _GamePosterCardState extends State<GamePosterCard> {
   Widget build(BuildContext context) {
     final active = _activeIn(InputModeTracker.pointerIsLive(context));
     final scale = widget.cardFocusExpansion && active
-        ? MediaCard.focusScale
+        ? (widget.shell == null ? MediaCard.focusScale : 1.04)
         : 1.0;
 
     return MouseRegion(
@@ -210,29 +231,24 @@ class _GamePosterCardState extends State<GamePosterCard> {
       duration: const Duration(milliseconds: 150),
       curve: PlatformDetection.isAppleTV ? Curves.easeOutCubic : Curves.linear,
       alignment: Alignment.bottomCenter,
-      child: GameCardFocusFrame(
-        active: active,
-        focusColor: widget.focusColor,
-        suppressFocusGlow: widget.suppressFocusGlow,
-        child: SizedBox(
+      child: _framed(
+        active,
+        SizedBox(
           width: widget.width,
           height:
               widget.imageHeight ??
               widget.width * RetroArtworkShape.portraitHeightRatio,
-          child: _withBadge(ClipRRect(
-            borderRadius: borders.cardRadius,
-            child:
+          child: _withBadge(_shaped(
+            active,
+            borders.cardRadius,
                 !widget.loadArtwork || (url == null && widget.artwork == null)
-                ? _Fallback(seed: widget.seed, iconSize: widget.width * 0.3)
+                ? _fallback()
                 : Stack(
                     fit: StackFit.expand,
                     children: [
                       // Keep the seeded game fallback visible while artwork
                       // fetches and decodes for newly built rows.
-                      _Fallback(
-                        seed: widget.seed,
-                        iconSize: widget.width * 0.3,
-                      ),
+                      _fallback(),
                       if (widget.artwork != null)
                         widget.artwork!
                       else
@@ -264,7 +280,11 @@ class _GamePosterCardState extends State<GamePosterCard> {
     if (widget.artworkSlotHeight case final slot?) {
       art = SizedBox(
         height: slot,
-        child: Align(alignment: Alignment.bottomCenter, child: art),
+        child: Align(
+          // Une coque se cale sur le début de son titre.
+          alignment: widget.shell == null ? Alignment.bottomCenter : Alignment.bottomLeft,
+          child: art,
+        ),
       );
     }
 
@@ -273,20 +293,74 @@ class _GamePosterCardState extends State<GamePosterCard> {
       mainAxisSize: MainAxisSize.min,
       children: [
         // The single focus border + glow lives here and nowhere else.
-        art,
-        const SizedBox(height: 6),
+        if (widget.shell == null) ...[art, const SizedBox(height: 6)] else ...[
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              if (active)
+                Positioned(
+                  left: 0,
+                  bottom: 0,
+                  width: widget.width,
+                  height: widget.imageHeight,
+                  child: VjodPlankLight(
+                    color: VjodSection.jeux.color,
+                    height: widget.imageHeight ?? 0,
+                    scale: widget.shelfScale,
+                  ),
+                ),
+              KeyedSubtree(key: const ValueKey('coque'), child: art),
+            ],
+          ),
+          SizedBox(height: VjodPlankLight.gap * widget.shelfScale),
+        ],
         SizedBox(
-          width: widget.width,
+          width: widget.textWidth ?? widget.width,
           child: Text(
             gameDisplayTitle(widget.title, widget.fileName),
-            maxLines: 2,
+            maxLines: widget.caption == null ? 2 : 1,
             overflow: TextOverflow.ellipsis,
             style: titleStyle,
           ),
         ),
+        if (widget.caption case final caption?)
+          SizedBox(
+            width: widget.textWidth ?? widget.width,
+            child: Text(
+              caption,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: baseTextStyle.copyWith(color: vjodInk.withValues(alpha: 0.7)),
+            ),
+          ),
       ],
     );
   }
+
+  /// Une coque a son propre liseré, qui suit son contour.
+  Widget _framed(bool active, Widget child) => widget.shell == null
+      ? GameCardFocusFrame(
+          active: active,
+          focusColor: widget.focusColor,
+          suppressFocusGlow: widget.suppressFocusGlow,
+          child: child,
+        )
+      : child;
+
+  Widget _shaped(bool active, BorderRadius radius, Widget art) {
+    final shell = widget.shell;
+    return shell == null
+        ? ClipRRect(borderRadius: radius, child: art)
+        : GameCartridge(shell: shell, label: art, lit: active);
+  }
+
+  Widget _fallback() => _Fallback(
+    seed: widget.seed,
+    iconSize: widget.width * 0.3,
+    title: widget.shell == null
+        ? null
+        : gameDisplayTitle(widget.title, widget.fileName),
+  );
 
   Widget _withBadge(Widget art) {
     final badge = widget.badge;
@@ -302,13 +376,39 @@ class _GamePosterCardState extends State<GamePosterCard> {
 }
 
 class _Fallback extends StatelessWidget {
-  const _Fallback({required this.seed, required this.iconSize});
+  const _Fallback({required this.seed, required this.iconSize, this.title});
 
   final String seed;
   final double iconSize;
 
+  /// Le nom du jeu, écrit sur l'étiquette d'une cartouche.
+  final String? title;
+
   @override
   Widget build(BuildContext context) {
+    if (title case final title?) {
+      return ColoredBox(
+        color: gameFallbackColor(seed),
+        // Certaines fenêtres sont étroites ou basses : le nom y rentre toujours.
+        child: Padding(
+          padding: EdgeInsets.all(iconSize * 0.12),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SizedBox(
+              width: iconSize * 2.2,
+              child: Text(
+              title.toUpperCase(),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              textScaler: TextScaler.noScaling,
+              style: vjodDisplay(iconSize * 0.34, height: 1.1),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return ColoredBox(
       color: gameFallbackColor(seed),
       child: Center(

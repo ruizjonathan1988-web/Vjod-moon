@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/repositories/seerr_repository.dart';
+import '../../../data/services/seerr/for_you_service.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
 import '../../../data/viewmodels/seerr_person_view_model.dart';
 import '../../../preference/user_preferences.dart';
@@ -46,6 +47,7 @@ class _SeerrPersonScreenState extends State<SeerrPersonScreen> {
   @override
   void initState() {
     super.initState();
+    ForYouService.instance.requestedChanges.addListener(_onChanged);
     _init();
   }
 
@@ -77,6 +79,7 @@ class _SeerrPersonScreenState extends State<SeerrPersonScreen> {
 
   @override
   void dispose() {
+    ForYouService.instance.requestedChanges.removeListener(_onChanged);
     _vm?.removeListener(_onChanged);
     _vm?.dispose();
     _scrollController.dispose();
@@ -460,7 +463,7 @@ class _SeerrPersonScreenState extends State<SeerrPersonScreen> {
               width: 130,
               aspectRatio: 2 / 3,
               seerrMediaType: item.mediaType,
-              seerrStatus: item.mediaInfo?.status,
+              seerrStatus: item.shownStatus,
               focusColor: focusColor,
               cardFocusExpansion: cardExpansion,
               suppressFocusGlow: suppressFocusGlow,

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
+import '../../widgets/vjod/vjod_section.dart';
 import '../../../data/services/vjod/catalog_invite.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/tv_playlists.dart';
@@ -16,6 +17,7 @@ import '../../../l10n/app_localizations.dart';
 import '../../../preference/seerr_preferences.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/tv_app_launcher.dart';
+import '../../navigation/deep_link_navigator.dart';
 import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
@@ -72,12 +74,22 @@ class _VjodTvLaunchScreenState extends State<VjodTvLaunchScreen> {
     if (shared != null && shared.isNotEmpty && shared != old.addUrl) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _promptShared(shared));
     }
+    final invite = widget.catalogInvite;
+    if (invite != null && invite.isNotEmpty && invite != old.catalogInvite) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _promptCatalogInvite(invite),
+      );
+    }
   }
 
   Future<void> _promptCatalogInvite(String url) async {
     final address = parseCatalogInvite(url);
     final uri = address == null ? null : Uri.tryParse(address);
-    if (address == null || uri == null || !mounted) return;
+    if (!mounted) return;
+    if (address == null || uri == null) {
+      unawaited(sayUnknownLink());
+      return;
+    }
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -430,7 +442,7 @@ class _VjodTvLaunchScreenState extends State<VjodTvLaunchScreen> {
       backgroundColor: AppColorScheme.background,
       body: NavigationLayout(
         activeRoute: Destinations.tv,
-        child: _buildBody(context),
+        child: VjodSectionPage(VjodSection.direct, child: _buildBody(context)),
       ),
     );
   }

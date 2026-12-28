@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../../l10n/current_app_localizations.dart';
@@ -76,6 +77,11 @@ class VoiceSearchController extends ChangeNotifier {
       return VoiceSearchStartResult.unavailable;
     }
 
+    // The recognizer is one for the whole app and keeps the first listeners it
+    // was given: from the second search on, its errors went to a closed one.
+    _speechToText.statusListener = _onStatus;
+    _speechToText.errorListener = _onError;
+
     try {
       await _speechToText.listen(
         localeId: localeCode,
@@ -146,17 +152,8 @@ class VoiceSearchController extends ChangeNotifier {
     _isInitializing = true;
     notifyListeners();
     final available = await _speechToText.initialize(
-      onStatus: (status) {
-        _setListening(status == 'listening');
-      },
-      onError: (error) {
-        _setError(
-          code: error.errorMsg,
-          message: error.errorMsg,
-          permanent: error.permanent,
-        );
-        _setListening(false);
-      },
+      onStatus: _onStatus,
+      onError: _onError,
     );
     _isInitializing = false;
     _isReady = available;
@@ -170,6 +167,17 @@ class VoiceSearchController extends ChangeNotifier {
     }
     notifyListeners();
     return available;
+  }
+
+  void _onStatus(String status) => _setListening(status == 'listening');
+
+  void _onError(SpeechRecognitionError error) {
+    _setError(
+      code: error.errorMsg,
+      message: error.errorMsg,
+      permanent: error.permanent,
+    );
+    _setListening(false);
   }
 
   Future<_MicrophonePermissionState> _ensureMicrophonePermission() async {
@@ -222,7 +230,11 @@ class VoiceSearchController extends ChangeNotifier {
 
   @override
   void dispose() {
-    _speechToText.cancel();
+    if (_speechToText.statusListener == _onStatus) {
+      _speechToText.statusListener = null;
+      _speechToText.errorListener = null;
+      _speechToText.cancel();
+    }
     super.dispose();
   }
 }

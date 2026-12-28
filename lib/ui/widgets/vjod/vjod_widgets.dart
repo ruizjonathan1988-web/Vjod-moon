@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
+import '../../../util/platform_detection.dart';
 import '../../../util/clock_format.dart';
 import '../../../util/focus/input_mode_tracker.dart';
+import 'vjod_section.dart';
 
 /// The pieces VJOD's screens are drawn from, after its mock-up. They take
 /// plain values and callbacks, nothing from the app's services, so a test can
@@ -43,6 +45,10 @@ class VjodFocusable extends StatefulWidget {
   final KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent;
   final ValueChanged<bool>? onFocusChange;
 
+  /// Au doigt, au moins 48 de haut autour d'un dessin plus petit. Rien ne
+  /// change à la télécommande.
+  final bool touchTarget;
+
   const VjodFocusable({
     super.key,
     required this.builder,
@@ -51,6 +57,7 @@ class VjodFocusable extends StatefulWidget {
     this.autofocus = false,
     this.onKeyEvent,
     this.onFocusChange,
+    this.touchTarget = false,
   });
 
   @override
@@ -88,7 +95,16 @@ class _VjodFocusableState extends State<VjodFocusable> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          child: widget.builder(context, _focused),
+          child: widget.touchTarget && PlatformDetection.useMobileUi
+              ? ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: widget.builder(context, _focused),
+                  ),
+                )
+              : widget.builder(context, _focused),
         ),
       ),
     );
@@ -101,9 +117,9 @@ class _VjodFocusableState extends State<VjodFocusable> {
 /// VJOD 5.41 : l'ivoire est peint d'abord, l'écart par-dessus. Dans l'autre
 /// ordre l'ivoire recouvrait tout, et un bouton sans fond (un filtre non
 /// choisi) devenait un bloc blanc où le texte disparaissait.
-List<BoxShadow> vjodFocusRing(double scale, {bool on = true}) => on
+List<BoxShadow> vjodFocusRing(double scale, {bool on = true, Color? color}) => on
     ? [
-        BoxShadow(color: vjodInk, spreadRadius: 6 * scale),
+        BoxShadow(color: color ?? vjodInk, spreadRadius: 6 * scale),
         BoxShadow(color: vjodPage, spreadRadius: 3 * scale),
       ]
     : const [];
@@ -119,6 +135,12 @@ class VjodNavItem {
   final VoidCallback onTap;
   final FocusNode? focusNode;
 
+  /// Sa rubrique : la couleur de l'onglet quand il est ouvert.
+  final VjodSection? section;
+
+  /// À droite du menu, près de l'heure, toujours en vue (« En route »).
+  final bool trailing;
+
   const VjodNavItem({
     required this.label,
     required this.onTap,
@@ -126,6 +148,8 @@ class VjodNavItem {
     this.selected = false,
     this.badge,
     this.focusNode,
+    this.section,
+    this.trailing = false,
   });
 }
 
@@ -139,7 +163,7 @@ class VjodBottomBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final bottom = MediaQuery.paddingOf(context).bottom;
     return Container(
-      padding: EdgeInsets.only(top: 6, bottom: bottom + 6),
+      padding: EdgeInsets.only(bottom: bottom + 6),
       decoration: BoxDecoration(
         color: vjodPage,
         border: Border(top: BorderSide(color: vjodButton)),
@@ -158,8 +182,13 @@ class VjodBottomBar extends StatelessWidget {
                   final color = tab.selected || focused
                       ? vjodInk
                       : vjodInk.withValues(alpha: 0.55);
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+                  final light = tab.section?.color ?? vjodRed;
+                  return Container(
+                    padding: const EdgeInsets.fromLTRB(0, 7, 0, 4),
+                    // L'onglet ouvert : un trait de sa couleur, tout en haut.
+                    foregroundDecoration: tab.selected
+                        ? _TabMark(light)
+                        : null,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -181,14 +210,14 @@ class VjodBottomBar extends StatelessWidget {
                                   ),
                                   height: 18,
                                   decoration: BoxDecoration(
-                                    color: vjodRed,
+                                    color: VjodSection.route.color,
                                     borderRadius: BorderRadius.circular(9),
                                   ),
                                   alignment: Alignment.center,
                                   child: Text(
                                     '$badge',
-                                    style: const TextStyle(
-                                      color: Colors.white,
+                                    style: TextStyle(
+                                      color: vjodPage,
                                       fontSize: 11,
                                       fontWeight: FontWeight.w800,
                                     ),
@@ -222,25 +251,47 @@ class VjodBottomBar extends StatelessWidget {
   }
 }
 
-/// The logo as the user drew it, on its own black, never cut out.
+/// Trois points de haut, au milieu du bord supérieur.
+class _TabMark extends Decoration {
+  final Color color;
+  const _TabMark(this.color);
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) => _TabMarkPainter(color);
+}
+
+class _TabMarkPainter extends BoxPainter {
+  final Color color;
+  _TabMarkPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final width = configuration.size!.width;
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(
+        Rect.fromLTWH(offset.dx + width * 0.2, offset.dy, width * 0.6, 3),
+        bottomLeft: const Radius.circular(2),
+        bottomRight: const Radius.circular(2),
+      ),
+      Paint()..color = color,
+    );
+  }
+}
+
+/// The logo as the user drew it, on the page: the black it was drawn on is
+/// left out of the picture.
 class VjodLogo extends StatelessWidget {
   final double scale;
   const VjodLogo({super.key, this.scale = 1});
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => SizedBox(
     height: 46 * scale,
-    width: 104 * scale,
-    decoration: BoxDecoration(
-      color: const Color(0xFF040404),
-      borderRadius: BorderRadius.circular(10 * scale),
-    ),
-    clipBehavior: Clip.antiAlias,
-    alignment: Alignment.center,
+    width: 106 * scale,
     child: Image.asset(
-      'assets/images/logo_and_text.png',
-      height: 58 * scale,
+      'assets/images/vjod_logo.webp',
       fit: BoxFit.contain,
+      semanticLabel: 'VJOD',
       errorBuilder: (_, _, _) => Text(
         'VJOD',
         style: vjodDisplay(24 * scale, color: const Color(0xFFD3352F)),
@@ -256,6 +307,7 @@ class VjodNavTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final light = item.section?.color ?? vjodRed;
     return VjodFocusable(
       focusNode: item.focusNode,
       onTap: item.onTap,
@@ -263,72 +315,148 @@ class VjodNavTab extends StatelessWidget {
         final color = focused
             ? vjodPage
             : item.selected
-            ? vjodInk
-            : vjodInk.withValues(alpha: 0.7);
-        return AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: EdgeInsets.symmetric(
-            horizontal: 12 * scale,
-            vertical: 6 * scale,
-          ),
-          decoration: BoxDecoration(
-            color: focused ? vjodInk : Colors.transparent,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    item.label,
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 19 * scale,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (item.badge case final badge? when badge > 0) ...[
-                    SizedBox(width: 8 * scale),
-                    Container(
-                      constraints: BoxConstraints(minWidth: 22 * scale),
-                      height: 22 * scale,
-                      padding: EdgeInsets.symmetric(horizontal: 5 * scale),
-                      decoration: BoxDecoration(
-                        color: vjodRed,
-                        borderRadius: BorderRadius.circular(11 * scale),
+            ? Colors.white
+            : vjodInk.withValues(alpha: 0.72);
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            // L'onglet ouvert allume la ligne du menu, juste sous lui.
+            if (item.selected)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: VjodNavLight(color: light, scale: scale),
+              ),
+            Center(
+              widthFactor: 1,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                padding: EdgeInsets.symmetric(
+                  horizontal: 12 * scale,
+                  vertical: 7 * scale,
+                ),
+                decoration: BoxDecoration(
+                  color: focused ? vjodInk : Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (item.trailing && item.icon != null) ...[
+                      Icon(item.icon, color: color, size: 22 * scale),
+                      SizedBox(width: 7 * scale),
+                    ],
+                    Text(
+                      item.label,
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 19 * scale,
+                        fontWeight: item.selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
                       ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        '$badge',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 14 * scale,
-                          fontWeight: FontWeight.w800,
+                    ),
+                    if (item.badge case final badge? when badge > 0) ...[
+                      SizedBox(width: 8 * scale),
+                      Container(
+                        width: 8 * scale,
+                        height: 8 * scale,
+                        decoration: BoxDecoration(
+                          color: focused ? vjodPage : light,
+                          shape: BoxShape.circle,
                         ),
                       ),
-                    ),
+                      SizedBox(width: 5 * scale),
+                      Text(
+                        '$badge',
+                        style: TextStyle(
+                          color: focused ? vjodPage : light,
+                          fontSize: 17 * scale,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-              ),
-              SizedBox(height: 5 * scale),
-              Container(
-                height: 3 * scale,
-                width: 28 * scale,
-                decoration: BoxDecoration(
-                  color: item.selected && !focused
-                      ? vjodRed
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         );
       },
     );
   }
+}
+
+/// Le trait de lumière sous l'onglet ouvert et sa lueur : deux dégradés
+/// fixes, sans flou.
+class VjodNavLight extends StatelessWidget {
+  final Color color;
+  final double scale;
+  const VjodNavLight({super.key, required this.color, this.scale = 1});
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: SizedBox(
+      height: 2 * scale,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: -18 * scale,
+            right: -18 * scale,
+            top: 0,
+            height: 20 * scale,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment.topCenter,
+                  // Le rayon se compte sur le petit côté : ici la hauteur.
+                  radius: 1,
+                  colors: [
+                    color.withValues(alpha: 0.55),
+                    color.withValues(alpha: 0),
+                  ],
+                  transform: const _Wide(3.2),
+                ),
+              ),
+            ),
+          ),
+          Positioned.fill(
+            left: -18 * scale,
+            right: -18 * scale,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    color.withValues(alpha: 0),
+                    color,
+                    Colors.white,
+                    color,
+                    color.withValues(alpha: 0),
+                  ],
+                  stops: const [0, 0.25, 0.5, 0.75, 1],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Étire une lueur ronde en largeur, autour de son milieu.
+class _Wide extends GradientTransform {
+  final double by;
+  const _Wide(this.by);
+
+  @override
+  Matrix4 transform(Rect bounds, {TextDirection? textDirection}) =>
+      Matrix4.identity()
+        ..translateByDouble(bounds.center.dx, 0, 0, 1)
+        ..scaleByDouble(by, 1, 1, 1)
+        ..translateByDouble(-bounds.center.dx, 0, 0, 1);
 }
 
 /// A round button, the search one and the avatar alike.
@@ -379,6 +507,10 @@ class VjodRoundButton extends StatelessWidget {
 /// avatar that opens everything else.
 class VjodNavBar extends StatelessWidget {
   final List<VjodNavItem> tabs;
+
+  /// Les onglets partis dans la barre du bas : celui qui est ouvert donne
+  /// quand même sa couleur à celle du haut.
+  final List<VjodNavItem> hiddenTabs;
   final VoidCallback onSearch;
   final VoidCallback onAvatar;
   final String avatarInitial;
@@ -395,6 +527,10 @@ class VjodNavBar extends StatelessWidget {
   /// en bas ; ailleurs elle suit les onglets, juste avant la recherche.
   final Widget? clock;
 
+  /// La rubrique de la page quand son onglet n'est pas dans le menu (masqué,
+  /// ou Sport sans Ma TV) : la barre garde alors la couleur de la page.
+  final VjodSection? section;
+
   /// What the search can find, written in the bar so people see they can
   /// look for an actor or a channel too. The short one is for tight bars.
   final String? searchHint;
@@ -403,6 +539,7 @@ class VjodNavBar extends StatelessWidget {
   const VjodNavBar({
     super.key,
     required this.tabs,
+    this.hiddenTabs = const [],
     required this.onSearch,
     required this.onAvatar,
     required this.avatarInitial,
@@ -412,25 +549,29 @@ class VjodNavBar extends StatelessWidget {
     this.scale = 1,
     this.beforeAvatar,
     this.clock,
+    this.section,
     this.searchHint,
     this.searchHintShort,
   });
 
   @override
   Widget build(BuildContext context) {
-    // A veil of the page colour behind the bar, so the tabs stay readable
-    // when posters scroll up underneath them.
+    // A veil behind the bar, the section's own colour, so the tabs stay
+    // readable when posters scroll up underneath them.
+    final open = [...tabs, ...hiddenTabs].where((t) => t.selected).firstOrNull;
+    final veil = Color.alphaBlend(
+      ((open?.section ?? section)?.tint ?? vjodPage).withValues(alpha: 0.85),
+      vjodPage,
+    );
+    final here = [for (final t in tabs) if (!t.trailing) t];
+    final aside = [for (final t in tabs) if (t.trailing) t];
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14 * scale),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            vjodPage.withValues(alpha: 0.88),
-            vjodPage.withValues(alpha: 0.7),
-          ],
-        ),
+        color: veil.withValues(alpha: 0.82),
+        // La ligne du menu.
+        border: tabs.isEmpty
+            ? null
+            : Border(bottom: BorderSide(color: vjodInk.withValues(alpha: 0.2))),
       ),
       child: SizedBox(
       height: 60 * scale,
@@ -456,8 +597,9 @@ class VjodNavBar extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final tab in tabs)
+                  for (final tab in here)
                     Padding(
                       padding: EdgeInsets.only(right: 4 * scale),
                       child: VjodNavTab(item: tab, scale: scale),
@@ -466,6 +608,11 @@ class VjodNavBar extends StatelessWidget {
               ),
             ),
           ),
+          for (final tab in aside)
+            SizedBox(
+              height: double.infinity,
+              child: VjodNavTab(item: tab, scale: scale),
+            ),
           if (tabs.isNotEmpty && clock != null) ...[
             SizedBox(width: 12 * scale),
             clock!,
@@ -929,7 +1076,7 @@ class VjodHeroAction {
 }
 
 /// The text side of the Tonight banner, as in the mock-up: the evening's
-/// answers with Change, why this pick, the title in big capitals, where it
+/// answers with Change, the title in big capitals, one line for where it
 /// stands and when it would end, then the buttons.
 class VjodHeroContent extends StatelessWidget {
   final String tonightLabel;
@@ -937,7 +1084,6 @@ class VjodHeroContent extends StatelessWidget {
   final String changeLabel;
   final VoidCallback? onChange;
   final bool changeFocused;
-  final String? kicker;
   final String title;
   final String? statusLabel;
   final Color? statusColor;
@@ -961,7 +1107,6 @@ class VjodHeroContent extends StatelessWidget {
     required this.actions,
     this.onChange,
     this.changeFocused = false,
-    this.kicker,
     this.statusLabel,
     this.statusColor,
     this.statusIcon,
@@ -980,21 +1125,19 @@ class VjodHeroContent extends StatelessWidget {
       fontSize: (compact ? 15 : 17) * s,
       fontWeight: FontWeight.w600,
     );
-    Widget chip(String text, {bool outlined = false, bool focused = false}) =>
+    // Des pastilles sombres, lisibles sur n'importe quelle image ; « Changer »
+    // a les coins d'un bouton, puisqu'on appuie dessus.
+    Widget chip(String text, {bool button = false, bool focused = false}) =>
         Container(
           padding: EdgeInsets.symmetric(
             horizontal: (compact ? 11 : 14) * s,
             vertical: 7 * s,
           ),
           decoration: BoxDecoration(
-            color: focused
-                ? vjodInk
-                : outlined
-                ? Colors.transparent
-                : vjodInk.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(999),
-            border: outlined && !focused
-                ? Border.all(color: vjodInk.withValues(alpha: 0.4), width: 1.5)
+            color: focused ? vjodInk : const Color(0xCC14151A),
+            borderRadius: BorderRadius.circular(button ? 8 * s : 999),
+            border: button && !focused
+                ? Border.all(color: vjodInk.withValues(alpha: 0.3))
                 : null,
           ),
           child: Text(
@@ -1033,23 +1176,11 @@ class VjodHeroContent extends StatelessWidget {
             if (onChange != null)
               GestureDetector(
                 onTap: onChange,
-                child: chip(changeLabel, outlined: true, focused: changeFocused),
+                child: chip(changeLabel, button: true, focused: changeFocused),
               ),
           ],
         ),
         SizedBox(height: 18 * s),
-        if (kicker != null && kicker!.isNotEmpty) ...[
-          Text(
-            kicker!.toUpperCase(),
-            style: TextStyle(
-              color: vjodInk.withValues(alpha: 0.85),
-              fontSize: 15 * s,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.8,
-            ),
-          ),
-          SizedBox(height: 6 * s),
-        ],
         // Always one line: a long title shrinks instead of wrapping, so it
         // never pushes the buttons under the row of cards below.
         FittedBox(
@@ -1067,40 +1198,39 @@ class VjodHeroContent extends StatelessWidget {
           ),
         ),
         SizedBox(height: 10 * s),
-        Wrap(
-          spacing: 14 * s,
-          runSpacing: 4 * s,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (statusLabel != null)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    statusIcon ?? Icons.play_arrow_rounded,
-                    size: 16 * s,
-                    color: statusColor ?? AppColorScheme.statusAvailable,
-                  ),
-                  SizedBox(width: 6 * s),
-                  Text(
-                    statusLabel!,
-                    style: metaStyle.copyWith(
+        Text.rich(
+          TextSpan(
+            children: [
+              if (statusLabel != null) ...[
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Padding(
+                    padding: EdgeInsets.only(right: 6 * s),
+                    child: Icon(
+                      statusIcon ?? Icons.play_circle_fill_rounded,
+                      size: 21 * s,
                       color: statusColor ?? AppColorScheme.statusAvailable,
-                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                ],
-              ),
-            for (final m in meta) Text(m, style: metaStyle),
-            if (endsAt != null)
-              Text(
-                endsAt!,
-                style: metaStyle.copyWith(
-                  color: vjodInk,
-                  fontWeight: FontWeight.w700,
                 ),
+                TextSpan(
+                  text: statusLabel,
+                  style: TextStyle(
+                    color: statusColor ?? AppColorScheme.statusAvailable,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+              TextSpan(
+                text: [
+                  if (statusLabel != null) '',
+                  ...meta,
+                  ?endsAt,
+                ].join(' · '),
               ),
-          ],
+            ],
+          ),
+          style: metaStyle,
         ),
         SizedBox(height: 20 * s),
         Wrap(
@@ -1112,6 +1242,7 @@ class VjodHeroContent extends StatelessWidget {
                 label: a.label,
                 icon: a.icon,
                 light: i == (activeAction ?? 0),
+                outlined: true,
                 ringed: activeAction != null && i == activeAction,
                 onTap: a.onTap,
                 scale: s,
@@ -1131,6 +1262,9 @@ class VjodButton extends StatelessWidget {
   final IconData? icon;
   final bool light;
   final bool ringed;
+
+  /// Sombre à liseré quand il n'est pas clair, pour se lire sur une image.
+  final bool outlined;
   final VoidCallback onTap;
   final double scale;
   final bool compact;
@@ -1142,6 +1276,7 @@ class VjodButton extends StatelessWidget {
     this.icon,
     this.light = false,
     this.ringed = false,
+    this.outlined = false,
     this.scale = 1,
     this.compact = false,
   });
@@ -1157,8 +1292,15 @@ class VjodButton extends StatelessWidget {
         height: (compact ? 48 : 56) * s,
         padding: EdgeInsets.symmetric(horizontal: (compact ? 16 : 26) * s),
         decoration: BoxDecoration(
-          color: light ? vjodInk : vjodButton,
+          color: light
+              ? vjodInk
+              : outlined
+              ? const Color(0xCC14151A)
+              : vjodButton,
           borderRadius: BorderRadius.circular(6 * s),
+          border: outlined && !light
+              ? Border.all(color: vjodInk.withValues(alpha: 0.22))
+              : null,
           boxShadow: vjodFocusRing(s, on: ringed),
         ),
         child: Row(
@@ -1188,130 +1330,6 @@ class VjodButton extends StatelessWidget {
   }
 }
 
-/// One of the three ideas under the banner: what it is above it, the title
-/// across it, and a line under it.
-class VjodPickCard extends StatelessWidget {
-  final String label;
-  final String title;
-  final String? subtitle;
-  final Color? subtitleColor;
-  final Widget? image;
-  final Color placeholder;
-  final double? progress;
-  final bool selected;
-  final bool raised;
-  final VoidCallback? onTap;
-  final double scale;
-
-  const VjodPickCard({
-    super.key,
-    required this.label,
-    required this.title,
-    this.subtitle,
-    this.subtitleColor,
-    this.image,
-    this.placeholder = const Color(0xFF262B36),
-    this.progress,
-    this.selected = false,
-    this.raised = false,
-    this.onTap,
-    this.scale = 1,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final s = scale;
-    return GestureDetector(
-      onTap: onTap,
-      child: SizedBox(
-        width: 302 * s,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label.toUpperCase(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: vjodInk.withValues(alpha: selected ? 0.95 : 0.7),
-                fontSize: 15 * s,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.6,
-              ),
-            ),
-            SizedBox(height: 10 * s),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              height: 170 * s,
-              decoration: BoxDecoration(
-                color: placeholder,
-                borderRadius: BorderRadius.circular(6 * s),
-                boxShadow: vjodFocusRing(s, on: selected),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ?image,
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                        colors: [Color(0xCC000000), Color(0x00000000)],
-                        stops: [0, 0.6],
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: 12 * s,
-                    right: 12 * s,
-                    bottom: (progress != null ? 16 : 12) * s,
-                    child: Text(
-                      title.toUpperCase(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: vjodDisplay(24 * s),
-                    ),
-                  ),
-                  if (progress case final p?)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: Container(
-                        height: 4 * s,
-                        color: vjodInk.withValues(alpha: 0.25),
-                        alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          widthFactor: p.clamp(0.0, 1.0),
-                          child: Container(color: vjodInk),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (subtitle != null) ...[
-              SizedBox(height: 10 * s),
-              Text(
-                subtitle!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: subtitleColor ?? vjodInk.withValues(alpha: 0.65),
-                  fontSize: 17 * s,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Rows
 
@@ -1331,6 +1349,44 @@ class VjodRowHeader extends StatelessWidget {
     this.scale = 1,
   });
 
+  static TextStyle _titleStyle(double scale) => TextStyle(
+    color: vjodInk,
+    fontSize: 28 * scale,
+    fontWeight: FontWeight.w700,
+  );
+
+  /// How tall the header stands at [scale], for a list that gives each row
+  /// its height ahead of time. [withChoices] counts a [VjodSegmented] on its
+  /// right, on one line.
+  static double heightFor(
+    BuildContext context, {
+    required double scale,
+    bool withChoices = false,
+  }) {
+    final base = DefaultTextStyle.of(context).style;
+    double line(TextStyle style) {
+      final painter = TextPainter(
+        text: TextSpan(text: 'Ép', style: base.merge(style)),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final height = painter.height;
+      painter.dispose();
+      return height;
+    }
+
+    final title = line(_titleStyle(scale));
+    if (!withChoices) return title;
+    final label = line(VjodSegmented._labelStyle(scale)) + 14 * scale;
+    // Au doigt, chaque choix occupe au moins 48 de haut ; à la télécommande,
+    // la bande garde sa marge.
+    final choices = PlatformDetection.useMobileUi
+        ? (label > 48 ? label : 48.0)
+        : label + 8 * scale;
+    return choices > title ? choices : title;
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = scale;
@@ -1343,11 +1399,7 @@ class VjodRowHeader extends StatelessWidget {
               children: [
                 TextSpan(
                   text: title,
-                  style: TextStyle(
-                    color: vjodInk,
-                    fontSize: 28 * s,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: _titleStyle(s),
                 ),
                 if (subtitle != null && subtitle!.isNotEmpty)
                   TextSpan(
@@ -1387,11 +1439,17 @@ class VjodSegmented extends StatelessWidget {
     this.scale = 1,
   });
 
+  static TextStyle _labelStyle(double scale) =>
+      TextStyle(fontSize: 18 * scale, fontWeight: FontWeight.w700);
+
   @override
   Widget build(BuildContext context) {
     final s = scale;
     return Container(
-      padding: EdgeInsets.all(4 * s),
+      // Au doigt, chaque choix occupe déjà 48 de haut.
+      padding: PlatformDetection.useMobileUi
+          ? EdgeInsets.symmetric(horizontal: 4 * s)
+          : EdgeInsets.all(4 * s),
       decoration: BoxDecoration(
         color: AppColorScheme.surface,
         borderRadius: BorderRadius.circular(24 * s),
@@ -1403,6 +1461,7 @@ class VjodSegmented extends StatelessWidget {
         children: [
           for (final (i, o) in options.indexed)
             VjodFocusable(
+              touchTarget: true,
               focusNode: focusNodes?.elementAtOrNull(i),
               onTap: () => onSelect(i),
               builder: (context, focused) {
@@ -1420,10 +1479,8 @@ class VjodSegmented extends StatelessWidget {
                   ),
                   child: Text(
                     o,
-                    style: TextStyle(
+                    style: _labelStyle(s).copyWith(
                       color: on ? vjodPage : vjodInk,
-                      fontSize: 18 * s,
-                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 );

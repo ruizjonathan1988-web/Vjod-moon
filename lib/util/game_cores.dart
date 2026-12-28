@@ -519,6 +519,20 @@ const Map<String, Map<String, String>> lightCoreOptionOverrides = {
   },
 };
 
+/// Le réglage de la Dreamcast qui dit où va la carte mémoire.
+const String dreamcastCardOption = 'reicast_per_content_vmus';
+
+/// Imposés, même sur un réglage enregistré. Sans celui-ci, la Dreamcast n'a
+/// qu'une carte mémoire pour tous les jeux et tous les profils (voir
+/// `prepareGameCards`).
+const Map<String, Map<String, String>> requiredCoreOptions = {
+  'flycast': {dreamcastCardOption: 'All VMUs'},
+};
+
+/// Un réglage imposé ne se montre pas : le changer remettrait la carte commune.
+bool isRequiredCoreOption(String coreId, String optionId) =>
+    requiredCoreOptions[coreId]?.containsKey(optionId) ?? false;
+
 /// Toujours utile : la DS dessine sur un second cœur du processeur.
 const Map<String, Map<String, String>> vjodCoreOptionDefaults = {
   'melonds': {'melonds_threaded_renderer': 'enabled'},
@@ -569,8 +583,11 @@ Map<String, String>? withCoreOptionDefaults(
     if (PlatformDetection.isWindows) ...?windowsCoreOptionDefaults[coreId],
   };
   final overrides = t == GameDeviceTier.light ? lightCoreOptionOverrides[coreId] : null;
-  if (defaults.isEmpty && overrides == null) return settings;
-  return {...defaults, ...?settings, ...?overrides};
+  final required = requiredCoreOptions[coreId];
+  if (defaults.isEmpty && overrides == null && required == null) {
+    return settings;
+  }
+  return {...defaults, ...?settings, ...?overrides, ...?required};
 }
 
 /// The saved-settings key for [coreId], shared by every place that reads or

@@ -22,6 +22,7 @@ import '../../../util/startup_timeline.dart';
 import '../home/home_view_model.dart';
 import '../../../preference/preference_constants.dart';
 import '../../navigation/destinations.dart';
+import '../../navigation/direct_arrival.dart';
 import '../../widgets/adaptive/adaptive_dialog.dart';
 import '../../widgets/overlay_sheet.dart';
 import '../../widgets/pin_entry_dialog.dart';
@@ -54,7 +55,9 @@ class _StartupScreenState extends State<StartupScreen>
   Future<void> _go(String location) async {
     await _introDone.future;
     StartupTimeline.mark("Fin de l'ouverture");
-    if (mounted) context.go(location);
+    if (!mounted) return;
+    DirectArrival.prepare(location);
+    context.go(location);
   }
 
   /// Starts loading home (rows and banner) while the opening still plays,

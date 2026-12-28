@@ -2707,7 +2707,7 @@ final class AppleTvPlayerViewController: UIViewController {
             title: "Subtitle Offset",
             message: String(format: "%+.1f s", current),
             preferredStyle: .actionSheet)
-        for step in [-0.5, -0.1, 0.1, 0.5] {
+        for step in [-10.0, -1.0, -0.1, 0.1, 1.0, 10.0] {
             sheet.addAction(
                 self.makePlayerAction(title: String(format: "%+.1f s", step), style: .default) {
                     [weak self] _ in

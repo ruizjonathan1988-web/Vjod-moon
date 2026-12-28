@@ -24,9 +24,14 @@ import '../../widgets/poster_size_settings_dialog.dart';
 import '../../widgets/focus/context_menu_sheet.dart';
 import '../../widgets/quick_return_wrapper.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
+import '../../widgets/vjod/vjod_rayon_tile.dart';
+import '../../widgets/vjod/vjod_retry.dart';
+import '../../widgets/vjod/vjod_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import 'package:moonfin/util/state_mounted.dart';
 import '../../../util/genre_fr.dart';
+import '../../../util/vjod_rayon_art.dart';
+import '../../../util/vjod_text.dart';
 
 Color get _navyBackground => AppColorScheme.background;
 const _horizontalPadding = 60.0;
@@ -56,6 +61,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   final _backgroundService = GetIt.instance<BackgroundService>();
   final _prefs = GetIt.instance<UserPreferences>();
   final _scrollController = ScrollController();
+  final _firstGenre = FocusNode(debugLabel: 'firstGenre');
   StreamSubscription<String?>? _backgroundSub;
   String? _backdropUrl;
   bool _disposed = false;
@@ -67,11 +73,48 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
 
   List<GenreCardData> _genres = [];
   bool _isLoading = true;
+
+  /// Tout (0), les films (1) ou les séries (2).
+  int _kind = 0;
+  final _kindFocus = [
+    for (final n in ['Tout', 'Films', 'Séries']) FocusNode(debugLabel: 'genres$n'),
+  ];
+
+  List<String> get _itemTypes => switch (_kind) {
+    1 => const ['Movie'],
+    2 => const ['Series'],
+    _ => _videoGenreItemTypes,
+  };
+
+  void _pickKind(int kind) {
+    if (kind == _kind) return;
+    setState(() {
+      _kind = kind;
+      _genres = [];
+      _isLoading = true;
+    });
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    _load();
+  }
   bool _lastGroupCollections = false;
   final Set<String> _usedArtworkIds = {};
 
   /// A grouping toggle starts a second load, so the first stops writing.
   int _loadToken = 0;
+
+  /// Le serveur n'a pas donné les genres : à ne pas confondre avec une
+  /// bibliothèque qui n'en a pas.
+  bool _failed = false;
+  final _retryFocus = FocusNode(debugLabel: 'genresRetry');
+
+  Future<void> _retry() async {
+    setState(() => _isLoading = true);
+    await _load();
+    if (!mounted || !PlatformDetection.isTV || _failed || _genres.isEmpty) return;
+    // Le bouton est parti avec la sélection.
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted && _firstGenre.context != null) _firstGenre.requestFocus();
+  }
 
   void _onChanged() {
     if (!mounted) return;
@@ -104,11 +147,25 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     _backgroundSub?.cancel();
     _prefs.removeListener(_onChanged);
     _scrollController.dispose();
+    _firstGenre.dispose();
+    for (final n in _kindFocus) {
+      n.dispose();
+    }
+    _retryFocus.dispose();
     super.dispose();
   }
 
+  /// Le dessin de ce genre, quand les tuiles sont larges : il est livré avec
+  /// l'appli, donc rien à demander au serveur pour l'image.
+  /// Les autres thèmes gardent les images du serveur.
+  String? _artOf(GenreCardData genre) =>
+      _drawn ? vjodGenreArt(genre.name) : null;
+
+  bool get _drawn => vjodRayonsDrawn && _imageType == ImageType.thumb;
+
   Future<void> _load() async {
     final token = ++_loadToken;
+    var failed = false;
     try {
       _usedArtworkIds.clear();
       final items = <dynamic>[];
@@ -123,8 +180,9 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
           startIndex: startIndex,
           limit: _genresPageSize,
           fields: 'ItemCounts,PrimaryImageTag,ImageTags,BackdropImageTags,PrimaryImageAspectRatio',
-          includeItemTypes: _videoGenreItemTypes,
+          includeItemTypes: _itemTypes,
         );
+        if (token != _loadToken) return;
 
         total ??= response['TotalRecordCount'] as int?;
         final pageItems = (response['Items'] as List?) ?? const [];
@@ -141,7 +199,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
             final data = g;
             final itemCount = browsableGenreCount(
               data,
-              normalizedItemTypes: _videoGenreItemTypes,
+              normalizedItemTypes: _itemTypes,
             );
             return (
               data: data,
@@ -169,8 +227,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
         );
       }).toList();
     } catch (e) {
-      // The screen shows the same empty state either way, so without this a
-      // server that refuses the request looks like a library with no genres.
+      failed = true;
       if (GetIt.instance.isRegistered<LogService>()) {
         GetIt.instance<LogService>().log(
           LogCategory.network,
@@ -183,7 +240,17 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
 
     if (token != _loadToken) return;
     _isLoading = false;
-    if (!_disposed && mounted) setState(() {});
+    _failed = failed;
+    if (!_disposed && mounted) {
+      setState(() {});
+      if (failed && PlatformDetection.isTV) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
+            _retryFocus.requestFocus();
+          }
+        });
+      }
+    }
 
     _loadGenreArtwork(token);
   }
@@ -196,7 +263,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     final needsWork = _genres
         .where(
           (genre) =>
-              genre.isGenreFallback ||
+              (genre.isGenreFallback && _artOf(genre) == null) ||
               groupCollections ||
               genre.itemCount == 0,
         )
@@ -236,11 +303,11 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     try {
       final groupCollections = _lastGroupCollections;
       final includeItemTypes = groupCollections
-          ? const ['Movie', 'Series', 'BoxSet']
-          : _videoGenreItemTypes;
+          ? [..._itemTypes, 'BoxSet']
+          : _itemTypes;
 
       // This genre has art of its own, so the count is all that is missing.
-      if (!genre.isGenreFallback) {
+      if (!genre.isGenreFallback || _artOf(genre) != null) {
         final response = await _client.itemsApi.getItems(
           genreIds: genreIdList(genre.id),
           includeItemTypes: includeItemTypes,
@@ -377,6 +444,11 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   @override
   Widget build(BuildContext context) =>
       RequestInitialFocus(
+        // La télécommande arrive sur le premier genre, pas sur la maison. Au
+        // doigt, un genre encadré semblerait déjà choisi.
+        targetNode: PlatformDetection.isTV && _drawn && (_isLoading || _genres.isNotEmpty)
+            ? _firstGenre
+            : null,
         child: QuickReturnWrapper(
           scrollController: _scrollController,
           child: _buildContent(context),
@@ -387,7 +459,12 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     final isMobile = _isCompact(context);
     final desktopScale = _desktopUiScaleFactor();
     final hideBackdrops = _prefs.get(UserPreferences.hideBackdropsInLibraries);
-    final hasBackdrop = !isMobile && !hideBackdrops && _backdropUrl != null;
+    // Les dessins des genres se lisent sur un fond uni, pas sur l'image d'un
+    // film.
+    final hasBackdrop = !isMobile &&
+        !hideBackdrops &&
+        _backdropUrl != null &&
+        !_drawn;
     return Scaffold(
       backgroundColor: _navyBackground,
       body: Stack(
@@ -404,6 +481,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
               color: _navyBackground.withAlpha(hasBackdrop ? 140 : 191),
             ),
           ),
+          if (!hasBackdrop) const Positioned.fill(child: VjodExplorerGlow()),
           Column(
             children: [
               Padding(
@@ -423,7 +501,16 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
                       tooltip: AppLocalizations.of(context).home,
                       onTap: () => context.go(Destinations.home),
                     ),
-                    SizedBox(width: 4 * desktopScale),
+                    SizedBox(width: (vjodRayonsDrawn ? 12 : 4) * desktopScale),
+                    if (vjodRayonsDrawn)
+                      Expanded(
+                        child: Text(
+                          AppLocalizations.of(context).genres.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: vjodDisplay(36 * desktopScale),
+                        ),
+                      ),
                     FocusableToolbarButton(
                       icon: Icons.settings,
                       size: 42 * desktopScale,
@@ -431,18 +518,40 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
                       tooltip: AppLocalizations.of(context).displaySettings,
                       onTap: _showSettingsDialog,
                     ),
-                    SizedBox(width: 12 * desktopScale),
-                    Text(
-                      AppLocalizations.of(context).allGenres,
-                      style: TextStyle(
-                        fontSize: 26 * desktopScale,
-                        fontWeight: FontWeight.w300,
-                        color: AppColorScheme.onSurface,
+                    if (!vjodRayonsDrawn) ...[
+                      SizedBox(width: 12 * desktopScale),
+                      Text(
+                        AppLocalizations.of(context).allGenres,
+                        style: TextStyle(
+                          fontSize: 26 * desktopScale,
+                          fontWeight: FontWeight.w300,
+                          color: AppColorScheme.onSurface,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
+              if (vjodRayonsDrawn)
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isMobile ? 16.0 : _horizontalPadding,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: VjodSegmented(
+                      options: [
+                        AppLocalizations.of(context).all,
+                        AppLocalizations.of(context).movies,
+                        AppLocalizations.of(context).series,
+                      ],
+                      selected: _kind,
+                      focusNodes: _kindFocus,
+                      scale: 0.85 * desktopScale,
+                      onSelect: _pickKind,
+                    ),
+                  ),
+                ),
               Expanded(child: _buildBody()),
             ],
           ),
@@ -454,6 +563,26 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   Widget _buildBody() {
     if (_isLoading) {
       return const SkeletonLibraryGrid(aspectRatio: 16 / 9);
+    }
+
+    // Même avec des genres d'avant : ils ne suivent pas le réglage changé.
+    if (_failed) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: VjodRetry(
+            message: vjodText(
+              context,
+              fr: 'Le serveur n’a pas donné les genres.',
+              en: 'The server did not send the genres.',
+              ru: 'Сервер не прислал жанры.',
+              zh: '服务器未返回类型列表。',
+            ),
+            focusNode: _retryFocus,
+            onRetry: _retry,
+          ),
+        ),
+      );
     }
 
     if (_genres.isEmpty) {
@@ -497,11 +626,17 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
             final genre = _genres[index];
             return GenreGridCard(
               genre: genre,
+              artAsset: _artOf(genre),
+              focusNode: index == 0 ? _firstGenre : null,
               cardFocusExpansion: _prefs.get(
                 UserPreferences.cardFocusExpansion,
               ),
               onTap: () => context.push(
-                Destinations.genre(genre.name, genreId: genre.id),
+                Destinations.genre(
+                  genre.name,
+                  genreId: genre.id,
+                  includeType: _kind == 0 ? null : _itemTypes.single,
+                ),
               ),
               onLongPress: () {
                 final serverId = GetIt.instance<UserRepository>().currentUser?.serverId ?? '';

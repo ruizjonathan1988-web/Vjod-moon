@@ -176,7 +176,7 @@ void main() {
     getIt.registerSingleton<ServerMessagesService>(_FakeServerMessages());
     getIt.registerSingleton<MediaServerClient>(client);
     getIt.registerSingleton<SearchRepository>(SearchRepository(client));
-    getIt.registerSingleton<RecentSearchesStore>(RecentSearchesStore(store));
+    getIt.registerSingleton<RecentSearchesStore>(RecentSearchesStore(store, () => null));
     PlatformDetection.setInterfaceLayout(InterfaceLayout.desktop);
   });
 

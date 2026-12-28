@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
 import '../repositories/seerr_repository.dart';
@@ -111,7 +113,10 @@ class SeerrIssuesViewModel extends ChangeNotifier {
 
       final response = await _repo.getIssues(
         filter: _state.filter.apiValue,
-        limit: _pageSize,
+        // As far as the list had been read, so a refresh keeps one's place.
+        limit: isRefresh
+            ? math.max(_pageSize, _state.issues.length)
+            : _pageSize,
         offset: 0,
       );
 
@@ -244,17 +249,18 @@ class SeerrIssuesViewModel extends ChangeNotifier {
 
   bool canComment(SeerrIssue issue) => canResolve(issue);
 
-  Future<void> resolveIssue(int issueId) => _runAction(
+  /// Each action gives back what stopped it, null once done.
+  Future<Object?> resolveIssue(int issueId) => _runAction(
     issueId,
     () => _repo.setIssueStatus(issueId, 'resolved'),
   );
 
-  Future<void> reopenIssue(int issueId) => _runAction(
+  Future<Object?> reopenIssue(int issueId) => _runAction(
     issueId,
     () => _repo.setIssueStatus(issueId, 'open'),
   );
 
-  Future<void> deleteIssue(int issueId) async {
+  Future<Object?> deleteIssue(int issueId) async {
     _state = _state.copyWith(actioningIssueId: issueId);
     notifyListeners();
 
@@ -268,9 +274,11 @@ class SeerrIssuesViewModel extends ChangeNotifier {
       notifyListeners();
       final user = _state.currentUser;
       if (user != null) await _loadCounts(user);
-    } catch (_) {
+      return null;
+    } catch (e) {
       _state = _state.copyWith(actioningIssueId: null);
       notifyListeners();
+      return e;
     }
   }
 
@@ -283,20 +291,25 @@ class SeerrIssuesViewModel extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> addComment(int issueId, String message) async {
+  Future<Object?> addComment(int issueId, String message) async {
     _state = _state.copyWith(actioningIssueId: issueId);
     notifyListeners();
 
     try {
       final updated = await _repo.commentOnIssue(issueId, message);
       _patchIssue(updated);
-    } catch (_) {
+      return null;
+    } catch (e) {
       _state = _state.copyWith(actioningIssueId: null);
       notifyListeners();
+      return e;
     }
   }
 
-  Future<void> _runAction(int issueId, Future<SeerrIssue> Function() action) async {
+  Future<Object?> _runAction(
+    int issueId,
+    Future<SeerrIssue> Function() action,
+  ) async {
     _state = _state.copyWith(actioningIssueId: issueId);
     notifyListeners();
 
@@ -306,9 +319,11 @@ class SeerrIssuesViewModel extends ChangeNotifier {
       _repo.invalidateBadgeCount();
       final user = _state.currentUser;
       if (user != null) await _loadCounts(user);
-    } catch (_) {
+      return null;
+    } catch (e) {
       _state = _state.copyWith(actioningIssueId: null);
       notifyListeners();
+      return e;
     }
   }
 

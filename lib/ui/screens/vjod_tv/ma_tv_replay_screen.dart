@@ -9,16 +9,18 @@ import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../widgets/vjod/vjod_section.dart';
 import '../../../data/services/vjod/iptv_progress.dart' show IptvWatch, IptvProgressStore;
 import '../../../data/services/vjod/ma_tv_replay.dart';
 import '../../../data/services/vjod/replay_keep.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
+import '../../widgets/floating_notification.dart';
 import '../../widgets/media_card.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
-import 'ma_tv_open.dart' show sayMaTvSilent;
+import 'ma_tv_open.dart' show maTvSilentText, sayMaTvSilent;
 import 'ma_tv_widgets.dart';
 import 'ma_tv_player_screen.dart' show MaTvPlayerScreen;
 import '../../../data/services/vjod/ma_tv.dart' show MaTvChannel;
@@ -138,6 +140,13 @@ Future<void> _openApp(BuildContext context, ReplayItem item, String? reason) asy
   }
 }
 
+/// The channel's app, asked for by name on the sheet.
+Future<void> _openAppOnly(BuildContext context, ReplayItem item) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (await MaTvReplay.openOfficial(item, tv: PlatformDetection.isTV)) return;
+  messenger?.showSnackBar(const SnackBar(content: Text('L’appli de la chaîne n’a pas pu s’ouvrir.')));
+}
+
 /// A replay picked up from « Reprendre »: the episode found again on Ma TV,
 /// then played from its source (the player goes back to the saved place).
 ///
@@ -201,9 +210,20 @@ Future<void> _useSource(BuildContext context, ReplayItem e, ReplaySource s) asyn
 Future<void> _keepWithSeerr(BuildContext context, ReplayItem e, ReplaySource s) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   messenger?.showSnackBar(const SnackBar(content: Text('Recherche dans Seerr…'), duration: Duration(seconds: 3)));
-  final m = await ReplayKeep.seerrMatch(e);
+  final ({int tmdb, String name, int season})? found;
+  try {
+    found = await ReplayKeep.seerrMatch(e);
+  } catch (error) {
+    // En panne : ne pas dire que Seerr ne la connaît pas.
+    messenger?.hideCurrentSnackBar();
+    if (!context.mounted) return;
+    messenger?.showSnackBar(SnackBar(content: Text('${ReplayKeep.seerrProblem(error)}. La recherche s’ouvre.')));
+    unawaited(context.push(s.route!));
+    return;
+  }
   if (!context.mounted) return;
   messenger?.hideCurrentSnackBar();
+  final m = found;
   if (m == null) {
     messenger?.showSnackBar(const SnackBar(content: Text('Seerr ne la connaît pas sous ce nom : la recherche s’ouvre.')));
     unawaited(context.push(s.route!));
@@ -541,11 +561,13 @@ Future<void> showReplaySheet(
           ),
           OutlinedButton(
             onPressed: () async {
-              final ok = await client.setPref(show: e.show, follow: !followed);
-              if (ok) {
-                setState(() => followed = !followed);
-                afterChange?.call();
+              final failed = await client.setPref(show: e.show, follow: !followed);
+              if (failed != null) {
+                if (context.mounted) _sayNotDone(context, failed);
+                return;
               }
+              if (ctx.mounted) setState(() => followed = !followed);
+              afterChange?.call();
             },
             child: Text(followed ? '✓ Suivi' : '+ Suivre'),
           ),
@@ -555,10 +577,9 @@ Future<void> showReplaySheet(
             onPressed: () async {
               final why = await client.setKeep(e.show, !kept);
               if (why == null) {
-                setState(() {
-                  kept = !kept;
-                  if (kept) followed = true;
-                });
+                kept = !kept;
+                if (kept) followed = true;
+                if (ctx.mounted) setState(() {});
                 afterChange?.call();
                 if (kept && context.mounted) {
                   ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
@@ -582,7 +603,12 @@ Future<void> showReplaySheet(
             ),
           OutlinedButton(
             onPressed: () async {
-              await client.setPref(show: e.show, hide: true);
+              // La fiche reste ouverte tant que ce n'est pas fait.
+              final failed = await client.setPref(show: e.show, hide: true);
+              if (failed != null) {
+                if (context.mounted) _sayNotDone(context, failed);
+                return;
+              }
               if (ctx.mounted) Navigator.of(ctx).pop();
               afterChange?.call();
             },
@@ -591,7 +617,7 @@ Future<void> showReplaySheet(
           TextButton(
             onPressed: () {
               Navigator.of(ctx).pop();
-              unawaited(MaTvReplay.openOfficial(e, tv: PlatformDetection.isTV));
+              unawaited(_openAppOnly(context, e));
             },
             child: const Text('Dans l’appli de la chaîne'),
           ),
@@ -626,6 +652,127 @@ Widget _episodeRow(BuildContext context, List<ReplayItem> items, {bool autofocus
   ),
 );
 
+/// Pourquoi Ma TV n'a pas donné ou pris quelque chose, en mots simples.
+/// [tooOld] : ce qu'il faut dire d'un Ma TV qui ne connaît pas la demande.
+String _whyDown(ReplayFailure? failure, String tooOld) => switch (failure) {
+  ReplayFailure.notSet => 'Ma TV n’est pas réglée sur cet appareil.',
+  ReplayFailure.tooOld => tooOld,
+  ReplayFailure.refused => 'Ma TV refuse la clé de cet appareil : vérifie ses réglages.',
+  ReplayFailure.silent || null => maTvSilentText(),
+};
+
+/// « Suivre » ou « Pas pour nous » n'a pas compté.
+void _sayNotDone(BuildContext context, ReplayFailure failure) => FloatingNotification.show(
+  context,
+  'Ma TV',
+  _whyDown(failure, 'Il faut Ma TV 3.62 sur la seedbox.'),
+  null,
+  icon: Icons.tv_off_rounded,
+);
+
+/// Une page du replay : celle d'avant tout de suite, puis celle de Ma TV ; si
+/// Ma TV ne la donne pas, pourquoi, et « Réessayer ».
+mixin _ReplayLoad<W extends StatefulWidget, T extends Object> on State<W> {
+  final _client = MaTvReplay();
+  final _retryNode = FocusNode(debugLabel: 'Réessayer');
+  T? _data;
+  bool _loading = true;
+
+  /// Ma TV n'a pas donné cette page ; ce qui est affiché date d'avant.
+  bool _down = false;
+  ReplayFailure? _failure;
+  bool _retrying = false;
+
+  /// Les demandes se croisent (« Réessayer », le retour d'une fiche) : une
+  /// vieille qui échoue ne doit pas cacher une plus récente qui a réussi.
+  int _asked = 0;
+  int _answered = 0;
+
+  /// Ce que dit un Ma TV trop ancien pour cette page.
+  String get _tooOld;
+
+  Future<T?> _fetch();
+  Future<T?> _fetchSaved() async => null;
+
+  /// La page est là, donnée à l'instant ([fresh]) ou celle d'avant.
+  void _onLoaded(T data, {required bool fresh}) {}
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(loadReplayProgress());
+    unawaited(_fetchSaved().then((d) {
+      if (d == null || !mounted || !_loading) return;
+      setState(() {
+        _data = d;
+        _loading = false;
+      });
+    }));
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _retryNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final n = ++_asked;
+    final fresh = await _fetch();
+    final why = _client.failure;
+    final shown = fresh ?? _data ?? await _fetchSaved();
+    if (!mounted || (fresh != null ? n < _answered : n != _asked)) return;
+    if (fresh != null) {
+      _answered = n;
+      // Le bandeau s'en va : la sélection passe à la page, pas ailleurs.
+      if (_data != null && _retryNode.hasFocus) _retryNode.nextFocus();
+    }
+    setState(() {
+      _data = shown;
+      _down = fresh == null;
+      _failure = why;
+      _loading = false;
+    });
+    if (shown != null) _onLoaded(shown, fresh: fresh != null);
+  }
+
+  /// La page reste, et le bouton aussi (il a la sélection), le temps de l'essai.
+  Future<void> _retry() async {
+    if (_retrying) return;
+    setState(() => _retrying = true);
+    await _load();
+    if (mounted) setState(() => _retrying = false);
+  }
+
+  /// Rien à montrer : la panne, ou [empty] quand Ma TV a répondu.
+  Widget _nothing(String empty) => _notice(_down ? _whyDown(_failure, _tooOld) : empty);
+
+  /// Au-dessus d'une page d'avant.
+  Widget _old() => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: _notice('${_whyDown(_failure, _tooOld)} Voici la dernière page reçue.', alone: false),
+  );
+
+  Widget _notice(String text, {bool alone = true}) => Wrap(
+    spacing: 16,
+    runSpacing: 10,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text(text, style: const TextStyle(color: _mute, fontSize: 16)),
+      OutlinedButton.icon(
+        focusNode: _retryNode,
+        // Seul sur l'écran, la télécommande doit le trouver ; au-dessus d'une
+        // page, il ne prend pas la sélection.
+        autofocus: alone,
+        onPressed: () => unawaited(_retry()),
+        icon: const Icon(Icons.refresh_rounded),
+        label: Text(_retrying ? 'Nouvel essai…' : 'Réessayer'),
+      ),
+    ],
+  );
+}
+
 class _ReplayScaffold extends StatelessWidget {
   final String title;
   final String subtitle;
@@ -636,36 +783,39 @@ class _ReplayScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _bg,
-      body: SafeArea(
-        child: FocusTraversalGroup(
-          child: CustomScrollView(
-            slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-                sliver: SliverToBoxAdapter(
-                  child: Row(
-                    children: [
-                      IconButton(
-                        tooltip: 'Retour',
-                        onPressed: () => Navigator.of(context).maybePop(),
-                        icon: const Icon(Icons.arrow_back_rounded, color: _ink),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(title, style: const TextStyle(color: _ink, fontSize: 28, fontWeight: FontWeight.w800)),
-                            if (subtitle.isNotEmpty) Text(subtitle, style: const TextStyle(color: _mute, fontSize: 14)),
-                          ],
+      body: VjodSectionPage(
+        VjodSection.direct,
+        child: SafeArea(
+          child: FocusTraversalGroup(
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                  sliver: SliverToBoxAdapter(
+                    child: Row(
+                      children: [
+                        IconButton(
+                          tooltip: 'Retour',
+                          onPressed: () => Navigator.of(context).maybePop(),
+                          icon: const Icon(Icons.arrow_back_rounded, color: _ink),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(title, style: const TextStyle(color: _ink, fontSize: 28, fontWeight: FontWeight.w800)),
+                              if (subtitle.isNotEmpty) Text(subtitle, style: const TextStyle(color: _mute, fontSize: 14)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              SliverPadding(padding: const EdgeInsets.fromLTRB(20, 8, 20, 40), sliver: SliverToBoxAdapter(child: child)),
-            ],
+                SliverPadding(padding: const EdgeInsets.fromLTRB(20, 8, 20, 40), sliver: SliverToBoxAdapter(child: child)),
+              ],
+            ),
           ),
         ),
       ),
@@ -683,37 +833,29 @@ class MaTvReplayMineScreen extends StatefulWidget {
   State<MaTvReplayMineScreen> createState() => _MaTvReplayMineScreenState();
 }
 
-class _MaTvReplayMineScreenState extends State<MaTvReplayMineScreen> {
-  final _client = MaTvReplay();
-  ReplayHome? _home;
-  bool _loading = true;
+class _MaTvReplayMineScreenState extends State<MaTvReplayMineScreen>
+    with _ReplayLoad<MaTvReplayMineScreen, ReplayHome> {
   final _followed = <String>{};
+  bool _seenSent = false;
+
+  ReplayHome? get _home => _data;
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(loadReplayProgress());
-    unawaited(_client.homeSaved().then((h) {
-      if (h != null && mounted && _loading) {
-        setState(() {
-          _home = h;
-          _loading = false;
-        });
-      }
-    }));
-    unawaited(_load(markSeen: true));
-  }
+  String get _tooOld => 'Il faut Ma TV 3.62 sur la seedbox.';
 
-  Future<void> _load({bool markSeen = false}) async {
-    final h = await _client.home() ?? _home;
-    // Seen once the « NOUVEAU » marks are on screen: next time, only what
-    // aired since.
-    if (markSeen) unawaited(_client.setPref(seen: true));
-    if (!mounted) return;
-    setState(() {
-      _home = h;
-      _loading = false;
-    });
+  @override
+  Future<ReplayHome?> _fetch() => _client.home();
+
+  @override
+  Future<ReplayHome?> _fetchSaved() => _client.homeSaved();
+
+  /// Seen once the « NOUVEAU » marks are on screen: next time, only what
+  /// aired since.
+  @override
+  void _onLoaded(ReplayHome data, {required bool fresh}) {
+    if (!fresh || _seenSent) return;
+    _seenSent = true;
+    unawaited(_client.setPref(seen: true));
   }
 
   String _chanName(String chan) {
@@ -779,9 +921,10 @@ class _MaTvReplayMineScreenState extends State<MaTvReplayMineScreen> {
                       : null,
                   onPressed: () async {
                     final on = _followed.contains(shows[i].show);
-                    if (await _client.setPref(show: shows[i].show, follow: !on) && mounted) {
-                      setState(() => on ? _followed.remove(shows[i].show) : _followed.add(shows[i].show));
-                    }
+                    final failed = await _client.setPref(show: shows[i].show, follow: !on);
+                    if (!context.mounted) return;
+                    if (failed != null) return _sayNotDone(context, failed);
+                    setState(() => on ? _followed.remove(shows[i].show) : _followed.add(shows[i].show));
                   },
                   child: Text(_followed.contains(shows[i].show) ? '✓ Suivi' : '+ Suivre'),
                 ),
@@ -808,10 +951,18 @@ class _MaTvReplayMineScreenState extends State<MaTvReplayMineScreen> {
       child: _loading
           ? const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator()))
           : h == null
-          ? const Text('Le replay ne répond pas (Ma TV 3.62 ou plus nécessaire).', style: TextStyle(color: _mute))
-          : mine.isEmpty
-          ? _start(h)
-          : Wrap(
+          ? _nothing('')
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_down) _old(),
+                if (mine.isEmpty) _start(h) else _mine(mine),
+              ],
+            ),
+    );
+  }
+
+  Widget _mine(List<ReplayItem> mine) => Wrap(
               spacing: 16,
               runSpacing: 12,
               children: [
@@ -827,9 +978,7 @@ class _MaTvReplayMineScreenState extends State<MaTvReplayMineScreen> {
                     afterChange: _load,
                   ),
               ],
-            ),
-    );
-  }
+            );
 }
 
 /// The page of a channel: last night first, then one row per show (the
@@ -843,36 +992,18 @@ class MaTvReplayChannelScreen extends StatefulWidget {
   State<MaTvReplayChannelScreen> createState() => _MaTvReplayChannelScreenState();
 }
 
-class _MaTvReplayChannelScreenState extends State<MaTvReplayChannelScreen> {
-  final _client = MaTvReplay();
-  ReplayChannelPage? _page;
-  bool _loading = true;
+class _MaTvReplayChannelScreenState extends State<MaTvReplayChannelScreen>
+    with _ReplayLoad<MaTvReplayChannelScreen, ReplayChannelPage> {
   int _day = 0;
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(loadReplayProgress());
-    unawaited(_client.channelSaved(widget.chan).then((p) {
-      if (p != null && mounted && _loading) {
-        setState(() {
-          _page = p;
-          _loading = false;
-        });
-      }
-    }));
-    unawaited(_load());
-  }
+  String get _tooOld => 'Il faut Ma TV 3.62 sur la seedbox.';
 
-  Future<void> _load() async {
-    final p = await _client.channel(widget.chan) ?? _page;
-    if (!mounted) return;
-    setState(() {
-      _page = p;
-      _loading = false;
-      if (_day >= (p?.days.length ?? 0)) _day = 0;
-    });
-  }
+  @override
+  Future<ReplayChannelPage?> _fetch() => _client.channel(widget.chan);
+
+  @override
+  Future<ReplayChannelPage?> _fetchSaved() => _client.channelSaved(widget.chan);
 
   List<ReplayItem> _all(ReplayChannelPage p) => [for (final s in p.shows) ...s.items];
 
@@ -920,6 +1051,8 @@ class _MaTvReplayChannelScreenState extends State<MaTvReplayChannelScreen> {
   }
 
   Widget _days(ReplayChannelPage p) {
+    // La page a pu changer depuis : moins de jours qu'avant.
+    if (_day >= p.days.length) _day = 0;
     final day = p.days[_day];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -944,7 +1077,7 @@ class _MaTvReplayChannelScreenState extends State<MaTvReplayChannelScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final p = _page;
+    final p = _data;
     final prime = p?.prime;
     return _ReplayScaffold(
       title: 'Replay ${widget.name}',
@@ -952,10 +1085,11 @@ class _MaTvReplayChannelScreenState extends State<MaTvReplayChannelScreen> {
       child: _loading
           ? const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator()))
           : p == null || (prime == null && p.shows.isEmpty)
-          ? const Text('Rien en replay pour l’instant sur cette chaîne.', style: TextStyle(color: _mute))
+          ? _nothing('Rien en replay pour l’instant sur cette chaîne.')
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (_down) _old(),
                 if (prime != null) ...[_prime(p, prime), const SizedBox(height: 28)],
                 for (final s in p.shows) ...[
                   _rowTitle(s.show, count: '${s.items.length} épisode${s.items.length > 1 ? 's' : ''}', followed: s.followed),
@@ -1011,14 +1145,22 @@ Widget _badgeChip(String text) => Container(
   child: Text(text, style: const TextStyle(color: Color(0xFF141210), fontSize: 12, fontWeight: FontWeight.w800)),
 );
 
-class _MaTvReplayPageScreenState extends State<MaTvReplayPageScreen> {
-  final _client = MaTvReplay();
-  ReplayPage? _page;
-  bool _loading = true;
+class _MaTvReplayPageScreenState extends State<MaTvReplayPageScreen>
+    with _ReplayLoad<MaTvReplayPageScreen, ReplayPage> {
+  ReplayPage? get _page => _data;
   Map<String, String> _logos = const {};
   List<MaTvChannel> _liveChans = const [];
   int _hero = 0;
   Timer? _heroTimer;
+
+  @override
+  String get _tooOld => 'Le replay arrive avec Ma TV 3.70 sur la seedbox.';
+
+  @override
+  Future<ReplayPage?> _fetch() => _client.page(kids: _kids);
+
+  @override
+  Future<ReplayPage?> _fetchSaved() => _client.pageSaved(kids: _kids);
 
   bool get _kids {
     final getIt = GetIt.instance;
@@ -1028,11 +1170,6 @@ class _MaTvReplayPageScreenState extends State<MaTvReplayPageScreen> {
   @override
   void initState() {
     super.initState();
-    unawaited(_client.pageSaved(kids: _kids).then((p) {
-      if (p != null && mounted && _loading) setState(() => _page = p);
-    }));
-    unawaited(_load());
-    unawaited(loadReplayProgress());
     _heroTimer = Timer.periodic(const Duration(seconds: 8), (_) {
       final n = _page?.hero.length ?? 0;
       if (n > 1 && mounted) setState(() => _hero = (_hero + 1) % n);
@@ -1045,14 +1182,11 @@ class _MaTvReplayPageScreenState extends State<MaTvReplayPageScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    final p = await _client.page(kids: _kids) ?? _page;
-    if (!mounted) return;
-    setState(() {
-      _page = p;
-      _loading = false;
-    });
-    if (p == null || p.channels.isEmpty) return;
+  @override
+  void _onLoaded(ReplayPage data, {required bool fresh}) => unawaited(_loadLive(data));
+
+  Future<void> _loadLive(ReplayPage p) async {
+    if (p.channels.isEmpty) return;
     final live = await replayLiveChannels(p.channels);
     // Ma TV silent: the live row and the logos already there stay.
     if (live == null || !mounted) return;
@@ -1338,14 +1472,11 @@ class _MaTvReplayPageScreenState extends State<MaTvReplayPageScreen> {
     final side = isMobile ? 16.0 : 48.0;
     final top = MediaQuery.paddingOf(context).top + (isMobile ? 64.0 : 96.0);
     final Widget body;
-    if (p == null) {
+    if (p == null || (p.isEmpty && p.hero.isEmpty && p.selection.isEmpty && p.categories.isEmpty && p.channels.isEmpty)) {
       body = Center(
         child: _loading
             ? const CircularProgressIndicator()
-            : const Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('Le replay arrive avec Ma TV 3.70 sur la seedbox.', textAlign: TextAlign.center, style: TextStyle(color: _mute)),
-              ),
+            : Padding(padding: const EdgeInsets.all(24), child: _nothing('Rien à rattraper pour l’instant.')),
       );
     } else {
       final hero = p.hero.isEmpty ? null : p.hero[_hero % p.hero.length];
@@ -1359,6 +1490,9 @@ class _MaTvReplayPageScreenState extends State<MaTvReplayPageScreen> {
           child: ListView(
             padding: EdgeInsets.fromLTRB(side, top, side, 48),
             children: [
+              // Toujours là, même vide : sinon tout descend d'un rang et la
+              // sélection passe sur la rangée voisine.
+              _down ? _old() : const SizedBox.shrink(),
               if (hero != null) _heroCard(hero),
               for (final r in mine) _section(r.title, _strip(r.items)),
               if (p.selection.isNotEmpty) _section('Notre sélection', _strip(p.selection, width: 320, words: true)),
@@ -1378,7 +1512,10 @@ class _MaTvReplayPageScreenState extends State<MaTvReplayPageScreen> {
     }
     return Scaffold(
       backgroundColor: _bg,
-      body: NavigationLayout(activeRoute: Destinations.replay, child: body),
+      body: NavigationLayout(
+        activeRoute: Destinations.replay,
+        child: VjodSectionPage(VjodSection.direct, child: body),
+      ),
     );
   }
 
@@ -1405,26 +1542,24 @@ class _ReplayCategoryScreen extends StatefulWidget {
   State<_ReplayCategoryScreen> createState() => _ReplayCategoryScreenState();
 }
 
-class _ReplayCategoryScreenState extends State<_ReplayCategoryScreen> {
-  List<ReplayItem>? _items;
+class _ReplayCategoryScreenState extends State<_ReplayCategoryScreen>
+    with _ReplayLoad<_ReplayCategoryScreen, List<ReplayItem>> {
+  @override
+  String get _tooOld => 'Il faut Ma TV 3.70 sur la seedbox.';
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(loadReplayProgress());
-    unawaited(MaTvReplay().category(widget.genre, kids: widget.kids).then((l) {
-      if (mounted) setState(() => _items = l);
-    }));
-  }
+  Future<List<ReplayItem>?> _fetch() => _client.category(widget.genre, kids: widget.kids);
 
   @override
   Widget build(BuildContext context) {
-    final items = _items;
+    final items = _data;
     return _ReplayScaffold(
       title: widget.genre,
-      subtitle: items == null ? '' : '${items.length} émissions',
-      child: items == null
+      subtitle: items == null || items.isEmpty ? '' : '${items.length} émissions',
+      child: _loading
           ? const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()))
+          : items == null || items.isEmpty
+          ? _nothing('Rien dans cette catégorie pour l’instant.')
           : Wrap(
               spacing: 16,
               runSpacing: 20,

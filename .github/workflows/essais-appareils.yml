@@ -1,0 +1,123 @@
+# VJOD ouvert pour de vrai sur une télé et un Fold simulés, avec un faux
+# serveur (titres inventés, aucun secret) : photos de chaque écran,
+# débordements, plantages, télécommande. Ne mesure pas la fluidité.
+name: Essais sur appareils simulés
+
+on:
+  workflow_dispatch:
+  # Une branche de travail les lance en changeant l'essai lui-même.
+  push:
+    branches: ['claude/**']
+    paths:
+      - 'integration_test/essais/**'
+      - 'tool/essais/**'
+      - '.github/workflows/essais-appareils.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: essais-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        appareil: [tele, fold]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Accélération de l'appareil simulé
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: '3.47.2'
+
+      # Si seul le déroulé de l'essai change, l'appli déjà construite resserve.
+      - id: appli
+        uses: actions/cache/restore@v4
+        with:
+          path: build/app/outputs/flutter-apk
+          key: essai2-${{ matrix.appareil }}-${{ hashFiles('lib/**', 'integration_test/**', 'assets/**', 'android/**', 'packages/**', 'pubspec.*') }}
+
+      - if: steps.appli.outputs.cache-hit != 'true'
+        run: flutter pub get
+
+      # Maven refuse les machines qui lui demandent trop : ce qui a déjà été
+      # téléchargé resserve.
+      - if: steps.appli.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-essai-${{ matrix.appareil }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
+          restore-keys: gradle-essai-
+
+      # L'appli est construite avant de démarrer l'appareil, pour ne pas le
+      # laisser attendre.
+      - name: Construire l'appli d'essai
+        if: steps.appli.outputs.cache-hit != 'true'
+        run: |
+          if [ "${{ matrix.appareil }}" = tele ]; then
+            options="--flavor androidTv --dart-define=MOONFIN_FORCE_TV=true"
+          else
+            options="--flavor mobile-beta"
+            # Sans vraie carte graphique, Impeller arrête le téléphone simulé.
+            sed -i 's/\(\["enableImpeller"\] = \)"true"/\1"false"/' android/app/build.gradle.kts
+          fi
+          bash tool/retry_net.sh construction.txt flutter build apk --debug --target-platform android-x64 \
+            --target integration_test/essais/essais_app.dart --dart-define=VJOD_SERVEUR=http://localhost:8200 $options \
+            || { tail -60 construction.txt; exit 1; }
+
+      # Gardée tout de suite : un essai raté ne doit pas la perdre.
+      - if: steps.appli.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/app/outputs/flutter-apk
+          key: ${{ steps.appli.outputs.cache-primary-key }}
+
+      - name: Essais
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          cores: 4
+          ram-size: 2560M
+          disk-size: 6G
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tool/essais/lancer.sh
+
+      # Les photos passent aussi par le journal : titres inventés seulement.
+      - name: Photos dans le journal
+        if: always()
+        run: |
+          sudo apt-get install -y -qq webp > /dev/null
+          for f in essai-sortie/*.png; do
+            [ -f "$f" ] || continue
+            cwebp -quiet -q 55 -resize 960 0 "$f" -o /tmp/p.webp || continue
+            base64 -w 3000 /tmp/p.webp | sed "s|^|PHOTO $(basename "$f" .png) |"
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: essai-${{ matrix.appareil }}
+          path: essai-sortie
+          if-no-files-found: ignore
+          retention-days: 7

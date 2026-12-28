@@ -145,6 +145,8 @@ class _GameSystemCardState extends State<GameSystemCard> {
                             const SizedBox(height: 6),
                             Text(
                               countLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.76),
                                 fontSize: 13,

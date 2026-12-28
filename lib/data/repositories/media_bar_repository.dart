@@ -596,18 +596,11 @@ class MediaBarRepository {
           );
         }
       }
-      // VJOD 5.38 : ce qui a été laissé en cours ces deux derniers jours
-      // ouvre la Une (« Reprendre » en un appui au démarrage) ; plus ancien,
-      // il passe après le film du soir.
+      // « Ce soir » ouvre toujours la bannière : ce qui est en cours a sa
+      // rangée, « Reprendre », juste dessous.
       if (slides.isNotEmpty) {
         final resume = await resumeSlide;
-        if (resume != null) {
-          if (_resumeIsRecent) {
-            slides.insert(0, resume);
-          } else {
-            slides.add(resume);
-          }
-        }
+        if (resume != null) slides.add(resume);
       }
       return slides;
     } catch (e) {
@@ -615,9 +608,6 @@ class MediaBarRepository {
       return const [];
     }
   }
-
-  /// Whether the last resume slide was watched in the last two days.
-  bool _resumeIsRecent = false;
 
   /// The last thing left half watched, as a slide that plays it from there.
   Future<MediaBarSlideItem?> _tonightResume(AppLocalizations l10n) async {
@@ -632,13 +622,7 @@ class MediaBarRepository {
       final data = (response['Items'] as List? ?? [])
           .cast<Map<String, dynamic>>()
           .firstOrNull;
-      _resumeIsRecent = false;
       if (data == null) return null;
-      final lastPlayed = DateTime.tryParse(
-        '${(data['UserData'] as Map?)?['LastPlayedDate'] ?? ''}',
-      );
-      _resumeIsRecent = lastPlayed != null &&
-          DateTime.now().difference(lastPlayed) < const Duration(hours: 48);
       if (isRatingBlocked(data['OfficialRating']?.toString())) return null;
       var slide = _toSlideItem(data);
       final isEpisode = data['Type'] == 'Episode';
