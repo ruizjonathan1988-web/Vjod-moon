@@ -285,10 +285,74 @@ void main() {
     for (final (width, narrow) in const [(864.0, false), (1792.0, false), (942.0, false), (312.0, true)]) {
       final films = vjodFilmGrid(width, 0.8, narrow: narrow);
       final series = vjodSeriesGrid(width, 0.8, narrow: narrow);
-      for (final (cell, poster) in [(films.cell, films.frame), (series.cell, series.poster)]) {
-        expect(vjodShelfFit(width, cell, 0).columns, narrow ? 3 : 5);
-        expect(poster, lessThan(cell));
-      }
+      expect(vjodShelfFit(width, films.cell, 0).columns, narrow ? 3 : 5);
+      expect(films.frame, lessThan(films.cell));
+      expect(series.poster, lessThan(series.cell));
+    }
+  });
+
+  testWidgets('séries : la même marge à gauche et à droite de l’étagère', (tester) async {
+    for (final (width, narrow) in const [
+      (864.0, false),
+      (1792.0, false),
+      (942.0, false),
+      (702.0, false),
+      (435.0, true),
+      (312.0, true),
+    ]) {
+      tester.view.physicalSize = Size(width + 40, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final grid = vjodSeriesGrid(width, 0.8, narrow: narrow);
+      final scroll = ScrollController();
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: VjodCardPage(
+            controller: scroll,
+            margin: 20,
+            cacheExtent: 100,
+            parts: [
+              VjodShelves(
+                kind: VjodShelfKind.series,
+                width: width,
+                cell: grid.cell,
+                lastCell: grid.poster,
+                posterHeight: grid.poster * 1.5,
+                scale: 0.8,
+                count: 7,
+                card: (i) => VjodShelfPoster(
+                  key: ValueKey(i),
+                  imageUrl: null,
+                  title: 'Une série au titre plutôt long $i',
+                  width: grid.poster,
+                  scale: 0.8,
+                  onTap: () {},
+                ),
+              ),
+            ],
+          ),
+        ),
+      ));
+      await tester.pump();
+      final columns = narrow ? 3 : 5;
+      Rect art(int i) => tester.getRect(find.descendant(
+        of: find.byKey(ValueKey(i)),
+        matching: find.byKey(const ValueKey('affiche')),
+      ));
+      final plank = tester.getRect(find.byType(VjodPlank).first);
+      expect(
+        plank.right - art(columns - 1).right,
+        closeTo(art(0).left - plank.left, 0.5),
+        reason: 'largeur $width',
+      );
+      // Toutes au même écart, et la rangée suivante dessous.
+      expect(art(columns - 1).top, art(0).top);
+      expect(art(2).left - art(1).left, closeTo(art(1).left - art(0).left, 0.01));
+      expect(art(columns).left, art(0).left);
+      expect(art(columns).top, greaterThan(art(0).bottom));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      scroll.dispose();
     }
   });
 

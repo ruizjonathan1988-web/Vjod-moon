@@ -84,6 +84,16 @@ class _Seerr extends Fake implements SeerrRepository {
             ],
           ),
         );
+      case #discoverTv:
+        return Future.value(
+          SeerrDiscoverPage(
+            results: [
+              if (first)
+                for (var i = 0; i < 12; i++)
+                  SeerrDiscoverItem(id: 900 + i, name: 'Série $i'),
+            ],
+          ),
+        );
       case #getUpcomingMovies:
         if (upcomingDown) {
           return Future<SeerrDiscoverPage>.error(StateError('coupure'));
@@ -261,6 +271,32 @@ void main() {
     await tester.pump(const Duration(minutes: 4, seconds: 1));
     await settle(tester);
   }
+
+  testWidgets('Séries : cinq de front, la même marge des deux côtés', (
+    tester,
+  ) => http.runWithClient(() async {
+    await GetIt.instance<UserPreferences>().set(
+      UserPreferences.navbarPosition,
+      NavbarPosition.top,
+    );
+    await open(
+      tester,
+      const CatalogueScreen(isTv: true),
+      const Size(1000, 1200),
+    );
+    final cards = find.byType(VjodShelfPoster);
+    final art = [
+      for (var i = 0; i < cards.evaluate().length; i++)
+        tester.getRect(find.descendant(
+          of: cards.at(i),
+          matching: find.byKey(const ValueKey('affiche')),
+        )),
+    ];
+    final row = art.where((r) => r.top == art.first.top).toList();
+    expect(row, hasLength(5));
+    expect(1000 - row.last.right, closeTo(row.first.left, 0.5));
+    await tester.pumpWidget(const SizedBox());
+  }, () => MockClient(maTv)));
 
   testWidgets('Ma TV qui ne répond pas ne passe pas pour une soirée sans film', (
     tester,
