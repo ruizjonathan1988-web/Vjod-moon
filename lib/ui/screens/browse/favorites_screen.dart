@@ -30,7 +30,9 @@ import '../../widgets/sliding_pill_tabs.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
 import '../detail/playlist_sort_filter_bar.dart';
 import '../../../l10n/app_localizations.dart';
-import '../../util/error_message.dart';
+import '../../util/favorite_label.dart';
+import '../../../util/vjod_text.dart';
+import '../../widgets/vjod/vjod_retry.dart';
 
 Color get _navyBackground => AppColorScheme.background;
 const _horizontalPadding = 60.0;
@@ -64,6 +66,20 @@ class _FavoritesScreenState extends State<FavoritesScreen>
   String? _backdropUrl;
   int _selectedTab = 0;
   final _tabsFocusNode = FocusNode(debugLabel: 'favorites_tabs');
+  final _retryFocusNode = FocusNode(debugLabel: 'favorites_retry');
+
+  Future<void> _retry() async {
+    await _vm.load();
+    if (!mounted || !PlatformDetection.isTV) return;
+    // The button went away with the focus.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || _vm.state != FavoritesState.ready) return;
+    if (_vm.viewStyle == FavoritesViewStyle.home) {
+      if (_vm.rowItems.isNotEmpty) _tabsFocusNode.requestFocus();
+    } else if (_vm.gridItems.isNotEmpty) {
+      getGridItemFocusNode(0).requestFocus();
+    }
+  }
 
   /// D-pad focus navigation applies on TV and desktop. Mobile is touch.
   bool get _usesDpad =>
@@ -98,6 +114,7 @@ class _FavoritesScreenState extends State<FavoritesScreen>
     _prefs.removeListener(_onChanged);
     _vm.dispose();
     _tabsFocusNode.dispose();
+    _retryFocusNode.dispose();
     disposeGridFocusNodes();
     super.dispose();
   }
@@ -153,8 +170,20 @@ class _FavoritesScreenState extends State<FavoritesScreen>
     }
   }
 
+  FavoritesState _lastState = FavoritesState.loading;
+
   void _onChanged() {
     if (mounted) setState(() {});
+    if (_vm.state != _lastState) {
+      _lastState = _vm.state;
+      if (_lastState == FavoritesState.error && PlatformDetection.isTV) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
+            _retryFocusNode.requestFocus();
+          }
+        });
+      }
+    }
     _maybeBumpGridVersion();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _onScroll();
@@ -446,21 +475,21 @@ class _FavoritesScreenState extends State<FavoritesScreen>
         aspectRatio: _gridBaseAspectRatio(),
       ),
       FavoritesState.error => Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              _vm.isNetworkError
-                  ? AppLocalizations.of(context).unableToConnectToServer
-                  : describeError(_vm.error!, AppLocalizations.of(context)),
-              style: const TextStyle(color: Colors.white),
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: _vm.load,
-              child: Text(AppLocalizations.of(context).retry),
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: VjodRetry(
+            message: _vm.isNetworkError
+                ? AppLocalizations.of(context).unableToConnectToServer
+                : vjodText(
+                    context,
+                    fr: 'Le serveur n’a pas donné tes favoris.',
+                    en: 'The server did not send your favorites.',
+                    ru: 'Сервер не прислал избранное.',
+                    zh: '服务器未返回你的收藏。',
+                  ),
+            focusNode: _retryFocusNode,
+            onRetry: _retry,
+          ),
         ),
       ),
       FavoritesState.ready => _vm.viewStyle == FavoritesViewStyle.home
@@ -490,7 +519,7 @@ class _FavoritesScreenState extends State<FavoritesScreen>
 
     final labels = [
       for (final type in visibleTypes)
-        '${type.displayName}: ${_vm.rowTotalCount(type)}',
+        '${favoriteTypeLabel(type, AppLocalizations.of(context))} (${_vm.rowTotalCount(type)})',
     ];
 
     final selectedType = visibleTypes[_selectedTab];
@@ -498,6 +527,27 @@ class _FavoritesScreenState extends State<FavoritesScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_vm.incomplete)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              12,
+              horizontalPadding,
+              0,
+            ),
+            child: VjodRetry(
+              message: vjodText(
+                context,
+                fr: 'Il manque des favoris : le serveur ne les a pas tous donnés.',
+                en: 'Some favorites are missing: the server did not send them all.',
+                ru: 'Не хватает части избранного: сервер прислал не всё.',
+                zh: '部分收藏缺失：服务器未全部返回。',
+              ),
+              alignment: CrossAxisAlignment.start,
+              focusNode: _retryFocusNode,
+              onRetry: _retry,
+            ),
+          ),
         Padding(
           padding: EdgeInsets.fromLTRB(
             horizontalPadding,
@@ -513,6 +563,10 @@ class _FavoritesScreenState extends State<FavoritesScreen>
             onExitLeft: _tryFocusSidebar,
             onVerticalNavigation: (isUp) {
               if (isUp) {
+                if (_vm.incomplete && _retryFocusNode.context != null) {
+                  _retryFocusNode.requestFocus();
+                  return true;
+                }
                 // Let default directional focus reach the header toolbar,
                 // falling back to the navbar when nothing sits above.
                 if (FocusScope.of(
@@ -561,7 +615,7 @@ class _FavoritesScreenState extends State<FavoritesScreen>
           (item) => (_cardSubtitle(item)?.isNotEmpty ?? false),
         );
         final desktopTextScale = MediaQuery.textScalerOf(context).scale(1.0);
-        final textHeight = (hasSubtitles ? 42.0 : 24.0) * desktopTextScale;
+        final textHeight = (hasSubtitles ? 50.0 : 26.0) * desktopTextScale;
         final imageHeight = cellWidth / ar;
         final upwardGrowth = focusExpansion && !isMobile
             ? (imageHeight * (MediaCard.focusScale - 1))
@@ -707,7 +761,7 @@ class _FavoritesScreenState extends State<FavoritesScreen>
           (item) => (_cardSubtitle(item)?.isNotEmpty ?? false),
         );
         final desktopTextScale = MediaQuery.textScalerOf(context).scale(1.0);
-        final textHeight = (hasSubtitles ? 42.0 : 24.0) * desktopTextScale;
+        final textHeight = (hasSubtitles ? 50.0 : 26.0) * desktopTextScale;
         final imageHeight = cellWidth / ar;
         final focusColor = Color(
           _prefs.get(UserPreferences.focusColor).colorValue,
