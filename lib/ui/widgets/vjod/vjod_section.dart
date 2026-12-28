@@ -63,13 +63,14 @@ class VjodSectionGlow extends StatelessWidget {
 /// Une page sur le fond de sa rubrique. Le menu prend la même couleur : sans
 /// ce fond, il se découpait en rectangle sur le noir.
 class VjodSectionPage extends StatelessWidget {
-  final VjodSection section;
+  /// Sans rubrique, la page garde son fond.
+  final VjodSection? section;
   final Widget child;
   const VjodSectionPage(this.section, {super.key, required this.child});
 
   @override
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
-    children: [VjodSectionGlow(section), child],
+    children: [if (section case final s?) VjodSectionGlow(s), child],
   );
 }
