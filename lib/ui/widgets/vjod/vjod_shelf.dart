@@ -8,6 +8,7 @@ import 'vjod_card_lines.dart';
 import 'vjod_empty.dart';
 import 'vjod_plank.dart';
 import 'vjod_section.dart';
+import 'vjod_title_kind.dart';
 import 'vjod_widgets.dart';
 
 /// Comment une rubrique range ses affiches : les films en grille de cadres
@@ -531,39 +532,8 @@ class VjodShelfPoster extends StatelessWidget {
             ),
           ),
         ),
-        _Spines(scale: s),
+        VjodSpines(scale: s),
       ],
-    ),
-  );
-}
-
-/// Les saisons rangées derrière : deux tranches claires, sans relief calculé.
-class _Spines extends StatelessWidget {
-  final double scale;
-  const _Spines({required this.scale});
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.only(top: 5 * scale),
-    child: SizedBox(
-      width: 7 * scale,
-      child: const DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              Color(0xFF07080C),
-              Color(0xFF07080C),
-              Color(0x59EDEBE6),
-              Color(0x59EDEBE6),
-              Color(0xFF07080C),
-              Color(0xFF07080C),
-              Color(0x2EEDEBE6),
-              Color(0x2EEDEBE6),
-            ],
-            stops: [0, 0.3, 0.3, 0.5, 0.5, 0.8, 0.8, 1],
-          ),
-        ),
-      ),
     ),
   );
 }

@@ -121,6 +121,8 @@ class _MediaBarShelfRowState extends State<MediaBarShelfRow> {
             child: ListView.separated(
               controller: _scroll,
               scrollDirection: Axis.horizontal,
+              // La lumière de la carte choisie dépasse de la rangée.
+              clipBehavior: Clip.none,
               padding: EdgeInsets.symmetric(horizontal: widget.inset, vertical: ring),
               itemCount: waiting ? 4 : shelf.count,
               separatorBuilder: (_, _) => SizedBox(width: MediaBarShelfRow.gap * s),
