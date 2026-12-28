@@ -557,7 +557,13 @@ static void test_analog_via_core(const char *core_path, const char *rom_path,
   lh_set_pointer(host, 0, 1, 555, -666);
 
   lh_start(host);
-  msleep(200);
+  // The core speaks from its first frame, but a busy machine can take longer
+  // than any fixed wait to run it.
+  for (int waited = 0; waited < 5000; waited += 20) {
+    if (strncmp(g_last_message, "stub analog", 11) == 0) break;
+    msleep(20);
+  }
+  msleep(20);
 
   int lx, ly, rx, ry, l2, r2, db, ds, mx, gx, px, py, pp, pc, p2;
   int parsed = sscanf(g_last_message,
