@@ -16,8 +16,9 @@ class VjodRelease {
 
 const vjodReleases = <VjodRelease>[
   VjodRelease('6.3', [
-    'Films et Séries : « Sur le serveur » montre toute ta bibliothèque, avec un seul bouton pour la trier. Les affiches des films ont la même taille que celles des séries.',
-    '« Toute ma bibliothèque » prend le style des onglets Films et Séries (thèmes VJOD et Écrin). Les collections du serveur ne s’y mêlent plus à tes films et à tes séries.',
+    'Films et Séries : le filtre « Sur le serveur » montre tous les titres que ton profil peut voir, avec un seul bouton pour les trier. Les affiches des films ont la même taille que celles des séries.',
+    '« Toute ma bibliothèque » prend le style des onglets Films et Séries (thèmes VJOD et Écrin, affichage classique).',
+    'Dans tes bibliothèques, les collections du serveur ne se mêlent plus aux films et aux séries.',
     'Explorer : les collections « [Smart] » du serveur qui répètent un rayon sont cachées.',
   ]),
   VjodRelease('6.2', [
