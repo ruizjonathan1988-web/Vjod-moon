@@ -129,6 +129,10 @@ import '../../../data/services/vjod/ma_tv_replay.dart' show ReplayOrder;
 import '../../../util/vjod_light.dart';
 import '../../../util/vjod_text.dart';
 import '../../../util/while_seen.dart';
+import '../../widgets/games/vjod_game_art.dart';
+import '../../widgets/vjod/vjod_plank.dart';
+import '../../widgets/vjod/vjod_shelf.dart' show vjodPlankScale;
+import '../../widgets/vjod/vjod_title_kind.dart';
 import 'home_arrange.dart';
 
 Color get _homeBackground => AppColorScheme.background;
@@ -3481,7 +3485,9 @@ class _ContentRowsState extends State<_ContentRows>
         final imageHeight = modernImageHeight(posterSize, platformScale);
         maxImageHeight = imageHeight;
         final budget = _v2MetadataBudgetFor(row, prefs);
-        maxCardHeight = imageHeight + (budget * metadataScale);
+        maxCardHeight = imageHeight +
+            (budget * metadataScale) +
+            MediaCard.plankRoom(_plankScaleFor(row, prefs));
       } else {
         for (final item in row.items) {
           final aspectRatio = _aspectRatioForRowItem(item, row, rowImageType);
@@ -3498,7 +3504,8 @@ class _ContentRowsState extends State<_ContentRows>
           maxImageHeight = posterSize.portraitHeight.toDouble() * platformScale;
           maxCardHeight = maxImageHeight + (_classicCardMetadataHeight * metadataScale);
         }
-        maxCardHeight += _classicRowPadding(row, prefs);
+        maxCardHeight += _classicRowPadding(row, prefs) +
+            MediaCard.plankRoom(_plankScaleFor(row, prefs));
       }
       final headroom = _focusHeadroom(
         maxImageHeight,
@@ -4578,7 +4585,9 @@ class _ContentRowsState extends State<_ContentRows>
         maxImageHeight = imageHeight;
         final budget = _v2MetadataBudgetFor(row, prefs);
         maxCardHeight =
-            imageHeight + (budget * metadataScale);
+            imageHeight +
+            (budget * metadataScale) +
+            MediaCard.plankRoom(_plankScaleFor(row, prefs));
       } else {
         for (final item in row.items) {
           final aspectRatio = _aspectRatioForRowItem(item, row, rowImageType);
@@ -4597,7 +4606,8 @@ class _ContentRowsState extends State<_ContentRows>
           maxImageHeight = posterSize.portraitHeight.toDouble() * platformScale;
           maxCardHeight = maxImageHeight + (_classicCardMetadataHeight * metadataScale);
         }
-        maxCardHeight += _classicRowPadding(row, prefs);
+        maxCardHeight += _classicRowPadding(row, prefs) +
+            MediaCard.plankRoom(_plankScaleFor(row, prefs));
       }
       final headroom = _focusHeadroom(
         maxImageHeight,
@@ -4774,6 +4784,20 @@ class _ContentRowsState extends State<_ContentRows>
     if (_fullScreenRowsEnabled(prefs) || _isLibraryRow(row)) return 0.0;
     return prefs.get(UserPreferences.classicHomeRowsPadding).toDouble();
   }
+
+  /// L'échelle de la tablette sous [row] : une rangée de séries en affiches,
+  /// et rien d'autre. Zéro ailleurs, où les genres se mêlent.
+  double _plankScaleFor(HomeRow row, UserPreferences prefs) =>
+      _vjodTheme &&
+          !row.isAudio &&
+          !_isWideRow(row) &&
+          !_isSeerrFilterRow(row) &&
+          !_isModernMyMediaStatic(row, prefs) &&
+          (_isRowModern(row, prefs) ||
+              _homeRowImageTypeForRow(row, prefs) == ImageType.poster) &&
+          VjodTitleKind.allSeries(row.items)
+      ? vjodPlankScale(_vjodRowScale)
+      : 0.0;
 
   Widget _buildShiftedRow({
     required Widget child,
@@ -6077,7 +6101,12 @@ class _ContentRowsState extends State<_ContentRows>
     final request = raw[homeAlsoRequestKey] == true;
     final wide = _wideImageUrl(item, width);
     final poster = '${raw['PosterPath'] ?? ''}';
+    final kind = VjodTitleKind.of(item);
     return VjodWideFace(
+      kind: kind,
+      art: kind == VjodTitleKind.game
+          ? VjodGameArt(game: raw[HomeViewModel.iptvResumeKey] as Map, wide: true)
+          : null,
       width: width,
       scale: scale,
       title: _wideTitle(item),
@@ -6515,6 +6544,7 @@ class _ContentRowsState extends State<_ContentRows>
         : (isRowsV2
             ? (isModernMyMediaStatic ? ImageType.thumb : ImageType.poster)
             : _homeRowImageTypeForRow(row, prefs));
+    final plankScale = _plankScaleFor(row, prefs);
     final desktopScale = _desktopUiScaleFactor();
     final metadataScale = desktopScale;
     final platformScale = _rowPlatformScale(row, desktopScale);
@@ -6556,7 +6586,9 @@ class _ContentRowsState extends State<_ContentRows>
     double firstCardWidth = 0;
     if (isRowsV2) {
       maxImageHeight = v2ImageHeight;
-      maxCardHeight = v2ImageHeight + (v2MetadataHeightBudget * metadataScale);
+      maxCardHeight = v2ImageHeight +
+          (v2MetadataHeightBudget * metadataScale) +
+          MediaCard.plankRoom(plankScale);
       firstCardWidth = isModernMyMediaStatic
           ? v2FocusedWidthForCurrentViewport
           : v2PortraitWidth;
@@ -6582,7 +6614,7 @@ class _ContentRowsState extends State<_ContentRows>
         if (cardHeight > maxCardHeight) maxCardHeight = cardHeight;
         if (firstCardWidth == 0) firstCardWidth = height * ar;
       }
-      maxCardHeight += _classicRowPadding(row, prefs);
+      maxCardHeight += _classicRowPadding(row, prefs) + MediaCard.plankRoom(plankScale);
     }
 
     if (firstCardWidth == 0) {
@@ -6636,7 +6668,10 @@ class _ContentRowsState extends State<_ContentRows>
       rowIndex: rowIndex,
       hasItems: row.items.isNotEmpty,
       height: rowTotalHeight,
-      child: LockedFocusRow<AggregatedItem>(
+      child: _onPlank(
+        scale: plankScale,
+        top: topPadding + maxImageHeight,
+        child: LockedFocusRow<AggregatedItem>(
         key: _rowKey(rowIndex),
         items: row.items,
           itemKey: _rowItemIdentity,
@@ -6646,7 +6681,7 @@ class _ContentRowsState extends State<_ContentRows>
           itemExtent: firstCardWidth,
           itemSpacing: itemSpacing,
           leadingPadding: isRowsV2 ? _kHomeRowLabelInset : 0,
-          clipBehavior: (isRowsV2 || cardExpansion) ? Clip.none : Clip.hardEdge,
+          clipBehavior: (isRowsV2 || cardExpansion || _vjodTheme) ? Clip.none : Clip.hardEdge,
           padding: EdgeInsets.fromLTRB(
             _kHomeRowLabelInset,
             topPadding,
@@ -6899,8 +6934,20 @@ class _ContentRowsState extends State<_ContentRows>
                   final isSeerrGenreCard =
                       (_isSeerrFilterRow(row) && item.type == 'Genre') ||
                       item.rawData[HomeViewModel.top10SwitchFlag] == true;
+                  final kind = _vjodTheme && !isSeerrGenreCard
+                      ? VjodTitleKind.of(item)
+                      : null;
                   final card = MediaCard(
                     animeMarkerItemId: isSeerrGenreCard ? null : item.id,
+                    kind: kind,
+                    gameArt: kind == VjodTitleKind.game
+                        ? VjodGameArt(
+                            game: item.rawData[HomeViewModel.iptvResumeKey] as Map,
+                            wide: ar > 1,
+                            lit: effectiveV2Focused && ar <= 1,
+                          )
+                        : null,
+                    plankScale: plankScale,
                     title: cardTitle,
                     imageOverlays: isSeerrGenreCard
                         ? [Positioned.fill(child: SeerrGenreLabel(name: item.name))]
@@ -7045,8 +7092,28 @@ class _ContentRowsState extends State<_ContentRows>
           );
         },
       ),
+      ),
     );
   }
+
+  /// [child] posé sur une tablette, dont le dessus est à [top] ; sans échelle,
+  /// [child] seul.
+  static Widget _onPlank({required double scale, required double top, required Widget child}) =>
+      Stack(
+        clipBehavior: Clip.none,
+        children: [
+          if (scale > 0)
+            Positioned(
+              key: const ValueKey('tablette'),
+              left: 0,
+              right: 0,
+              top: top - VjodPlank.behind * scale,
+              child: VjodPlank(scale: scale),
+            ),
+          // Une clé fixe : la rangée garde sa sélection quand la tablette arrive.
+          KeyedSubtree(key: const ValueKey('rangee'), child: child),
+        ],
+      );
 
   Widget _buildV2ExtendedSection(
     AggregatedItem item,
@@ -8077,7 +8144,13 @@ class _ContentRowsState extends State<_ContentRows>
           ArtworkDecode.precache(
             context,
             url,
-            layoutWidth: image.width,
+            // La même largeur que sur la carte : le cadre d'un film rentre
+            // son affiche.
+            layoutWidth: _vjodTheme &&
+                    image.aspectRatio < 1 &&
+                    VjodTitleKind.of(item) == VjodTitleKind.film
+                ? image.width - 2 * MediaCard.frameInset
+                : image.width,
             maxWidth: MediaCard.decodeMaxWidthFor(image.aspectRatio),
             priority: ImageFetchPriority.low,
           ).whenComplete(() => _rowPrefetchInFlight--).catchError((_) {

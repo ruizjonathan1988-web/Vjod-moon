@@ -65,6 +65,7 @@ import '../../../util/game_library.dart';
 import '../../../util/games/game_ready.dart';
 import '../../../util/games/recent_games.dart';
 import '../../../util/vjod_timings.dart';
+import 'home_resume_key.dart';
 import 'continue_merge.dart';
 import '../../../data/services/vjod/replay_alerts.dart';
 import '../../../data/services/vjod/ma_tv_reports.dart';
@@ -1999,7 +2000,7 @@ class HomeViewModel extends ChangeNotifier {
 
   /// On an IPTV card of the row: what to open (`kind`, `id`, `name`,
   /// `poster`, `tmdb`, `ext`).
-  static const iptvResumeKey = 'IptvResume';
+  static const iptvResumeKey = homeResumeKey;
 
   /// What Kids Mode lets a child carry on with. The provider's catalogue has
   /// no ratings, so none of its films or series; of the replays, only those
@@ -2146,7 +2147,13 @@ class HomeViewModel extends ChangeNotifier {
           'PosterPath': cover,
           vjodWhyKey: 'Jeu · reprendre la partie',
           'UserData': {'LastPlayedDate': g.at!.toUtc().toIso8601String()},
-          iptvResumeKey: {'kind': 'game', 'route': g.route, 'name': g.title, 'poster': cover},
+          iptvResumeKey: {
+            'kind': 'game',
+            'route': g.route,
+            'name': g.title,
+            'poster': cover,
+            'system': g.system,
+          },
         },
       ));
     }

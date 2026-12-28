@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
 import '../offline_aware_image.dart';
+import 'vjod_title_kind.dart';
 import 'vjod_widgets.dart';
 
 /// A wide card: the picture (or the channel's logo, or its name in VJOD's
@@ -182,6 +183,13 @@ class VjodWideFace extends StatelessWidget {
   final double? progress;
   final bool focused;
 
+  /// Ce qu'est le titre : son contour et sa ligne prennent sa couleur une
+  /// fois choisi. Null : ivoire, comme une chaîne.
+  final VjodTitleKind? kind;
+
+  /// À la place de l'image : la coque d'un jeu.
+  final Widget? art;
+
   const VjodWideFace({
     super.key,
     required this.width,
@@ -195,6 +203,8 @@ class VjodWideFace extends StatelessWidget {
     this.logo,
     this.progress,
     this.focused = false,
+    this.kind,
+    this.art,
   });
 
   /// L'ambre de ce qui avance : la même partout.
@@ -210,29 +220,31 @@ class VjodWideFace extends StatelessWidget {
     final height = heightFor(width);
     final decode = (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 1280);
     // Une image absente ou en panne laisse le fond : le titre est déjà écrit.
-    Widget art(String url, BoxFit fit, {int? cacheWidth}) => OfflineAwareImage(
+    Widget load(String url, BoxFit fit, {int? cacheWidth}) => OfflineAwareImage(
       imageUrl: url,
       fit: fit,
       memCacheWidth: cacheWidth ?? decode,
       errorWidget: (_, _, _) => const SizedBox.shrink(),
     );
-    final Widget? picture = _filled(image)
-        ? upright
-              ? Align(
-                  alignment: Alignment.centerRight,
-                  child: SizedBox(
-                    width: height * 2 / 3,
-                    height: height,
-                    child: art(image!, BoxFit.cover, cacheWidth: (decode * 0.4).round().clamp(64, 1280)),
-                  ),
-                )
-              : art(image!, BoxFit.cover)
-        : _filled(logo)
-        ? Padding(
-            padding: EdgeInsets.fromLTRB(28 * s, 18 * s, 28 * s, height * 0.42),
-            child: art(logo!, BoxFit.contain),
-          )
-        : null;
+    final Widget? picture =
+        art ??
+        (_filled(image)
+            ? upright
+                  ? Align(
+                      alignment: Alignment.centerRight,
+                      child: SizedBox(
+                        width: height * 2 / 3,
+                        height: height,
+                        child: load(image!, BoxFit.cover, cacheWidth: (decode * 0.4).round().clamp(64, 1280)),
+                      ),
+                    )
+                  : load(image!, BoxFit.cover)
+            : _filled(logo)
+            ? Padding(
+                padding: EdgeInsets.fromLTRB(28 * s, 18 * s, 28 * s, height * 0.42),
+                child: load(logo!, BoxFit.contain),
+              )
+            : null);
     final radius = BorderRadius.circular(10 * s);
     return AnimatedContainer(
       duration: const Duration(milliseconds: 120),
@@ -241,7 +253,7 @@ class VjodWideFace extends StatelessWidget {
       decoration: BoxDecoration(
         color: const Color(0xFF17181D),
         borderRadius: radius,
-        boxShadow: vjodFocusRing(s, on: focused),
+        boxShadow: vjodFocusRing(s, on: focused, color: kind?.color),
       ),
       foregroundDecoration: BoxDecoration(
         borderRadius: radius,
@@ -289,7 +301,9 @@ class VjodWideFace extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: vjodInk.withValues(alpha: lineIcon == null ? 0.72 : 1),
+                            color: focused && lineIcon == null && kind != null
+                                ? kind!.textColor
+                                : vjodInk.withValues(alpha: lineIcon == null ? 0.72 : 1),
                             fontSize: 16 * s,
                             height: 1.3,
                             fontWeight: lineIcon == null ? FontWeight.w400 : FontWeight.w700,
