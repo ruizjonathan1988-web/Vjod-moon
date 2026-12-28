@@ -60,6 +60,7 @@ import '../../navigation/playback_launcher.dart';
 import 'detail_buttons.dart';
 import '../../../util/audio_languages.dart';
 import '../../../util/vjod_text.dart';
+import '../../../data/models/tmdb_item_ref.dart';
 import '../../../data/models/upcoming_episode_info.dart';
 import '../../../preference/detail_metadata_layout.dart';
 import '../../../preference/detail_section_layout.dart';
@@ -833,6 +834,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
       ItemDetailState.error => DetailErrorView(
         error: _viewModel.error,
         onRetry: _viewModel.load,
+        fromLibrary: TmdbItemRef.tryParse(widget.itemId) == null,
+        autoReload: !widget.autoPlay,
       ),
       ItemDetailState.ready => switch (_prefs.effectiveDetailScreenStyle) {
         DetailScreenStyle.classic => _DetailContent(
