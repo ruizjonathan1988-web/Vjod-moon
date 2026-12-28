@@ -1331,6 +1331,39 @@ class VjodRowHeader extends StatelessWidget {
     this.scale = 1,
   });
 
+  static TextStyle _titleStyle(double scale) => TextStyle(
+    color: vjodInk,
+    fontSize: 28 * scale,
+    fontWeight: FontWeight.w700,
+  );
+
+  /// How tall the header stands at [scale], for a list that gives each row
+  /// its height ahead of time. [withChoices] counts a [VjodSegmented] on its
+  /// right, on one line.
+  static double heightFor(
+    BuildContext context, {
+    required double scale,
+    bool withChoices = false,
+  }) {
+    final base = DefaultTextStyle.of(context).style;
+    double line(TextStyle style) {
+      final painter = TextPainter(
+        text: TextSpan(text: 'Ép', style: base.merge(style)),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final height = painter.height;
+      painter.dispose();
+      return height;
+    }
+
+    final title = line(_titleStyle(scale));
+    if (!withChoices) return title;
+    final choices = line(VjodSegmented._labelStyle(scale)) + 22 * scale;
+    return choices > title ? choices : title;
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = scale;
@@ -1343,11 +1376,7 @@ class VjodRowHeader extends StatelessWidget {
               children: [
                 TextSpan(
                   text: title,
-                  style: TextStyle(
-                    color: vjodInk,
-                    fontSize: 28 * s,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: _titleStyle(s),
                 ),
                 if (subtitle != null && subtitle!.isNotEmpty)
                   TextSpan(
@@ -1387,6 +1416,9 @@ class VjodSegmented extends StatelessWidget {
     this.scale = 1,
   });
 
+  static TextStyle _labelStyle(double scale) =>
+      TextStyle(fontSize: 18 * scale, fontWeight: FontWeight.w700);
+
   @override
   Widget build(BuildContext context) {
     final s = scale;
@@ -1420,10 +1452,8 @@ class VjodSegmented extends StatelessWidget {
                   ),
                   child: Text(
                     o,
-                    style: TextStyle(
+                    style: _labelStyle(s).copyWith(
                       color: on ? vjodPage : vjodInk,
-                      fontSize: 18 * s,
-                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 );
