@@ -803,6 +803,18 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         } else if (soon == null) {
           children.add(note(const CircularProgressIndicator()));
         } else {
+          if (soon.isEmpty) {
+            children.add(note(Text(
+              vjodText(
+                context,
+                fr: 'Rien à venir pour le moment.',
+                en: 'Nothing coming up right now.',
+                ru: 'Пока ничего не ожидается.',
+                zh: '目前没有即将上映的内容。',
+              ),
+              style: TextStyle(color: vjodInk.withValues(alpha: 0.6), fontSize: 16 * s),
+            )));
+          }
           children.add(shelves([for (final item in soon) (item, _availabilityOf(item))], first: true, labels: true));
           children.add(Padding(
             padding: EdgeInsets.only(top: 24 * s),
