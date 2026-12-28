@@ -11,6 +11,8 @@ import '../../../util/platform_detection.dart';
 import '../bounded_network_image.dart';
 import '../games/game_cartridge.dart';
 import '../media_card.dart';
+import '../vjod/vjod_plank.dart';
+import '../vjod/vjod_section.dart';
 import '../vjod/vjod_widgets.dart';
 import 'game_card_focus_frame.dart';
 import 'retro_artwork_shape.dart';
@@ -301,7 +303,8 @@ class _GamePosterCardState extends State<GamePosterCard> {
                   bottom: 0,
                   width: widget.width,
                   height: widget.imageHeight,
-                  child: GameShelfLight(
+                  child: VjodPlankLight(
+                    color: VjodSection.jeux.color,
                     height: widget.imageHeight ?? 0,
                     scale: widget.shelfScale,
                   ),
@@ -309,7 +312,7 @@ class _GamePosterCardState extends State<GamePosterCard> {
               art,
             ],
           ),
-          SizedBox(height: GameShelfLight.gap * widget.shelfScale),
+          SizedBox(height: VjodPlankLight.gap * widget.shelfScale),
         ],
         SizedBox(
           width: widget.textWidth ?? widget.width,

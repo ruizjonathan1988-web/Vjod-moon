@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/ui/screens/vjod/catalogue_screen.dart' show cataloguePills;
 import 'package:moonfin/ui/widgets/vjod/vjod_card_lines.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_plank.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_section.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_shelf.dart';
 
 void main() {
@@ -35,7 +37,6 @@ void main() {
     WidgetTester tester,
     VjodShelfKind kind, {
     double textScale = 1,
-    bool named = false,
   }) async {
     final tapped = <int>[];
     final nodes = [for (var i = 0; i < 12; i++) FocusNode()];
@@ -55,11 +56,9 @@ void main() {
                   VjodShelfLine(
                     kind: kind,
                     count: line == 2 ? 2 : 4,
-                    cardWidth: 90,
-                    gap: 20,
+                    cell: 110,
+                    posterHeight: 135,
                     scale: 0.8,
-                    lit: line == 0,
-                    nodes: nodes.sublist(line * 4, line == 2 ? 10 : line * 4 + 4),
                     card: (i) => kind == VjodShelfKind.films
                         ? VjodFilmFrame(
                       imageUrl: null,
@@ -73,11 +72,9 @@ void main() {
                       focusNode: nodes[line * 4 + i],
                     )
                         : VjodShelfPoster(
-                      kind: kind,
                       imageUrl: null,
                       title: 'Un titre plutôt long numéro ${line * 4 + i}',
                       detail: '★ 8,1 · 2024',
-                      alwaysNamed: named,
                       label: line == 2 ? 'À demander' : null,
                       width: 90,
                       scale: 0.8,
@@ -116,7 +113,7 @@ void main() {
     });
 
     testWidgets('${kind.name} : rien ne déborde en gros texte', (tester) async {
-      await pump(tester, kind, textScale: 1.6, named: true);
+      await pump(tester, kind, textScale: 1.6);
       expect(tester.takeException(), isNull);
     });
   }
@@ -140,13 +137,11 @@ void main() {
                     key: ValueKey(row[0]),
                     kind: VjodShelfKind.series,
                     count: row.length,
-                    cardWidth: 90,
-                    gap: 20,
+                    cell: 110,
+                    posterHeight: 135,
                     scale: 0.8,
-                    nodes: [for (final n in row.split('')) nodes[n]!],
                     card: (i) => VjodShelfPoster(
                       key: GlobalObjectKey(nodes[row[i]]!),
-                      kind: VjodShelfKind.series,
                       imageUrl: null,
                       title: row[i],
                       detail: 'note ${row[i]}',
@@ -164,9 +159,10 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    double light(int row) => tester
-        .widget<AnimatedOpacity>(find.descendant(of: find.byType(VjodShelfLine).at(row), matching: find.byType(AnimatedOpacity)))
-        .opacity;
+    int light(int row) => find
+        .descendant(of: find.byType(VjodShelfLine).at(row), matching: find.byType(VjodPlankLight))
+        .evaluate()
+        .length;
 
     await show(['a', 'bcd']);
     nodes['c']!.requestFocus();
@@ -175,9 +171,7 @@ void main() {
     for (final (rows, at) in const [(['a', 'cbd'], 1), (['ac', 'bd'], 0)]) {
       await show(rows);
       expect(nodes['c']!.hasFocus, isTrue);
-      expect(find.text('note c'), findsOneWidget);
-      expect(find.textContaining('note '), findsOneWidget, reason: 'un seul choisi');
-      expect([light(0) > 0, light(1) > 0], [at == 0, at == 1]);
+      expect([light(0), light(1)], at == 0 ? [1, 0] : [0, 1], reason: 'un seul choisi');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     }
     expect(tapped, ['c', 'c']);
@@ -205,13 +199,11 @@ void main() {
               VjodShelves(
                 kind: VjodShelfKind.series,
                 width: 760,
-                cardWidth: 150,
-                minGap: 26,
+                cell: 152,
+                posterHeight: 225,
                 scale: 1,
-                lit: true,
-                nodes: nodes,
+                count: nodes.length,
                 card: (i) => VjodShelfPoster(
-                  kind: VjodShelfKind.series,
                   imageUrl: null,
                   title: 'Titre $i',
                   width: 150,
@@ -242,44 +234,61 @@ void main() {
   });
 
   testWidgets('mode simple : le titre reste écrit au-dessus du bouton', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Center(
-            child: VjodShelfPoster(
-              kind: VjodShelfKind.films,
-              imageUrl: null,
-              title: 'Un titre',
-              width: 90,
-              scale: 0.8,
-              alwaysNamed: true,
-              action: const Text('Regarder'),
-              onTap: () {},
+    for (final films in [true, false]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 120,
+                child: films
+                    ? VjodFilmFrame(
+                        imageUrl: null,
+                        title: 'Un titre',
+                        frameWidth: 90,
+                        scale: 0.8,
+                        action: const Text('Regarder'),
+                        onTap: () {},
+                      )
+                    : VjodShelfPoster(
+                        imageUrl: null,
+                        title: 'Un titre',
+                        width: 90,
+                        scale: 0.8,
+                        action: const Text('Regarder'),
+                        onTap: () {},
+                      ),
+              ),
             ),
           ),
         ),
-      ),
-    );
-    // Dessiné à la place de l'affiche absente, et sous elle.
-    expect(find.text('Un titre'), findsNWidgets(2));
-    expect(
-      tester.getTopLeft(find.text('Un titre').last).dy,
-      lessThan(tester.getTopLeft(find.text('Regarder')).dy),
-    );
+      );
+      // Dessiné à la place de l'affiche absente, et sous elle.
+      expect(find.text('Un titre'), findsNWidgets(2));
+      expect(
+        tester.getTopLeft(find.text('Un titre').last).dy,
+        lessThan(tester.getTopLeft(find.text('Regarder')).dy),
+      );
+    }
   });
 
-  testWidgets('sans sélection, seul ce qui n’est pas prêt porte un mot', (tester) async {
+  testWidgets('une série : titre et note écrits au repos, lumière sous la seule choisie', (tester) async {
     await pump(tester, VjodShelfKind.series);
+    expect(find.text('★ 8,1 · 2024'), findsNWidgets(8));
     expect(find.text('À demander'), findsNWidgets(2));
-    // Une seule affiche est choisie : son détail, et le sien seulement.
-    expect(find.text('★ 8,1 · 2024'), findsOneWidget);
+    expect(find.byType(VjodPlank), findsNWidgets(3));
+    expect(find.byType(VjodPlankLight), findsOneWidget);
+    expect(tester.widget<VjodPlankLight>(find.byType(VjodPlankLight)).color, VjodSection.series.color);
   });
 
-  test('les films : cinq de front, trois sur un téléphone, à tous les formats', () {
+  test('films et séries : cinq de front, trois sur un téléphone, à tous les formats', () {
     for (final (width, narrow) in const [(864.0, false), (1792.0, false), (942.0, false), (312.0, true)]) {
-      final grid = vjodFilmGrid(width, 0.8, narrow: narrow);
-      expect(vjodShelfFit(width, grid.cell, 0).columns, narrow ? 3 : 5);
-      expect(grid.frame, lessThan(grid.cell));
+      final films = vjodFilmGrid(width, 0.8, narrow: narrow);
+      final series = vjodSeriesGrid(width, 0.8, narrow: narrow);
+      for (final (cell, poster) in [(films.cell, films.frame), (series.cell, series.poster)]) {
+        expect(vjodShelfFit(width, cell, 0).columns, narrow ? 3 : 5);
+        expect(poster, lessThan(cell));
+      }
     }
   });
 
