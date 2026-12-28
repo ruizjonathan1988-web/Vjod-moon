@@ -177,6 +177,9 @@ class BoundedNetworkImage extends StatelessWidget {
       fit: fit,
       alignment: alignment,
       fadeInDuration: fadeInDuration,
+      // The default fades the empty placeholder out for a whole second: nobody
+      // sees it, but each frame redraws the screen for every poster landing.
+      fadeOutDuration: Duration.zero,
       memCacheWidth: decodeWidth,
       memCacheHeight: decodeHeight,
       imageBuilder: onLoadFinished == null

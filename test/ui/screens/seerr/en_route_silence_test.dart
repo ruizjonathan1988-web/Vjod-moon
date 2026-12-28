@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
 import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
+import 'package:moonfin/preference/preference_constants.dart';
 import 'package:moonfin/ui/screens/seerr/en_route_screen.dart';
+import 'package:moonfin/util/platform_detection.dart';
 import 'package:server_core/server_core.dart';
 
 import '../../widgets/bottom_nav/bottom_nav_fakes.dart';
@@ -105,5 +108,72 @@ void main() {
     await reads(tester, 1);
     expect(silent, findsNothing);
     expect(find.text('Film attendu'), findsOneWidget);
+  });
+
+  testWidgets('Seerr muet dès l’ouverture : « Réessayer » redemande la liste', (tester) async {
+    usePhoneView(tester);
+    seerr.down = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('fr'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const EnRouteScreen(),
+      ),
+    );
+    Future<void> settle() async {
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await settle();
+    expect(find.text('Impossible de joindre Seerr pour le moment.'), findsOneWidget);
+    await tester.tap(find.text('Réessayer'));
+    await settle();
+    expect(find.text('Réessayer'), findsOneWidget, reason: 'toujours muet');
+
+    seerr.down = false;
+    await tester.tap(find.text('Réessayer'));
+    await settle();
+    expect(find.text('Film attendu'), findsOneWidget);
+    expect(find.text('Réessayer'), findsNothing);
+  });
+
+  testWidgets('télécommande : la sélection reste dans la page après « Réessayer »', (tester) async {
+    PlatformDetection.setInterfaceLayout(InterfaceLayout.tv);
+    addTearDown(() => PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic));
+    tester.view.physicalSize = const Size(1150, 647);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    seerr.down = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('fr'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const EnRouteScreen(),
+      ),
+    );
+    Future<String?> settled() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      return FocusManager.instance.primaryFocus?.debugLabel;
+    }
+
+    await settled();
+    // Un tour dans la barre, puis retour sur le bouton.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await settled();
+    tester.widgetList<Focus>(find.byType(Focus)).firstWhere((f) => f.focusNode?.debugLabel == 'enRouteRetry').focusNode!.requestFocus();
+    expect(await settled(), 'enRouteRetry');
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    expect(await settled(), 'enRouteRetry', reason: 'toujours muet');
+    seerr.down = false;
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    expect(await settled(), 'enRouteFirst');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
   });
 }
