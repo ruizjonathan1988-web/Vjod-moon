@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/ui/widgets/bounded_network_image.dart';
-import 'package:moonfin/ui/widgets/image_source.dart';
 import 'package:moonfin/ui/widgets/offline_aware_image.dart';
 
 import '../../support/artwork_fixture.dart';
