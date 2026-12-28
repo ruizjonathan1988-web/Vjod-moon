@@ -23,8 +23,9 @@ class HomeListMoved extends StatelessWidget {
   Widget build(BuildContext context) =>
       NotificationListener<ScrollMetricsNotification>(
         onNotification: (notification) {
-          // The rows scroll sideways inside the list: not theirs.
-          if (notification.metrics.axis == Axis.vertical &&
+          // Only the list itself: some rows are scroll views of their own,
+          // and each starts at zero as it comes into view.
+          if (notification.depth == 0 &&
               notification.metrics.pixels <= 1.0 &&
               lastKnownOffset() > 1.0) {
             onBackAtTop();

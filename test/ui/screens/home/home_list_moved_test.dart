@@ -65,17 +65,25 @@ void main() {
     expect(back, 1);
   });
 
-  testWidgets('une fenêtre assez grande pour tout montrer ramène en haut',
+  testWidgets('une rangée qui défile elle-même ne passe pas pour la liste',
       (tester) async {
-    await tester.binding.setSurfaceSize(const Size(800, 1300));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(home(height: 400));
-    controller.jumpTo(300);
+    await tester.pumpWidget(MaterialApp(
+      home: HomeListMoved(
+        lastKnownOffset: () => known,
+        onBackAtTop: () => back++,
+        child: ListView.builder(
+          controller: controller,
+          itemCount: 40,
+          itemBuilder: (_, _) => const SizedBox(
+            height: 100,
+            child: SingleChildScrollView(child: SizedBox(height: 160)),
+          ),
+        ),
+      ),
+    ));
+    controller.jumpTo(2000);
     await tester.pump();
-    await tester.pumpWidget(home(height: 1200));
-    await tester.pumpAndSettle();
-    expect(controller.offset, 0);
-    expect(known, 0);
+    expect(back, 0, reason: 'des rangées naissent, la liste ne remonte pas');
   });
 
   testWidgets('rien à dire tant que la liste reste où elle était',
