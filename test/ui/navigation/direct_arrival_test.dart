@@ -103,7 +103,13 @@ void main() {
     router.pop();
     await tester.pumpAndSettle();
     expect(tester.element(find.text('page ${Destinations.home}')), same(before));
-    expect(await midway(tester, Destinations.home), (1.0, 1.0));
+    expect(
+      find.ancestor(
+        of: find.text('page ${Destinations.home}'),
+        matching: find.byType(ScaleTransition),
+      ),
+      findsNothing,
+    );
   });
 
   test('tous les écrans d’avant l’Accueil y vont directement', () {
