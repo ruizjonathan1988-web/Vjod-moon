@@ -666,12 +666,14 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         bool small = false,
         bool labels = false,
       }) {
-        final cardW = (small ? 128 : 152) * s;
+        final gap = (isMobile ? 14 : 26) * s;
+        final wanted = (small ? 128 : 152) * s;
+        final cardW = isMobile ? vjodShelfNarrowCard(room, wanted, gap) : wanted;
         return VjodShelves(
           kind: kind,
           width: room,
           cardWidth: cardW,
-          minGap: (isMobile ? 14 : 26) * s,
+          minGap: gap,
           scale: s,
           lit: first,
           still: _light,
@@ -800,9 +802,21 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
             scale: s,
             alignment: CrossAxisAlignment.start,
           )));
-        } else if (soon == null) {
+        } else if (soon == null || (soon.isEmpty && _upcomingLoading)) {
           children.add(note(const CircularProgressIndicator()));
         } else {
+          if (soon.isEmpty) {
+            children.add(note(Text(
+              vjodText(
+                context,
+                fr: 'Rien à venir pour le moment.',
+                en: 'Nothing coming up right now.',
+                ru: 'Пока ничего не ожидается.',
+                zh: '目前没有即将上映的内容。',
+              ),
+              style: TextStyle(color: vjodInk.withValues(alpha: 0.6), fontSize: 16 * s),
+            )));
+          }
           children.add(shelves([for (final item in soon) (item, _availabilityOf(item))], first: true, labels: true));
           children.add(Padding(
             padding: EdgeInsets.only(top: 24 * s),
