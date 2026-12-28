@@ -1858,11 +1858,22 @@ static int srm_first_byte(const char *path) {
   return c;
 }
 
+// Deux images de plus : la première a pu lire la manette juste avant.
+static void wait_input_read(void) {
+  const int from = g_frames_ready;
+  for (int waited = 0; waited < 5000 && g_frames_ready - from < 2;
+       waited += 5) {
+    msleep(5);
+  }
+}
+
+// L'appui dure le temps que le jeu l'ait vu, et non une durée fixe : sur une
+// machine chargée, aucune image ne tournait pendant ce temps-là.
 static void tap_start(lh_host *host) {
   lh_set_input(host, 0, 1 << RETRO_DEVICE_ID_JOYPAD_START);
-  msleep(100);
+  wait_input_read();
   lh_set_input(host, 0, 0);
-  msleep(100);
+  wait_input_read();
 }
 
 // La pause que pose le menu, le temps que la pile soit rangée.
