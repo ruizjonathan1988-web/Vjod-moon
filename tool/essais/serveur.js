@@ -43,6 +43,17 @@ const find = h => { const r = un(h); if (T[r]) return ti(r); const s = split(r);
 const MT = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.css': 'text/css', '.svg': 'image/svg+xml' };
 const seen = new Set();
 const SORTIE = process.env.ESSAI_SORTIE || path.join(__dirname, 'sortie'), JOURNAL = path.join(SORTIE, 'demandes.log');
+// Un vrai catalogue est long : avec ESSAI_LONG, chaque page de Films et Séries
+// apporte vingt titres de plus (les mêmes affiches, d'autres numéros).
+const LONG = !!process.env.ESSAI_LONG;
+const longue = (all, demande, n, di) => {
+  const quoi = demande.replace(/page=\d+/, '');
+  let h = 0; for (const c of quoi) h = (h * 31 + c.charCodeAt(0)) % 9973;
+  return { page: n, totalPages: 50, totalResults: 1000, results: Array.from({ length: 20 }, (_, k) => {
+    const d = di(all[(h + k + n) % all.length]), r = h * 1000 + (n - 1) * 20 + k + 1;
+    return { ...d, id: d.id + 100000 * r, title: d.title + ' ' + r, name: d.name + ' ' + r };
+  }) };
+};
 fs.mkdirSync(SORTIE, { recursive: true });
 const adb = (args, fin) => execFile('adb', args, { encoding: 'buffer', maxBuffer: 64e6, timeout: 60000 }, fin);
 
@@ -57,6 +68,7 @@ const essai = (quoi, g, req, j) => {
   if (quoi === 'touche') return adb(['shell', 'input', 'keyevent', String(Number(g('code')))], e => fini(e));
   if (quoi === 'forme') return adb(['shell', 'wm size ' + Number(g('largeur')) + 'x' + Number(g('hauteur')) + ' && wm density 320'], e => fini(e));
   if (quoi === 'rapport') { let b = ''; req.on('data', x => { b += x; }); return req.on('end', () => fs.writeFile(path.join(SORTIE, 'rapport.txt'), b, fini)); }
+  if (quoi === 'mesures') { let b = ''; req.on('data', x => { b += x; }); return req.on('end', () => fs.writeFile(path.join(SORTIE, 'mesures.json'), b, fini)); }
   return j({}, 404);
 };
 
@@ -68,6 +80,7 @@ http.createServer((req, res) => {
   const j = (o, c) => { res.writeHead(c || 200, { ...h, 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   const none = () => { res.writeHead(404, h); res.end(); };
   const file = f => fs.readFile(f, (e, d) => { if (e) return none(); res.writeHead(200, { ...h, 'content-type': MT[path.extname(f)] || 'application/octet-stream' }); res.end(d); });
+  if (p.startsWith('/t/p/')) { const f = path.basename(p); return file(f.startsWith('b-') ? I + f.slice(2, -5) + '-w.webp' : A + f); }
   if (p.startsWith('/__essai/')) return essai(p.slice(9), g, req, j);
   let m;
   if (p === '/config.json') return j({ schemaVersion: 1, defaultServerUrl: 'http://localhost:8200', discoveryProxyUrl: null, enableWebRtcScan: false, brandingName: 'VJOD', pluginMode: false, forcedServerUrl: null });
@@ -93,11 +106,12 @@ http.createServer((req, res) => {
     const di = i => ({ id: 1000 + Object.keys(T).indexOf(i), mediaType: kind === 'film' ? 'movie' : 'tv', title: T[i].n, name: T[i].n, originalTitle: T[i].n, originalName: T[i].n, posterPath: '/' + i + '.jpg', backdropPath: '/b-' + i + '.webp', overview: T[i].syn, releaseDate: T[i].y + '-05-12', firstAirDate: T[i].y + '-05-12', voteAverage: Number(T[i].r.split(',').join('.')), genreIds: [], adult: false, mediaInfo: T[i].s === 'srv' ? { id: 1, status: 5, jellyfinMediaId: hx(i), requests: [] } : T[i].s === 'dem' ? { id: 2, status: 2, requests: [] } : T[i].s === 'dl' ? { id: 3, status: 3, requests: [] } : undefined });
     const mv = i => ({ ...di(i), posterPath: '/' + i + '.jpg', runtime: T[i].d, genres: [{ id: 1, name: T[i].g }], releaseDate: T[i].y + '-05-12', firstAirDate: T[i].y + '-05-12' });
     if (sp === 'request') { const R = [['ete', 3, 40], ['lune', 3, 0], ['maree', 2, 0], ['bois', 5, 0]]; const l = R.map(([i, st, pc], n) => ({ id: n + 1, status: 2, type: T[i].t === 'film' ? 'movie' : 'tv', createdAt: '2026-12-24T0' + (9 - n) + ':00:00Z', updatedAt: '2026-12-24T09:00:00Z', is4k: false, requestedBy: { id: 1, displayName: 'Alex' }, media: { id: n + 1, mediaType: T[i].t === 'film' ? 'movie' : 'tv', tmdbId: 1000 + Object.keys(T).indexOf(i), status: st, downloadStatus: pc ? [{ size: 100, sizeLeft: 100 - pc, status: 'downloading', timeLeft: '00:04:00', title: T[i].n, externalId: 1, mediaType: 'movie', estimatedCompletionTime: '2026-12-24T14:40:00Z', downloadId: 'x' }] : [] } })); return j({ pageInfo: { pages: 1, pageSize: 50, results: l.length, page: 1 }, results: l }); }
-    { const md = sp.match(/^(movie|tv)\/(\d+)$/); if (md) { const i = Object.keys(T)[md[2] - 1000]; if (i) return j(mv(i)); } }
+    { const md = sp.match(/^(movie|tv)\/(\d+)$/); if (md) { const i = Object.keys(T)[md[2] % 100000 - 1000]; if (i) return j(mv(i)); } }
     if (sp === 'status') return j({ version: '2.5.0', commitTag: 'x', updateAvailable: false, commitsBehind: 0 });
     if (sp === 'auth/me' || sp.startsWith('user/')) return j({ id: 1, email: 'a@b.c', displayName: 'Alex', username: 'Alex', jellyfinUsername: 'Alex', permissions: 1056, requestCount: 1 });
     if (sp === 'search/keyword') { let k = 0; for (const c of g('query')) k += c.charCodeAt(0); return j({ page: 1, totalPages: 1, totalResults: 1, results: [{ id: k, name: g('query') }] }); }
-    if (sp.startsWith('discover/') && !sp.includes('slider')) { const l = g('page') > 1 && u.search.length < 46 ? [] : all.sort((a, b) => order[T[a].s] - order[T[b].s]).map(di); { let hh = 0; for (const c of u.search) hh = (hh * 31 + c.charCodeAt(0)) >>> 0; if (u.search.length > 45) l.push(...l.splice(0, hh % l.length)); } return j({ page: 1, totalPages: 1, totalResults: l.length, results: l }); }
+    if (sp.startsWith('discover/') && !sp.includes('slider')) { if (LONG) return j(longue(all, u.search, Number(g('page')) || 1, di)); const l = g('page') > 1 && u.search.length < 46 ? [] : all.sort((a, b) => order[T[a].s] - order[T[b].s]).map(di); { let hh = 0; for (const c of u.search) hh = (hh * 31 + c.charCodeAt(0)) >>> 0; if (u.search.length > 45) l.push(...l.splice(0, hh % l.length)); } return j({ page: 1, totalPages: 1, totalResults: l.length, results: l }); }
+    if (LONG && sp.endsWith('/recommendations')) return j(longue(all, sp, Number(g('page')) || 1, di));
     return j({}, 404);
   }
   if (p === '/System/Ping') return j('Jellyfin Server');

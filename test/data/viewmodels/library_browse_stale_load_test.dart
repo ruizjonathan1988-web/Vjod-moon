@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:moonfin/data/repositories/mdblist_repository.dart';
@@ -17,10 +18,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _FakeItemsApi implements ItemsApi {
   final asked = <({String sort, int start, List<String>? genres, Completer<Map<String, dynamic>> answer})>[];
 
+  /// La fiche de la bibliothèque ne répond pas.
+  bool libraryDown = false;
+
   @override
   dynamic noSuchMethod(Invocation invocation) {
     final named = invocation.namedArguments;
     if (invocation.memberName == #getItem) {
+      if (libraryDown) {
+        return Future<Map<String, dynamic>>.error(DioException(
+          requestOptions: RequestOptions(path: '/Items/films'),
+          type: DioExceptionType.connectionTimeout,
+        ));
+      }
       return Future<Map<String, dynamic>>.value({'Name': 'Films', 'CollectionType': 'movies'});
     }
     if (invocation.memberName == #getItems) {
@@ -101,9 +111,19 @@ void main() {
     VjodSnapshots.directoryForTests = saved;
   });
 
-  tearDown(() {
+  tearDown(() async {
     VjodSnapshots.directoryForTests = null;
-    saved.deleteSync(recursive: true);
+    // La page est gardée sans qu'on l'attende : son écriture peut encore être
+    // en cours et empêcher d'effacer le dossier.
+    for (var tries = 0; ; tries++) {
+      try {
+        saved.deleteSync(recursive: true);
+        break;
+      } on FileSystemException {
+        if (tries == 100) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
   });
 
   test('la réponse de l’ancien tri arrive en dernier : elle est laissée', () async {
@@ -219,5 +239,106 @@ void main() {
     api.reply(1, ['a', 'b'], total: 4);
     await load;
     expect(ids(vm), ['a', 'b']);
+  });
+
+  group('serveur en panne, page gardée affichée', () {
+    Future<LibraryBrowseViewModel> reopenedWhileDown() async {
+      var vm = open();
+      var load = vm.load();
+      await asked(1);
+      api.reply(0, ['a', 'b'], total: 4);
+      await load;
+      expect(vm.showingOldList, isFalse);
+
+      vm = open();
+      load = vm.load();
+      await asked(2);
+      expect(ids(vm), ['a', 'b']);
+      expect(vm.showingOldList, isFalse, reason: 'le serveur peut encore répondre');
+      api.asked[1].answer.completeError(DioException(
+        requestOptions: RequestOptions(path: '/Items'),
+        type: DioExceptionType.connectionError,
+      ));
+      await load;
+      return vm;
+    }
+
+    test('la liste reste, et on sait qu’elle est ancienne', () async {
+      final vm = await reopenedWhileDown();
+      expect(vm.state, LibraryBrowseState.ready);
+      expect(ids(vm), ['a', 'b']);
+      expect(vm.showingOldList, isTrue);
+      expect(vm.isNetworkError, isTrue);
+    });
+
+    test('nouvel essai : dit ancienne jusqu’à la réponse, puis plus', () async {
+      final vm = await reopenedWhileDown();
+      final again = vm.load();
+      await asked(3);
+      expect(vm.showingOldList, isTrue);
+      expect(vm.loadingFirstPage, isTrue);
+      api.reply(2, ['neuf', 'a', 'b']);
+      await again;
+      expect(vm.showingOldList, isFalse);
+      expect(ids(vm), ['neuf', 'a', 'b']);
+    });
+
+    test('nouvel essai avec une recherche ou une lettre : la liste reste', () async {
+      final vm = await reopenedWhileDown();
+      var count = 2;
+      for (final choose in [() => vm.setSearchQuery('a'), () => vm.setLetterFilter('B')]) {
+        choose();
+        final again = vm.retry();
+        await asked(++count);
+        expect(vm.state, LibraryBrowseState.ready);
+        api.asked.last.answer.completeError(const SocketException('coupure'));
+        await again;
+        expect(vm.state, LibraryBrowseState.ready);
+        expect(vm.totalCount, 4);
+        expect(vm.showingOldList, isTrue);
+      }
+      vm.setSearchQuery('');
+      expect(ids(vm), ['a', 'b']);
+    });
+
+    test('la bibliothèque elle-même ne répond pas : dit sans attendre la liste', () async {
+      final vm = open();
+      final first = vm.load();
+      await asked(1);
+      api.reply(0, ['a', 'b']);
+      await first;
+
+      api.libraryDown = true;
+      final later = open();
+      final load = later.load();
+      await asked(2);
+      expect(ids(later), ['a', 'b']);
+      expect(later.showingOldList, isTrue);
+      api.reply(1, ['neuf']);
+      await load;
+      expect(later.showingOldList, isFalse);
+    });
+
+    test('en descendant, la page fraîche arrive : plus rien à dire', () async {
+      final vm = await reopenedWhileDown();
+      final more = vm.loadMore();
+      await asked(3);
+      expect(api.asked[2].start, 0);
+      api.reply(2, ['neuf', 'a']);
+      await more;
+      expect(ids(vm), ['neuf', 'a']);
+      expect(vm.showingOldList, isFalse);
+    });
+
+    test('rien de gardé pour ce tri : c’est la page d’erreur', () async {
+      final vm = await reopenedWhileDown();
+      final sorted = vm.setSortBy(LibrarySortBy.dateAdded);
+      await asked(3);
+      expect(vm.showingOldList, isFalse);
+      api.asked[2].answer.completeError(const SocketException('coupure'));
+      await sorted;
+      expect(vm.state, LibraryBrowseState.error);
+      expect(vm.showingOldList, isFalse);
+    });
   });
 }

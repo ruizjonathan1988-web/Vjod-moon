@@ -28,6 +28,7 @@ import '../../../data/services/tv_channels_service.dart';
 import '../../../data/services/watch_next_service.dart';
 import '../../../data/services/user_data_sync.dart';
 import '../../../data/viewmodels/media_bar_view_model.dart';
+import '../../util/favorite_label.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../l10n/current_app_localizations.dart';
 import '../../../preference/home_section_config.dart';
@@ -1971,6 +1972,41 @@ class HomeViewModel extends ChangeNotifier {
     ];
   }
 
+  /// Ma TV efface un enregistrement au bout de quelques jours, pas sa place :
+  /// [list] sans ceux qui n'existent plus. [ask] n'est appelé que s'il y en
+  /// a ; sans réponse rapide, tout reste. [forget] : ceux dont la place ne
+  /// sert plus, et prendrait celle d'un vrai titre dans la liste de Ma TV.
+  @visibleForTesting
+  static Future<List<IptvProgress>> withoutDeletedRecordings(
+    List<IptvProgress> list,
+    Future<MaTvRecordings?> Function() ask, {
+    void Function(IptvProgress place)? forget,
+  }) async {
+    if (list.every((p) => p.recording == null)) return list;
+    final recs = await ask().timeout(const Duration(milliseconds: 1500), onTimeout: () => null);
+    if (recs == null) return list;
+    // Une liste vide peut être un accroc de Ma TV : rien n'est oublié.
+    if (recs.items.isNotEmpty) {
+      final known = {for (final r in recs.items) r.id};
+      for (final p in list) {
+        if (p.recording != null && !known.contains(p.recording)) forget?.call(p);
+      }
+    }
+    final there = {for (final r in recs.items) if (r.playable) r.id};
+    return [
+      for (final p in list)
+        if (p.recording == null || there.contains(p.recording)) p,
+    ];
+  }
+
+  /// « Replay · reste 12 min » ; un enregistrement en cours n'a pas de reste.
+  @visibleForTesting
+  static String resumeReplayLine(IptvProgress p) {
+    final what = p.recording == null ? 'Replay' : 'Enregistrement';
+    if (p.duration <= Duration.zero) return what;
+    return '$what · reste ${(p.duration - p.position).inMinutes.clamp(1, 999)} min';
+  }
+
   /// The IPTV films and series this profile has under way (Ma TV keeps them
   /// on the seedbox), as cards; a press picks up where it was left.
   Future<HomeRow?> _loadIptvResumeRow() async {
@@ -1982,7 +2018,11 @@ class HomeViewModel extends ChangeNotifier {
       );
       list = _prefs.get(UserPreferences.kidsModeEnabled)
           ? await _fitForKids(all)
-          : all;
+          : await withoutDeletedRecordings(
+              all,
+              () => MaTvRecorder().list(),
+              forget: (p) => unawaited(IptvProgressStore.remove(p.kind, p.id)),
+            );
     } catch (_) {
       return null;
     }
@@ -1994,7 +2034,7 @@ class HomeViewModel extends ChangeNotifier {
         'Type': 'Folder',
         'Overview': '',
         'BackdropPath': p.poster,
-        vjodWhyKey: 'Replay · reste ${(p.duration - p.position).inMinutes.clamp(1, 999)} min',
+        vjodWhyKey: resumeReplayLine(p),
         'UserData': {'PlayedPercentage': p.fraction * 100, 'LastPlayedDate': p.at.toUtc().toIso8601String()},
         iptvResumeKey: {'kind': 'replay', 'id': p.id, 'name': p.name, 'poster': p.poster},
       },
@@ -3992,8 +4032,7 @@ class HomeViewModel extends ChangeNotifier {
     HomeSectionType type,
     AppLocalizations l10n,
   ) {
-    final filter = _favoriteFilterForSection(type);
-    return 'Favorite ${filter.displayName}';
+    return favoriteRowLabel(_favoriteFilterForSection(type), l10n);
   }
 
   Future<void> _loadResumeAndNextUpInBackground() {
