@@ -641,18 +641,21 @@ class ItemDetailViewModel extends ChangeNotifier {
     SeerrMediaDetailState? state, {
     String quality = '',
     int? source,
+    bool Function()? stillWanted,
   }) async {
     try {
-      final (info, progress) = await (
+      final (info, place) = await (
         catalog.seriesInfo(series.id, quality: quality, source: source),
-        IptvProgressStore.get('series', series.id, tmdb: series.tmdbId),
+        IptvProgressStore.read('series', series.id, tmdb: series.tmdbId),
       ).wait;
-      if (_isDisposed) return false;
+      if (_isDisposed || !(stillWanted?.call() ?? true)) return false;
+      // Relus sans savoir où on en est, les épisodes perdraient leurs « vu ».
+      if (stillWanted != null && !place.answered) return false;
       final backdrop = state?.backdropPath;
       final items = iptvEpisodeItems(
         info,
         series: series,
-        progress: progress,
+        progress: place.progress,
         backdrop: backdrop == null || backdrop.isEmpty ? '' : 'https://image.tmdb.org/t/p/w780$backdrop',
       );
       if (items.isEmpty) return false;
@@ -678,8 +681,19 @@ class ItemDetailViewModel extends ChangeNotifier {
     final series = _iptvSeries;
     final catalog = _providerCatalog;
     if (series == null || catalog == null) return;
-    await _loadIptvEpisodes(catalog, series, _seerr?.state, quality: _iptvQuality, source: _iptvSource);
+    final ask = ++_iptvRefresh;
+    await _loadIptvEpisodes(
+      catalog,
+      series,
+      _seerr?.state,
+      quality: _iptvQuality,
+      source: _iptvSource,
+      // Relu depuis, ou une autre version affichée entre-temps.
+      stillWanted: () => ask == _iptvRefresh && identical(series, _iptvSeries),
+    );
   }
+
+  int _iptvRefresh = 0;
 
   /// Une autre langue (ou qualité) de la série chez Ma TV : ses épisodes
   /// prennent place dans la fiche, au lieu d'ouvrir une page à part. Vaut
