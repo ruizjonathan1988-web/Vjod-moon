@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
+import '../../widgets/vjod/vjod_section.dart';
 import '../../../data/services/vjod/catalog_invite.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/tv_playlists.dart';
@@ -441,7 +442,7 @@ class _VjodTvLaunchScreenState extends State<VjodTvLaunchScreen> {
       backgroundColor: AppColorScheme.background,
       body: NavigationLayout(
         activeRoute: Destinations.tv,
-        child: _buildBody(context),
+        child: VjodSectionPage(VjodSection.direct, child: _buildBody(context)),
       ),
     );
   }

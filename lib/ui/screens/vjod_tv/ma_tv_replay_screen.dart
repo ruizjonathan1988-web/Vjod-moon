@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../widgets/vjod/vjod_section.dart';
 import '../../../data/services/vjod/iptv_progress.dart' show IptvWatch, IptvProgressStore;
 import '../../../data/services/vjod/ma_tv_replay.dart';
 import '../../../data/services/vjod/replay_keep.dart';
@@ -1508,7 +1509,10 @@ class _MaTvReplayPageScreenState extends State<MaTvReplayPageScreen>
     }
     return Scaffold(
       backgroundColor: _bg,
-      body: NavigationLayout(activeRoute: Destinations.replay, child: body),
+      body: NavigationLayout(
+        activeRoute: Destinations.replay,
+        child: VjodSectionPage(VjodSection.direct, child: body),
+      ),
     );
   }
 

@@ -527,6 +527,10 @@ class VjodNavBar extends StatelessWidget {
   /// en bas ; ailleurs elle suit les onglets, juste avant la recherche.
   final Widget? clock;
 
+  /// La rubrique de la page quand son onglet n'est pas dans le menu (masqué,
+  /// ou Sport sans Ma TV) : la barre garde alors la couleur de la page.
+  final VjodSection? section;
+
   /// What the search can find, written in the bar so people see they can
   /// look for an actor or a channel too. The short one is for tight bars.
   final String? searchHint;
@@ -545,6 +549,7 @@ class VjodNavBar extends StatelessWidget {
     this.scale = 1,
     this.beforeAvatar,
     this.clock,
+    this.section,
     this.searchHint,
     this.searchHintShort,
   });
@@ -555,7 +560,7 @@ class VjodNavBar extends StatelessWidget {
     // readable when posters scroll up underneath them.
     final open = [...tabs, ...hiddenTabs].where((t) => t.selected).firstOrNull;
     final veil = Color.alphaBlend(
-      (open?.section?.tint ?? vjodPage).withValues(alpha: 0.85),
+      ((open?.section ?? section)?.tint ?? vjodPage).withValues(alpha: 0.85),
       vjodPage,
     );
     final here = [for (final t in tabs) if (!t.trailing) t];
