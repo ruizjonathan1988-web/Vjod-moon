@@ -55,7 +55,9 @@ class GamePosterCard extends StatefulWidget {
     this.onArtworkError,
     this.badge,
     this.dimmed = false,
-    this.family,
+    this.shell,
+    this.shelfScale = 1,
+    this.textWidth,
     this.caption,
   });
 
@@ -100,9 +102,15 @@ class GamePosterCard extends StatefulWidget {
   /// fond donne le même gris qu'un `Opacity`, sans un calque par carte.
   final bool dimmed;
 
-  /// VJOD : la jaquette devient l'étiquette d'une cartouche de cette famille.
-  /// Sans jaquette, l'étiquette porte le nom du jeu.
-  final GameFamily? family;
+  /// VJOD : la jaquette passe sous la coque de sa console, posée sur la
+  /// tablette de la rangée. Sans jaquette, l'étiquette porte le nom du jeu.
+  final GameShell? shell;
+
+  /// L'échelle de la tablette.
+  final double shelfScale;
+
+  /// La place du titre, quand elle dépasse la coque (une PSP est étroite).
+  final double? textWidth;
 
   /// VJOD : une ligne sous le titre (la console), qui tient alors sur une.
   final String? caption;
@@ -173,7 +181,7 @@ class _GamePosterCardState extends State<GamePosterCard> {
   Widget build(BuildContext context) {
     final active = _activeIn(InputModeTracker.pointerIsLive(context));
     final scale = widget.cardFocusExpansion && active
-        ? MediaCard.focusScale
+        ? (widget.shell == null ? MediaCard.focusScale : 1.04)
         : 1.0;
 
     return MouseRegion(
@@ -229,6 +237,7 @@ class _GamePosterCardState extends State<GamePosterCard> {
               widget.imageHeight ??
               widget.width * RetroArtworkShape.portraitHeightRatio,
           child: _withBadge(_shaped(
+            active,
             borders.cardRadius,
                 !widget.loadArtwork || (url == null && widget.artwork == null)
                 ? _fallback()
@@ -269,7 +278,11 @@ class _GamePosterCardState extends State<GamePosterCard> {
     if (widget.artworkSlotHeight case final slot?) {
       art = SizedBox(
         height: slot,
-        child: Align(alignment: Alignment.bottomCenter, child: art),
+        child: Align(
+          // Une coque se cale sur le début de son titre.
+          alignment: widget.shell == null ? Alignment.bottomCenter : Alignment.bottomLeft,
+          child: art,
+        ),
       );
     }
 
@@ -278,10 +291,28 @@ class _GamePosterCardState extends State<GamePosterCard> {
       mainAxisSize: MainAxisSize.min,
       children: [
         // The single focus border + glow lives here and nowhere else.
-        art,
-        const SizedBox(height: 6),
+        if (widget.shell == null) ...[art, const SizedBox(height: 6)] else ...[
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              if (active)
+                Positioned(
+                  left: 0,
+                  bottom: 0,
+                  width: widget.width,
+                  height: widget.imageHeight,
+                  child: GameShelfLight(
+                    height: widget.imageHeight ?? 0,
+                    scale: widget.shelfScale,
+                  ),
+                ),
+              art,
+            ],
+          ),
+          SizedBox(height: GameShelfLight.gap * widget.shelfScale),
+        ],
         SizedBox(
-          width: widget.width,
+          width: widget.textWidth ?? widget.width,
           child: Text(
             gameDisplayTitle(widget.title, widget.fileName),
             maxLines: widget.caption == null ? 2 : 1,
@@ -291,7 +322,7 @@ class _GamePosterCardState extends State<GamePosterCard> {
         ),
         if (widget.caption case final caption?)
           SizedBox(
-            width: widget.width,
+            width: widget.textWidth ?? widget.width,
             child: Text(
               caption,
               maxLines: 1,
@@ -303,33 +334,27 @@ class _GamePosterCardState extends State<GamePosterCard> {
     );
   }
 
-  /// Une cartouche prend l'anneau ivoire des autres rangées de VJOD.
-  Widget _framed(bool active, Widget child) => widget.family == null
+  /// Une coque a son propre liseré, qui suit son contour.
+  Widget _framed(bool active, Widget child) => widget.shell == null
       ? GameCardFocusFrame(
           active: active,
           focusColor: widget.focusColor,
           suppressFocusGlow: widget.suppressFocusGlow,
           child: child,
         )
-      : DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            boxShadow: vjodFocusRing(0.7, on: active),
-          ),
-          child: child,
-        );
+      : child;
 
-  Widget _shaped(BorderRadius radius, Widget art) {
-    final family = widget.family;
-    return family == null
+  Widget _shaped(bool active, BorderRadius radius, Widget art) {
+    final shell = widget.shell;
+    return shell == null
         ? ClipRRect(borderRadius: radius, child: art)
-        : GameCartridge(family: family, label: art);
+        : GameCartridge(shell: shell, label: art, lit: active);
   }
 
   Widget _fallback() => _Fallback(
     seed: widget.seed,
     iconSize: widget.width * 0.3,
-    title: widget.family == null
+    title: widget.shell == null
         ? null
         : gameDisplayTitle(widget.title, widget.fileName),
   );
@@ -361,16 +386,21 @@ class _Fallback extends StatelessWidget {
     if (title case final title?) {
       return ColoredBox(
         color: gameFallbackColor(seed),
+        // Certaines fenêtres sont étroites ou basses : le nom y rentre toujours.
         child: Padding(
           padding: EdgeInsets.all(iconSize * 0.12),
-          child: Center(
-            child: Text(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SizedBox(
+              width: iconSize * 2.2,
+              child: Text(
               title.toUpperCase(),
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               textScaler: TextScaler.noScaling,
               style: vjodDisplay(iconSize * 0.34, height: 1.1),
+              ),
             ),
           ),
         ),

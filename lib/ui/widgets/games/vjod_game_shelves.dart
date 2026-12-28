@@ -371,9 +371,13 @@ class _VjodGameShelfRowState extends State<VjodGameShelfRow> {
     final shelf = widget.shelf;
     final s = widget.scale;
     final side = widget.side;
-    final family = gameFamilyOfSystem(shelf.system);
-    final cardW = VjodCartridgeRow.unit * s * family.widthFactor;
-    final imageH = cardW * family.ratio;
+    final fit = GameShelfFit.of(MediaQuery.sizeOf(context).width, scale: s, side: side);
+    final console = vjodConsoleOfSystem(shelf.system);
+    final shells = [
+      for (final g in shelf.games)
+        gameShellOf(console, system: shelf.system.name, fileName: g.game.fileName),
+    ];
+    final slot = fit.slotOf(shells);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -384,6 +388,14 @@ class _VjodGameShelfRowState extends State<VjodGameShelfRow> {
               Expanded(
                 child: Text.rich(
                   TextSpan(children: [
+                    if (console != null)
+                      WidgetSpan(
+                        alignment: PlaceholderAlignment.middle,
+                        child: Padding(
+                          padding: EdgeInsets.only(right: 10 * s),
+                          child: GameConsoleIcon(console, height: 26 * s),
+                        ),
+                      ),
                     TextSpan(
                       text: vjodShelfTitle(shelf.system),
                       style: TextStyle(color: vjodInk, fontSize: 24 * s, fontWeight: FontWeight.w700),
@@ -429,9 +441,11 @@ class _VjodGameShelfRowState extends State<VjodGameShelfRow> {
           count: shelf.games.length,
           scale: s,
           side: side,
-          imageHeight: imageH,
+          fit: fit,
+          slot: slot,
           card: (i) {
               final g = shelf.games[i];
+              final size = fit.sizeOf(shells[i]);
               return GamePosterCard(
                 key: ValueKey('shelf-${shelf.libraryId}-${g.game.id}'),
                 imageUrl: g.cover.isEmpty ? null : g.cover,
@@ -441,11 +455,14 @@ class _VjodGameShelfRowState extends State<VjodGameShelfRow> {
                 title: g.game.title,
                 fileName: g.game.fileName,
                 seed: g.game.id,
-                width: cardW,
-                imageHeight: imageH,
+                width: size.width,
+                imageHeight: size.height,
+                artworkSlotHeight: slot,
+                textWidth: fit.pitch - 14 * s,
                 autofocus: widget.autofocus && i == 0,
                 onKeyEvent: _cardKey,
-                family: family,
+                shell: shells[i],
+                shelfScale: s,
                 onTap: () => widget.onOpenGame(shelf, g.game),
               );
           },

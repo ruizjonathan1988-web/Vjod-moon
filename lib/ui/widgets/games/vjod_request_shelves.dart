@@ -262,7 +262,12 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final row in _rows) ...[
-          VjodGameRowTitle('À demander · ${row.title}', scale: s, side: widget.side),
+          VjodGameRowTitle(
+            'À demander · ${row.title}',
+            scale: s,
+            side: widget.side,
+            console: vjodConsoleOf(id: row.system.slug, name: row.system.name),
+          ),
           _cartridges(row, s),
         ],
         if (failure != null) _notice(failure, s),
@@ -271,14 +276,18 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
   }
 
   Widget _cartridges(_RequestShelf row, double s) {
-    final family = gameFamilyOf(id: row.system.slug, name: row.system.name);
-    final cardW = VjodCartridgeRow.unit * s * family.widthFactor;
-    final imageH = cardW * family.ratio;
+    final fit = GameShelfFit.of(MediaQuery.sizeOf(context).width, scale: s, side: widget.side);
+    final shell = gameShellOf(
+      vjodConsoleOf(id: row.system.slug, name: row.system.name),
+      system: row.system.name,
+    );
+    final size = fit.sizeOf(shell);
     return VjodCartridgeRow(
       count: row.games.length,
       scale: s,
       side: widget.side,
-      imageHeight: imageH,
+      fit: fit,
+      slot: size.height,
       card: (i) {
         final g = row.games[i];
                 return GamePosterCard(
@@ -289,9 +298,11 @@ class _VjodRequestShelvesState extends State<VjodRequestShelves> {
                   title: g.title,
                   fileName: '',
                   seed: '${g.igdbId}',
-                  width: cardW,
-                  imageHeight: imageH,
-                  family: family,
+                  width: size.width,
+                  imageHeight: size.height,
+                  textWidth: fit.pitch - 14 * s,
+                  shell: shell,
+                  shelfScale: s,
                   badge: _AskBadge(req.followedRequestFor(_asked, g, row.system)?.status),
                   onTap: () => unawaited(_open(row, g)),
                 );

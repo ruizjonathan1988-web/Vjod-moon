@@ -39,6 +39,7 @@ import '../../widgets/games/game_origin_filter_bar.dart';
 import '../../widgets/games/game_pc_card.dart';
 import '../../widgets/games/netplay_card.dart';
 import '../../widgets/games/romm_card.dart';
+import '../../widgets/games/vjod_console_bar.dart';
 import '../../widgets/games/vjod_game_shelves.dart';
 import '../../widgets/games/vjod_recent_games.dart';
 import '../../widgets/games/vjod_request_shelves.dart';
@@ -100,10 +101,41 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   /// The systems on screen.
   List<MergedGameSystem> get _systems {
     final family = _shownFamily;
+    final console = _shownConsole;
     return [
       for (final m in _showFilter ? filterSystemsByOrigin(_merged, _filter) : _merged)
-        if (family == null || _familyOf(m) == family) m,
+        if ((family == null || _familyOf(m) == family) &&
+            (console == null || _consoleOf(m)?.key == console.key))
+          m,
     ];
+  }
+
+  /// La console choisie sur la deuxième ligne, null pour toutes.
+  String? _console;
+
+  VjodConsole? get _shownConsole =>
+      _consoles.where((c) => c.key == _console).firstOrNull;
+
+  /// Un tri est en cours : seules ses consoles se montrent.
+  bool get _sorted => _shownFamily != null || _shownConsole != null;
+
+  static VjodConsole? _consoleOf(MergedGameSystem m) =>
+      vjodConsoleOfSystem(m.toGameSystem(GameOriginFilter.all));
+
+  /// Les consoles qu'on a dans le groupe choisi. Une seule : rien à trier.
+  List<VjodConsole> get _consoles {
+    final family = _shownFamily;
+    final have = {
+      for (final m in _showFilter ? filterSystemsByOrigin(_merged, _filter) : _merged)
+        ?_consoleOf(m)?.key,
+      if (!_deviceOnly)
+        for (final s in _shelves) ?vjodConsoleOfSystem(s.system)?.key,
+    };
+    final out = [
+      for (final c in vjodConsoles)
+        if (have.contains(c.key) && (family == null || c.family == family)) c,
+    ];
+    return out.length < 2 ? const [] : out;
   }
 
   /// La famille de consoles choisie en haut, null pour « Toutes ».
@@ -209,10 +241,12 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   List<VjodGameShelf> get _shownShelves {
     if (_deviceOnly) return const [];
     final family = _shownFamily;
-    if (family == null) return _shelves;
+    final console = _shownConsole;
     return [
       for (final s in _shelves)
-        if (gameFamilyOfSystem(s.system) == family) s,
+        if ((family == null || gameFamilyOfSystem(s.system) == family) &&
+            (console == null || vjodConsoleOfSystem(s.system)?.key == console.key))
+          s,
     ];
   }
 
@@ -596,49 +630,63 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         (!PlatformDetection.isTV && Navigator.of(context).canPop());
     final families = _families;
     final family = _shownFamily;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        left,
-        MediaQuery.paddingOf(context).top + menu + 12,
-        left,
-        8 * s,
-      ),
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 16 * s,
-        runSpacing: 10,
-        children: [
-          if (back) BackButton(color: vjodInk, onPressed: () => context.popOrHome()),
-          Text(
-            (widget.title ??
-                    (_romm
-                        ? 'RomM'
-                        : (_localOnly && !_gamePc
-                              ? 'Jeux de l\'appareil'
-                              : 'Jeux')))
-                .toUpperCase(),
-            style: vjodDisplay(48 * s),
+    final consoles = _consoles;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            left,
+            MediaQuery.paddingOf(context).top + menu + 12,
+            left,
+            8 * s,
           ),
-          if (families.isNotEmpty)
-            VjodSegmented(
-              scale: s,
-              options: ['Toutes', for (final f in families) f.label],
-              selected: family == null ? 0 : families.indexOf(family) + 1,
-              onSelect: (i) => _selectFamily(i == 0 ? null : families[i - 1]),
-            ),
-          // VJOD : la loupe, pour chercher un jeu dans toutes les consoles
-          // d'un coup.
-          _headerButton('Chercher', Icons.search_rounded, s, () {
-            unawaited(context.push(Destinations.gameSearchOf(widget.libraryId)));
-          }),
-          _headerButton(
-            AppLocalizations.of(context).more,
-            Icons.more_horiz_rounded,
-            s,
-            () => unawaited(_more()),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 16 * s,
+            runSpacing: 10,
+            children: [
+              if (back) BackButton(color: vjodInk, onPressed: () => context.popOrHome()),
+              Text(
+                (widget.title ??
+                        (_romm
+                            ? 'RomM'
+                            : (_localOnly && !_gamePc
+                                  ? 'Jeux de l\'appareil'
+                                  : 'Jeux')))
+                    .toUpperCase(),
+                style: vjodDisplay(48 * s),
+              ),
+              if (families.isNotEmpty)
+                VjodSegmented(
+                  scale: s,
+                  options: ['Toutes', for (final f in families) f.label],
+                  selected: family == null ? 0 : families.indexOf(family) + 1,
+                  onSelect: (i) => _selectFamily(i == 0 ? null : families[i - 1]),
+                ),
+              // VJOD : la loupe, pour chercher un jeu dans toutes les consoles
+              // d'un coup.
+              _headerButton('Chercher', Icons.search_rounded, s, () {
+                unawaited(context.push(Destinations.gameSearchOf(widget.libraryId)));
+              }),
+              _headerButton(
+                AppLocalizations.of(context).more,
+                Icons.more_horiz_rounded,
+                s,
+                () => unawaited(_more()),
+              ),
+            ],
           ),
-        ],
-      ),
+        ),
+        if (consoles.isNotEmpty)
+          VjodConsoleBar(
+            consoles: consoles,
+            selected: _shownConsole?.key,
+            onSelect: _selectConsole,
+            scale: s,
+            side: left,
+          ),
+      ],
     );
   }
 
@@ -657,7 +705,20 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
       );
 
   void _selectFamily(GameFamily? family) {
-    setState(() => _family = family);
+    setState(() {
+      _family = family;
+      _console = null;
+    });
+    _afterSort();
+  }
+
+  /// La même console une deuxième fois : toutes reviennent.
+  void _selectConsole(String key) {
+    setState(() => _console = _shownConsole?.key == key ? null : key);
+    _afterSort();
+  }
+
+  void _afterSort() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) cleanupGridFocusNodes(_systems.length);
     });
@@ -751,7 +812,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
               onChanged: _selectFilter,
             ),
           ),
-        if (recent.isNotEmpty && _shownFamily == null)
+        if (recent.isNotEmpty && !_sorted)
           VjodRecentGames(
             games: recent,
             scale: layoutScale,
@@ -759,7 +820,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
             autofocus: PlatformDetection.isTV,
             onOpen: (g) => context.push(g.route),
           ),
-        if (_shownFamily == null) _cards(layoutScale, side),
+        if (!_sorted) _cards(layoutScale, side),
         for (final (i, shelf) in _shownShelves.indexed)
           VjodGameShelfRow(
             shelf: shelf,
@@ -787,11 +848,11 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
         // au-dessus, et le pousseraient sous les yeux.
         if (!_shelvesLoading || _shownShelves.isEmpty) ...[
           // VJOD 5.51 : les jeux populaires qu'on n'a pas, à demander.
-          if (_shownShelves.isNotEmpty && _shownFamily == null)
+          if (_shownShelves.isNotEmpty && !_sorted)
             VjodRequestShelves(shelves: _shelves, scale: layoutScale, side: side),
           if (_systems.isNotEmpty)
             VjodGameRowTitle(
-              _shownShelves.isEmpty || _shownFamily != null
+              _shownShelves.isEmpty || _sorted
                   ? 'Consoles'
                   : 'Toutes les consoles',
               scale: layoutScale,
@@ -935,7 +996,7 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
                   PlatformDetection.isTV &&
                   index == 0 &&
                   _shownShelves.isEmpty &&
-                  (_shownFamily != null || readRecentGames().isEmpty),
+                  (_sorted || readRecentGames().isEmpty),
               focusNode: getGridItemFocusNode(index, prefix: 'game_system'),
               focusColor: focusColor,
               cardFocusExpansion: cardFocusExpansion,
