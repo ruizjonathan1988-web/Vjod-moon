@@ -21,6 +21,7 @@ import '../utils/blocked_ratings.dart';
 import '../utils/playlist_utils.dart';
 import '../../preference/seerr_preferences.dart';
 import '../../util/episode_playability.dart';
+import '../../util/vjod_log.dart';
 import '../services/plugin_sync_service.dart';
 import '../services/user_data_sync.dart';
 import '../services/seerr/seerr_api_models.dart';
@@ -310,6 +311,7 @@ class ItemDetailViewModel extends ChangeNotifier {
 
   List<AggregatedItem> _seriesEpisodes = const [];
   bool _seriesEpisodesRequested = false;
+  int _seriesEpisodesAsk = 0;
   bool _seriesEpisodesLoaded = false;
 
   /// Whether [seriesEpisodes] has arrived. Unlike [seasonsLoaded] this only
@@ -640,18 +642,21 @@ class ItemDetailViewModel extends ChangeNotifier {
     SeerrMediaDetailState? state, {
     String quality = '',
     int? source,
+    bool Function()? stillWanted,
   }) async {
     try {
-      final (info, progress) = await (
+      final (info, place) = await (
         catalog.seriesInfo(series.id, quality: quality, source: source),
-        IptvProgressStore.get('series', series.id, tmdb: series.tmdbId),
+        IptvProgressStore.read('series', series.id, tmdb: series.tmdbId),
       ).wait;
-      if (_isDisposed) return false;
+      if (_isDisposed || !(stillWanted?.call() ?? true)) return false;
+      // Relus sans savoir où on en est, les épisodes perdraient leurs « vu ».
+      if (stillWanted != null && !place.answered) return false;
       final backdrop = state?.backdropPath;
       final items = iptvEpisodeItems(
         info,
         series: series,
-        progress: progress,
+        progress: place.progress,
         backdrop: backdrop == null || backdrop.isEmpty ? '' : 'https://image.tmdb.org/t/p/w780$backdrop',
       );
       if (items.isEmpty) return false;
@@ -677,8 +682,19 @@ class ItemDetailViewModel extends ChangeNotifier {
     final series = _iptvSeries;
     final catalog = _providerCatalog;
     if (series == null || catalog == null) return;
-    await _loadIptvEpisodes(catalog, series, _seerr?.state, quality: _iptvQuality, source: _iptvSource);
+    final ask = ++_iptvRefresh;
+    await _loadIptvEpisodes(
+      catalog,
+      series,
+      _seerr?.state,
+      quality: _iptvQuality,
+      source: _iptvSource,
+      // Relu depuis, ou une autre version affichée entre-temps.
+      stillWanted: () => ask == _iptvRefresh && identical(series, _iptvSeries),
+    );
   }
+
+  int _iptvRefresh = 0;
 
   /// Une autre langue (ou qualité) de la série chez Ma TV : ses épisodes
   /// prennent place dans la fiche, au lieu d'ouvrir une page à part. Vaut
@@ -1069,6 +1085,7 @@ class ItemDetailViewModel extends ChangeNotifier {
     final state = vm.state;
     if (state.error != null || state.tmdbId == 0) {
       _error = state.error ?? 'Media not found on Seerr';
+      vjodLogError('Fiche : ouverture', _error!);
       _state = ItemDetailState.error;
       notifyListeners();
       return;
@@ -1303,6 +1320,7 @@ class ItemDetailViewModel extends ChangeNotifier {
 
       _loadSecondary();
     } catch (e) {
+      vjodLogError('Fiche : ouverture', e);
       _error = e;
       _state = ItemDetailState.error;
       notifyListeners();
@@ -1448,11 +1466,15 @@ class ItemDetailViewModel extends ChangeNotifier {
     if (_isSeerrOnly) return;
     if (_seriesEpisodesRequested) return;
     _seriesEpisodesRequested = true;
+    final ask = ++_seriesEpisodesAsk;
     try {
       final data = await _client.itemsApi.getEpisodes(
         seriesId,
         fields: _episodeOverviewFields,
       );
+      // Une lecture plus récente est partie : celle-ci peut dater d'avant une
+      // suppression.
+      if (_isDisposed || ask != _seriesEpisodesAsk) return;
       final items = (data['Items'] as List?) ?? [];
       _seriesEpisodes = _mapItems(
         items,
@@ -1464,7 +1486,7 @@ class ItemDetailViewModel extends ChangeNotifier {
       // Left unloaded and silent on purpose. The Modern layout calls this from
       // build, so the next rebuild gets another go, and notifying here would
       // turn that into a loop against a server that is down.
-      _seriesEpisodesRequested = false;
+      if (ask == _seriesEpisodesAsk) _seriesEpisodesRequested = false;
     }
   }
 
@@ -1666,6 +1688,22 @@ class ItemDetailViewModel extends ChangeNotifier {
     token: _client.accessToken,
     jellyfinDelete: () => _client.itemsApi.deleteItem(id),
   );
+
+  /// Recharge la fiche de la série après la suppression de la saison
+  /// [seasonId]. Ses épisodes partent tout de suite, même si le serveur ne
+  /// répond pas à la relecture ; ceux de Ma TV, affichés à la place, restent.
+  Future<void> reloadAfterSeasonDeleted(String seasonId) async {
+    _seasons = [for (final s in _seasons) if (s.id != seasonId) s];
+    if (_iptvSeries == null) {
+      _seriesEpisodes = [
+        for (final e in _seriesEpisodes)
+          if (e.seasonId != seasonId) e,
+      ];
+    }
+    await load();
+    if (_isDisposed || _iptvSeries != null) return;
+    await refreshSeriesEpisodes();
+  }
 
   Future<DeleteItemFailure?> deleteItem() async {
     try {

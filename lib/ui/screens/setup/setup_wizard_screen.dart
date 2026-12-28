@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
-import 'package:go_router/go_router.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
 
@@ -14,7 +13,7 @@ import '../../../preference/user_preferences.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/language_codes.dart';
 import '../../../util/platform_detection.dart';
-import '../../navigation/destinations.dart';
+import '../../navigation/direct_arrival.dart';
 import '../../widgets/bottom_nav/bottom_nav_destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/settings/preference_tiles.dart';
@@ -134,7 +133,7 @@ class _SetupWizardScreenState extends State<SetupWizardScreen> {
   void _goHome() {
     if (_leaving || !mounted) return;
     _leaving = true;
-    context.go(Destinations.home);
+    DirectArrival.goHome(context);
   }
 
   Future<void> _finish() async {
