@@ -678,6 +678,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           kind: kind,
           width: room,
           cell: films ? film.cell : serie.cell,
+          lastCell: films ? null : serie.poster,
           posterHeight: (films ? film.frame : serie.poster) * 1.5,
           scale: s,
           count: list.length,

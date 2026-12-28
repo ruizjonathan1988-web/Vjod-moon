@@ -15,6 +15,10 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('6.1', [
+    'Séries : la même distance des deux côtés de l’étagère.',
+    'Sport, Accueil, rattrapage et liste des chaînes : avec le thème VJOD, la couleur de l’onglet descend du menu sur le haut de la page, au lieu de s’arrêter net.',
+  ]),
   VjodRelease('6.0', [
     'Nouveau dessin pour l’Accueil, En route, le Direct, les Réglages et le menu du haut ou du bas. Les réglages sont rangés en six familles, et leur recherche comprend les mots de tous les jours.',
     'Accueil : les films sont dans un cadre, les séries en coffret, posées sur une tablette quand la rangée n’a que des séries. Les jeux de « Reprendre » sont dans la coque de leur console, et le titre choisi prend la couleur de son onglet.',

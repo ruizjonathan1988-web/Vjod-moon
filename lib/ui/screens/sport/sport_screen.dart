@@ -11,6 +11,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 import 'package:server_core/server_core.dart';
 
+import '../../widgets/vjod/vjod_section.dart';
 import '../../../data/repositories/user_views_repository.dart';
 import '../../../data/services/sport/match_catch_up.dart';
 import '../../../data/services/sport/score_guard.dart';
@@ -784,7 +785,7 @@ class _SportScreenState extends State<SportScreen> {
       backgroundColor: AppColorScheme.background,
       body: NavigationLayout(
         activeRoute: Destinations.sport,
-        child: Builder(builder: _buildBody),
+        child: VjodSectionPage(VjodSection.sport, child: Builder(builder: _buildBody)),
       ),
     );
   }
