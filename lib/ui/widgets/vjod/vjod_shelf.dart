@@ -40,12 +40,18 @@ enum VjodShelfKind { films, series }
   return (cell: cell, frame: wanted.clamp(40.0, narrow ? 120 * scale : 240 * scale));
 }
 
-/// Les séries sur leurs étagères : cinq de front, trois sur un téléphone. Le
-/// titre prend toute la case, un peu plus large que l'affiche.
+/// Les séries sur leurs étagères : cinq de front, trois sur un téléphone. La
+/// première touche la marge de gauche et la dernière celle de droite : la même
+/// distance des deux côtés de la tablette. Le titre prend toute la case, un peu
+/// plus large que l'affiche, sauf pour la dernière, dont la case est l'affiche.
 ({double cell, double poster}) vjodSeriesGrid(double width, double scale, {required bool narrow}) {
-  final cell = width / (narrow ? 3 : 5);
-  final wanted = narrow ? cell - 12 * scale : cell * 0.68;
-  return (cell: cell, poster: wanted.clamp(40.0, narrow ? 140 * scale : 280 * scale));
+  final columns = narrow ? 3 : 5;
+  final wanted = narrow
+      ? (width - (columns - 1) * 12 * scale) / columns
+      // Entre deux affiches, près de la moitié de l'une d'elles.
+      : width / (columns + (columns - 1) * 0.47);
+  final poster = wanted.clamp(40.0, narrow ? 140 * scale : 280 * scale);
+  return (cell: (width - poster) / (columns - 1), poster: poster);
 }
 
 /// Des affiches rangées sur autant de lignes qu'il en faut, dans une
@@ -56,6 +62,9 @@ class VjodShelves extends VjodSliverPart {
 
   /// La largeur d'une case, titre compris.
   final double cell;
+
+  /// Celle de la case au bout d'une rangée pleine, [cell] sinon.
+  final double? lastCell;
 
   /// La hauteur des affiches, pour poser la tablette.
   final double posterHeight;
@@ -68,6 +77,7 @@ class VjodShelves extends VjodSliverPart {
     required this.kind,
     required this.width,
     required this.cell,
+    this.lastCell,
     required this.posterHeight,
     required this.scale,
     required this.count,
@@ -76,15 +86,18 @@ class VjodShelves extends VjodSliverPart {
 
   @override
   Widget build(BuildContext context) {
-    final columns = vjodShelfFit(width, cell, 0).columns;
+    final last = lastCell ?? cell;
+    final columns = 1 + vjodShelfFit(width - last, cell, 0).columns;
     return SliverList.builder(
       itemCount: (count / columns).ceil(),
       itemBuilder: (context, line) {
         final from = line * columns;
+        final here = math.min(columns, count - from);
         return VjodShelfLine(
           kind: kind,
-          count: math.min(columns, count - from),
+          count: here,
           cell: cell,
+          lastCell: here == columns ? last : cell,
           posterHeight: posterHeight,
           scale: scale,
           card: (i) => card(from + i),
@@ -101,6 +114,9 @@ class VjodShelfLine extends StatelessWidget {
   final VjodShelfKind kind;
   final int count;
   final double cell;
+
+  /// La case du bout, [cell] sinon.
+  final double? lastCell;
   final double posterHeight;
   final double scale;
   final Widget Function(int index) card;
@@ -110,6 +126,7 @@ class VjodShelfLine extends StatelessWidget {
     required this.kind,
     required this.count,
     required this.cell,
+    this.lastCell,
     required this.posterHeight,
     required this.scale,
     required this.card,
@@ -123,7 +140,8 @@ class VjodShelfLine extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (var i = 0; i < count; i++) SizedBox(width: cell, child: card(i)),
+          for (var i = 0; i < count; i++)
+            SizedBox(width: i == count - 1 ? lastCell ?? cell : cell, child: card(i)),
         ],
       ),
     );
