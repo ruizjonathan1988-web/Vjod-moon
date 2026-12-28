@@ -60,7 +60,7 @@ class HtmlVideoBackend extends PlayerBackend {
 
   WebSubtitleOverlay? _subtitleOverlay;
   WebSubtitleOverlay get _overlay =>
-      _subtitleOverlay ??= WebSubtitleOverlay(_videoElement);
+      _subtitleOverlay ??= WebSubtitleOverlay(_videoElement)..setDelay(_subtitleDelay);
 
   /// Marks a track whose cues are already being placed, so a track seen twice
   /// does not collect a second listener.
@@ -463,6 +463,7 @@ class HtmlVideoBackend extends PlayerBackend {
       track.element.remove();
     }
     _externalTracks.clear();
+    _shiftedBy.clear();
     _subtitleOverlay?.clear();
   }
 
@@ -480,6 +481,12 @@ class HtmlVideoBackend extends PlayerBackend {
         : payload['url']?.toString() ?? '';
     final container = payload['container']?.toString();
     if (url.isEmpty) return;
+
+    // Gardé quand la même lecture change de qualité, remis à zéro pour une
+    // autre (comme Media3PlayerBackend).
+    final delaySession = payload['subtitleDelaySessionId'] as int?;
+    if (delaySession == null || delaySession != _subtitleDelaySession) await setSubtitleDelay(0);
+    _subtitleDelaySession = delaySession;
 
     _tracksKnown = false;
     _tracksReadyCompleter = null;
@@ -745,7 +752,36 @@ class HtmlVideoBackend extends PlayerBackend {
   Future<void> setAudioDelay(double seconds) async {}
 
   @override
-  Future<void> setSubtitleDelay(double seconds) async {}
+  Future<void> setSubtitleDelay(double seconds) async {
+    if (_disposed) return;
+    _subtitleDelay = seconds;
+    _subtitleOverlay?.setDelay(seconds);
+    for (final track in _externalTracks) {
+      _shiftCues(track.url, track.element.track);
+    }
+    _renderCues();
+  }
+
+  /// A browser has no subtitle delay: the cues themselves are moved. What each
+  /// track already moved by is kept, so only the difference is added.
+  double _subtitleDelay = 0;
+  int? _subtitleDelaySession;
+  double get subtitleDelaySeconds => _subtitleDelay;
+  final Map<String, double> _shiftedBy = {};
+
+  void _shiftCues(String url, web.TextTrack track) {
+    final list = track.cues;
+    if (list == null || list.length == 0) return;
+    final by = _subtitleDelay - (_shiftedBy[url] ?? 0);
+    if (by == 0) return;
+    // Copied first: the browser re-sorts its list as the times change.
+    final cues = [for (var i = 0; i < list.length; i++) list[i]];
+    for (final cue in cues) {
+      cue.startTime = cue.startTime + by;
+      cue.endTime = cue.endTime + by;
+    }
+    _shiftedBy[url] = _subtitleDelay;
+  }
 
   /// Adds the subtitle without showing it, so tracks loaded at startup stay
   /// off until one is picked.
@@ -791,6 +827,15 @@ class HtmlVideoBackend extends PlayerBackend {
     }
 
     _externalTracks.add((url: url, element: element));
+    // The file's cues come all at once, at their own times.
+    element.addEventListener(
+      'load',
+      ((web.Event _) {
+        if (_disposed) return;
+        _shiftedBy.remove(url);
+        _shiftCues(url, element.track);
+      }).toJS,
+    );
     _watchCuesFor(element.track);
     return _externalTracks.length - 1;
   }

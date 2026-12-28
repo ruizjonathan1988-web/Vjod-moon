@@ -653,7 +653,7 @@ class PlaybackManager implements AudioOwnable {
 
   /// How far the secondary track can be shifted against the video, either
   /// way.
-  static const secondarySubtitleMaxDelaySeconds = 5.0;
+  static const secondarySubtitleMaxDelaySeconds = 600.0;
 
   /// Where the secondary track sits by default, as a fraction of the height.
   static const defaultSecondarySubtitleOffset = 0.08;

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/playback/aether_backend.dart';
 import 'package:moonfin/playback/delay_limits.dart';
+import 'package:moonfin/playback/html_video_backend.dart';
 import 'package:moonfin/playback/media3_player_backend.dart';
 import 'package:moonfin/playback/media_kit_player_backend.dart';
 
@@ -8,11 +9,13 @@ class _Media3 extends Fake implements Media3PlayerBackend {}
 
 class _MediaKit extends Fake implements MediaKitPlayerBackend {}
 
+class _Html extends Fake implements HtmlVideoBackend {}
+
 class _Aether extends Fake implements AetherBackend {}
 
 void main() {
-  test('Media3 subtitles can go five seconds either way', () {
-    expect(delayLimitsFor(_Media3(), audio: false), (-5.0, 5.0));
+  test('Media3 subtitles can go ten minutes either way', () {
+    expect(delayLimitsFor(_Media3(), audio: false), (-600.0, 600.0));
     expect(delayLimitsFor(_Media3(), audio: true), (-2.0, 2.0));
   });
 
@@ -24,6 +27,11 @@ void main() {
   test('Aether shifts subtitles only', () {
     expect(delayLimitsFor(_Aether(), audio: false), (null, null));
     expect(delayLimitsFor(_Aether(), audio: true), isNull);
+  });
+
+  test('a browser shifts subtitles only', () {
+    expect(delayLimitsFor(_Html(), audio: false), (null, null));
+    expect(delayLimitsFor(_Html(), audio: true), isNull);
   });
 
   test('no backend means no delay', () {

@@ -76,6 +76,19 @@ class WebSubtitleOverlay {
     return c.contains('pgs') || c.contains('hdmv');
   }
 
+  /// Seconds; positive shows the text later. Both renderers add their
+  /// timeOffset to the video's clock, hence the sign.
+  double _delay = 0;
+
+  void setDelay(double seconds) {
+    _delay = seconds;
+    final offset = (-seconds).toJS;
+    try {
+      _assRenderer?.setProperty('timeOffset'.toJS, offset);
+      _pgsRenderer?.setProperty('timeOffset'.toJS, offset);
+    } catch (_) {}
+  }
+
   Future<void> show(String url, String? codec) async {
     if (_disposed || url.isEmpty) return;
     if (_isPgsCodec(codec)) {
@@ -92,6 +105,7 @@ class WebSubtitleOverlay {
     final options = JSObject()
       ..setProperty('video'.toJS, _video)
       ..setProperty('subUrl'.toJS, url.toJS)
+      ..setProperty('timeOffset'.toJS, (-_delay).toJS)
       ..setProperty('workerUrl'.toJS, '$_jassubBase/jassub-worker.js'.toJS)
       ..setProperty('wasmUrl'.toJS, '$_jassubBase/jassub-worker.wasm'.toJS)
       ..setProperty(
@@ -141,6 +155,7 @@ class WebSubtitleOverlay {
     final options = JSObject()
       ..setProperty('video'.toJS, _video)
       ..setProperty('subUrl'.toJS, url.toJS)
+      ..setProperty('timeOffset'.toJS, (-_delay).toJS)
       ..setProperty('workerUrl'.toJS, '$_libpgsBase/libpgs.worker.js'.toJS);
     try {
       final ctor = _libpgsRendererCtor();

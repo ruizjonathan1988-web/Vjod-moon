@@ -50,6 +50,9 @@ import 'vod_engine.dart';
 import '../../../util/vjod_player_extras.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../widgets/vjod/vjod_osd_button.dart';
+import '../../../playback/delay_limits.dart';
+import '../../widgets/playback/subtitle_delay_bar.dart';
+import '../../widgets/playback/subtitle_line_picker.dart';
 import '../../widgets/vjod/vjod_subtitle_layer.dart';
 import '../../../util/vjod_sleep_timer.dart';
 import '../../../data/repositories/seerr_repository.dart';
@@ -182,6 +185,10 @@ class ProviderPlayerScreen extends StatefulWidget {
   static XtreamCatalog? catalogForTest;
   @visibleForTesting
   static Future<MaTvRecordings?> Function()? recordingsForTest;
+
+  /// Ma TV et ses sous-titres, joués par un essai.
+  @visibleForTesting
+  static IptvSubtitles? subtitlesForTest;
 
   const ProviderPlayerScreen({super.key, required this.url, this.title = '', this.watch, this.adSkip = false});
 
@@ -2372,6 +2379,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
   void _chooseSubtitle(VodTrack? track) {
     _handSubs = true;
     _handSub = track;
+    if (track != null && track.id != _engine.subtitleId && _subDelay != 0) _setDelay(0);
     SeriesChoices.instance.rememberSubtitles(_seriesKeys, _choiceOf(_engine.subtitles, track));
     unawaited(_engine.setSubtitle(track));
   }
@@ -2442,22 +2450,25 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
       messenger?.showSnackBar(SnackBar(content: Text(text)));
     }
 
+    if (!quiet) _lastSubLang = lang;
     setState(() => _webSubLoading = lang);
     say('Recherche des sous-titres en ${iptvSubtitleLanguageName(lang).toLowerCase()}…');
     try {
-      final sub = await IptvSubtitles().fetch(w, lang, pick: pick, duration: _dur);
+      final sub = await (ProviderPlayerScreen.subtitlesForTest ?? IptvSubtitles()).fetch(w, lang, pick: pick, duration: _dur);
       if (!mounted || seq != _webSubSeq) return;
       setState(() {
         _webSub = sub;
         _webSubLoading = null;
       });
+      // Le décalage trouvé pour un autre sous-titre ne vaut rien pour celui-ci.
+      if (!quiet && _subDelay != 0) _setDelay(0);
       if (w.isSeries) _seriesSubLang[w.id] = lang;
       // Sur le serveur, l'épisode suivant a peut-être cette langue.
       if (!quiet) {
         SeriesChoices.instance.rememberSubtitles(_seriesKeys, SeriesTrackPreference(language: lang, forced: false));
       }
       if (_engine.subtitleId != null) unawaited(_engine.setSubtitle(null));
-      say('Sous-titres : ${iptvSubtitleLanguageName(lang)}. Mal calés ? Le menu Sous-titres permet d\'en essayer un autre ou de les décaler.');
+      say('Sous-titres : ${iptvSubtitleLanguageName(lang)}. Mal calés ? Menu Sous-titres, « Caler les sous-titres ».');
     } on IptvSubtitleProblem catch (e) {
       if (!mounted || seq != _webSubSeq) return;
       setState(() => _webSubLoading = null);
@@ -2519,7 +2530,42 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
     ];
   }
 
+  /// La barre qui cale les sous-titres, l'image restant visible. Ceux que Ma TV
+  /// a téléchargés se calent aussi sur une réplique ; ceux du fichier, non :
+  /// le lecteur ne donne pas leur texte.
+  Future<void> _syncSubs() async {
+    if (!mounted) return;
+    _sheetOpen = true;
+    _hideTimer?.cancel();
+    final web = _webSub;
+    final limited = _engine is ExoVodEngine && web == null;
+    await showSubtitleDelayBar(
+      context,
+      initialDelay: _subDelay,
+      minDelay: limited ? -subtitleDelayLimitSeconds : null,
+      maxDelay: limited ? subtitleDelayLimitSeconds : null,
+      lines: web == null ? null : SubtitleLineSource(load: () async => web.cues, position: _subPosition),
+      onDelayChanged: (d) {
+        if (mounted) _setDelay(d);
+      },
+    );
+    _sheetOpen = false;
+    if (!mounted) return;
+    _showControls();
+    if (_error != null) {
+      _retryFocus.requestFocus();
+    } else if (_nextShown) {
+      _nextFocus.requestFocus();
+    }
+  }
+
+  /// La langue demandée en dernier : c'est elle que Ma TV cherche d'avance.
+  static String _lastSubLang = 'fr';
+
   Future<void> _subsMenu() async {
+    if (_canFetchSubs && _webSub == null && _webSubLoading == null) {
+      unawaited((ProviderPlayerScreen.subtitlesForTest ?? IptvSubtitles()).warm(widget.watch!, _lastSubLang));
+    }
     final subs = _engine.subtitles;
     final current = _engine.subtitleId;
     await _sheet<void>('Sous-titres', (ctx) => [
@@ -2533,6 +2579,17 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
           Navigator.of(ctx).pop();
         },
       ),
+      // En haut : mal calés, c'est la première chose qu'on cherche.
+      if (current != null || _webSub != null)
+        ListTile(
+          leading: const Icon(Icons.timer_outlined),
+          title: const Text('Caler les sous-titres'),
+          subtitle: Text('Décalage : ${formatSubtitleDelay(_subDelay, AppLocalizations.of(context))}'),
+          onTap: () {
+            Navigator.of(ctx).pop();
+            unawaited(_syncSubs());
+          },
+        ),
       if (subs.isEmpty) const ListTile(title: Text('Aucun sous-titre dans ce fichier')),
       for (final (i, s) in subs.indexed)
         ListTile(
@@ -2570,30 +2627,6 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
           unawaited(_subsMenu());
         },
       ),
-      ListTile(
-        leading: const Icon(Icons.timer_outlined),
-        title: Text('Décalage : ${_subDelay >= 0 ? '+' : ''}${_subDelay.toStringAsFixed(1)} s'),
-        subtitle: const Text('Appuie pour avancer de 0,5 s, appui long pour reculer'),
-        onTap: () {
-          _setDelay(_subDelay + 0.5);
-          Navigator.of(ctx).pop();
-          unawaited(_subsMenu());
-        },
-        onLongPress: () {
-          _setDelay(_subDelay - 0.5);
-          Navigator.of(ctx).pop();
-          unawaited(_subsMenu());
-        },
-      ),
-      if (_subDelay != 0)
-        ListTile(
-          leading: const Icon(Icons.restart_alt_rounded),
-          title: const Text('Remettre le décalage à zéro'),
-          onTap: () {
-            _setDelay(0);
-            Navigator.of(ctx).pop();
-          },
-        ),
       if (TvEngineChoice.exoAvailable) ...[
         const Divider(),
         ListTile(

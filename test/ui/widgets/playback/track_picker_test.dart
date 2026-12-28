@@ -121,7 +121,7 @@ void main() {
     await tester.tap(find.text(l10n.subtitleDelay));
     await tester.pumpAndSettle();
     expect(find.text(l10n.secondarySubtitleTrack), findsNothing);
-    await tester.tap(find.byTooltip(l10n.delayPlusMs(100)));
+    await tester.tap(find.text('+0,1 s'));
     await tester.pump();
     expect(manager.secondarySubtitleDelaySeconds, 0.1);
   });
