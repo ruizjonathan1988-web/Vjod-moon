@@ -24,6 +24,7 @@ import '../../../data/repositories/anime_marker_repository.dart';
 import '../../widgets/identify_dialog.dart';
 import '../../widgets/media_badge.dart';
 import 'detail_admin_actions.dart';
+import 'detail_error_view.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -59,6 +60,7 @@ import '../../navigation/playback_launcher.dart';
 import 'detail_buttons.dart';
 import '../../../util/audio_languages.dart';
 import '../../../util/vjod_text.dart';
+import '../../../data/models/tmdb_item_ref.dart';
 import '../../../data/models/upcoming_episode_info.dart';
 import '../../../preference/detail_metadata_layout.dart';
 import '../../../preference/detail_section_layout.dart';
@@ -75,7 +77,6 @@ import '../../widgets/skeleton/skeleton_shimmer.dart';
 import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
 import '../../../l10n/app_localizations.dart';
-import '../../util/error_message.dart';
 import '../../widgets/quick_return_wrapper.dart';
 import '../../widgets/progress_snack_bar.dart';
 import '../../../util/remote_subtitle_labels.dart';
@@ -830,27 +831,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
           ],
         ),
       ),
-      ItemDetailState.error => Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const AdaptiveIcon(
-              Icons.error_outline,
-              color: Colors.white54,
-              size: 48,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              describeError(_viewModel.error!, AppLocalizations.of(context)),
-              style: const TextStyle(color: Colors.white54),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: _viewModel.load,
-              child: Text(AppLocalizations.of(context).retry),
-            ),
-          ],
-        ),
+      ItemDetailState.error => DetailErrorView(
+        error: _viewModel.error,
+        onRetry: _viewModel.load,
+        fromLibrary: TmdbItemRef.tryParse(widget.itemId) == null,
+        autoReload: !widget.autoPlay,
       ),
       ItemDetailState.ready => switch (_prefs.effectiveDetailScreenStyle) {
         DetailScreenStyle.classic => _DetailContent(
@@ -5907,15 +5892,37 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
   /// says « Reprendre » and the player picks up there.
   IptvProgress? _iptvProgress;
   String? _iptvProgressFor;
+  String _iptvProgressTmdb = '';
+  int _iptvProgressAsk = 0;
+  StreamSubscription<void>? _iptvProgressSub;
 
   void _askIptvProgress(XtreamTitle copy) {
     if (copy.kind != XtreamKind.movie || _iptvProgressFor == copy.id) return;
-    final id = copy.id;
-    _iptvProgressFor = id;
+    _iptvProgressFor = copy.id;
+    _iptvProgressTmdb = copy.tmdbId;
     _iptvProgress = null;
-    unawaited(IptvProgressStore.get('movie', id, tmdb: copy.tmdbId).then((p) {
-      if (mounted && _iptvProgressFor == id && p != null) setState(() => _iptvProgress = p);
-    }));
+    unawaited(_readIptvProgress());
+  }
+
+  /// Demande à Ma TV où en est le film du bouton. Sans réponse, le bouton
+  /// garde ce qu'il disait.
+  Future<void> _readIptvProgress() async {
+    final id = _iptvProgressFor;
+    if (id == null) return;
+    final ask = ++_iptvProgressAsk;
+    final r = await IptvProgressStore.read('movie', id, tmdb: _iptvProgressTmdb);
+    // Une demande plus récente est partie : c'est elle qui dit vrai.
+    if (!mounted || ask != _iptvProgressAsk || !r.answered) return;
+    setState(() => _iptvProgress = r.progress);
+  }
+
+  /// Une place vient d'être enregistrée. Le lecteur envoie la dernière en se
+  /// fermant, donc après le retour ici ; pendant le film, rien à relire.
+  void _onIptvPlaceSaved(void _) {
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    unawaited(_readIptvProgress());
+    // Les épisodes d'une série Ma TV : « vu » et « où j'en suis ».
+    unawaited(viewModel.refreshIptvEpisodes());
   }
 
   /// Plays the title from the IPTV provider when it has it: a film at once,
@@ -5977,12 +5984,17 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         );
       }));
     } else {
-      context.push(
-        Destinations.providerPlayer(
-          url: catalog.movieUrl(copy, quality: q, source: source),
-          title: providerPlayerTitle(copy, quality: quality),
-          watch: IptvWatch.movie(copy),
-        ),
+      unawaited(
+        context
+            .push(
+              Destinations.providerPlayer(
+                url: catalog.movieUrl(copy, quality: q, source: source),
+                title: providerPlayerTitle(copy, quality: quality),
+                watch: IptvWatch.movie(copy),
+              ),
+            )
+            // Une place enregistrée pendant le film a pu changer le bouton.
+            .then((_) => mounted ? _readIptvProgress() : null),
       );
     }
   }
@@ -6381,12 +6393,14 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       if (!mounted) return;
       setState(() {});
     });
+    _iptvProgressSub = IptvProgressStore.revision.stream.listen(_onIptvPlaceSaved);
     _checkOffline();
     _maybeTriggerAutoPlay();
   }
 
   @override
   void dispose() {
+    unawaited(_iptvProgressSub?.cancel());
     _downloadService?.removeListener(_onDownloadChanged);
     _userSub?.cancel();
     _localTvPlayFocusNode.dispose();
@@ -9174,7 +9188,9 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     if (pick.leaves) appRouter.go(Destinations.home);
     final result = await viewModel.deleteFromServer(pick.id);
     if (result.ok) homeRefreshBus.requestNowOrAfterNavigation();
-    if (!pick.leaves && result.ok && mounted) unawaited(viewModel.load());
+    if (!pick.leaves && result.ok && mounted) {
+      unawaited(viewModel.reloadAfterSeasonDeleted(pick.id));
+    }
     final activeContext = appRouter.routerDelegate.navigatorKey.currentContext;
     if (activeContext == null || !activeContext.mounted) return;
     final out = ScaffoldMessenger.of(activeContext);
@@ -15491,8 +15507,12 @@ Future<void> _quickRequest(
   bool is4k = false,
 }) async {
   final l10n = AppLocalizations.of(context);
-  await seerr.submitRequest(is4k: is4k);
-  if (!context.mounted || seerr.state.requestError != null) return;
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  final sent = await seerr.submitRequest(is4k: is4k);
+  if (!sent && overlay != null) {
+    showSeerrRequestOutcome(overlay, l10n, seerr, sent: false);
+  }
+  if (!sent || !context.mounted) return;
   // A remote can't reach the card, but the page's own primary button turns
   // into Cancel Request, so the way back is still one press away there.
   final touch = PlatformDetection.useMobileUi;

@@ -216,10 +216,14 @@ class IptvProgressStore {
             if (tmdb.isNotEmpty) 'tmdb': tmdb,
           }))
           .timeout(_timeout);
-      if (r.statusCode != 200) return silent;
+      if (r.statusCode != 200) {
+        vjodLogError('IPTV : lecture de la progression', 'réponse ${r.statusCode}');
+        return silent;
+      }
       final j = jsonDecode(utf8.decode(r.bodyBytes));
       return j is Map ? (answered: true, progress: IptvProgress.fromJson(j['progress'])) : silent;
-    } catch (_) {
+    } catch (e) {
+      vjodLogError('IPTV : lecture de la progression', e);
       return silent;
     }
   }

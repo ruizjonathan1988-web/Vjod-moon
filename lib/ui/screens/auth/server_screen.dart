@@ -17,6 +17,7 @@ import '../../../l10n/app_localizations.dart';
 import '../../../util/pin_code_util.dart';
 import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
+import '../../navigation/direct_arrival.dart';
 import '../../widgets/login_scaffold.dart';
 import '../../widgets/pin_entry_dialog.dart';
 
@@ -165,7 +166,7 @@ class _ServerScreenState extends State<ServerScreen> {
     if (user.hasToken && !alwaysAuthenticate) {
       final success = await _trySwitchSession(server.id, user.id);
       if (success && mounted) {
-        context.go(Destinations.home);
+        DirectArrival.goHome(context);
         return;
       }
       if (mounted) {
@@ -182,7 +183,7 @@ class _ServerScreenState extends State<ServerScreen> {
           userId: result.userId,
         );
         if (switched && mounted) {
-          context.go(Destinations.home);
+          DirectArrival.goHome(context);
           return;
         }
       }
