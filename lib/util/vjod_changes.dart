@@ -30,7 +30,7 @@ const vjodReleases = <VjodRelease>[
     'Films et Séries sur téléphone : trois affiches par ligne, sans grand trou au milieu.',
     'Favoris : les noms sont en français, aussi sur l’Accueil et dans les réglages.',
     'Bientôt : quand il n’y a rien à venir, la page le dit.',
-    'La fenêtre « ce qui change » a de vraies marges.',
+    'La fenêtre « ce qui change » a de vraies marges, et se lit jusqu’au bout avec haut et bas de la télécommande.',
   ]),
   VjodRelease('5.98', [
     'Accueil sur le web, Mac et Windows : plus de grand vide noir entre « Ce soir » et la première rangée.',
