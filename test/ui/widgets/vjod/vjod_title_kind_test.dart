@@ -151,11 +151,13 @@ void main() {
         _app(VjodWideFace(width: 240, scale: 0.9, title: 'Un titre', line: 'x', kind: kind, focused: true)),
       );
       expect(ring(tester), kind.color);
+      expect(find.byType(VjodTitleHalo), findsOneWidget);
     }
     await tester.pumpWidget(
       _app(const VjodWideFace(width: 240, scale: 0.9, title: 'Une chaîne', focused: true)),
     );
     expect(ring(tester), isNot(isIn([for (final k in VjodTitleKind.values) k.color])));
+    expect(find.byType(VjodTitleHalo), findsNothing);
   });
 
   testWidgets('un jeu montre la coque de sa console, et tient dans sa carte', (tester) async {

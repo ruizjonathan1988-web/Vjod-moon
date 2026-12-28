@@ -246,7 +246,7 @@ class VjodWideFace extends StatelessWidget {
               )
             : null);
     final radius = BorderRadius.circular(10 * s);
-    return AnimatedContainer(
+    final face = AnimatedContainer(
       duration: const Duration(milliseconds: 120),
       width: width,
       height: height,
@@ -334,6 +334,23 @@ class VjodWideFace extends StatelessWidget {
           ),
         ],
       ),
+    );
+    if (kind == null) return face;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        // Des clés fixes : la lumière vient et part sans recharger l'image.
+        if (focused)
+          Positioned(
+            key: const ValueKey('halo'),
+            left: -VjodTitleHalo.reach,
+            top: -VjodTitleHalo.reach,
+            right: -VjodTitleHalo.reach,
+            bottom: -VjodTitleHalo.reach,
+            child: IgnorePointer(child: VjodTitleHalo(kind!)),
+          ),
+        KeyedSubtree(key: const ValueKey('carte'), child: face),
+      ],
     );
   }
 }
