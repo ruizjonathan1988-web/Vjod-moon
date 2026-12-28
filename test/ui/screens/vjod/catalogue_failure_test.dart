@@ -29,11 +29,17 @@ class _Seerr extends Fake implements SeerrRepository {
   bool hasTitle = true;
   bool upcomingDown = false;
 
+  /// Seerr répond, mais n'annonce rien.
+  bool upcomingEmpty = false;
+
   /// La suite de la liste (« Voir plus ») ne répond pas ; a un film de plus.
   bool moreDown = false;
   bool hasMore = false;
   int moreOnServer = 0;
   int toAsk = 0;
+
+  /// Ces films-là sont déjà sur le serveur : de grandes affiches.
+  bool ready = false;
   bool asked = false;
 
   @override
@@ -61,7 +67,11 @@ class _Seerr extends Fake implements SeerrRepository {
                 ),
               if (first)
                 for (var i = 0; i < toAsk; i++)
-                  SeerrDiscoverItem(id: 500 + i, title: 'Film demandable $i'),
+                  SeerrDiscoverItem(
+                    id: 500 + i,
+                    title: 'Film demandable $i',
+                    mediaInfo: ready ? const SeerrMediaInfo(status: 5) : null,
+                  ),
               if (!first && hasMore)
                 const SeerrDiscoverItem(id: 4, title: 'Film de la suite'),
               if (!first)
@@ -81,7 +91,7 @@ class _Seerr extends Fake implements SeerrRepository {
         return Future.value(
           SeerrDiscoverPage(
             results: [
-              if (first)
+              if (first && !upcomingEmpty)
                 const SeerrDiscoverItem(
                   id: 2,
                   title: 'Film à venir',
@@ -94,7 +104,7 @@ class _Seerr extends Fake implements SeerrRepository {
         return Future.value(
           SeerrDiscoverPage(
             results: [
-              if (first)
+              if (first && !upcomingEmpty)
                 const SeerrDiscoverItem(
                   id: 3,
                   name: 'Série à venir',
@@ -302,6 +312,21 @@ void main() {
     expect(find.text('Réessayer'), findsNothing);
   }, () => MockClient(maTv)));
 
+  testWidgets('rien à venir : c’est dit, dans le calendrier et dans Films', (
+    tester,
+  ) => http.runWithClient(() async {
+    seerr.upcomingEmpty = true;
+    await open(tester, const BientotScreen());
+    expect(find.text('Rien à venir pour le moment.'), findsOneWidget);
+    expect(find.text('Réessayer'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await open(tester);
+    await pick(tester, 'Bientôt');
+    expect(find.text('Rien à venir pour le moment.'), findsOneWidget);
+    expect(find.text('Tout le calendrier'), findsOneWidget);
+  }, () => MockClient(maTv)));
+
   testWidgets('« Voir plus » sans réponse le dit, garde la liste et repart', (
     tester,
   ) => http.runWithClient(() async {
@@ -364,6 +389,26 @@ void main() {
     );
     expect(focus.rect.top, inInclusiveRange(0, 540));
   }, () => MockClient(maTv)));
+
+  for (final width in [344.0, 360.0, 390.0, 390.4, 412.0, 467.0]) {
+    testWidgets('téléphone de $width : trois affiches par ligne, sans trou au milieu', (
+      tester,
+    ) => http.runWithClient(() async {
+      seerr
+        ..toAsk = 9
+        ..ready = true;
+      await open(tester, const CatalogueScreen(isTv: false), Size(width, 850));
+      final posters = find.byType(VjodShelfPoster);
+      final tops = tester.getTopLeft(posters.first).dy;
+      final line = [
+        for (final e in posters.evaluate())
+          tester.getRect(find.byWidget(e.widget)),
+      ].where((r) => r.top == tops).toList();
+      expect(line, hasLength(3));
+      expect(line[1].left - line[0].right, lessThan(line[0].width / 2));
+      expect(tester.takeException(), isNull);
+    }, () => MockClient(maTv)));
+  }
 
   testWidgets('une demande faite sur la fiche se voit sur l’affiche au retour', (
     tester,

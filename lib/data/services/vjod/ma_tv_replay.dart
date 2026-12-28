@@ -322,6 +322,28 @@ class ReplayPage {
   );
 }
 
+/// Pourquoi le replay ne vient pas : l'écran ne dit pas la même chose, et ne
+/// propose pas la même suite.
+enum ReplayFailure {
+  /// Pas de Ma TV réglée sur cet appareil.
+  notSet,
+
+  /// Ma TV répond, mais ne connaît pas encore cette page.
+  tooOld,
+
+  /// Ma TV refuse la clé de cet appareil : réessayer n'y changera rien.
+  refused,
+
+  /// Pas de réponse, ou une réponse illisible.
+  silent;
+
+  static ReplayFailure ofStatus(int code) => switch (code) {
+    401 || 403 => refused,
+    404 => tooOld,
+    _ => silent,
+  };
+}
+
 class MaTvReplay {
   MaTvReplay({http.Client? httpClient, TvSourcesServer? server}) : _http = httpClient, _server = server;
 
@@ -338,10 +360,14 @@ class MaTvReplay {
   /// réponse en 12 s »…), for the report the Home row sends.
   String lastError = '';
 
+  /// La même chose pour l'écran ; null quand la dernière demande a abouti.
+  ReplayFailure? failure;
+
   Future<Object?> _get(String path, [Map<String, String> query = const {}]) async {
     final s = server;
     if (s == null) {
       lastError = 'pas de serveur Ma TV réglé sur cet appareil';
+      failure = ReplayFailure.notSet;
       return null;
     }
     try {
@@ -349,17 +375,22 @@ class MaTvReplay {
       final r = await VjodTimings.time('Ma TV', (_http?.get(uri) ?? http.get(uri)).timeout(_timeout), what: path);
       if (r.statusCode != 200) {
         final body = utf8.decode(r.bodyBytes, allowMalformed: true);
+        failure = ReplayFailure.ofStatus(r.statusCode);
         lastError = 'Ma TV a répondu ${r.statusCode} à $path${body.isEmpty ? '' : ' : ${body.length > 160 ? body.substring(0, 160) : body}'}';
         return null;
       }
+      final j = jsonDecode(utf8.decode(r.bodyBytes));
       lastError = '';
-      return jsonDecode(utf8.decode(r.bodyBytes));
+      failure = j is Map ? null : ReplayFailure.silent;
+      return j;
     } on TimeoutException {
       lastError = 'pas de réponse de Ma TV en ${_timeout.inSeconds} s à $path';
+      failure = ReplayFailure.silent;
       return null;
     } catch (e) {
       vjodLogError('Rattraper : $path', e);
       lastError = '$path : ${vjodErrorText(e)}';
+      failure = ReplayFailure.silent;
       return null;
     }
   }
@@ -379,10 +410,11 @@ class MaTvReplay {
     return j is Map ? ReplayPage.fromJson(Map<String, dynamic>.from(j)) : null;
   }
 
-  /// Every show of a category (Ma TV 3.70), one video each.
-  Future<List<ReplayItem>> category(String genre, {bool kids = false}) async {
+  /// Every show of a category (Ma TV 3.70), one video each; null when Ma TV
+  /// didn't give them ([failure] says why), which is not « nothing in it ».
+  Future<List<ReplayItem>?> category(String genre, {bool kids = false}) async {
     final j = await _get('/tv/api/replay/category', {'g': genre, if (kids) 'kids': '1'});
-    return j is Map ? _items(j['items']) : const [];
+    return j is Map ? _items(j['items']) : null;
   }
 
   /// The last Replay page seen, at once, or null.
@@ -444,10 +476,10 @@ class MaTvReplay {
   }
 
   /// « Suivre », « Pas pour nous », the news and weather shown again, or the
-  /// Home row seen (its badges reset).
-  Future<bool> setPref({String? show, bool? follow, bool? hide, String? item, bool? showNoise, bool seen = false}) async {
+  /// Home row seen (its badges reset). Null when done, else why Ma TV didn't take it.
+  Future<ReplayFailure?> setPref({String? show, bool? follow, bool? hide, String? item, bool? showNoise, bool seen = false}) async {
     final s = server;
-    if (s == null) return false;
+    if (s == null) return ReplayFailure.notSet;
     try {
       final body = jsonEncode({
         'user': _user,
@@ -462,10 +494,13 @@ class MaTvReplay {
       final r = await (_http?.post(uri, headers: {'Content-Type': 'application/json'}, body: body) ??
               http.post(uri, headers: {'Content-Type': 'application/json'}, body: body))
           .timeout(_timeout);
-      return r.statusCode == 200;
-    } catch (_) {
-      return false;
+      if (r.statusCode == 200) return null;
+      vjodLogError('Rattraper : choix du profil', 'réponse ${r.statusCode}');
+      return ReplayFailure.ofStatus(r.statusCode);
+    } catch (e) {
+      vjodLogError('Rattraper : choix du profil', e);
     }
+    return ReplayFailure.silent;
   }
 
   // ----------------------------------------------------------------- lecture
