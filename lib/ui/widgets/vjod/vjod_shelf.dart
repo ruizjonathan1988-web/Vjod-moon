@@ -29,7 +29,10 @@ enum VjodShelfKind {
   double cardWidth,
   double minGap,
 ) {
-  final columns = ((width + minGap) / (cardWidth + minGap)).floor().clamp(1, 24);
+  // Une largeur calculée pour tomber juste peut donner 2,9999999 colonnes.
+  final columns = ((width + minGap) / (cardWidth + minGap) + 1e-6)
+      .floor()
+      .clamp(1, 24);
   final gap = columns < 2
       ? 0.0
       : (width - columns * cardWidth) / (columns - 1);
@@ -44,7 +47,7 @@ double vjodShelfNarrowCard(double width, double cardWidth, double minGap) {
   if (fit.gap < cardWidth / 2) return cardWidth;
   final more = fit.columns + 1;
   final tighter = (width - (more - 1) * minGap) / more;
-  return tighter >= cardWidth * 0.8 ? tighter.floorToDouble() : cardWidth;
+  return tighter >= cardWidth * 0.78 ? tighter.floorToDouble() : cardWidth;
 }
 
 /// Des affiches rangées sur autant d'étagères qu'il en faut, dans une

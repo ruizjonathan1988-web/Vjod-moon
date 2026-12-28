@@ -372,7 +372,7 @@ void main() {
     expect(focus.rect.top, inInclusiveRange(0, 540));
   }, () => MockClient(maTv)));
 
-  for (final width in [360.0, 390.0, 412.0, 467.0]) {
+  for (final width in [344.0, 360.0, 390.0, 390.4, 412.0, 467.0]) {
     testWidgets('téléphone de $width : trois affiches par ligne, sans trou au milieu', (
       tester,
     ) => http.runWithClient(() async {
