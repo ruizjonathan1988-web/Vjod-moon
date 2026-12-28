@@ -15,6 +15,23 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('5.99', [
+    'Quand le serveur ou le réseau est en panne, la fiche, Films, Séries, Genres, Favoris, En route, le rattrapage et les jeux populaires le disent, avec « Réessayer » ou une reprise toute seule, au lieu de faire comme si tout allait bien.',
+    'Fiche : pour un film qui n’est pas sur ton serveur, « Reprendre » affiche la bonne minute dès le retour du lecteur. Une saison supprimée disparaît tout de suite avec ses épisodes.',
+    'Fiche d’une série : « Demander » une saison manquante marche, et VJOD dit si la demande est partie ou refusée.',
+    'Un film ou une série qui vient d’arriver sur Ma TV apparaît sans relancer VJOD (cela peut prendre un quart d’heure).',
+    'Annuler une demande en russe n’arrête plus le téléchargement en français, et inversement.',
+    'Un enregistrement reprend là où tu t’étais arrêté, sur tes appareils reliés à Ma TV avec le même profil, et revient dans « Reprendre » (sauf en mode enfant).',
+    'Rattrapage : « Suivre » et « Pas pour nous » disent quand ils n’ont pas marché.',
+    'Jeux lancés dans VJOD : Dreamcast, GameCube et PSP ont maintenant une sauvegarde par profil. Au premier lancement, chacun retrouve une copie des parties déjà faites dans VJOD sur cet appareil. Avec un émulateur installé à part, rien ne change.',
+    'Dreamcast dans VJOD : chaque jeu a sa propre carte mémoire. Reprendre une partie n’efface plus celles des autres jeux.',
+    'Accueil plus léger : les affiches ne font plus redessiner l’écran après leur arrivée. Sur les box, il s’affiche d’un coup après l’ouverture, sans fondu qui saccade.',
+    'Accueil : les rangées ne débordent plus les unes sur les autres. Sur ordinateur, changer la taille de la fenêtre ne laisse plus de vide noir à la place de « Ce soir ».',
+    'Films et Séries sur téléphone : trois affiches par ligne, sans grand trou au milieu.',
+    'Favoris : les noms sont en français, aussi sur l’Accueil et dans les réglages.',
+    'Bientôt : quand il n’y a rien à venir, la page le dit.',
+    'La fenêtre « ce qui change » a de vraies marges, et se lit jusqu’au bout avec haut et bas de la télécommande.',
+  ]),
   VjodRelease('5.98', [
     'Accueil sur le web, Mac et Windows : plus de grand vide noir entre « Ce soir » et la première rangée.',
     'Accueil sur le web : dès la deuxième ouverture, tes rangées arrivent presque toutes d’un coup, au lieu d’une par une.',
