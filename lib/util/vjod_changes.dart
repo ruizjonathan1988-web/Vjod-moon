@@ -16,15 +16,16 @@ class VjodRelease {
 
 const vjodReleases = <VjodRelease>[
   VjodRelease('6.0', [
-    'Nouveau dessin pour le menu, l’Accueil, En route, le Direct et les Réglages. Les réglages se cherchent.',
-    'Accueil : les films sont dans un cadre, les séries en coffret sur leur tablette, les jeux de « Reprendre » dans la coque de leur console. Le titre choisi prend la couleur de son onglet et garde son affiche debout, avec ses notes et son résumé dessous.',
+    'Nouveau dessin pour l’Accueil, En route, le Direct, les Réglages et le menu du haut ou du bas. Les réglages sont rangés en six familles, et leur recherche comprend les mots de tous les jours.',
+    'Accueil : les films sont dans un cadre, les séries en coffret, posées sur une tablette quand la rangée n’a que des séries. Les jeux de « Reprendre » sont dans la coque de leur console, et le titre choisi prend la couleur de son onglet.',
+    'Accueil sur télé et ordinateur : une affiche choisie reste debout, avec ses notes et son résumé dessous (rangées modernes).',
     'Films : une grille de cadres, cinq par ligne sur grand écran et trois sur téléphone, avec un halo doré sur le film choisi. Les titres tiennent sur deux lignes.',
-    'Films : la touche bas ne saute plus la dernière rangée ni « Voir plus ».',
+    'Films : la touche bas ne file plus jusqu’à « Voir plus » par-dessus les affiches qui restent.',
     'Séries : des étagères plus sobres, avec une seule lumière, sous la série choisie.',
-    'Jeux : chaque jeu est rangé dans la coque de sa console, et la page se trie par époque puis par console.',
-    'L’épisode suivant garde la langue, les sous-titres, leur décalage et la vitesse, même s’il ne vient pas de la même source. Dans ce cas, seul le décalage repart à zéro.',
-    'Écrans vides et pannes : une image, une phrase claire et un bouton utile. Sport et Direct ne font plus passer une panne pour une journée vide.',
-    '« Matchs à revoir » garde ta place à la télécommande.',
+    'Jeux : sur les étagères, chaque jeu est dans la coque de sa console, ou dans un boîtier simple. La page se filtre par type (8, 16 ou 64 bits, portables, à disques), puis par console.',
+    'L’épisode suivant garde la langue, les sous-titres et la vitesse, même d’une source à l’autre si la série porte le même nom. La vitesse reste tant que VJOD est ouvert.',
+    'Écrans vides et pannes : de nouveaux dessins et des phrases plus claires. Dans Sport et Direct, quand Ma TV ne répond pas, la page le dit au lieu d’annoncer une journée vide.',
+    'Sport : un jour sans match, « Matchs à revoir » t’y emmène, et la télécommande suit.',
   ]),
   VjodRelease('5.99', [
     'Quand le serveur ou le réseau est en panne, la fiche, Films, Séries, Genres, Favoris, En route, le rattrapage et les jeux populaires le disent, avec « Réessayer » ou une reprise toute seule, au lieu de faire comme si tout allait bien.',
