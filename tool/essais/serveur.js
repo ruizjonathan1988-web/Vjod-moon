@@ -90,8 +90,11 @@ http.createServer((req, res) => {
   if (m) { const r = un(m[1]), s = split(r), id = T[r] ? r : s && s[0]; if (!id) return none(); return m[2] === 'Primary' && !(s && s[1] !== 's') ? file(A + id + '.jpg') : m[2] === 'Logo' ? none() : file(I + id + '-w.webp'); }
   if (p === '/System/Info/Public' || p === '/System/Info') return j(info);
   { const GA = [['superpop','Super Cosmo','snes'],['gecko','Gecko Rush','snes'],['toit','Toits de nuit','snes'],['galaxie','Galaxie 9','snes'],['chateau','Château perdu','megadrive'],['sardine','Capitaine Sardine','gba']];
+    // Une vraie collection est longue : 30 jeux par console, sur six consoles.
+    const SY = [['snes', 'Super Nintendo'], ['megadrive', 'Mega Drive'], ['gba', 'Game Boy Advance'], ...(LONG ? [['nes', 'NES'], ['psx', 'PlayStation'], ['n64', 'Nintendo 64']] : [])];
+    if (LONG) { const base = GA.splice(0); for (const [i] of SY) for (let k = 1; k <= 30; k++) { const b = base[k % base.length]; GA.push([b[0] + '-' + i + k, b[1] + ' ' + k, i]); } }
     if (p === '/Moonfin/Games/Libraries') return j([{ id: 'jeux', name: 'Jeux' }]);
-    if (p === '/Moonfin/Games/jeux/Systems') return j([['snes', 'Super Nintendo'], ['megadrive', 'Mega Drive'], ['gba', 'Game Boy Advance']].map(([i, n]) => ({ id: i, name: n, core: i, gameCount: GA.filter(x => x[2] === i).length })));
+    if (p === '/Moonfin/Games/jeux/Systems') return j(SY.map(([i, n]) => ({ id: i, name: n, core: i, gameCount: GA.filter(x => x[2] === i).length })));
     if (p === '/Moonfin/Games/jeux/Games') return j(GA.filter(x => !g('system') || x[2] === g('system')).map(x => ({ id: x[0], title: x[1], system: x[2], fileName: x[1] + '.zip', sizeBytes: 1e6 })));
     const t = p.match(/^\/Moonfin\/Games\/jeux\/Thumb\/([a-z]+)/); if (t) { const a = A + t[1] + '.jpg', b = I + t[1] + '-w.webp'; return file(fs.existsSync(a) ? a : b); } }
   if (p.startsWith('/Moonfin/') || p.startsWith('/Moonfin')) {

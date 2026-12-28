@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../l10n/app_localizations.dart';
+import 'vjod_empty.dart';
 import 'vjod_widgets.dart';
 
 /// What didn't answer, with a button to ask again.
@@ -13,6 +14,8 @@ class VjodRetry extends StatelessWidget {
     this.autofocus = false,
     this.alignment = CrossAxisAlignment.center,
     this.focusNode,
+    this.art,
+    this.title,
   });
 
   final String message;
@@ -22,8 +25,29 @@ class VjodRetry extends StatelessWidget {
   final CrossAxisAlignment alignment;
   final FocusNode? focusNode;
 
+  /// Quand toute la page attend cette réponse : un dessin et un titre.
+  final VjodEmptyArt? art;
+  final String? title;
+
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) {
+    if ((art, title) case (final art?, final title?)) {
+      return VjodEmpty(
+        art: art,
+        title: title,
+        message: message,
+        action: AppLocalizations.of(context).retry,
+        icon: Icons.refresh_rounded,
+        onAction: onRetry,
+        scale: scale,
+        autofocus: autofocus,
+        focusNode: focusNode,
+      );
+    }
+    return _line(context);
+  }
+
+  Widget _line(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: alignment,
     children: [

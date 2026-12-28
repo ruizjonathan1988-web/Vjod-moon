@@ -34,6 +34,7 @@ import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../../widgets/vjod/vjod_shelf.dart';
 import '../../widgets/vjod/vjod_sources_panel.dart' show VjodFicheGlow;
 import '../../widgets/vjod/vjod_card_lines.dart';
+import '../../widgets/vjod/vjod_empty.dart';
 import '../../widgets/vjod/vjod_retry.dart';
 import '../../widgets/vjod/vjod_wide_card.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
@@ -644,6 +645,14 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
       content = _failed
           ? Center(
               child: VjodRetry(
+                art: VjodEmptyArt.server,
+                title: vjodText(
+                  context,
+                  fr: 'Le serveur ne répond pas',
+                  en: 'The server isn’t answering',
+                  ru: 'Сервер не отвечает',
+                  zh: '服务器没有响应',
+                ),
                 message: l10n.enRouteFailed,
                 onRetry: _retry,
                 scale: s,

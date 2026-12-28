@@ -25,11 +25,14 @@ enum VjodSection {
 }
 
 /// Le fond d'une rubrique : sa couleur en haut, qui s'éteint avant le milieu
-/// de l'écran. Un dégradé fixe, rien à calculer en défilant. Les autres thèmes
-/// gardent leur fond.
+/// de l'écran. Une image déjà peinte, teintée puis étirée : le même dégradé,
+/// calculé point par point, prenait un cinquième du dessin de Jeux à chaque
+/// image. Les autres thèmes gardent leur fond.
 class VjodSectionGlow extends StatelessWidget {
   final VjodSection section;
   const VjodSectionGlow(this.section, {super.key});
+
+  static const asset = 'assets/halos/fond-rubrique.webp';
 
   @override
   Widget build(BuildContext context) {
@@ -37,18 +40,19 @@ class VjodSectionGlow extends StatelessWidget {
       return const SizedBox.shrink();
     }
     return IgnorePointer(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            stops: const [0, 0.2, 0.42, 0.64],
-            colors: [
-              section.tint,
-              section.tint.withValues(alpha: 0.7),
-              section.tint.withValues(alpha: 0.24),
-              section.tint.withValues(alpha: 0),
-            ],
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: FractionallySizedBox(
+          widthFactor: 1,
+          // Plus bas, le fond est déjà éteint : rien à dessiner.
+          heightFactor: 0.64,
+          child: Image.asset(
+            asset,
+            fit: BoxFit.fill,
+            color: section.tint,
+            colorBlendMode: BlendMode.srcIn,
+            filterQuality: FilterQuality.low,
+            excludeFromSemantics: true,
           ),
         ),
       ),

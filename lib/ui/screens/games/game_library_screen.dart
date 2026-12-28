@@ -47,6 +47,8 @@ import '../../widgets/media_card.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
 import '../../widgets/vjod/vjod_section.dart';
+import '../../widgets/vjod/vjod_empty.dart';
+import '../../widgets/vjod/vjod_retry.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
 import '../../../util/games/recent_games.dart';
 
@@ -738,7 +740,6 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
   }
 
   Widget _buildBody(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
     final recent = readRecentGames();
     // RomM, l'Arena, le PC de jeu… : là même quand le serveur est lent ou en
     // panne.
@@ -754,31 +755,27 @@ class _GameLibraryScreenState extends State<GameLibraryScreen>
     if (_loading && empty) {
       return const Center(child: CircularProgressIndicator());
     }
+    final emptyScale = MediaQuery.sizeOf(context).width < 600
+        ? 0.9
+        : _prefs.get(UserPreferences.desktopUiScale).scaleFactor;
     if (_hasError && empty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(l10n.failedToLoadLibrary, textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              FilledButton(
-                autofocus: true,
-                onPressed: _load,
-                child: Text(l10n.retry),
-              ),
-            ],
-          ),
-        ),
+      return VjodRetry(
+        art: VjodEmptyArt.server,
+        title: 'Le serveur ne répond pas',
+        message: _romm ? RommStore.failure : 'Tes jeux reviendront dès qu’il sera de nouveau en ligne.',
+        onRetry: _load,
+        scale: emptyScale,
+        autofocus: true,
       );
     }
     if (empty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(l10n.noItemsFound, textAlign: TextAlign.center),
-        ),
+      return VjodEmpty(
+        art: VjodEmptyArt.games,
+        title: 'Aucun jeu pour l’instant',
+        message: _localOnly
+            ? 'Ajoute un jeu à cet appareil : il se rangera ici tout seul.'
+            : 'Ajoute des jeux sur le serveur ou sur cet appareil : ils se rangeront ici tout seuls.',
+        scale: emptyScale,
       );
     }
 

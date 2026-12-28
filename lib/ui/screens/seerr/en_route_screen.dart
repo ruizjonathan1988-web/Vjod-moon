@@ -22,6 +22,7 @@ import '../../widgets/bottom_nav/bottom_navbar.dart' show bottomNavContentPaddin
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/offline_aware_image.dart';
 import '../../widgets/vjod/vjod_journey_bar.dart';
+import '../../widgets/vjod/vjod_empty.dart';
 import '../../widgets/vjod/vjod_retry.dart';
 import '../../widgets/vjod/vjod_section.dart';
 import '../../widgets/vjod/vjod_widgets.dart';
@@ -351,21 +352,39 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
     Widget content;
     if (entries == null) {
       content = _failed
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: VjodRetry(
-                  message: l10n.enRouteFailed,
-                  scale: s,
-                  autofocus: isTv,
-                  focusNode: _retryFocus,
-                  onRetry: _retry,
-                ),
+          ? VjodRetry(
+              art: VjodEmptyArt.server,
+              title: vjodText(
+                context,
+                fr: 'Le serveur ne répond pas',
+                en: 'The server isn’t answering',
+                ru: 'Сервер не отвечает',
+                zh: '服务器没有响应',
               ),
+              message: l10n.enRouteFailed,
+              scale: s,
+              autofocus: isTv,
+              focusNode: _retryFocus,
+              onRetry: _retry,
             )
           : const Center(child: CircularProgressIndicator());
     } else if (entries.isEmpty) {
-      content = _Message(text: l10n.enRouteEmpty);
+      content = VjodEmpty(
+        art: VjodEmptyArt.route,
+        title: vjodText(context, fr: 'Rien en route', en: 'Nothing on its way', ru: 'Ничего в пути', zh: '没有进行中的请求'),
+        message: vjodText(
+          context,
+          fr: 'Ce que tu demandes se suit ici, de la demande à l’arrivée.',
+          en: 'What you ask for is followed here, from request to arrival.',
+          ru: 'Здесь видно всё, что ты запрашиваешь, от запроса до готовности.',
+          zh: '你申请的内容会在这里显示进度，从申请到就绪。',
+        ),
+        action: vjodText(context, fr: 'Trouver un film', en: 'Find a film', ru: 'Найти фильм', zh: '找一部电影'),
+        icon: Icons.search_rounded,
+        scale: s,
+        autofocus: isTv,
+        onAction: () => context.push(Destinations.catalogueFor(tv: false)),
+      );
     } else {
       content = LayoutBuilder(
         builder: (context, box) => _buildList(
@@ -485,26 +504,6 @@ class _EnRouteScreenState extends State<EnRouteScreen> {
       ],
     );
   }
-}
-
-class _Message extends StatelessWidget {
-  final String text;
-  const _Message({required this.text});
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(32),
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          color: AppColorScheme.onBackground.withValues(alpha: 0.7),
-          fontSize: 17,
-        ),
-      ),
-    ),
-  );
 }
 
 /// Un titre et où il en est : une carte large quand il est prêt à lancer,

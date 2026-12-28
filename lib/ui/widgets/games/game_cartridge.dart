@@ -26,12 +26,15 @@ class GameCartridge extends StatelessWidget {
       final w = box.maxWidth, h = box.maxHeight;
       final r = shell.window;
       final plain = shell.name.isEmpty;
+      // Lue à sa taille à l'écran : moins de mémoire, et rien à réduire au dessin.
+      final pixels = (w * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(1, 480);
       Widget image({Color? color}) => Image.asset(
         shell.asset,
+        cacheWidth: pixels,
         fit: BoxFit.fill,
         color: color,
         colorBlendMode: color == null ? null : BlendMode.srcIn,
-        filterQuality: FilterQuality.medium,
+        filterQuality: FilterQuality.low,
         excludeFromSemantics: true,
       );
       return Stack(
