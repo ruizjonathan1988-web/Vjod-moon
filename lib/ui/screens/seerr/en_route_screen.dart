@@ -705,6 +705,18 @@ class _EnRouteTile extends StatelessWidget {
       child: VjodFocusable(
         autofocus: autofocus,
         onTap: onOpen,
+        // Entier à l'écran, anneau et marge compris.
+        onFocusChange: (focused) {
+          if (focused && PlatformDetection.isTV) {
+            unawaited(
+              Scrollable.ensureVisible(
+                context,
+                alignment: 0.5,
+                duration: const Duration(milliseconds: 160),
+              ),
+            );
+          }
+        },
         builder: (context, focused) => Container(
           padding: EdgeInsets.symmetric(
             horizontal: 14 * s,

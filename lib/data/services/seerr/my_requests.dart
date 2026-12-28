@@ -198,13 +198,15 @@ List<MyRequestEntry> libraryCandidates(List<MyRequestEntry> entries) => [
 /// library already holds is ready to watch whatever Seerr still says.
 ///
 /// Requests older than [myRequestsReadyWindow] that turn out to be in the
-/// library are dropped, since the row is for what is new.
+/// library are dropped, since the row is for what is new. Those found here
+/// lead the ready ones: Seerr hasn't noticed them yet, so they came last.
 List<MyRequestEntry> promoteInLibrary(
   List<MyRequestEntry> entries,
   Set<String> inLibrary, {
   required DateTime now,
 }) {
   final promoted = <MyRequestEntry>[];
+  final arrived = <MyRequestEntry>[];
   for (final entry in entries) {
     final candidate =
         entry.state == MyRequestState.approved ||
@@ -218,10 +220,15 @@ List<MyRequestEntry> promoteInLibrary(
     if (changed != null && now.difference(changed) > myRequestsReadyWindow) {
       continue;
     }
-    promoted.add(entry.withState(MyRequestState.ready));
+    arrived.add(entry.withState(MyRequestState.ready));
   }
-  promoted.sort((a, b) => a.state.index.compareTo(b.state.index));
-  return promoted;
+  return [
+    for (final state in MyRequestState.values) ...[
+      if (state == MyRequestState.ready) ...arrived,
+      for (final entry in promoted)
+        if (entry.state == state) entry,
+    ],
+  ];
 }
 
 /// VJOD 5.9: the queue Radarr and Sonarr show live (through Ma TV) puts each

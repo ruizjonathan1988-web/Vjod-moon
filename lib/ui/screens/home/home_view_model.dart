@@ -183,7 +183,15 @@ class HomeViewModel extends ChangeNotifier {
 
   /// La rangée portée par la bannière, retirée de [homeRows].
   HomeRow? get bannerRow => bannerTakesRow?.call() ?? false
-      ? homeBannerRow(_allRows, hidden: _hiddenRowIds)
+      ? homeBannerRow(
+          _allRows,
+          hidden: {
+            ..._hiddenRowIds,
+            // Les extraits à la sélection ne se jouent que dans une carte
+            // classique : « Reprendre » reste alors une rangée ordinaire.
+            if (_prefs.get(UserPreferences.episodePreviewEnabled)) 'resume',
+          },
+        )
       : null;
 
   Set<String> get _hiddenRowIds => {
@@ -234,6 +242,7 @@ class HomeViewModel extends ChangeNotifier {
       hidden: _hiddenRowIds,
       order: _homeOrder,
       showAll: _allIdeas,
+      bannerHolds: banner != null,
     );
   }
 

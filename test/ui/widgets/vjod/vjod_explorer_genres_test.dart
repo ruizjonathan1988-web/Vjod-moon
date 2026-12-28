@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
@@ -30,7 +31,10 @@ import '../bottom_nav/bottom_nav_fakes.dart';
 
 /// Chaque collection : [pages] pages, dont [ready] titres prêts par page.
 class _Seerr extends Fake implements SeerrRepository {
-  _Seerr({this.ready = 3, this.pages = 5, this.down = false});
+  _Seerr({this.ready = 3, this.pages = 5, this.down = false, this.missed = 0});
+
+  /// Les premières demandes qui échouent.
+  int missed;
   final int ready;
   final int pages;
   final bool down;
@@ -43,7 +47,7 @@ class _Seerr extends Fake implements SeerrRepository {
     if (call.memberName != #discoverMovies && call.memberName != #discoverTv) {
       return super.noSuchMethod(call);
     }
-    if (down) return Future<SeerrDiscoverPage>.error(StateError('coupure'));
+    if (down || missed-- > 0) return Future<SeerrDiscoverPage>.error(StateError('coupure'));
     final page = call.namedArguments[#page] as int;
     return Future.value(
       SeerrDiscoverPage(
@@ -64,10 +68,11 @@ class _Seerr extends Fake implements SeerrRepository {
 
 class _Views extends ChangeNotifier implements UserViewsRepository {
   _Views(this.libraries);
-  final List<AggregatedLibrary> libraries;
+  final List<AggregatedLibrary>? libraries;
 
   @override
-  Future<List<AggregatedLibrary>> getUserViews() async => libraries;
+  Future<List<AggregatedLibrary>> getUserViews() async =>
+      libraries ?? (throw StateError('coupure'));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -119,8 +124,12 @@ void main() {
   Future<List<String>> explorer(
     WidgetTester tester, {
     required SeerrRepository seerr,
-    List<AggregatedLibrary> libraries = const [],
+    List<AggregatedLibrary>? libraries = const [],
+    String profile = 'jon',
   }) async {
+    final client = _Client();
+    when(() => client.baseUrl).thenReturn('http://maison');
+    when(() => client.userId).thenReturn(profile);
     final (:prefs, playback: _) = await setUpBottomNav();
     await prefs.set(UserPreferences.navbarPosition, NavbarPosition.left);
     final di = GetIt.instance;
@@ -129,6 +138,7 @@ void main() {
     await di.unregister<GameLibraryRegistry>();
     di
       ..registerSingleton<GameLibraryRegistry>(GameLibraryRegistry()..seed(const []))
+      ..registerSingleton<MediaServerClient>(client)
       ..registerSingleton<UserViewsRepository>(_Views(libraries))
       ..registerSingleton<PluginSyncService>(_Plugin())
       ..registerLazySingletonAsync<SeerrRepository>(() async => seerr);
@@ -204,6 +214,27 @@ void main() {
       await leave(tester);
       await tearDownBottomNav();
     }
+  });
+
+  testWidgets('une ambiance ratée n’efface pas le compte des autres', (tester) async {
+    await explorer(tester, seerr: _Seerr(missed: 1));
+    expect(
+      tester
+          .widgetList<VjodRayonTile>(find.byType(VjodRayonTile))
+          .where((t) => t.ready != null),
+      isNotEmpty,
+    );
+    await leave(tester);
+  });
+
+  testWidgets('un autre profil ne voit pas la musique du précédent', (tester) async {
+    await explorer(tester, seerr: _Seerr(), libraries: [_lib('m', 'music', 'Musique')]);
+    expect(find.text('Livres, BD et musique'), findsOneWidget);
+    await leave(tester);
+    await tearDownBottomNav();
+    await explorer(tester, seerr: _Seerr(), libraries: null, profile: 'enfant');
+    expect(find.text('Livres, BD et musique'), findsNothing);
+    await leave(tester);
   });
 
   testWidgets('sans livre ni musique, pas de tuile qui ne mène à rien', (tester) async {
@@ -364,6 +395,18 @@ void main() {
       await tester.tap(find.text('Réessayer'));
       await tester.pumpAndSettle();
       expect(find.text('Action'), findsOneWidget);
+    });
+
+    testWidgets('à la télécommande, « Réessayer » mène au premier genre', (tester) async {
+      PlatformDetection.setTvMode(true);
+      addTearDown(() => PlatformDetection.setTvMode(false));
+      down = true;
+      await genres(tester);
+      down = false;
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(find.text('Action'), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'firstGenre');
     });
   });
 }

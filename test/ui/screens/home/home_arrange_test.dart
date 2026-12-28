@@ -86,6 +86,11 @@ void main() {
     expect(arrangeHomeRows(const [], now: tuesdayNoon), isEmpty);
   });
 
+  test('quand la bannière porte la seule rangée, « Ranger l’Accueil » reste', () {
+    final out = arrangeHomeRows(const [], now: tuesdayNoon, bannerHolds: true);
+    expect(out.single.items.single.id, homeArrangeId);
+  });
+
   group('« Aussi pour ce soir »', () {
     MediaBarSlideItem idea(String id, {String type = 'Movie', String? role = MediaBarSlideItem.rolePick}) =>
         MediaBarSlideItem(

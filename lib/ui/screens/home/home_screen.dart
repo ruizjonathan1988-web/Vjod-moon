@@ -1782,7 +1782,9 @@ class _ContentRowsState extends State<_ContentRows>
     _wasEmpty = empty;
   }
 
-  void _onViewModelChanged() {
+  /// Measures the rows again, and keeps the one in use under the remote
+  /// wherever it stands now.
+  void _updateOffsetsKeepingRow() {
     final held = _activeFocusedRowIndex;
     final before = _rowOffsetIds;
     final topsBefore = _rowTopOffsets;
@@ -1795,6 +1797,10 @@ class _ContentRowsState extends State<_ContentRows>
       opened: _openingIdeas,
     );
     if (index != null) _followRow(index, topsBefore[held!]);
+  }
+
+  void _onViewModelChanged() {
+    _updateOffsetsKeepingRow();
     _clearSelectionOnceEmpty();
     if (mounted) setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1864,7 +1870,9 @@ class _ContentRowsState extends State<_ContentRows>
     // and focus dies with it, so move focus to content first.
     final barFocusDetaching =
         !_isMediaBarIncluded() && _mediaBarFocusNode.hasFocus;
-    _updateOffsets();
+    // The banner's ideas bring « Aussi pour ce soir », and a banner that
+    // fails gives « Reprendre » back: rows move here too.
+    _updateOffsetsKeepingRow();
     _clearSelectionOnceEmpty();
     setState(() {});
     if (barFocusDetaching) {

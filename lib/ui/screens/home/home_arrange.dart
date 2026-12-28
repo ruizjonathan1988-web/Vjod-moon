@@ -159,7 +159,9 @@ List<String> withAbsentRows(List<String> ids, List<String> order) {
 }
 
 /// [rows] rangés (voir plus haut). [hidden] : rangées masquées ; [order] :
-/// l'ordre choisi ; [showAll] : « Plus d'idées » déjà déplié.
+/// l'ordre choisi ; [showAll] : « Plus d'idées » déjà déplié ; [bannerHolds] :
+/// la bannière porte une rangée absente de [rows], donc l'Accueil n'est pas
+/// vide et « Ranger l'Accueil » reste à portée.
 List<HomeRow> arrangeHomeRows(
   List<HomeRow> rows, {
   required DateTime now,
@@ -167,12 +169,13 @@ List<HomeRow> arrangeHomeRows(
   List<String> order = const [],
   bool showAll = false,
   int shown = homeIdeasShown,
+  bool bannerHolds = false,
 }) {
   final ordered = [
     for (final r in orderHomeRows(rows, now: now, order: order))
       if (!hidden.contains(r.id)) r,
   ];
-  if (ordered.isEmpty) return ordered;
+  if (ordered.isEmpty && !bannerHolds) return ordered;
   final cut = !showAll && ordered.length > shown + 1;
   final more = ordered.length - shown;
   AggregatedItem card(String id, String name, String why) => AggregatedItem(

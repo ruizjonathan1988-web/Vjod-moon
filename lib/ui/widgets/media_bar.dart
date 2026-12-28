@@ -918,16 +918,10 @@ class _MediaBarState extends State<MediaBar>
     if (focused) {
       _lastFocusReceivedAt = DateTime.now();
     }
+    // Coming back, from a title, a sheet or the row below, finds the remote
+    // where it was. Only leaving by the top starts over on the buttons.
     if (_isVjodMode() && focused != _vjodFocused) {
-      setState(() {
-        _vjodFocused = focused;
-        // Coming back lands on the buttons, or on the row under them when
-        // that's where the remote went down from.
-        if (focused) {
-          _vjodZone = _vjodLeftByRow ? _vjodZoneCards : _vjodZoneActions;
-          _vjodLeftByRow = false;
-        }
-      });
+      setState(() => _vjodFocused = focused);
     }
   }
 
@@ -937,7 +931,6 @@ class _MediaBarState extends State<MediaBar>
   int _vjodZone = 1;
   int _vjodAction = 0;
   int _vjodCard = 0;
-  bool _vjodLeftByRow = false;
 
   static const _vjodZoneChange = 0;
   static const _vjodZoneActions = 1;
@@ -1025,6 +1018,7 @@ class _MediaBarState extends State<MediaBar>
             now.difference(downTime) >= _keyLongPressThreshold;
         if (zone == _vjodZoneCards) {
           if (cards == 0) return KeyEventResult.handled;
+          _vjodZone = _vjodZoneCards;
           _cancelTrailerPreview();
           if (held && shelf!.onLongPress != null) {
             shelf.onLongPress!(card);
@@ -1056,7 +1050,11 @@ class _MediaBarState extends State<MediaBar>
       } else if (zone == _vjodZoneCards) {
         final next = card + step;
         if (next >= 0 && next < cards) {
-          setState(() => _vjodCard = next);
+          // Used while the picks load, the row keeps the remote once they land.
+          setState(() {
+            _vjodZone = _vjodZoneCards;
+            _vjodCard = next;
+          });
           shelf!.onReached?.call(next);
         } else if (next < 0) {
           widget.onNavigateLeft?.call();
@@ -1077,7 +1075,6 @@ class _MediaBarState extends State<MediaBar>
         return KeyEventResult.handled;
       }
       if (widget.onNavigateDown != null) {
-        _vjodLeftByRow = zone == _vjodZoneCards && cards > 0;
         unawaited(widget.onNavigateDown!());
         return KeyEventResult.handled;
       }
@@ -1089,6 +1086,7 @@ class _MediaBarState extends State<MediaBar>
       } else if (zone == _vjodZoneActions) {
         setState(() => _vjodZone = _vjodZoneChange);
       } else {
+        _vjodZone = _vjodZoneActions;
         widget.onNavigateUp?.call();
       }
       return KeyEventResult.handled;

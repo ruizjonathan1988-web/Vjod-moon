@@ -76,6 +76,9 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
   /// Le serveur n'a pas répondu : à dire, au lieu de « aucun genre ».
   bool _failed = false;
 
+  /// Rechargé par « Réessayer », qui tenait la sélection.
+  bool _retried = false;
+
   /// Tout (0), les films (1) ou les séries (2).
   int _kind = 0;
   final _kindFocus = [
@@ -229,6 +232,17 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
     _failed = failed;
     _isLoading = false;
     if (!_disposed && mounted) setState(() {});
+    if (_retried) {
+      _retried = false;
+      // « Réessayer » part avec la sélection : elle va au premier genre.
+      if (PlatformDetection.isTV && _drawn && _genres.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && FocusScope.of(context).focusedChild == null) {
+            _firstGenre.requestFocus();
+          }
+        });
+      }
+    }
 
     _loadGenreArtwork(token);
   }
@@ -552,6 +566,7 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
               : 'The server did not send the list of genres.',
           autofocus: PlatformDetection.isTV,
           onRetry: () {
+            _retried = true;
             setState(() => _isLoading = true);
             _load();
           },

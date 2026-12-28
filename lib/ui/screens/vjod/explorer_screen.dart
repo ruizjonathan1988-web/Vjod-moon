@@ -111,7 +111,12 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
 
   /// Les bibliothèques de livres, de BD et de musique, gardées d'une visite à
   /// l'autre pour que leur tuile ne change pas de place à chaque ouverture.
-  static List<AggregatedLibrary> _booksMusic = const [];
+  /// Chaque profil a les siennes.
+  static final Map<String, List<AggregatedLibrary>> _booksMusicOf = {};
+  late final String _profile = GetIt.instance.isRegistered<MediaServerClient>()
+      ? '${GetIt.instance<MediaServerClient>().baseUrl}|${GetIt.instance<MediaServerClient>().userId}'
+      : '';
+  List<AggregatedLibrary> get _booksMusic => _booksMusicOf[_profile] ?? const [];
 
   /// Les titres prêts de chaque ambiance, comptés l'une après l'autre.
   final Map<String, ({int ready, bool more})> _ready = {};
@@ -187,7 +192,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
               !isGameLibrary(lib.id, lib.collectionType, lib.name))
             lib,
       ];
-      if (mounted) setState(() => _booksMusic = found);
+      if (mounted) setState(() => _booksMusicOf[_profile] = found);
     } catch (e) {
       debugPrint('[Explorer] Livres et musique : $e');
     }
@@ -237,13 +242,24 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
     try {
       final repo = await di.getAsync<SeerrRepository>();
       await repo.ensureInitialized();
+      var misses = 0;
       for (final c in vjodCollections) {
         if (c.family != VjodFamily.ambiances || !c.inSeason(now)) continue;
         if (!mounted) return;
-        final count = await VjodCollectionService.readyCount(repo, c);
+        final ({int ready, bool more})? count;
+        try {
+          count = await VjodCollectionService.readyCount(repo, c);
+        } catch (e) {
+          debugPrint('[Explorer] ${c.id} non compté : $e');
+          // Une ambiance ratée n'arrête pas les autres ; deux de suite, c'est
+          // Seerr qui ne répond plus.
+          if (++misses == 2) return;
+          continue;
+        }
+        misses = 0;
         if (!mounted) return;
-        if (count != null && count.ready > 0) {
-          setState(() => _ready[c.id] = count);
+        if (count case final titles? when titles.ready > 0) {
+          setState(() => _ready[c.id] = titles);
         }
       }
     } catch (e) {

@@ -216,6 +216,59 @@ void main() {
     expect(find.descendant(of: chosen(), matching: find.text('Titre 1')), findsOneWidget);
   });
 
+  testWidgets('revenir d’une fiche ou du menu rend la carte, pas « Regarder »', (tester) async {
+    bar.state = const MediaBarReady(_picks);
+    await show(tester, row: shelf(4));
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(did.last, 'ouvre 2');
+
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.push(MaterialPageRoute<void>(
+      builder: (_) => const Scaffold(body: Focus(autofocus: true, child: SizedBox())),
+    ));
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(focus.hasFocus, isFalse);
+    navigator.pop();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(focus.hasFocus, isTrue);
+    expect(find.descendant(of: chosen(), matching: find.text('Titre 2')), findsOneWidget);
+  });
+
+  testWidgets('sortie par le haut, la bannière reprend sur ses boutons', (tester) async {
+    bar.state = const MediaBarReady(_picks);
+    await show(tester, row: shelf(3));
+    await press(tester, LogicalKeyboardKey.arrowUp);
+    await press(tester, LogicalKeyboardKey.arrowUp);
+    expect(did.last, 'monte');
+    focus.unfocus();
+    await tester.pump();
+    focus.requestFocus();
+    await tester.pump();
+    // Un seul bas mène donc à la rangée.
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    expect(find.descendant(of: chosen(), matching: find.text('Titre 0')), findsOneWidget);
+  });
+
+  testWidgets('les idées qui arrivent ne prennent pas la carte choisie', (tester) async {
+    await show(tester, row: shelf(4));
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    bar.become(const MediaBarReady(_picks));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('LE GRAND CHEMIN'), findsOneWidget);
+    expect(find.descendant(of: chosen(), matching: find.text('Titre 2')), findsOneWidget);
+    await press(tester, LogicalKeyboardKey.select);
+    expect(did.last, 'ouvre 2');
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('« Reprendre » n’attend pas les idées de la soirée', (tester) async {
     await show(tester, row: shelf(3));
     expect(find.byType(CircularProgressIndicator), findsOneWidget);

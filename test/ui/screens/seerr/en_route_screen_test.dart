@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
@@ -181,6 +182,39 @@ void main() {
       expect(find.textContaining('Saison 4'), findsOneWidget);
     });
   }
+
+  test('ce que Seerr n’a pas encore vu arriver passe devant les anciens prêts', () {
+    final now = DateTime.now();
+    final entries = myRequestEntries([..._all.take(5), _all[7]], now: now, limit: 30);
+    final fresh = entries.firstWhere((e) => e.media.title == 'Marée haute');
+    final out = promoteInLibrary(entries, {fresh.key}, now: now);
+    expect(out.first.media.title, 'Marée haute');
+    expect(out.map((e) => e.state).toSet(), {MyRequestState.ready});
+    expect(out, hasLength(6));
+  });
+
+  testWidgets('à la télé, la carte choisie est entière, marge comprise', (tester) async {
+    await open(tester, requests: _all, size: const Size(1150, 647), tv: true);
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    final chosen = tester.getRect(
+      find.byWidget(FocusManager.instance.primaryFocus!.context!.widget),
+    );
+    expect(chosen.left, greaterThan(20));
+    expect(chosen.right, lessThan(1130));
+    for (var i = 0; i < 4; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    final last = tester.getRect(
+      find.byWidget(FocusManager.instance.primaryFocus!.context!.widget),
+    );
+    expect(last.bottom, lessThan(640));
+  });
 
   testWidgets('sans rien de prêt, pas de titre pour rien', (tester) async {
     await open(tester, requests: [_all[7]], size: const Size(1150, 647), tv: true);
