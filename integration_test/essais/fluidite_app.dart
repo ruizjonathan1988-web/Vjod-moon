@@ -6,6 +6,7 @@
 // disent pas ce que fait une vraie box, bien plus lente.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:ui' show FramePhase, FrameTiming, KeyEventDeviceType;
 
@@ -170,6 +171,20 @@ Future<void> _parcours() async {
     final tester = LiveWidgetController(WidgetsBinding.instance);
     String adresse() => appRouter.routerDelegate.currentConfiguration.uri.path;
 
+    // Une fenêtre ou une autre page par-dessus fausserait tout sans se voir.
+    final carte = find.textContaining('C’EST FAIT');
+    void verifie(String nom, String chemin) {
+      Route<dynamic>? dessus;
+      appRouter.routerDelegate.navigatorKey.currentState?.popUntil((r) {
+        dessus = r;
+        return true;
+      });
+      if (adresse() != Uri.parse(chemin).path) throw StateError('$nom : page ${adresse()} au lieu de $chemin');
+      if (dessus?.settings is! Page || carte.evaluate().isNotEmpty) {
+        throw StateError('$nom : une fenêtre couvre la page ($dessus)');
+      }
+    }
+
     // Flutter rend les chronos par paquets : on lui laisse le temps.
     Future<void> etape(String nom, Future<void> Function() quoi) async {
       await _attends(1200);
@@ -197,6 +212,14 @@ Future<void> _parcours() async {
     var calme = 0;
     ici = _Etape('lancement');
     etapes.add(ici!);
+    // Quand l'Accueil est demandé : sa première seconde est comptée à part,
+    // sinon elle se perd dans les images de l'ouverture de VJOD.
+    int? arrivee;
+    void guette() {
+      if (adresse() == Destinations.home) arrivee ??= developer.Timeline.now;
+    }
+
+    appRouter.routerDelegate.addListener(guette);
     for (var i = 0; i < 60 && calme < 12; i++) {
       calme = adresse() == Destinations.home ? calme + 1 : 0;
       final cible = aToucher.where((f) => f.evaluate().isNotEmpty).firstOrNull;
@@ -210,6 +233,7 @@ Future<void> _parcours() async {
     }
     await _attends(1200);
     ici = null;
+    appRouter.routerDelegate.removeListener(guette);
     if (adresse() != Destinations.home) throw StateError('l’Accueil ne s’ouvre pas (${adresse()})');
 
     if (neuf) {
@@ -219,7 +243,6 @@ Future<void> _parcours() async {
       final prefs = GetIt.instance<UserPreferences>();
       await prefs.setHomeSectionsConfig(HomeSectionConfig.defaults());
       appRouter.go(Destinations.catalogueFor(tv: false));
-      final carte = find.textContaining('C’EST FAIT');
       for (var i = 0; i < 25; i++) {
         await _attends(1000);
         if (carte.evaluate().isEmpty) continue;
@@ -234,6 +257,14 @@ Future<void> _parcours() async {
       return _rends(etapes, '');
     }
 
+    final debut = arrivee;
+    if (debut == null) throw StateError('l’arrivée sur l’Accueil n’a pas été vue');
+    etapes.add(_Etape('accueil arrivée')
+      ..images.addAll(etapes.first.images.where((f) {
+        final t = f.timestampInMicroseconds(FramePhase.buildStart) - debut;
+        return t >= 0 && t < 1000000;
+      })));
+
     const bas = LogicalKeyboardKey.arrowDown, droite = LogicalKeyboardKey.arrowRight;
     const pBas = PhysicalKeyboardKey.arrowDown, pDroite = PhysicalKeyboardKey.arrowRight;
     final ecrans = {
@@ -243,21 +274,29 @@ Future<void> _parcours() async {
     };
     for (final e in ecrans.entries) {
       if (e.key == 'accueil') {
+        verifie(e.key, e.value);
         await etape('accueil bas', () => touches(bas, pBas, 10));
         await etape('accueil droite', () => touches(droite, pDroite, 8));
+        verifie(e.key, e.value);
         continue;
       }
       await etape('${e.key} ouverture', () async {
         appRouter.go(e.value);
         await _attends(6000);
       });
+      verifie(e.key, e.value);
       await etape('${e.key} bas', () => touches(bas, pBas, 10));
       await etape('${e.key} droite', () => touches(droite, pDroite, 5));
+      verifie(e.key, e.value);
     }
     await etape('accueil retour', () async {
       appRouter.go(Destinations.home);
       await _attends(4000);
     });
+    verifie('accueil retour', Destinations.home);
+    for (final e in etapes) {
+      if (e.images.isEmpty) throw StateError('${e.nom} : aucune image, rien n’a été mesuré');
+    }
   } catch (e, pile) {
     erreur = '$e\n$pile';
   }
