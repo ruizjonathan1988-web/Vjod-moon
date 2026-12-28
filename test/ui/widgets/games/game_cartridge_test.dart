@@ -4,8 +4,48 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/ui/widgets/games/game_cartridge.dart';
 import 'package:moonfin/ui/widgets/games/vjod_console_bar.dart';
 import 'package:moonfin/ui/widgets/games/vjod_recent_games.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_section.dart';
+import 'package:moonfin_design/moonfin_design.dart';
 
 void main() {
+  // Une petite box redessine toute la page à chaque image du défilement.
+  group('léger à dessiner', () {
+    testWidgets('une coque est lue à sa taille à l’écran', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 142,
+            height: 100,
+            child: GameCartridge(
+              shell: gameShellOf(vjodConsoleOf(name: 'snes')),
+              label: const SizedBox(),
+              lit: true,
+            ),
+          ),
+        ),
+      ));
+      final images = tester.widgetList<Image>(find.byType(Image)).toList();
+      expect(images, hasLength(2));
+      for (final i in images) {
+        expect((i.image as ResizeImage).width, 142);
+      }
+    });
+
+    testWidgets('le fond d’une rubrique est une image, pas un dégradé à calculer', (tester) async {
+      ThemeRegistry.setActiveById(ThemeRegistry.vjodId);
+      await tester.pumpWidget(const MaterialApp(
+        home: SizedBox.expand(child: VjodSectionGlow(VjodSection.jeux)),
+      ));
+      final glow = find.byType(VjodSectionGlow);
+      expect(find.descendant(of: glow, matching: find.byType(Image)), findsOneWidget);
+      expect(find.descendant(of: glow, matching: find.byType(DecoratedBox)), findsNothing);
+      // Rien n'est dessiné là où la couleur est déjà éteinte.
+      expect(tester.getSize(find.byType(Image)).height, closeTo(600 * 0.64, 1));
+    });
+  });
+
   group('famille d\'une console', () {
     void family(GameFamily expected, List<String> names) {
       for (final name in names) {
