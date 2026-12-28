@@ -117,9 +117,9 @@ class _VjodFocusableState extends State<VjodFocusable> {
 /// VJOD 5.41 : l'ivoire est peint d'abord, l'écart par-dessus. Dans l'autre
 /// ordre l'ivoire recouvrait tout, et un bouton sans fond (un filtre non
 /// choisi) devenait un bloc blanc où le texte disparaissait.
-List<BoxShadow> vjodFocusRing(double scale, {bool on = true}) => on
+List<BoxShadow> vjodFocusRing(double scale, {bool on = true, Color? color}) => on
     ? [
-        BoxShadow(color: vjodInk, spreadRadius: 6 * scale),
+        BoxShadow(color: color ?? vjodInk, spreadRadius: 6 * scale),
         BoxShadow(color: vjodPage, spreadRadius: 3 * scale),
       ]
     : const [];
