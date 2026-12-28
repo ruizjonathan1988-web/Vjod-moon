@@ -19,6 +19,8 @@ import 'package:moonfin/ui/navigation/destinations.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_whats_new.dart';
 import 'package:moonfin/util/image_errors.dart';
 import 'package:moonfin/util/platform_detection.dart';
+import 'package:moonfin/util/vjod_reminders.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _serveur = String.fromEnvironment('VJOD_SERVEUR');
 
@@ -155,6 +157,11 @@ Future<void> _parcours() async {
     return avant?.call(e, pile) ?? true;
   };
 
+  // La carte du mois (du 10 à la fin) arrive quand elle veut, parfois au milieu
+  // des touches, et prend la sélection : elle est notée comme déjà vue.
+  // La même clé que `_contribDoneKey` dans vjod_alerts.dart.
+  await (await SharedPreferences.getInstance()).setString('vjod_contrib_done_month', monthKey(DateTime.now()));
+
   final formes = PlatformDetection.isTV ? _tele : _fold;
   Future<void> forme(_Forme f) async {
     await _demande('forme', {
@@ -254,7 +261,9 @@ Future<void> _parcours() async {
               perdue++;
             } else {
               final r = boite.localToGlobal(Offset.zero) & boite.size;
-              places.add('${r.left.round()},${r.top.round()}');
+              // L'Accueil fait défiler la rangée choisie toujours au même
+              // endroit de l'écran : l'élément compte autant que sa place.
+              places.add('${identityHashCode(noeud)} ${r.left.round()},${r.top.round()}');
             }
             if (i == 1) await photo('${f.nom}-${e.key}-bas');
           }
