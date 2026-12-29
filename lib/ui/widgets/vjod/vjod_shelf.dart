@@ -32,12 +32,12 @@ enum VjodShelfKind { films, series }
   return (columns: columns, gap: gap < 0 ? 0 : gap);
 }
 
-/// La grille des films : cinq cadres de front, trois sur un téléphone. Chaque
-/// cadre laisse à son titre la largeur de sa case.
+/// La grille des films : cinq cadres de front, trois sur un téléphone, à la
+/// taille des affiches de Séries. Chaque cadre laisse à son titre la largeur de
+/// sa case.
 ({double cell, double frame}) vjodFilmGrid(double width, double scale, {required bool narrow}) {
   final cell = width / (narrow ? 3 : 5);
-  final wanted = narrow ? cell - 10 * scale : cell * 0.55;
-  return (cell: cell, frame: wanted.clamp(40.0, narrow ? 120 * scale : 240 * scale));
+  return (cell: cell, frame: vjodSeriesGrid(width, scale, narrow: narrow).poster);
 }
 
 /// Les séries sur leurs étagères : cinq de front, trois sur un téléphone. La
@@ -192,6 +192,9 @@ class VjodFilmFrame extends StatelessWidget {
   final bool autofocus;
   final FocusNode? focusNode;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final FocusOnKeyEventCallback? onKeyEvent;
+  final ValueChanged<bool>? onFocusChange;
 
   const VjodFilmFrame({
     super.key,
@@ -207,6 +210,9 @@ class VjodFilmFrame extends StatelessWidget {
     this.action,
     this.autofocus = false,
     this.focusNode,
+    this.onLongPress,
+    this.onKeyEvent,
+    this.onFocusChange,
   });
 
   @override
@@ -219,6 +225,9 @@ class VjodFilmFrame extends StatelessWidget {
         autofocus: autofocus,
         focusNode: focusNode,
         onTap: onTap,
+        onLongPress: onLongPress,
+        onKeyEvent: onKeyEvent,
+        onFocusChange: onFocusChange,
         builder: (context, focused) => Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -405,6 +414,9 @@ class _VjodUnder extends StatelessWidget {
 /// de l'onglet sous la seule choisie. Son titre, sur deux lignes, est toujours
 /// écrit dessous : rien ne bouge quand la sélection arrive.
 class VjodShelfPoster extends StatelessWidget {
+  /// De l'affiche à son titre : la place de la tablette.
+  static double titleGap(double scale) => VjodPlankLight.gap * vjodPlankScale(scale);
+
   final String? imageUrl;
   final String title;
 
@@ -427,6 +439,9 @@ class VjodShelfPoster extends StatelessWidget {
   final bool autofocus;
   final FocusNode? focusNode;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final FocusOnKeyEventCallback? onKeyEvent;
+  final ValueChanged<bool>? onFocusChange;
 
   const VjodShelfPoster({
     super.key,
@@ -442,6 +457,9 @@ class VjodShelfPoster extends StatelessWidget {
     this.action,
     this.autofocus = false,
     this.focusNode,
+    this.onLongPress,
+    this.onKeyEvent,
+    this.onFocusChange,
   });
 
   @override
@@ -456,6 +474,9 @@ class VjodShelfPoster extends StatelessWidget {
         autofocus: autofocus,
         focusNode: focusNode,
         onTap: onTap,
+        onLongPress: onLongPress,
+        onKeyEvent: onKeyEvent,
+        onFocusChange: onFocusChange,
         builder: (context, focused) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -490,7 +511,7 @@ class VjodShelfPoster extends StatelessWidget {
                 ],
               ),
             ),
-            SizedBox(height: VjodPlankLight.gap * plank),
+            SizedBox(height: titleGap(s)),
             ExcludeSemantics(
               child: Padding(
                 padding: EdgeInsets.only(right: 10 * s),

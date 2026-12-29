@@ -10,6 +10,7 @@ import 'package:jellyfin_preference/jellyfin_preference.dart' show PreferenceSto
 import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
 
+import '../screens/browse/vjod_library_page.dart';
 import '../../data/services/vjod/ma_tv.dart';
 import '../../data/services/vjod/simple_mode.dart';
 import '../../auth/repositories/session_repository.dart';
@@ -1182,7 +1183,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           label: l10n.vjodTabMovies,
           icon: Icons.movie_outlined,
           section: VjodSection.films,
-          selected: _isCatalogueActive(tv: false),
+          selected: _isCatalogueActive(tv: false) || widget.activeRoute == vjodFilmsLibraryRoute,
           // Lu à l'appui : la barre du bas garde ces onglets tant que leur nom
           // ne change pas, et les bibliothèques arrivent souvent après.
           onTap: () => _openCatalogue(
@@ -1196,7 +1197,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           label: l10n.vjodTabSeries,
           icon: Icons.tv_rounded,
           section: VjodSection.series,
-          selected: _isCatalogueActive(tv: true),
+          selected: _isCatalogueActive(tv: true) || widget.activeRoute == vjodSeriesLibraryRoute,
           onTap: () => _openCatalogue(
             _libraryOfType('tvshows'),
             tv: true,

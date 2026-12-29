@@ -119,6 +119,13 @@ abstract class VodEngine {
   Future<void> dispose();
 }
 
+/// Un moteur qui sait dire que l'image joue sans son (le navigateur).
+abstract class SilentFileEngine {
+  /// Le fichier en cours joue sans son. La prochaine ouverture du même
+  /// fichier passe par une version préparée par Ma TV.
+  Stream<void> get silent;
+}
+
 // ---------------------------------------------------------------------- mpv
 class MpvVodEngine implements VodEngine {
   MpvVodEngine() {
@@ -623,7 +630,7 @@ class AetherVodEngine implements VodEngine {
 /// goes through Ma TV's relay instead: Ma TV prepares an HLS version from the
 /// requested point, which every browser plays. Positions are then shifted by
 /// where that version starts, and a jump outside it asks for a new one.
-class WebVodEngine implements VodEngine {
+class WebVodEngine implements VodEngine, SilentFileEngine {
   WebVodEngine() : _backend = HtmlVideoBackend(GetIt.instance<UserPreferences>()) {
     _subs.add(_backend.errorStream.listen((_) => _fail()));
     // The browser has no "first frame" event of its own, and an error of the
@@ -655,6 +662,18 @@ class WebVodEngine implements VodEngine {
   /// La durée du film donnée par Ma TV avec la version préparée.
   Duration _total = Duration.zero;
   bool _triedRelay = false;
+
+  final _silent = StreamController<void>.broadcast();
+  final _silence = WebSilenceWatch();
+
+  /// Safari lit ces sons lui-même, et son compteur n'est pas sûr.
+  final bool _watchSound = !detectWebPlaybackCapabilities().isSafari;
+
+  /// Le fichier que le navigateur lit sans son : Ma TV le prépare.
+  String _silentUrl = '';
+
+  /// Celui que Ma TV n'a pas pu préparer : lu sans son plutôt que pas du tout.
+  String _acceptedSilentUrl = '';
   bool _switching = false;
   int _openSeq = 0;
 
@@ -668,6 +687,16 @@ class WebVodEngine implements VodEngine {
         _errors.add(message);
       }
       _fail(message);
+      return;
+    }
+    if (_watchSound &&
+        _relayUrl == null &&
+        _fileUrl != _acceptedSilentUrl &&
+        _backend.isPlaying &&
+        _backend.videoWidth > 0 &&
+        _silence.check(_backend.position, _backend.audioDecodedBytes)) {
+      _silentUrl = _fileUrl;
+      _silent.add(null);
       return;
     }
     if (_seen || _backend.position <= Duration.zero) return;
@@ -686,8 +715,21 @@ class WebVodEngine implements VodEngine {
       unawaited(_openRelay(_fileStart));
       return;
     }
+    _relayFailed(message);
+  }
+
+  void _relayFailed(String message) {
     _failed = true;
-    _errors.add(message);
+    if (_silentUrl.isEmpty || _silentUrl != _fileUrl) {
+      _errors.add(message);
+      return;
+    }
+    _acceptedSilentUrl = _silentUrl;
+    _silentUrl = '';
+    // Sinon la réouverture repasserait par Ma TV.
+    unawaited(stopMaTvRelay(_relayUrl));
+    _relayUrl = null;
+    _errors.add('$message $webSilentRetryHint');
   }
 
   Future<void> _openRelay(Duration at) async {
@@ -707,8 +749,7 @@ class WebVodEngine implements VodEngine {
     }
     _switching = false;
     if (!source.ok) {
-      _failed = true;
-      _errors.add(source.problem ?? webPlaybackFailedMessage);
+      _relayFailed(source.problem ?? webPlaybackFailedMessage);
       return;
     }
     _relayUrl = source.url;
@@ -746,6 +787,8 @@ class WebVodEngine implements VodEngine {
   Stream<String> get errors => _errors.stream;
   @override
   Stream<void> get firstFrame => _first.stream;
+  @override
+  Stream<void> get silent => _silent.stream;
   // The browser doesn't list the file's audio and subtitle tracks.
   @override
   Stream<void> get tracksChanged => const Stream.empty();
@@ -768,7 +811,7 @@ class WebVodEngine implements VodEngine {
     _fileStart = start;
     _triedRelay = false;
     final safari = detectWebPlaybackCapabilities().isSafari;
-    if (relayed || webUsesRelayFirst(safari: safari, extension: extensionOfUrl(url))) {
+    if (relayed || url == _silentUrl || webUsesRelayFirst(safari: safari, extension: extensionOfUrl(url))) {
       return _openRelay(start);
     }
     ++_openSeq;
@@ -781,6 +824,7 @@ class WebVodEngine implements VodEngine {
     _lost = false;
     _failed = false;
     _soundOnly = 0;
+    _silence.reset(start);
     await _backend.play({'url': url, 'autoPlay': true}, startPosition: start);
   }
 
@@ -843,6 +887,7 @@ class WebVodEngine implements VodEngine {
       await s.cancel();
     }
     await _first.close();
+    await _silent.close();
     await _errors.close();
     try {
       await _backend.stop();

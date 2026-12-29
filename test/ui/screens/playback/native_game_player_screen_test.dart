@@ -1544,35 +1544,54 @@ void main() {
     try {
       gamesApi.saves[gameStateKey('game1', 'snes')] = [9, 9, 9];
       await seedPile(tester, changed: false);
+      // VJOD retient la pile un peu après avoir repris la partie, sans que rien
+      // ne le montre : sa marque, vieillie exprès, redevient récente.
+      final dir = (await tester.runAsync(GameStorage.saveDir))!.path;
+      final mark = File('$dir/game1.srm.vu');
+      final old = DateTime(2000);
+      void ageMark() => mark.setLastModifiedSync(old);
+      bool remembered() =>
+          mark.lastModifiedSync().isAfter(old) && mark.lengthSync() == 40;
+
+      ageMark();
       await openGame(tester);
-      await letDiskWork(tester);
+      await letDiskWork(tester, done: remembered);
       expect(player.loadedStates, hasLength(1));
       await saveInGame(tester, [7, 8, 9]);
 
-      Future<void> askToLoad() async {
+      // La suite elle-même, pas une durée fixe : elle ne suffit pas toujours
+      // sur une machine chargée.
+      Future<void> askToLoad(bool Function() done) async {
         player.emitMenuPressed();
         await tester.pumpAndSettle();
         await tester.tap(find.text('Charger la sauvegarde'));
-        await letDiskWork(tester);
+        await letDiskWork(tester, done: done);
+        await tester.pumpAndSettle();
       }
 
-      await askToLoad();
+      final warning = find.textContaining('peut-être plus récente');
+      bool warned() => warning.evaluate().isNotEmpty;
+
+      await askToLoad(warned);
       expect(player.loadedStates, hasLength(1));
-      expect(find.textContaining('peut-être plus récente'), findsOneWidget);
+      expect(warning, findsOneWidget);
       expect(_highlightedOverlayRowLabel(tester), 'Garder ma partie');
       await tester.tap(find.text('Garder ma partie'));
       await letDiskWork(tester);
       expect(find.text('Charger quand même'), findsNothing);
       expect(player.loadedStates, hasLength(1));
 
-      await askToLoad();
+      await askToLoad(warned);
+      ageMark();
       await tester.tap(find.text('Charger quand même'));
-      await letDiskWork(tester);
+      await letDiskWork(tester, done: remembered);
+      await tester.pumpAndSettle();
       expect(player.loadedStates, hasLength(2));
       expect(find.text('Charger quand même'), findsNothing);
 
       // La pile vient d'être remplacée : plus rien à perdre, plus de question.
-      await askToLoad();
+      await askToLoad(() => player.loadedStates.length == 3);
+      expect(warning, findsNothing);
       expect(player.loadedStates, hasLength(3));
     } finally {
       debugDefaultTargetPlatformOverride = null;
@@ -1619,8 +1638,9 @@ void main() {
       player.emitMenuPressed();
       await tester.pumpAndSettle();
       await tester.tap(find.text('Charger la sauvegarde'));
-      await letDiskWork(tester);
-      expect(find.text('Garder ma partie'), findsOneWidget);
+      final keep = find.text('Garder ma partie');
+      await letDiskWork(tester, done: () => keep.evaluate().isNotEmpty);
+      expect(keep, findsOneWidget);
       expect(player.loadedStates, hasLength(2));
     } finally {
       debugDefaultTargetPlatformOverride = null;

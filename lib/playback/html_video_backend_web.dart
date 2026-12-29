@@ -990,6 +990,23 @@ class HtmlVideoBackend extends PlayerBackend {
   /// 4 source not supported), null without an error.
   int? get mediaErrorCode => _videoElement.error?.code;
 
+  /// Le son décodé depuis l'ouverture, zéro quand le navigateur n'en lit pas,
+  /// null quand il ne le dit pas. Chrome et Edge comptent les octets ;
+  /// Firefox dit seulement s'il y a du son.
+  int? get audioDecodedBytes {
+    try {
+      if (_videoElement.has('webkitAudioDecodedByteCount')) {
+        final count = _videoElement.getProperty<JSAny?>('webkitAudioDecodedByteCount'.toJS);
+        return count.isA<JSNumber>() ? (count as JSNumber).toDartDouble.toInt() : null;
+      }
+      if (_videoElement.has('mozHasAudio')) {
+        final sound = _videoElement.getProperty<JSAny?>('mozHasAudio'.toJS);
+        return sound.isA<JSBoolean>() ? ((sound as JSBoolean).toDart ? 1 : 0) : null;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Widget buildView({BoxFit fit = BoxFit.contain}) {
     _videoElement.style.objectFit = _cssObjectFit(fit);
     return HtmlElementView(viewType: _viewType);

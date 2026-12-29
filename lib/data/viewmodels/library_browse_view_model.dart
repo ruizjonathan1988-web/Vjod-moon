@@ -895,25 +895,16 @@ class LibraryBrowseViewModel extends ChangeNotifier {
       }
     } else {
       switch (_collectionType) {
+        // Des films et des séries, jamais les collections du serveur : elles
+        // cachaient les titres et répétaient Explorer, qui a les sagas.
         case 'movies':
-          if (groupCollections) {
-            includeTypes = ['Movie', 'BoxSet'];
-            excludeTypes = null;
-            collapseBoxSets = true;
-          } else {
-            includeTypes = ['Movie'];
-            excludeTypes = ['BoxSet'];
-            collapseBoxSets = false;
-          }
+          includeTypes = ['Movie'];
+          excludeTypes = ['BoxSet'];
+          collapseBoxSets = false;
           break;
         case 'tvshows':
-          if (groupCollections) {
-            includeTypes = ['Series', 'BoxSet'];
-            collapseBoxSets = true;
-          } else {
-            includeTypes = ['Series'];
-            collapseBoxSets = false;
-          }
+          includeTypes = ['Series'];
+          collapseBoxSets = false;
           break;
         case 'playlists':
           includeTypes = ['Playlist'];
@@ -1326,6 +1317,16 @@ class LibraryBrowseViewModel extends ChangeNotifier {
     if (_sortDirection == value) return;
     _sortDirection = value;
     await _prefs.set(UserPreferences.librarySortDirection(_prefKey), value);
+    await load();
+  }
+
+  /// Un tri et son sens d'un coup : une seule relecture.
+  Future<void> setSort(LibrarySortBy by, SortDirection direction) async {
+    if (_sortBy == by && _sortDirection == direction) return;
+    _sortBy = by;
+    _sortDirection = direction;
+    await _prefs.set(UserPreferences.librarySortBy(_prefKey), by);
+    await _prefs.set(UserPreferences.librarySortDirection(_prefKey), direction);
     await load();
   }
 

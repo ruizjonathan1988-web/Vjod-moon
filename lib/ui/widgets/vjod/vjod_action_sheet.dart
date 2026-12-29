@@ -16,13 +16,16 @@ class VjodSheetAction {
 /// VJOD 5.38 : la même fiche partout (Direct, Sport, guide, enregistrements)
 /// pour un programme, un match ou un replay : un titre, une ligne, et les
 /// actions (Regarder, Enregistrer, Me prévenir, Suivre…). La première a le
-/// focus, Retour ferme. Rend l'id choisi, ou null.
+/// focus, ou celle de [current], déjà choisie ; Retour ferme. Rend l'id choisi,
+/// ou null.
 Future<String?> showVjodActionSheet(
   BuildContext context, {
   required String title,
   String subtitle = '',
   required List<VjodSheetAction> actions,
+  String? current,
 }) {
+  final start = actions.indexWhere((a) => a.id == current);
   return showModalBottomSheet<String>(
     context: context,
     useRootNavigator: true,
@@ -66,8 +69,10 @@ Future<String?> showVjodActionSheet(
                     shrinkWrap: true,
                     children: [
                       for (final (i, a) in actions.indexed)
-                        VjodFocusable(
-                          autofocus: i == 0,
+                        Semantics(
+                          selected: current == null ? null : a.id == current,
+                          child: VjodFocusable(
+                          autofocus: i == (start < 0 ? 0 : start),
                           onTap: () => Navigator.of(sheetContext).pop(a.id),
                           builder: (context, focused) => Container(
                               margin: const EdgeInsets.symmetric(vertical: 3),
@@ -98,6 +103,7 @@ Future<String?> showVjodActionSheet(
                                 ],
                               ),
                             ),
+                        ),
                         ),
                     ],
                   ),

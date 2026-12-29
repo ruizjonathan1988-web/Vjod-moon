@@ -60,6 +60,20 @@ const _replacedSmartLists = {
   'cinéma coréen & japonais',
 };
 
+final _smartMark = RegExp(r'\s*\[smart\]\s*$', caseSensitive: false);
+
+/// Le nom d'une collection, sans la marque « [Smart] » que l'extension du
+/// serveur ajoute à celles qu'elle fabrique.
+String serverCollectionName(String name) => name.replaceFirst(_smartMark, '');
+
+/// Une collection du serveur qui répète un rayon d'Explorer.
+bool repeatsExplorer(String name) {
+  final n = serverCollectionName(name).toLowerCase().trim();
+  if (_replacedSmartLists.contains(n)) return true;
+  return _smartMark.hasMatch(name) &&
+      vjodCollections.any((c) => c.title(true).toLowerCase() == n || c.title(false).toLowerCase() == n);
+}
+
 /// Names that make a server collection a palmarès: awards, top lists,
 /// classics.
 bool _isPalmares(String name) {
@@ -292,7 +306,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
       final sagas = <AggregatedItem>[];
       for (final item in all) {
         final name = item.name;
-        if (_replacedSmartLists.contains(name.toLowerCase().trim())) continue;
+        if (repeatsExplorer(name)) continue;
         (_isPalmares(name) ? palmares : sagas).add(item);
       }
       if (!mounted) return;
@@ -537,7 +551,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
                     width: gridW,
                     height: tileH * 0.7,
                     scale: s,
-                    title: item.name,
+                    title: serverCollectionName(item.name),
                     onTap: () => _openServerCollection(item),
                   ),
                 if (!expanded)

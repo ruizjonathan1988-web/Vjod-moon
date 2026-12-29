@@ -34,6 +34,7 @@ import '../../../data/services/vjod/ma_tv_reports.dart';
 import '../../../data/services/vjod/playback_trouble.dart';
 import '../../../data/services/vjod/provider_catalog_access.dart';
 import '../../../data/services/vjod/vjod_votes.dart';
+import '../../../data/services/vjod/web_iptv.dart' show webSilentFileNote;
 import '../../../data/services/web_download_helper.dart';
 import '../../../preference/seerr_preferences.dart';
 import '../../../data/services/vjod/iptv_versions.dart';
@@ -1093,6 +1094,7 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         // Picked up where it was left: the controls show « Depuis le début ».
         if (mounted && _resumedFrom != null) _showControls();
       }),
+      if (e is SilentFileEngine) (e as SilentFileEngine).silent.listen((_) => _onSilentFile()),
       e.tracksChanged.listen((_) {
         if (!mounted) return;
         setState(() {});
@@ -2245,6 +2247,21 @@ class _ProviderPlayerScreenState extends State<ProviderPlayerScreen>
         unawaited(_open());
       }
     });
+  }
+
+  /// L'image joue sans son : le même fichier rouvre au même endroit, préparé
+  /// par Ma TV.
+  void _onSilentFile() {
+    if (!mounted || _leaving || _watchDone || _error != null || _away.isAway) return;
+    // Une autre ouverture arrive déjà ; elle passera par Ma TV.
+    if (_cutTimer?.isActive ?? false) return;
+    _holdPlace();
+    vjodLogError('Lecteur IPTV : son', '${_engine.name} : fichier lu sans son → Ma TV');
+    setState(() {
+      _loading = true;
+      _versionNote = webSilentFileNote;
+    });
+    unawaited(_open());
   }
 
   void _failCut({String detail = ''}) {

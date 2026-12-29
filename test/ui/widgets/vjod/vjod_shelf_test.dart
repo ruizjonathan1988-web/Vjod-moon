@@ -286,6 +286,7 @@ void main() {
       final films = vjodFilmGrid(width, 0.8, narrow: narrow);
       final series = vjodSeriesGrid(width, 0.8, narrow: narrow);
       expect(vjodShelfFit(width, films.cell, 0).columns, narrow ? 3 : 5);
+      expect(films.frame, series.poster, reason: 'même taille d’affiche');
       expect(films.frame, lessThan(films.cell));
       expect(series.poster, lessThan(series.cell));
     }

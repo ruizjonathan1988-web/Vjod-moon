@@ -354,10 +354,14 @@ final appRouter = GoRouter(
             .map(Uri.decodeComponent)
             .toList();
         return LibraryBrowseScreen(
+          // De Films à Séries par le menu, une autre page : sans clé, l'ancienne
+          // liste resterait.
+          key: ValueKey(state.uri),
           libraryId: libraryId,
           serverId: state.uri.queryParameters['serverId'],
           includeItemTypes: includeItemTypes,
           favoritesOnly: state.uri.queryParameters['favorites'] == '1',
+          collectionType: state.uri.queryParameters['kind'],
         );
       },
       routes: [
