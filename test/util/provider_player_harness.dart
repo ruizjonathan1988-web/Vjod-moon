@@ -18,7 +18,7 @@ import 'package:moonfin/ui/screens/vjod/vod_engine.dart';
 import 'package:moonfin/ui/screensaver/screensaver_controller.dart';
 
 /// Un moteur qui ne lit rien : l'essai raconte ce qu'il ferait.
-class FakeVodEngine implements VodEngine {
+class FakeVodEngine implements VodEngine, SilentFileEngine {
   /// Ce qui a été demandé : « open … », « seek … », « pause », « stop »…
   static final log = <String>[];
   static final made = <FakeVodEngine>[];
@@ -37,6 +37,7 @@ class FakeVodEngine implements VodEngine {
   final _first = StreamController<void>.broadcast();
   final _completed = StreamController<bool>.broadcast();
   final _tracks = StreamController<void>.broadcast();
+  final _silent = StreamController<void>.broadcast();
 
   final opened = <({String url, Duration start})>[];
   bool isPlaying = false;
@@ -87,6 +88,12 @@ class FakeVodEngine implements VodEngine {
   }
 
   void tracks() => _tracks.add(null);
+
+  /// Le navigateur : l'image joue, sans son.
+  void playsSilently() => _silent.add(null);
+
+  @override
+  Stream<void> get silent => _silent.stream;
 
   @override
   String get name => 'essai';

@@ -159,6 +159,8 @@ class HtmlVideoBackend extends PlayerBackend {
 
   int? get mediaErrorCode => null;
 
+  int? get audioDecodedBytes => null;
+
   Widget buildView({BoxFit fit = BoxFit.contain}) {
     return const SizedBox.shrink();
   }

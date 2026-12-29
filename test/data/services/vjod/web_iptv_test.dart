@@ -43,6 +43,42 @@ void main() {
     });
   });
 
+  group('film lu sans son par le navigateur (AC3, E-AC3, DTS)', () {
+    Duration half(int n) => Duration(milliseconds: 500 * n);
+    // Un contrôle toutes les demi-secondes, le numéro de celui qui le dit.
+    int? toldAt(WebSilenceWatch w, List<(Duration, int?)> checks) {
+      for (var i = 0; i < checks.length; i++) {
+        if (w.check(checks[i].$1, checks[i].$2)) return i;
+      }
+      return null;
+    }
+
+    test('l\'image avance et aucun son n\'est décodé : dit en deux secondes, une fois', () {
+      final w = WebSilenceWatch()..reset();
+      expect(toldAt(w, [for (var i = 1; i <= 8; i++) (half(i), 0)]), 3);
+      expect(toldAt(w, [for (var i = 9; i <= 20; i++) (half(i), 0)]), isNull);
+      w.reset();
+      expect(toldAt(w, [for (var i = 1; i <= 8; i++) (half(i), 0)]), 3);
+    });
+
+    test('du son décodé, même un peu en retard : rien', () {
+      final w = WebSilenceWatch()..reset();
+      expect(toldAt(w, [(half(1), 0), (half(2), 0), for (var i = 3; i <= 20; i++) (half(i), 900 * i)]), isNull);
+    });
+
+    test('à l\'arrêt (pause, attente, reprise pas encore partie) : rien', () {
+      final start = const Duration(minutes: 20);
+      final w = WebSilenceWatch()..reset(start);
+      expect(toldAt(w, [for (var i = 0; i < 20; i++) (start, 0)]), isNull);
+      expect(toldAt(w, [for (var i = 1; i <= 4; i++) (start + half(i), 0)]), 3);
+    });
+
+    test('le navigateur ne le dit pas : rien', () {
+      final w = WebSilenceWatch()..reset();
+      expect(toldAt(w, [for (var i = 1; i <= 20; i++) (half(i), null)]), isNull);
+    });
+  });
+
   group('raison affichée quand le catalogue manque sur le web', () {
     test('Ma TV en HTTPS : rien à dire', () {
       expect(webCatalogBlockedReason('https://seedbox.example.com/checker'), isNull);
