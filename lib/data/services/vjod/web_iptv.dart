@@ -60,6 +60,47 @@ const webPlaybackFailedMessage =
     'ou un son AC3 / DTS). Essaie une autre version avec « Choisir le fichier », '
     'ou regarde-le sur l\'appli Android ou la TV.';
 
+/// Le navigateur montre l'image d'un film au son AC3, E-AC3 ou DTS sans rien
+/// dire : ni erreur, ni son. Seul signe, la lecture avance et aucun octet de
+/// son n'a été décodé (le réglage du volume n'y change rien).
+class WebSilenceWatch {
+  /// Contrôles (un toutes les demi-secondes) où la lecture a avancé sans son.
+  static const _checks = 4;
+
+  Duration _last = Duration.zero;
+  int _silent = 0;
+  bool _done = false;
+
+  /// Un fichier s'ouvre à [start].
+  void reset([Duration start = Duration.zero]) {
+    _last = start;
+    _silent = 0;
+    _done = false;
+  }
+
+  /// Vrai une fois, quand le fichier joue sans son. [audioBytes] : le son
+  /// décodé jusqu'ici, null quand le navigateur ne le dit pas.
+  bool check(Duration position, int? audioBytes) {
+    if (_done || audioBytes == null) return false;
+    if (audioBytes > 0) {
+      _done = true;
+      return false;
+    }
+    final moved = position > _last;
+    _last = position;
+    if (!moved || ++_silent < _checks) return false;
+    _done = true;
+    return true;
+  }
+}
+
+/// Affiché pendant que Ma TV prépare une version dont le son se lit.
+const webSilentFileNote =
+    'Ton navigateur ne lit pas le son de ce fichier : Ma TV prépare une version qui marche…';
+
+/// Ajouté quand Ma TV n'a pas pu préparer cette version.
+const webSilentRetryHint = '« Réessayer » le lit sans le son.';
+
 /// Shown when the browser can't reach Ma TV's file at all (usually Ma TV not
 /// yet updated to answer the web version).
 const webUnreachableMessage =

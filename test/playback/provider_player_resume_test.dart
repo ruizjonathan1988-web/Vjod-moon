@@ -6,6 +6,7 @@ import 'package:get_it/get_it.dart';
 import 'package:moonfin/data/services/vjod/iptv_progress.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_ad_breaks.dart';
 import 'package:moonfin/data/services/vjod/ma_tv_recordings.dart';
+import 'package:moonfin/data/services/vjod/web_iptv.dart' show webSilentFileNote;
 import 'package:moonfin/platform/pip_service.dart';
 import 'package:moonfin/ui/screens/vjod/provider_player_screen.dart';
 import 'package:moonfin/ui/screens/vjod/vod_engine.dart';
@@ -293,6 +294,25 @@ void main() {
       await tester.pump();
       expect(FakeVodEngine.log.last, 'pause');
       expect(h.screensaver.holders, isEmpty);
+      await h.leave(tester);
+    });
+
+    testWidgets('lu sans son dans le navigateur : rouvert au même endroit, en le disant', (tester) async {
+      await h.start(tester);
+      await h.open(tester, fakeFilmUrl, watch: fakeFilm);
+      engine().show(_two);
+      await tester.pump();
+      await h.play(tester, _m(40), _m(40, 10));
+      engine().playsSilently();
+      await h.settle(tester);
+      expect(engine().opened, hasLength(2));
+      expect(engine().opened.last.url, fakeFilmUrl);
+      expect(engine().opened.last.start, _m(40, 5));
+      expect(find.text(webSilentFileNote), findsOneWidget);
+
+      engine().show(_two);
+      await h.settle(tester);
+      expect(find.text(webSilentFileNote), findsNothing);
       await h.leave(tester);
     });
 
