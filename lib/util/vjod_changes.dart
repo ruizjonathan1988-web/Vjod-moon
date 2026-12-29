@@ -15,6 +15,12 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('6.3', [
+    'Films et Séries : le filtre « Sur le serveur » montre tous les titres que ton profil peut voir, avec un seul bouton pour les trier. Les affiches des films ont la même taille que celles des séries.',
+    '« Toute ma bibliothèque » prend le style des onglets Films et Séries (thèmes VJOD et Écrin, affichage classique).',
+    'Dans tes bibliothèques, les collections du serveur ne se mêlent plus aux films et aux séries.',
+    'Explorer : les collections « [Smart] » du serveur qui répètent un rayon sont cachées.',
+  ]),
   VjodRelease('6.2', [
     'Sous-titres décalés : avance ou recule jusqu’à 10 secondes à la fois. Pour un sous-titre en texte de ton serveur, ou téléchargé par Ma TV, tu peux aussi choisir la réplique que tu entends : ils se calent d’un coup.',
     'Fiche d’une série hors de ton serveur : choisis ta saison et ton épisode. Une saison présente seulement dans une autre version de tes langues est proposée aussi.',
