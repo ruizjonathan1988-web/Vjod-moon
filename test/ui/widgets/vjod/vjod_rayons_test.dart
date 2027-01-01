@@ -33,12 +33,17 @@ class _Images extends Mock implements ImageApi {}
 
 void main() {
   test('les collections « [Smart] » du serveur ne répètent pas Explorer', () {
-    expect(repeatsExplorer('Feel good [Smart]'), isTrue);
-    expect(repeatsExplorer('Feel good'), isTrue);
-    final theme = vjodCollections.first.title(true);
-    expect(repeatsExplorer('$theme [Smart]'), isTrue);
-    expect(repeatsExplorer('28… plus tard - Saga'), isFalse);
-    expect(repeatsExplorer('Ma liste [Smart]'), isFalse);
+    final mars = DateTime(2027, 3, 10);
+    expect(repeatsExplorer('Feel good [Smart]', mars), isTrue);
+    expect(repeatsExplorer('Feel good', mars), isTrue);
+    final theme = vjodCollections.firstWhere((c) => c.months.isEmpty).title(true);
+    expect(repeatsExplorer('$theme [Smart]', mars), isTrue);
+    expect(repeatsExplorer('28… plus tard - Saga', mars), isFalse);
+    expect(repeatsExplorer('Ma liste [Smart]', mars), isFalse);
+    // Hors saison, le rayon n'est pas là : la collection reste.
+    final saison = vjodCollections.firstWhere((c) => c.months.contains(10));
+    expect(repeatsExplorer('${saison.title(true)} [Smart]', mars), isFalse);
+    expect(repeatsExplorer('${saison.title(true)} [Smart]', DateTime(2027, 10, 10)), isTrue);
     expect(serverCollectionName('Ma liste [Smart]'), 'Ma liste');
   });
 

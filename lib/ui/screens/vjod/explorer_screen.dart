@@ -66,12 +66,15 @@ final _smartMark = RegExp(r'\s*\[smart\]\s*$', caseSensitive: false);
 /// serveur ajoute à celles qu'elle fabrique.
 String serverCollectionName(String name) => name.replaceFirst(_smartMark, '');
 
-/// Une collection du serveur qui répète un rayon d'Explorer.
-bool repeatsExplorer(String name) {
+/// Une collection du serveur qui répète un rayon qu'Explorer montre à la date
+/// [now] : Noël et Halloween ne remplacent la leur qu'en saison.
+bool repeatsExplorer(String name, DateTime now) {
   final n = serverCollectionName(name).toLowerCase().trim();
   if (_replacedSmartLists.contains(n)) return true;
   return _smartMark.hasMatch(name) &&
-      vjodCollections.any((c) => c.title(true).toLowerCase() == n || c.title(false).toLowerCase() == n);
+      vjodCollections.any(
+        (c) => c.inSeason(now) && (c.title(true).toLowerCase() == n || c.title(false).toLowerCase() == n),
+      );
 }
 
 /// Names that make a server collection a palmarès: awards, top lists,
@@ -306,7 +309,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
       final sagas = <AggregatedItem>[];
       for (final item in all) {
         final name = item.name;
-        if (repeatsExplorer(name)) continue;
+        if (repeatsExplorer(name, DateTime.now())) continue;
         (_isPalmares(name) ? palmares : sagas).add(item);
       }
       if (!mounted) return;

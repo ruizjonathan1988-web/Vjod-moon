@@ -411,7 +411,15 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         if (mounted && _tabScroll.hasClients) _tabScroll.jumpTo(0);
       });
     }
-    setState(() => _filter = i);
+    setState(() {
+      _filter = i;
+      // Reprise en haut : une page suffit, pas toute la longueur déjà lue. La
+      // liste gardée s'y tient aussi, pour ne pas raccourcir sous les yeux.
+      if (!again) {
+        _libraryRead = 0;
+        _library = _library?.take(ServerLibrary.pageSize).toList();
+      }
+    });
     if (i == _serverFilter && (!again || _libraryFailed)) unawaited(_loadLibrary());
     if (i == _tvFilter || i == 0) unawaited(_loadTv());
     if (i == _soonFilter) unawaited(_loadUpcoming());
@@ -1081,13 +1089,21 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
           children.add(note(const CircularProgressIndicator()));
         } else if (library.isEmpty) {
           children.add(note(Text(
-            vjodText(
-              context,
-              fr: 'Rien sur le serveur pour le moment.',
-              en: 'Nothing on the server yet.',
-              ru: 'На сервере пока ничего нет.',
-              zh: '服务器上暂无内容。',
-            ),
+            _libraryHidden > 0
+                ? vjodText(
+                    context,
+                    fr: 'Le contrôle parental cache tous les titres.',
+                    en: 'Parental controls hide every title.',
+                    ru: 'Родительский контроль скрывает все названия.',
+                    zh: '家长控制隐藏了所有内容。',
+                  )
+                : vjodText(
+                    context,
+                    fr: 'Rien sur le serveur pour le moment.',
+                    en: 'Nothing on the server yet.',
+                    ru: 'На сервере пока ничего нет.',
+                    zh: '服务器上暂无内容。',
+                  ),
             style: TextStyle(color: vjodInk.withValues(alpha: 0.6), fontSize: 16 * s),
           )));
         }
