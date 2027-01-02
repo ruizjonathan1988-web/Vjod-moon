@@ -10,6 +10,7 @@ import '../../../data/services/vjod/catalogue_availability.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
+import '../../../util/focus/key_event_utils.dart';
 import '../../../util/platform_detection.dart';
 import '../../../util/vjod_text.dart';
 import '../navigation_layout.dart';
@@ -242,6 +243,14 @@ String vjodNoteAndYear(double? note, String? year, String locale) => [
   ?year,
 ].join(' · ');
 
+/// La liste de la personne, sous le même nom partout.
+String vjodMyListName(BuildContext context) =>
+    vjodText(context, fr: 'Ma liste', en: 'My list', ru: 'Мой список', zh: '我的清单');
+
+/// Ce nom dans les menus ; les autres thèmes gardent « Favoris ».
+String vjodFavoritesName(BuildContext context) =>
+    vjodPagesDrawn ? vjodMyListName(context) : AppLocalizations.of(context).favorites;
+
 /// D'où vient un titre, quand une page les mélange.
 (String, Color) vjodAvailabilityLabel(BuildContext context, CatalogueAvailability a) {
   final l10n = AppLocalizations.of(context);
@@ -324,45 +333,95 @@ VjodShelves vjodTitleShelves(
     card: (i) {
       final t = at(i);
       final node = nodes.of(t.id);
-      void onFocusChange(bool focused) {
-        if (focused) t.onFocus?.call();
-      }
-
-      // L'affiche emporte sa sélection quand elle change de rangée.
-      final key = GlobalObjectKey(node);
-      return series
-          ? VjodShelfPoster(
-              key: key,
-              imageUrl: t.imageUrl,
-              title: t.title,
-              detail: t.detail,
-              dimmed: t.dimmed,
-              label: t.label,
-              labelColor: t.labelColor,
-              width: poster,
-              scale: s,
-              focusNode: node,
-              onTap: t.onTap,
-              onLongPress: t.onLongPress,
-              onFocusChange: onFocusChange,
-            )
-          : VjodFilmFrame(
-              key: key,
-              imageUrl: t.imageUrl,
-              title: t.title,
-              detail: t.detail,
-              dimmed: t.dimmed,
-              label: t.label,
-              labelColor: t.labelColor,
-              frameWidth: poster,
-              scale: s,
-              focusNode: node,
-              onTap: t.onTap,
-              onLongPress: t.onLongPress,
-              onFocusChange: onFocusChange,
-            );
+      return _VjodTitlePoster(
+        // L'affiche emporte sa sélection quand elle change de rangée.
+        key: GlobalObjectKey(node),
+        title: t,
+        series: series,
+        width: poster,
+        scale: s,
+        node: node,
+      );
     },
   );
+}
+
+class _VjodTitlePoster extends StatefulWidget {
+  final VjodTitle title;
+  final bool series;
+  final double width;
+  final double scale;
+  final FocusNode node;
+
+  const _VjodTitlePoster({
+    super.key,
+    required this.title,
+    required this.series,
+    required this.width,
+    required this.scale,
+    required this.node,
+  });
+
+  @override
+  State<_VjodTitlePoster> createState() => _VjodTitlePosterState();
+}
+
+class _VjodTitlePosterState extends State<_VjodTitlePoster> {
+  final _select = LongPressSelectKeyHandler();
+
+  @override
+  void dispose() {
+    _select.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) => _select.handleKeyEvent(
+    event,
+    onTap: () => widget.title.onTap(),
+    onLongPress: () => widget.title.onLongPress?.call(),
+  );
+
+  void _onFocusChange(bool focused) {
+    if (focused) widget.title.onFocus?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.title;
+    // Sans options, l'appui court agit tout de suite.
+    final onKey = t.onLongPress == null ? null : _onKey;
+    return widget.series
+        ? VjodShelfPoster(
+            imageUrl: t.imageUrl,
+            title: t.title,
+            detail: t.detail,
+            dimmed: t.dimmed,
+            label: t.label,
+            labelColor: t.labelColor,
+            width: widget.width,
+            scale: widget.scale,
+            focusNode: widget.node,
+            onTap: t.onTap,
+            onLongPress: t.onLongPress,
+            onKeyEvent: onKey,
+            onFocusChange: _onFocusChange,
+          )
+        : VjodFilmFrame(
+            imageUrl: t.imageUrl,
+            title: t.title,
+            detail: t.detail,
+            dimmed: t.dimmed,
+            label: t.label,
+            labelColor: t.labelColor,
+            frameWidth: widget.width,
+            scale: widget.scale,
+            focusNode: widget.node,
+            onTap: t.onTap,
+            onLongPress: t.onLongPress,
+            onKeyEvent: onKey,
+            onFocusChange: _onFocusChange,
+          );
+  }
 }
 
 /// Pendant la première lecture : la grille, vide, à sa vraie taille.

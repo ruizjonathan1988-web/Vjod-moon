@@ -28,6 +28,8 @@ import '../screens/web_diagnostics_screen.dart';
 import '../screens/browse/all_genres_screen.dart';
 import '../screens/browse/collection_screen.dart';
 import '../screens/browse/favorites_screen.dart';
+import '../screens/browse/my_list_screen.dart';
+import '../widgets/vjod/vjod_page.dart' show vjodPagesDrawn;
 import '../screens/game_requests/game_requests_screen.dart';
 import '../screens/sport/sport_screen.dart';
 import '../screens/seerr/en_route_screen.dart';
@@ -394,7 +396,7 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: Destinations.allFavorites,
-      builder: (context, state) => const FavoritesScreen(),
+      builder: (context, state) => vjodPagesDrawn ? const MyListScreen() : const FavoritesScreen(),
     ),
     GoRoute(
       path: Destinations.enRoute,
