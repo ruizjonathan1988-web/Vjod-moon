@@ -1,5 +1,7 @@
 // « Ma liste » : en un seul endroit, les favoris du serveur et les titres mis
 // de côté chez Seerr parce que le serveur ne les a pas.
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:server_core/server_core.dart';
 
@@ -16,6 +18,28 @@ import '../utils/blocked_ratings.dart';
 import '../utils/bounded_concurrency.dart';
 import 'seerr_discover_view_model.dart';
 
+/// Les sortes de la page, dans son ordre.
+enum MyListKind {
+  films(['Movie']),
+  series(['Series']),
+  episodes(['Season', 'Episode']),
+  collections(['BoxSet', 'Playlist']),
+  people(['Person']),
+  music(['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']),
+  others(['Book', 'AudioBook', 'Video', 'Photo', 'PhotoAlbum']);
+
+  const MyListKind(this.itemTypes);
+
+  /// Ce que le serveur appelle ainsi.
+  final List<String> itemTypes;
+}
+
+/// Seerr est réglé, mais ne répond pas.
+class SeerrSilent implements Exception {
+  @override
+  String toString() => 'Seerr ne répond pas';
+}
+
 /// Un titre de la liste : sur le serveur, chez Seerr, ou les deux.
 class MyListEntry {
   final AggregatedItem? server;
@@ -29,13 +53,10 @@ class MyListEntry {
   /// `movie` ou `tv`, pour Seerr.
   String get seerrType => wished?.mediaType == 'tv' ? 'tv' : 'movie';
 
-  FavoriteTypeFilter get type {
-    final kind = server?.type;
-    if (kind == null) return seerrType == 'tv' ? FavoriteTypeFilter.series : FavoriteTypeFilter.movie;
-    return MyListViewModel.types.firstWhere(
-      (t) => t.itemTypes!.contains(kind),
-      orElse: () => FavoriteTypeFilter.movie,
-    );
+  MyListKind get kind {
+    final type = server?.type;
+    if (type == null) return seerrType == 'tv' ? MyListKind.series : MyListKind.films;
+    return MyListKind.values.firstWhere((k) => k.itemTypes.contains(type), orElse: () => MyListKind.others);
   }
 
   String get title => server?.name ?? wished!.displayTitle;
@@ -52,10 +73,13 @@ class MyListViewModel extends ChangeNotifier {
   final UserPreferences _prefs;
   final ItemMutationRepository _mutations;
 
-  /// Seerr, ou null quand il n'y en a pas ou en mode enfant : Seerr ne dit pas
-  /// l'âge des titres.
+  /// Seerr prêt à répondre, null quand il n'y en a pas pour ce profil, ou
+  /// [SeerrSilent].
   final Future<SeerrRepository?> Function() _seerr;
   final bool Function() _hideAdult;
+
+  /// Si l'âge du titre convient. Faux tant qu'on ne le sait pas.
+  final bool Function(String seerrType, int tmdbId) _ageAllows;
 
   MyListViewModel({
     required MediaServerClient client,
@@ -63,29 +87,19 @@ class MyListViewModel extends ChangeNotifier {
     required ItemMutationRepository mutations,
     required Future<SeerrRepository?> Function() seerr,
     bool Function()? hideAdult,
+    bool Function(String seerrType, int tmdbId)? ageAllows,
   }) : _client = client,
        _prefs = prefs,
        _mutations = mutations,
        _seerr = seerr,
-       _hideAdult = hideAdult ?? (() => false) {
+       _hideAdult = hideAdult ?? (() => false),
+       _ageAllows = ageAllows ?? ((_, _) => true) {
     final saved = _prefs.get(_sortPref);
     _sort = myListSorts.contains(saved) ? saved : LibrarySortBy.name;
     userDataSync.addListener(_onUserData);
   }
 
   static final _sortPref = UserPreferences.librarySortBy('ma_liste');
-
-  static const types = [
-    FavoriteTypeFilter.movie,
-    FavoriteTypeFilter.series,
-    FavoriteTypeFilter.episode,
-    FavoriteTypeFilter.collection,
-    FavoriteTypeFilter.person,
-    FavoriteTypeFilter.musicVideo,
-    FavoriteTypeFilter.musicArtist,
-    FavoriteTypeFilter.musicAlbum,
-    FavoriteTypeFilter.audio,
-  ];
 
   static const _page = 200;
   static const _maxWishPages = 50;
@@ -121,33 +135,49 @@ class MyListViewModel extends ChangeNotifier {
   var _entries = const <MyListEntry>[];
   List<MyListEntry> get entries => _entries;
 
-  List<MyListEntry> of(FavoriteTypeFilter type) => [for (final e in _entries) if (e.type == type) e];
+  List<MyListEntry> of(MyListKind kind) => [for (final e in _entries) if (e.kind == kind) e];
 
   int _ticket = 0;
+  bool _reading = false;
 
   /// La page était sous une autre : ce qui a changé depuis arrive sans vider
-  /// l'écran. Ce qu'une source ne redonne pas reste affiché.
+  /// l'écran. Ce qu'une source ne redonne pas reste affiché, et chacune se
+  /// montre dès qu'elle a répondu.
   Future<void> load() async {
     final ticket = ++_ticket;
+    _reading = true;
     if (_entries.isEmpty) {
       _loading = true;
       notifyListeners();
     }
-    await Future.wait([_loadServer(ticket), _loadWished(ticket)]);
+    Future<void> shown(Future<void> source) async {
+      await source;
+      if (ticket == _ticket) _show();
+    }
+
+    await Future.wait([shown(_loadServer(ticket)), shown(_loadWished(ticket))]);
     if (ticket != _ticket) return;
+    _reading = false;
     _loading = false;
-    _removed = const {};
+    _show();
+    await _completeWished(ticket);
+  }
+
+  /// Ce qui filtre la liste a changé (âge d'un titre enfin connu).
+  void refilter() => _show();
+
+  void _show() {
+    if (_disposed) return;
     _rebuild();
     notifyListeners();
-    await _completeWished(ticket);
   }
 
   Future<void> _loadServer(int ticket) async {
     var failed = false;
     final lists = await Future.wait([
-      for (final type in types)
-        _favorites(type).then<List<AggregatedItem>?>((l) => l).catchError((Object e) {
-          vjodLogError('Ma liste : ${type.name}', e);
+      for (final kind in MyListKind.values)
+        _favorites(kind).then<List<AggregatedItem>?>((l) => l).catchError((Object e) {
+          vjodLogError('Ma liste : ${kind.name}', e);
           failed = true;
           return null;
         }),
@@ -157,12 +187,12 @@ class MyListViewModel extends ChangeNotifier {
     _server = [
       for (final (i, list) in lists.indexed)
         // Ce qui n'est pas revenu reste comme avant.
-        ...list ?? known.where((k) => types[i].itemTypes!.contains(k.type)),
+        ...list ?? known.where((k) => MyListKind.values[i].itemTypes.contains(k.type)),
     ];
     _serverFailed = failed;
   }
 
-  Future<List<AggregatedItem>> _favorites(FavoriteTypeFilter type) async {
+  Future<List<AggregatedItem>> _favorites(MyListKind kind) async {
     final found = <String, AggregatedItem>{};
     for (var from = 0; ; from += _page) {
       final answer = await _client.itemsApi.getItems(
@@ -172,7 +202,7 @@ class MyListViewModel extends ChangeNotifier {
         limit: _page,
         recursive: true,
         isFavorite: true,
-        includeItemTypes: type.itemTypes,
+        includeItemTypes: kind.itemTypes,
         fields: _fields,
       );
       final before = found.length;
@@ -188,12 +218,10 @@ class MyListViewModel extends ChangeNotifier {
   Future<void> _loadWished(int ticket) async {
     try {
       final seerr = await _seerr();
-      if (seerr != null) await seerr.ensureInitialized();
       if (ticket != _ticket) return;
-      if (seerr == null || !seerr.isAvailable) {
-        // Réglé sur le serveur, mais pas joignable d'ici : il manque des titres.
-        _wishedFailed = seerr?.serverReportsEnabled ?? false;
-        if (!_wishedFailed) _wished = const [];
+      if (seerr == null) {
+        _wishedFailed = false;
+        _wished = const [];
         return;
       }
       final found = <String, SeerrDiscoverItem>{};
@@ -217,26 +245,36 @@ class MyListViewModel extends ChangeNotifier {
     }
   }
 
+  /// Combien d'affiches arrivent ensemble : chacune à son tour, la page se
+  /// redessinait autant de fois.
+  static const _batch = 12;
+
   /// La liste de Seerr ne donne que des noms : l'affiche, l'année et la note se
   /// lisent titre par titre, et arrivent sur la page déjà ouverte.
   Future<void> _completeWished(int ticket) async {
     final bare = [for (final w in _wished) if (w.posterPath == null) w];
-    if (bare.isEmpty) return;
-    final seerr = await _seerr();
-    if (seerr == null || ticket != _ticket) return;
-    await mapBounded<SeerrDiscoverItem, void>(bare, 4, (item) async {
-      if (ticket != _ticket) return;
+    for (var from = 0; from < bare.length; from += _batch) {
+      final found = <SeerrDiscoverItem, SeerrDiscoverItem>{};
       try {
-        final full = await seerr.getDiscoverItem(item.mediaType == 'tv' ? 'tv' : 'movie', item.id);
-        if (ticket != _ticket) return;
-        _wished = [for (final w in _wished) identical(w, item) ? _with(item, full) : w];
-        _rebuild();
-        notifyListeners();
-      } catch (e) {
-        // Le titre reste dans la liste, sans affiche.
-        vjodLogError('Ma liste : affiche de ${item.id}', e);
+        final seerr = await _seerr();
+        if (seerr == null || ticket != _ticket) return;
+        await mapBounded<SeerrDiscoverItem, void>(bare.skip(from).take(_batch).toList(), 4, (item) async {
+          if (ticket != _ticket) return;
+          try {
+            found[item] = await seerr.getDiscoverItem(item.mediaType == 'tv' ? 'tv' : 'movie', item.id);
+          } catch (e) {
+            // Le titre reste dans la liste, sans affiche.
+            vjodLogError('Ma liste : affiche de ${item.id}', e);
+          }
+        });
+      } on SeerrSilent catch (e) {
+        vjodLogError('Ma liste : affiches', e);
+        return;
       }
-    });
+      if (ticket != _ticket) return;
+      _wished = [for (final w in _wished) _with(w, found[w])];
+      _show();
+    }
   }
 
   static SeerrDiscoverItem _with(SeerrDiscoverItem item, SeerrDiscoverItem? full) => full == null
@@ -263,7 +301,8 @@ class MyListViewModel extends ChangeNotifier {
     final hideAdult = _hideAdult();
     final byTmdb = {
       for (final w in _wished)
-        if (!hideAdult || !SeerrDiscoverViewModel.isNsfw(w)) '${w.mediaType == 'tv' ? 'tv' : 'movie'} ${w.id}': w,
+        if (!hideAdult || !SeerrDiscoverViewModel.isNsfw(w))
+          if (w.mediaType == 'tv' ? 'tv' : 'movie' case final type when _ageAllows(type, w.id)) '$type ${w.id}': w,
     };
     final all = <MyListEntry>[
       for (final item in _server)
@@ -278,7 +317,9 @@ class MyListViewModel extends ChangeNotifier {
         ),
       for (final w in byTmdb.values) MyListEntry(wished: w),
     ].where((e) => !_removed.contains(e.id)).toList();
-    int byName(MyListEntry a, MyListEntry b) => _key(a).compareTo(_key(b));
+    // Calculée une fois par titre, pas à chaque comparaison.
+    final names = {for (final e in all) e: foldAccents(e.server?.sortName ?? e.title).toLowerCase()};
+    int byName(MyListEntry a, MyListEntry b) => names[a]!.compareTo(names[b]!);
     all.sort((a, b) {
       final first = switch (_sort) {
         LibrarySortBy.communityRating => (b.note ?? 0).compareTo(a.note ?? 0),
@@ -289,8 +330,6 @@ class MyListViewModel extends ChangeNotifier {
     });
     _entries = all;
   }
-
-  static String _key(MyListEntry e) => foldAccents(e.server?.sortName ?? e.title).toLowerCase();
 
   /// Retire un titre, des deux côtés s'il y est deux fois. Vrai quand c'est
   /// fait ; sinon il revient à sa place.
@@ -315,8 +354,9 @@ class MyListViewModel extends ChangeNotifier {
       return false;
     } finally {
       _removed = {..._removed}..remove(entry.id);
-      _rebuild();
-      if (!_disposed) notifyListeners();
+      _show();
+      // Une lecture partie avant le retrait le ramènerait : elle recommence.
+      if (_reading && !_disposed) unawaited(load());
     }
   }
 

@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin/data/repositories/item_mutation_repository.dart';
 import 'package:moonfin/data/repositories/seerr_repository.dart';
+import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/seerr/for_you_service.dart';
 import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/data/services/user_data_sync.dart';
@@ -17,6 +18,7 @@ import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/navigation/route_lifecycle_observer.dart';
 import 'package:moonfin/ui/screens/browse/my_list_screen.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_shelf.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_widgets.dart';
 import 'package:moonfin/util/platform_detection.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 import 'package:server_core/server_core.dart';
@@ -26,6 +28,9 @@ import '../../widgets/bottom_nav/bottom_nav_fakes.dart';
 class _Items extends Fake implements ItemsApi {
   bool down = false;
   int asked = 0;
+
+  /// Les réponses, déjà décidées, attendent.
+  Completer<void>? held;
   List<Map<String, dynamic>> favorites = [
     _item('f1', 'Movie', 'Zorro', tmdb: '11', year: 2001, note: 6),
     _item('f2', 'Movie', 'Été brûlant', year: 2024, note: 9),
@@ -37,14 +42,13 @@ class _Items extends Fake implements ItemsApi {
     if (call.memberName != #getItems) return super.noSuchMethod(call);
     asked++;
     if (down) return Future<Map<String, dynamic>>.error(StateError('coupure'));
+    final held = this.held;
     final types = call.namedArguments[#includeItemTypes] as List<String>;
     final from = call.namedArguments[#startIndex] as int;
     final limit = call.namedArguments[#limit] as int;
     final all = [for (final f in favorites) if (types.contains(f['Type'])) f];
-    return Future<Map<String, dynamic>>.value({
-      'TotalRecordCount': all.length,
-      'Items': all.skip(from).take(limit).toList(),
-    });
+    final answer = {'TotalRecordCount': all.length, 'Items': all.skip(from).take(limit).toList()};
+    return held == null ? Future<Map<String, dynamic>>.value(answer) : held.future.then((_) => answer);
   }
 }
 
@@ -60,13 +64,23 @@ Map<String, dynamic> _item(String id, String type, String name, {String? tmdb, i
 
 class _UserLibrary extends Fake implements UserLibraryApi {
   final removed = <String>[];
+  void Function(String id)? onRemoved;
   bool down = false;
 
   @override
   Future<void> unmarkFavorite(String itemId) async {
     if (down) throw StateError('coupure');
     removed.add(itemId);
+    onRemoved?.call(itemId);
   }
+}
+
+class _Plugin extends Fake with ChangeNotifier implements PluginSyncService {
+  @override
+  bool get pluginAvailable => false;
+
+  @override
+  bool get seerrAvailable => true;
 }
 
 class _Images extends Fake implements ImageApi {}
@@ -87,6 +101,9 @@ class _Client extends Fake implements MediaServerClient {
 class _Seerr extends Fake implements SeerrRepository {
   bool down = false;
   bool refuses = false;
+
+  /// Le serveur dit que Seerr est réglé : une panne de Seerr le tait.
+  bool enabled = false;
   final removed = <String>[];
   List<SeerrDiscoverItem> wished = const [
     SeerrDiscoverItem(id: 50, mediaType: 'movie', title: 'Comète'),
@@ -104,18 +121,23 @@ class _Seerr extends Fake implements SeerrRepository {
   bool get isAvailable => !down;
 
   @override
-  bool get serverReportsEnabled => true;
+  bool get serverReportsEnabled => enabled;
 
   @override
   Future<void> ensureInitialized({bool force = false}) async {}
 
   /// Deux par page.
   @override
-  Future<SeerrDiscoverPage> getWatchlist({int page = 1}) async => SeerrDiscoverPage(
-    page: page,
-    totalPages: (wished.length / 2).ceil(),
-    results: wished.skip((page - 1) * 2).take(2).toList(),
-  );
+  Future<SeerrDiscoverPage> getWatchlist({int page = 1}) async {
+    await held?.future;
+    return SeerrDiscoverPage(
+      page: page,
+      totalPages: (wished.length / 2).ceil(),
+      results: wished.skip((page - 1) * 2).take(2).toList(),
+    );
+  }
+
+  Completer<void>? held;
 
   @override
   Future<SeerrDiscoverItem> getDiscoverItem(String mediaType, int tmdbId) async => SeerrDiscoverItem(
@@ -155,7 +177,9 @@ void main() {
     ForYouService.instance.reset();
     client = _Client();
     seerr = _Seerr();
+    GetIt.instance.unregister<PluginSyncService>();
     GetIt.instance
+      ..registerSingleton<PluginSyncService>(_Plugin())
       ..registerLazySingletonAsync<SeerrRepository>(() async => seerr)
       ..registerSingleton<MediaServerClient>(client)
       ..registerSingleton<ItemMutationRepository>(ItemMutationRepository(client));
@@ -192,7 +216,7 @@ void main() {
       locale: Locale(language),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      navigatorObservers: [routeLifecycleObserver],
+      navigatorObservers: [routeLifecycleObserver, pageRouteLifecycleObserver],
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)),
         child: child!,
@@ -257,6 +281,64 @@ void main() {
     expect(seerr.removed, ['movie 11']);
     expect(client.userLibraryApi.removed, ['f1']);
     expect(films(tester), ['Comète', 'Été brûlant']);
+  });
+
+  testWidgets('une lecture partie avant le retrait ne ramène pas le titre', (tester) async {
+    await open(tester);
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+    unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const SizedBox())));
+    await settle(tester);
+    final held = client.itemsApi.held = Completer<void>();
+    navigator.pop();
+    await settle(tester);
+    client.userLibraryApi.onRemoved = (id) => client.itemsApi
+      ..held = null
+      ..favorites = [for (final f in client.itemsApi.favorites) if (f['Id'] != id) f];
+    await removeFromMenu(tester, 'Zorro');
+    held.complete();
+    await settle(tester);
+    expect(films(tester), ['Comète', 'Été brûlant']);
+  });
+
+  testWidgets('profil pas connecté à Seerr : ce n’est pas une panne', (tester) async {
+    seerr
+      ..down = true
+      ..enabled = true;
+    await open(tester);
+    expect(films(tester), ['Été brûlant', 'Zorro']);
+    expect(find.textContaining('Seerr'), findsNothing);
+  });
+
+  testWidgets('Seerr muet et aucun favori : une panne, pas une liste vide', (tester) async {
+    seerr.down = true;
+    client.itemsApi.favorites = [];
+    await open(tester);
+    expect(find.text('TA LISTE NE S’OUVRE PAS'), findsOneWidget);
+  });
+
+  testWidgets('les favoris n’attendent pas Seerr', (tester) async {
+    seerr.held = Completer<void>();
+    await open(tester);
+    expect(films(tester), ['Été brûlant', 'Zorro']);
+    seerr.held!.complete();
+    await settle(tester);
+    expect(films(tester), contains('Comète'));
+  });
+
+  testWidgets('la dernière série retirée : la première affiche prend la main, en haut', (tester) async {
+    tele();
+    seerr.wished = const [];
+    client.itemsApi.favorites = [
+      _item('s1', 'Series', 'Brumes'),
+      _item('a1', 'Audio', 'AAA'),
+      for (var i = 10; i < 60; i++) _item('m$i', 'Movie', 'Film $i'),
+    ];
+    await open(tester, size: const Size(1150, 647));
+    await tester.tap(find.descendant(of: find.byType(VjodSegmented), matching: find.text('Séries')));
+    await settle(tester);
+    await removeFromMenu(tester, 'Brumes');
+    expect(focused(), 'vjod_poster serveur m10');
+    expect(find.text('Film 10').hitTestable(), findsOneWidget);
   });
 
   testWidgets('retrait refusé : le titre revient, et on le dit', (tester) async {

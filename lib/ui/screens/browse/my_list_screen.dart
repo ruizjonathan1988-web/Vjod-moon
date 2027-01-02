@@ -9,8 +9,11 @@ import '../../../data/models/aggregated_item.dart';
 import '../../../data/repositories/item_mutation_repository.dart';
 import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/for_you_service.dart';
+import '../../../data/services/plugin_sync_service.dart';
+import '../../../data/services/seerr/seerr_age_gate.dart';
 import '../../../data/services/vjod/catalogue_availability.dart';
 import '../../../data/services/vjod/xtream_catalog.dart' show XtreamCatalog;
+import '../../../data/utils/blocked_ratings.dart';
 import '../../../data/viewmodels/my_list_view_model.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../preference/preference_constants.dart';
@@ -20,9 +23,7 @@ import '../../../util/platform_detection.dart';
 import '../../../util/vjod_text.dart';
 import '../../navigation/destinations.dart';
 import '../../navigation/route_lifecycle_observer.dart';
-import '../../util/favorite_label.dart';
 import '../../widgets/bottom_nav/bottom_navbar.dart';
-import '../../widgets/focus/context_menu_sheet.dart';
 import '../../widgets/focus/request_initial_focus.dart';
 import '../../widgets/quick_return_wrapper.dart';
 import '../../widgets/vjod/provider_play.dart';
@@ -50,10 +51,10 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
   final _scroll = ScrollController();
   final _backNode = FocusNode(debugLabel: 'my_list_back');
   final _posters = VjodPosterNodes();
-  ModalRoute<dynamic>? _route;
+  PageRoute<dynamic>? _route;
 
   /// La sorte choisie, ou null pour tout voir.
-  FavoriteTypeFilter? _only;
+  MyListKind? _only;
 
   @override
   void initState() {
@@ -64,12 +65,11 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
       client: getIt<MediaServerClient>(),
       prefs: prefs,
       mutations: getIt<ItemMutationRepository>(),
-      // Seerr ne dit pas l'âge des titres : rien de lui en mode enfant.
-      seerr: () async => prefs.get(UserPreferences.kidsModeEnabled) || !getIt.isRegistered<SeerrRepository>()
-          ? null
-          : await getIt.getAsync<SeerrRepository>(),
+      seerr: _connectSeerr,
       hideAdult: () => !getIt.isRegistered<SeerrPreferences>() || getIt<SeerrPreferences>().blockNsfw,
+      ageAllows: (type, id) => _ageGate?.allows(type, id) ?? !activeParentalFilter.isActive,
     )..addListener(_onChanged);
+    _ageGate?.addListener(_vm.refilter);
     XtreamCatalog.loaded.addListener(_onChanged);
     ForYouService.instance.requestedChanges.addListener(_onChanged);
     unawaited(_vm.load());
@@ -79,10 +79,10 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final route = ModalRoute.of(context);
-    if (route == null || route == _route) return;
-    if (_route != null) routeLifecycleObserver.unsubscribe(this);
+    if (route is! PageRoute<dynamic> || route == _route) return;
+    if (_route != null) pageRouteLifecycleObserver.unsubscribe(this);
     _route = route;
-    routeLifecycleObserver.subscribe(this, route);
+    pageRouteLifecycleObserver.subscribe(this, route);
   }
 
   /// De retour d'une fiche, où « Ma liste » a pu changer.
@@ -91,9 +91,10 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
 
   @override
   void dispose() {
-    routeLifecycleObserver.unsubscribe(this);
+    pageRouteLifecycleObserver.unsubscribe(this);
     XtreamCatalog.loaded.removeListener(_onChanged);
     ForYouService.instance.requestedChanges.removeListener(_onChanged);
+    _ageGate?.removeListener(_vm.refilter);
     _vm
       ..removeListener(_onChanged)
       ..dispose();
@@ -101,6 +102,23 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
     _backNode.dispose();
     _posters.dispose();
     super.dispose();
+  }
+
+  final SeerrAgeGate? _ageGate = GetIt.instance.isRegistered<SeerrAgeGate>() ? GetIt.instance<SeerrAgeGate>() : null;
+
+  bool get _kids => GetIt.instance<UserPreferences>().get(UserPreferences.kidsModeEnabled);
+
+  Future<SeerrRepository?> _connectSeerr() async {
+    final getIt = GetIt.instance;
+    // Seerr ne dit pas l'âge des titres : rien de lui en mode enfant.
+    if (_kids || !getIt.isRegistered<SeerrRepository>()) return null;
+    final seerr = await getIt.getAsync<SeerrRepository>();
+    await seerr.ensureInitialized();
+    if (seerr.isAvailable) return seerr;
+    // Un serveur sans Seerr, ou un profil qui n'y est pas connecté : ce n'est
+    // pas une panne.
+    if (seerr.serverReportsEnabled || !getIt<PluginSyncService>().seerrAvailable) return null;
+    throw SeerrSilent();
   }
 
   void _onChanged() {
@@ -120,7 +138,7 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
       activeRoute: Destinations.allFavorites,
       glow: const Positioned.fill(child: VjodSectionGlow(VjodSection.accueil)),
       builder: (context) {
-        final present = [for (final type in MyListViewModel.types) if (_vm.of(type).isNotEmpty) type];
+        final present = [for (final kind in MyListKind.values) if (_vm.of(kind).isNotEmpty) kind];
         // Le dernier titre d'une sorte retiré, on revoit tout.
         final only = present.contains(_only) ? _only : null;
         final shown = only == null ? present : [only];
@@ -144,8 +162,8 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
 
   Widget _header(
     BuildContext context,
-    List<FavoriteTypeFilter> present,
-    FavoriteTypeFilter? only, {
+    List<MyListKind> present,
+    MyListKind? only, {
     double? side,
   }) {
     final l10n = AppLocalizations.of(context);
@@ -181,10 +199,14 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
     );
   }
 
-  String _name(FavoriteTypeFilter type, AppLocalizations l10n) => switch (type) {
-    FavoriteTypeFilter.movie => l10n.vjodTabMovies,
-    FavoriteTypeFilter.series => l10n.vjodTabSeries,
-    _ => favoriteTypeLabel(type, l10n),
+  String _name(MyListKind kind, AppLocalizations l10n) => switch (kind) {
+    MyListKind.films => l10n.vjodTabMovies,
+    MyListKind.series => l10n.vjodTabSeries,
+    MyListKind.episodes => l10n.episodes,
+    MyListKind.collections => l10n.collections,
+    MyListKind.people => l10n.people,
+    MyListKind.music => l10n.music,
+    MyListKind.others => vjodText(context, fr: 'Autres', en: 'Others', ru: 'Другое', zh: '其他'),
   };
 
   String _sortName(BuildContext context, LibrarySortBy sort) => switch (sort) {
@@ -236,14 +258,23 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
     return VjodEmpty(
       art: VjodEmptyArt.film,
       title: vjodText(context, fr: 'Ta liste est vide', en: 'Your list is empty', ru: 'Список пуст', zh: '清单为空'),
-      message: vjodText(
+      message: _kids
+          ? vjodText(
+              context,
+              fr: 'Sur la fiche d’un film ou d’une série, appuie sur « Ma liste » : tu le retrouveras ici.',
+              en: 'On the page of a film or series, press “My list”: you will find it here.',
+              ru: 'На странице фильма или сериала нажми «Мой список»: он появится здесь.',
+              zh: '在影片或剧集页面点按“我的清单”，就会出现在这里。',
+            )
+          : vjodText(
         context,
         fr: 'Sur la fiche d’un film ou d’une série, appuie sur « Ma liste » : tu le retrouveras ici, même s’il n’est pas encore sur le serveur.',
         en: 'On the page of a film or series, press “My list”: you will find it here, even if the server doesn’t have it yet.',
         ru: 'На странице фильма или сериала нажми «Мой список»: он появится здесь, даже если его ещё нет на сервере.',
         zh: '在影片或剧集页面点按“我的清单”，即使服务器上还没有，也会出现在这里。',
       ),
-      action: vjodText(context, fr: 'Voir les films', en: 'See films', ru: 'Смотреть фильмы', zh: '查看电影'),
+      // Le catalogue est fermé en mode enfant.
+      action: _kids ? null : vjodText(context, fr: 'Voir les films', en: 'See films', ru: 'Смотреть фильмы', zh: '查看电影'),
       onAction: () => context.navigateTopLevel(Destinations.catalogueFor(tv: false)),
       scale: s,
     );
@@ -274,7 +305,7 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
           zh: '缺少服务器上没有的内容：Seerr 没有响应。',
         );
 
-  Widget _list(BuildContext context, List<FavoriteTypeFilter> shown, {Widget? header}) {
+  Widget _list(BuildContext context, List<MyListKind> shown, {Widget? header}) {
     final l10n = AppLocalizations.of(context);
     final (scale: s, :side, narrow: _) = vjodPageMetrics(context);
     return LayoutBuilder(
@@ -312,11 +343,11 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
     );
   }
 
-  Widget _shelves(BuildContext context, List<MyListEntry> list, FavoriteTypeFilter type, double room) =>
+  Widget _shelves(BuildContext context, List<MyListEntry> list, MyListKind type, double room) =>
       vjodTitleShelves(
         context,
         room: room,
-        series: type == FavoriteTypeFilter.series,
+        series: type == MyListKind.series,
         nodes: _posters,
         count: list.length,
         at: (i) => _title(context, list[i]),
@@ -325,7 +356,7 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
   VjodTitle _title(BuildContext context, MyListEntry entry) {
     final server = entry.server;
     final wished = entry.wished;
-    final movieOrSeries = entry.type == FavoriteTypeFilter.movie || entry.type == FavoriteTypeFilter.series;
+    final movieOrSeries = entry.kind == MyListKind.films || entry.kind == MyListKind.series;
     final availability = server != null
         ? CatalogueAvailability.server
         : catalogueAvailability(
@@ -334,7 +365,7 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
             askedHere: ForYouService.instance.isRequested(entry.seerrType, wished.id),
           );
     final (label, color) = vjodAvailabilityLabel(context, availability);
-    final episode = server?.type == 'Episode' ? server : null;
+    final episode = server?.type == 'Episode' || server?.type == 'Season' ? server : null;
     return VjodTitle(
       id: entry.id,
       imageUrl: server != null
@@ -345,7 +376,11 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
       title: episode?.seriesName ?? entry.title,
       // Un épisode dit lequel ; un acteur ou un album, rien de plus.
       detail: episode != null ? _episodeDetail(context, episode) : '',
-      label: movieOrSeries ? label : null,
+      label: !movieOrSeries
+          ? null
+          : server?.isPlayed ?? false
+          ? '$label · ${vjodText(context, fr: 'vu', en: 'watched', ru: 'просмотрено', zh: '已看')}'
+          : label,
       labelColor: color,
       dimmed: catalogueFilterKeeps(3, availability),
       onTap: () => _open(entry),
@@ -354,14 +389,16 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
   }
 
   String _episodeDetail(BuildContext context, AggregatedItem episode) => [
-    if (episode.parentIndexNumber case final season?) 'S$season',
-    if (episode.indexNumber case final number?) 'É$number',
+    if (episode.type == 'Episode') ...[
+      if (episode.parentIndexNumber case final season?) 'S$season',
+      if (episode.indexNumber case final number?) 'É$number',
+    ],
     episode.name,
   ].join(' · ');
 
   String? _serverImage(AggregatedItem item) {
     final api = GetIt.instance<MediaServerClient>().imageApi;
-    if (item.type == 'Episode') {
+    if (item.type == 'Episode' || (item.type == 'Season' && item.primaryImageTag == null)) {
       final series = item.seriesId;
       final tag = item.seriesPrimaryImageTag;
       if (series != null && tag != null) return api.getPrimaryImageUrl(series, maxWidth: 400, tag: tag);
@@ -401,8 +438,6 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
           Icons.playlist_remove_rounded,
           vjodText(context, fr: 'Retirer de ma liste', en: 'Remove from my list', ru: 'Убрать из моего списка', zh: '从我的清单移除'),
         ),
-        if (entry.server != null)
-          VjodSheetAction('more', Icons.more_horiz_rounded, AppLocalizations.of(context).more),
       ],
     );
     if (!mounted) return;
@@ -411,17 +446,20 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
         _open(entry);
       case 'remove':
         await _remove(entry);
-      case 'more':
-        await showContextMenu(context, entry.server!, onChanged: () => unawaited(_vm.load()));
     }
   }
 
   Future<void> _remove(MyListEntry entry) async {
-    final list = _vm.of(entry.type);
+    final list = _vm.of(entry.kind);
     final at = list.indexWhere((e) => e.id == entry.id);
-    // La télécommande passe à l'affiche voisine.
-    final next = list.length < 2
-        ? _vm.entries.where((e) => e.id != entry.id).firstOrNull
+    // La télécommande passe à l'affiche voisine ; la dernière d'une sorte
+    // rend la main à la première de la page, remontée en haut.
+    final last = list.length < 2;
+    final next = last
+        ? [
+            for (final kind in MyListKind.values)
+              if (kind != entry.kind) ..._vm.of(kind),
+          ].firstOrNull
         : list[at + 1 < list.length ? at + 1 : at - 1];
     final messenger = ScaffoldMessenger.maybeOf(context);
     final failed = vjodText(
@@ -432,6 +470,7 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
       zh: '“${entry.title}”仍在清单中：服务器没有响应。',
     );
     final removal = _vm.remove(entry);
+    if (last && _scroll.hasClients) _scroll.jumpTo(0);
     if (PlatformDetection.isTV) (next == null ? _backNode : _posters.of(next.id)).requestFocus();
     if (!await removal) messenger?.showSnackBar(SnackBar(content: Text(failed)));
   }
