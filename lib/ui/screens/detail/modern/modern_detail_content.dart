@@ -98,6 +98,7 @@ import '../../../widgets/seerr/seerr_item_status.dart';
 import '../../../widgets/seerr/seerr_status_pill.dart';
 import '../../../widgets/seerr/seerr_stats_card.dart';
 import '../../../widgets/seerr_icons.dart';
+import '../../../widgets/vjod/vjod_episode_row.dart';
 import '../../../widgets/vjod/vjod_widgets.dart';
 import '../../../widgets/vjod/vjod_source_color.dart';
 import '../../../widgets/vjod/vjod_sources_panel.dart' show VjodFicheGlow;
@@ -6093,7 +6094,6 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
   /// "✓ Seen" when watched, a progress line, its title and what is left.
   Widget _vjodEpisode(
     AggregatedItem ep, {
-    FocusNode? focusNode,
     List<AggregatedItem> queue = const [],
   }) {
     final l10n = AppLocalizations.of(context);
@@ -6131,7 +6131,6 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
           }
           return KeyEventResult.ignored;
         },
-        focusNode: focusNode,
         // VJOD 5.43 : un épisode se lance d'un seul appui (là où il s'était
         // arrêté), la saison suit ; la fiche de l'épisode ne servait qu'à
         // appuyer une deuxième fois sur « Reprendre ».
@@ -6357,7 +6356,10 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     final asked = track?.requestedSeasons ?? const <int>{};
     final shown = groups[current]!;
     final nextUpId = iptvNext?.id ?? _vm.nextUp?.id;
-    final focusIndex = shown.indexWhere((e) => e.id == nextUpId);
+    // « À suivre » manque quand le serveur ne l'a pas donné, ou qu'on regarde
+    // une autre saison : là où cette saison-ci s'est arrêtée.
+    final hereId = shown.any((e) => e.id == nextUpId) ? nextUpId : iptvNextEpisode(shown)?.id;
+    final here = shown.indexWhere((e) => e.id == hereId);
     // « Prêt pour la nouvelle saison » : seulement avec les épisodes du
     // serveur, dont les résumés et les « vu » sont sûrs.
     final recap = _vm.isSeerrOnly || _vm.iptvSeries != null
@@ -6439,16 +6441,11 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
             ),
         ]),
         SizedBox(height: 18 * _vjodU),
-        _vjodRow([
-          for (final (i, e) in shown.indexed)
-            _vjodEpisode(
-              e,
-              queue: shown,
-              focusNode: i == (focusIndex < 0 ? -1 : focusIndex)
-                  ? _vjodEpisodeFocus
-                  : null,
-            ),
-        ]),
+        VjodEpisodeRow(
+          key: ValueKey(('episodes', _vm.iptvSeries != null, current)),
+          start: here < 0 ? 0 : here,
+          children: [for (final e in shown) _vjodEpisode(e, queue: shown)],
+        ),
       ],
     );
   }
@@ -6537,8 +6534,6 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
         if (e.parentIndexNumber == recap.season) e,
     ]);
   }
-
-  final FocusNode _vjodEpisodeFocus = FocusNode(debugLabel: 'vjodEpisode');
 
   /// What sits under the buttons in the mock-up, in place of the tabs.
   Widget _vjodBelowSections(BuildContext context, AggregatedItem item) {
