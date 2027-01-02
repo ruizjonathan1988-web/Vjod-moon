@@ -19,6 +19,8 @@ import '../add_to_playlist_dialog.dart';
 import '../adaptive/adaptive_dialog.dart';
 import '../change_artwork_dialog.dart';
 import '../identify_dialog.dart';
+import '../../../util/vjod_text.dart';
+import '../vjod/vjod_page.dart' show vjodPagesDrawn;
 import '../overlay_sheet.dart';
 
 class ItemContextAction {
@@ -201,7 +203,11 @@ List<ItemContextAction> contextActionsFor(
 
     actions.add(ItemContextAction(
       icon: item.isFavorite ? Icons.favorite : Icons.favorite_border,
-      label: item.isFavorite
+      label: vjodPagesDrawn
+          ? item.isFavorite
+                ? vjodText(context, fr: 'Retirer de ma liste', en: 'Remove from my list', ru: 'Убрать из моего списка', zh: '从我的清单移除')
+                : vjodText(context, fr: 'Ajouter à ma liste', en: 'Add to my list', ru: 'Добавить в мой список', zh: '加入我的清单')
+          : item.isFavorite
           ? l10n.contextMenuRemoveFromFavorites
           : l10n.contextMenuAddToFavorites,
       onSelect: () async {

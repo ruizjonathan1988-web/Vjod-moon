@@ -74,6 +74,7 @@ import '../../util/focus/dpad_keys.dart';
 import '../../util/focus/input_mode_tracker.dart';
 import '../navigation/app_router.dart';
 import 'adaptive/sf_symbol.dart';
+import 'vjod/vjod_page.dart' show vjodFavoritesName, vjodPagesDrawn;
 import 'vjod/vjod_widgets.dart';
 import 'vjod/vjod_phone_tabs.dart';
 import 'vjod/vjod_section.dart';
@@ -1559,7 +1560,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
               ? [
                   // Simple mode: the few things worth having, and what the
                   // hidden tabs held (the requests on their way, what comes).
-                  entry(Icons.favorite_border_rounded, l10n.favorites,
+                  entry(vjodPagesDrawn ? Icons.checklist_rounded : Icons.favorite_border_rounded, vjodFavoritesName(context),
                       () => go(Destinations.allFavorites)),
                   if (seerr)
                     entry(Icons.downloading_rounded, l10n.enRouteTitle,
@@ -1588,7 +1589,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
             if (!kids)
               entry(Icons.theater_comedy_outlined, l10n.genres,
                   () => go(Destinations.allGenres)),
-            entry(Icons.favorite_border_rounded, l10n.favorites,
+            entry(vjodPagesDrawn ? Icons.checklist_rounded : Icons.favorite_border_rounded, vjodFavoritesName(context),
                 () => go(Destinations.allFavorites)),
             // « Découvrir » is gone: Films, Séries and Explorer show the
             // whole catalogue now.
@@ -1987,7 +1988,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
                     key: const ValueKey('toolbar_favorites'),
                     forceExpanded: alwaysExpanded,
                     icon: Icons.favorite_rounded,
-                    label: l10n.favorites,
+                    label: vjodFavoritesName(context),
                     baseColor: nextNavColor(),
                     onPressed: () {
                       if (_isActive(Destinations.allFavorites)) return;

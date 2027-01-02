@@ -7565,14 +7565,21 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
           // VJOD has one list: the favourites for what the library holds,
           // Seerr's watchlist for the rest, under the same name.
           label: _DetailActionButtonState._vjodButtons
-              ? (item.isFavorite ? 'Dans ma liste' : 'Ma liste')
+              ? (item.isFavorite || onWatchlist ? 'Dans ma liste' : 'Ma liste')
               : (item.isFavorite ? l10n.favorited : l10n.favorite),
           // VJOD's "+" adds to the list, as in the mock-up.
           icon: _DetailActionButtonState._vjodButtons
-              ? (item.isFavorite ? Icons.check_rounded : Icons.add_rounded)
+              ? (item.isFavorite || onWatchlist ? Icons.check_rounded : Icons.add_rounded)
               : Icons.favorite,
-          onPressed: viewModel.toggleFavorite,
-          isActive: item.isFavorite,
+          // Mis de côté chez Seerr avant d'arriver sur le serveur : il sort des
+          // deux listes d'un seul appui.
+          onPressed: _DetailActionButtonState._vjodButtons && onWatchlist
+              ? () {
+                  seerr?.toggleWatchlist();
+                  if (item.isFavorite) viewModel.toggleFavorite();
+                }
+              : viewModel.toggleFavorite,
+          isActive: item.isFavorite || (_DetailActionButtonState._vjodButtons && onWatchlist),
           activeColor: const Color(0xFFFF4757),
         ),
       if (_ratableItemTypes.contains(item.type) &&

@@ -12,9 +12,11 @@ import '../../screens/downloads/downloads_panel.dart';
 import '../../screens/syncplay/syncplay_screen.dart';
 import '../adaptive/sf_symbol.dart';
 import '../remote_control_dialog.dart';
+import '../../../util/vjod_text.dart';
 import '../seerr_icons.dart';
 import '../shuffle_overlay.dart';
 import '../user_menu_dialog.dart';
+import '../vjod/vjod_page.dart' show vjodPagesDrawn;
 import 'bottom_nav_model.dart';
 import 'bottom_nav_tab.dart';
 
@@ -22,7 +24,9 @@ String bottomNavTabLabel(AppLocalizations l10n, BottomNavTab tab) =>
     switch (tab) {
       BottomNavTab.search => l10n.search,
       BottomNavTab.libraries => l10n.libraries,
-      BottomNavTab.favorites => l10n.favorites,
+      BottomNavTab.favorites => vjodPagesDrawn
+          ? vjodTextNow(fr: 'Ma liste', en: 'My list', ru: 'Мой список', zh: '我的清单')
+          : l10n.favorites,
       BottomNavTab.genres => l10n.genres,
       BottomNavTab.liveTv => l10n.liveTv,
       BottomNavTab.discover => GetIt.instance.isRegistered<SeerrPreferences>()

@@ -202,7 +202,7 @@ void main() {
 
   final opened = <String>[];
 
-  Future<void> open(WidgetTester tester, {int rights = SeerrPermission.request, SeerrMediaInfo? info}) async {
+  Future<void> open(WidgetTester tester, {int rights = SeerrPermission.request, SeerrMediaInfo? info, bool wished = false}) async {
     opened.clear();
     when(() => repo.ensureInitialized()).thenAnswer((_) async {});
     when(() => repo.getPublicSettings()).thenAnswer((_) async => const {});
@@ -215,7 +215,7 @@ void main() {
       numberOfSeasons: 3,
       mediaInfo: info,
     );
-    when(() => repo.getTvDetailsWithWatchlist(42)).thenAnswer((_) async => (details, false));
+    when(() => repo.getTvDetailsWithWatchlist(42)).thenAnswer((_) async => (details, wished));
     when(() => repo.getTvDetails(42)).thenAnswer((_) async => details);
     seerr = SeerrMediaDetailViewModel(repo, GetIt.instance<SeerrPreferences>());
     await seerr.load('42', 'tv');
@@ -306,6 +306,16 @@ void main() {
     expect(find.text('Limite de demandes atteinte'), findsOneWidget);
     await tester.pump(const Duration(seconds: 10));
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('mise de côté avant d’arriver sur le serveur : elle est dans la liste, et en sort', (tester) async {
+    when(() => repo.removeFromWatchlist(tmdbId: 42, mediaType: 'tv')).thenAnswer((_) async {});
+    await open(tester, wished: true);
+    await press(tester, find.text('Dans ma liste'));
+    verify(() => repo.removeFromWatchlist(tmdbId: 42, mediaType: 'tv')).called(1);
+    verifyNever(() => vm.toggleFavorite());
+    expect(seerr.state.onUserWatchlist, isFalse);
+    await goAway(tester);
   });
 
   testWidgets('une saison déjà demandée se dit, et n’est pas cochée', (tester) async {
