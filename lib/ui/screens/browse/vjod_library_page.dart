@@ -7,8 +7,8 @@ import '../../../util/platform_detection.dart';
 import '../../../util/vjod_text.dart';
 import '../../widgets/local_search_field.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
+import '../../widgets/vjod/vjod_page.dart';
 import '../../widgets/vjod/vjod_shelf.dart';
-import '../../widgets/vjod/vjod_widgets.dart';
 import 'library_header_styles.dart';
 
 /// Les pages « Toute ma bibliothèque » de Films et de Séries, pour la barre du
@@ -18,12 +18,7 @@ const vjodFilmsLibraryRoute = '/library/films';
 const vjodSeriesLibraryRoute = '/library/series';
 
 /// Les tailles de Films et Séries : tout suit la largeur de l'écran.
-({double scale, double side, bool narrow}) vjodLibraryMetrics(BuildContext context) {
-  final width = MediaQuery.sizeOf(context).width;
-  final mobile = PlatformDetection.useMobileUi;
-  final s = mobile ? 0.8 : (width / 1280).clamp(0.6, 1.2);
-  return (scale: s, side: mobile ? 16.0 : 64 * s, narrow: width < 600);
-}
+({double scale, double side, bool narrow}) vjodLibraryMetrics(BuildContext context) => vjodPageMetrics(context);
 
 /// La grille d'une bibliothèque : les mêmes affiches, à la même taille, que
 /// l'onglet. [line] est la hauteur d'une rangée, titres compris.
@@ -97,105 +92,36 @@ class VjodLibraryHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final (scale: s, :side, :narrow) = vjodLibraryMetrics(context);
-    final width = MediaQuery.sizeOf(context).width;
+    final (scale: s, side: _, :narrow) = vjodLibraryMetrics(context);
     final sortWord = vjodText(context, fr: 'Trier', en: 'Sort', ru: 'Сортировка', zh: '排序');
 
-    final back = Semantics(
-      button: true,
-      label: l10n.back,
-      child: VjodFocusable(
-        focusNode: model.homeFocusNode,
-        onTap: onBack,
-        builder: (context, focused) => AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: vjodButton,
-            borderRadius: BorderRadius.circular(6 * s),
-            boxShadow: vjodFocusRing(s, on: focused),
-          ),
-          child: Icon(Icons.arrow_back_rounded, color: vjodInk, size: 24),
-        ),
-      ),
-    );
-    final title = Text(model.title.toUpperCase(), maxLines: 1, style: vjodDisplay(48 * s));
-    final count = model.itemCount < 2
-        ? null
-        : Text(
-            '${model.itemCount} ${(series ? l10n.vjodTabSeries : l10n.vjodTabMovies).toLowerCase()}',
-            style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 18 * s),
-          );
-    Widget button(String label, IconData icon, VoidCallback onTap, {FocusNode? node}) => VjodFocusable(
-      focusNode: node,
-      onTap: onTap,
-      builder: (context, focused) =>
-          VjodButton(label: label, icon: icon, compact: true, ringed: focused, scale: s, onTap: onTap),
-    );
-    final buttons = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        button(
-          narrow ? sortWord : '$sortWord : ${model.sortLabel}',
-          Icons.sort_rounded,
-          onSort,
+    return VjodPageHeader(
+      title: model.title,
+      count: model.itemCount < 2
+          ? null
+          : '${model.itemCount} ${(series ? l10n.vjodTabSeries : l10n.vjodTabMovies).toLowerCase()}',
+      backNode: model.homeFocusNode,
+      onBack: onBack,
+      buttons: [
+        VjodPageHeader.button(
+          label: narrow ? sortWord : '$sortWord : ${model.sortLabel}',
+          icon: Icons.sort_rounded,
+          scale: s,
+          onTap: onSort,
           node: model.sortFocusNode,
         ),
-        SizedBox(width: 8 * s),
-        button(l10n.more, Icons.more_horiz_rounded, () => _more(context)),
+        VjodPageHeader.button(label: l10n.more, icon: Icons.more_horiz_rounded, scale: s, onTap: () => _more(context)),
       ],
-    );
-    final search = LocalSearchField(
-      controller: model.searchController,
-      focusNode: model.searchFocusNode,
-      onChanged: model.onSearchChanged,
-      // Les flèches quittent le champ d'elles-mêmes, dans les quatre sens.
-      onTvKeyEvent: (_, _) => KeyEventResult.ignored,
-    );
-    // En gros texte, une rangée rétrécit d'un bloc : rien n'est coupé.
-    Widget shrink(Widget child, Alignment alignment) =>
-        FittedBox(fit: BoxFit.scaleDown, alignment: alignment, child: child);
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(side, MediaQuery.paddingOf(context).top + 12, side, 8 * s),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              back,
-              const SizedBox(width: 16),
-              Expanded(
-                child: shrink(
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      title,
-                      if (count != null && !narrow) ...[SizedBox(width: 16 * s), count],
-                    ],
-                  ),
-                  Alignment.centerLeft,
-                ),
-              ),
-              SizedBox(width: 12 * s),
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: (width - 2 * side) * 0.55),
-                child: shrink(buttons, Alignment.centerRight),
-              ),
-              if (width >= 1000) ...[
-                SizedBox(width: 16 * s),
-                SizedBox(width: 300 * s, child: search),
-              ],
-            ],
-          ),
-          if (width < 1000) ...[const SizedBox(height: 10), search],
-          if (model.showAlpha && !PlatformDetection.useMobileUi && !narrow) ...[
-            SizedBox(height: 8 * s),
-            AlphaPickerBar(onChanged: model.onLetter, allFocusNode: model.allLetterFocusNode),
-          ],
-        ],
+      search: LocalSearchField(
+        controller: model.searchController,
+        focusNode: model.searchFocusNode,
+        onChanged: model.onSearchChanged,
+        // Les flèches quittent le champ d'elles-mêmes, dans les quatre sens.
+        onTvKeyEvent: (_, _) => KeyEventResult.ignored,
       ),
+      below: model.showAlpha && !PlatformDetection.useMobileUi && !narrow
+          ? AlphaPickerBar(onChanged: model.onLetter, allFocusNode: model.allLetterFocusNode)
+          : null,
     );
   }
 }
