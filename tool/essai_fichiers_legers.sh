@@ -5,8 +5,8 @@ adb root >/dev/null; sleep 5; adb wait-for-device
 echo "RESULTAT processeurs : $(adb shell getprop ro.product.cpu.abilist)"
 ouvre() {
   local quoi=$1 pkg=$2
-  adb logcat -c
-  echo "RESULTAT ouverture $quoi : $(adb shell am start -W -n "$pkg/org.moonfin.androidtv.MainActivity" | tr -d "\r" | xargs)"
+  adb shell am force-stop com.google.android.permissioncontroller; adb shell input keyevent HOME; adb logcat -c
+  echo "RESULTAT ouverture $quoi : $(adb shell am start -S -W -f 0x10008000 -n "$pkg/org.moonfin.androidtv.MainActivity" | tr -d "\r" | xargs)"
   sleep 60
   local pid=$(adb shell pidof "$pkg" | tr -d '\r')
   echo "RESULTAT $quoi : pid=${pid:-MORT} abi=$(adb shell dumpsys package "$pkg" | sed -n 's/.*primaryCpuAbi=//p' | head -1 | tr -d '\r') installé=$(adb shell dumpsys package "$pkg" | sed -n 's/.*firstInstallTime=//p' | head -1 | tr -d '\r') fichiers=$(adb shell "du -sk /data/app/*/$pkg-*" | cut -f1 | xargs)Ko temoin=$(adb shell cat "/data/data/$pkg/files/temoin" 2>&1 | tr -d '\r') plantages=$(adb logcat -d | grep -cE "FATAL EXCEPTION|Fatal signal")"
@@ -16,13 +16,13 @@ ouvre() {
 }
 essai() {
   local nom=$1 pkg=$2 cat=$3
-  adb install -r "publie/$nom.apk" | sed "s/^/RESULTAT $nom publié : /"
+  adb install -r -g "publie/$nom.apk" | sed "s/^/RESULTAT $nom publié : /"
   ouvre "$nom-publie" "$pkg" "$cat"
   adb shell "mkdir -p /data/data/$pkg/files && echo garde > /data/data/$pkg/files/temoin"
-  adb install -r "neuf/moonfin-${nom#moonfin-}/$nom.apk" | sed "s/^/RESULTAT $nom complet : /"
+  adb install -r -g "neuf/moonfin-${nom#moonfin-}/$nom.apk" | sed "s/^/RESULTAT $nom complet : /"
   ouvre "$nom-complet" "$pkg" "$cat"
   cp "neuf/moonfin-${nom#moonfin-}/$nom-arm64.maj" petit.apk
-  adb install -r petit.apk | sed "s/^/RESULTAT $nom petit : /"
+  adb install -r -g petit.apk | sed "s/^/RESULTAT $nom petit : /"
   ouvre "$nom-petit" "$pkg" "$cat"
 }
 B=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
