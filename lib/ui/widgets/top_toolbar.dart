@@ -608,7 +608,9 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
 
   /// Le point d'arrêt de l'onglet ouvert, s'il est dessiné.
   FocusNode? get _openTabNode =>
-      _isLaidOutFocusNode(_openTabFocus) ? _openTabFocus : null;
+      (_openTabFocus.context?.mounted ?? false) && _isLaidOutFocusNode(_openTabFocus)
+      ? _openTabFocus
+      : null;
 
   /// La touche haut, depuis la page, prend ce qui est juste au-dessus :
   /// « Accueil » le plus souvent. On arrive plutôt sur l'onglet ouvert, son
