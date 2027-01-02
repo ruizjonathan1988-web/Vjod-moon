@@ -455,6 +455,19 @@ class SeerrBrowseViewModel extends ChangeNotifier {
     load();
   }
 
+  /// Whether anything at all narrows the list.
+  bool get narrowed =>
+      _state.hasDiscoverFilters ||
+      _state.letterFilter.isNotEmpty ||
+      _state.filter != SeerrBrowseFilter.all;
+
+  /// Back to the whole list, read once. The sort stays.
+  void clearAll() {
+    if (!narrowed) return;
+    _state = SeerrBrowseState(sortBy: _state.sortBy);
+    load();
+  }
+
   /// The genres and languages the filter dialog offers, read once on first
   /// open. Genres come scoped to the media type this browse shows.
   List<SeerrGenre> _filterGenres = const [];

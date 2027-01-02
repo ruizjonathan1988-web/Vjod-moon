@@ -15,7 +15,19 @@ import '../../../preference/user_preferences.dart';
 import '../../../ui/mixins/focus_state_mixin.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/platform_detection.dart';
+import '../../../util/vjod_text.dart';
+import '../../../data/services/vjod/catalogue_availability.dart';
+import '../../../data/services/vjod/xtream_catalog.dart' show XtreamCatalog;
 import '../../navigation/destinations.dart';
+import '../../widgets/bottom_nav/bottom_navbar.dart';
+import '../../widgets/vjod/provider_play.dart';
+import '../../widgets/vjod/vjod_action_sheet.dart';
+import '../../widgets/vjod/vjod_card_lines.dart';
+import '../../widgets/vjod/vjod_empty.dart';
+import '../../widgets/vjod/vjod_page.dart';
+import '../../widgets/vjod/vjod_rayon_tile.dart';
+import '../../widgets/vjod/vjod_retry.dart';
+import '../../widgets/vjod/vjod_widgets.dart';
 import '../../widgets/media_card.dart';
 import '../../widgets/overlay_sheet.dart';
 import '../../../l10n/app_localizations.dart';
@@ -23,6 +35,35 @@ import '../../util/error_message.dart';
 import '../../widgets/focus/request_initial_focus.dart';
 import '../../widgets/quick_return_wrapper.dart';
 import '../../widgets/skeleton/skeleton_library_grid.dart';
+
+/// Les mots de Moonfin pour les tris et les filtres, dits en clair.
+String _say(BuildContext context, String words) => switch (words) {
+  'Popularity' => vjodText(context, fr: 'Popularité', en: words, ru: 'Популярность', zh: '热门'),
+  'Rating' => vjodText(context, fr: 'Les mieux notés', en: 'Best rated', ru: 'С лучшей оценкой', zh: '评分最高'),
+  'Release Date' => vjodText(context, fr: 'Les plus récents', en: 'Newest', ru: 'Самые новые', zh: '最新上映'),
+  'Title' => vjodText(context, fr: 'De A à Z', en: 'A to Z', ru: 'От А до Я', zh: '按名称'),
+  'Revenue' => vjodText(context, fr: 'Au box-office', en: 'Box office', ru: 'По сборам', zh: '票房'),
+  'Any' => vjodText(context, fr: 'Peu importe', en: words, ru: 'Любое', zh: '不限'),
+  'Returning' => vjodText(context, fr: 'En cours', en: words, ru: 'Продолжается', zh: '连载中'),
+  'Planned' => vjodText(context, fr: 'Prévue', en: words, ru: 'Запланирован', zh: '计划中'),
+  'In Production' => vjodText(context, fr: 'En production', en: words, ru: 'В производстве', zh: '制作中'),
+  'Ended' => vjodText(context, fr: 'Terminée', en: words, ru: 'Завершён', zh: '已完结'),
+  'Canceled' => vjodText(context, fr: 'Annulée', en: words, ru: 'Отменён', zh: '已取消'),
+  'Pilot' => vjodText(context, fr: 'Pilote', en: words, ru: 'Пилот', zh: '试播集'),
+  'Under 30m' => vjodText(context, fr: 'Moins de 30 min', en: words, ru: 'До 30 мин', zh: '30分钟以内'),
+  '30m to 1h' => vjodText(context, fr: 'De 30 min à 1 h', en: words, ru: 'От 30 мин до 1 ч', zh: '30分钟至1小时'),
+  '1h to 2h' => vjodText(context, fr: 'De 1 h à 2 h', en: words, ru: 'От 1 до 2 ч', zh: '1至2小时'),
+  'Over 2h' => vjodText(context, fr: 'Plus de 2 h', en: words, ru: 'Больше 2 ч', zh: '2小时以上'),
+  'Before 1980' => vjodText(context, fr: 'Avant 1980', en: words, ru: 'До 1980', zh: '1980年以前'),
+  _ when RegExp(r'^\d{4}s$').hasMatch(words) => vjodText(
+    context,
+    fr: 'Années ${words.substring(0, 4)}',
+    en: words,
+    ru: '${words.substring(0, 4)}-е',
+    zh: '${words.substring(0, 4)}年代',
+  ),
+  _ => words,
+};
 
 const _tmdbPosterBase = 'https://image.tmdb.org/t/p/w342';
 Color get _navyBackground => AppColorScheme.background;
@@ -74,12 +115,18 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
 
   final _allLetterFocusNode = FocusNode(debugLabel: 'seerr_alpha_all_letter');
 
+  // La page au style de l'appli.
+  final _backNode = FocusNode(debugLabel: 'vjod_browse_back');
+  final _moreNode = FocusNode(debugLabel: 'vjod_browse_more');
+  final _posters = VjodPosterNodes();
+
   @override
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
     _prefs.addListener(_onChanged);
     ForYouService.instance.requestedChanges.addListener(_onChanged);
+    XtreamCatalog.loaded.addListener(_onChanged);
     _init();
   }
 
@@ -119,10 +166,14 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
   @override
   void dispose() {
     _allLetterFocusNode.dispose();
+    _backNode.dispose();
+    _moreNode.dispose();
+    _posters.dispose();
     _vm?.removeListener(_onChanged);
     _vm?.dispose();
     _prefs.removeListener(_onChanged);
     ForYouService.instance.requestedChanges.removeListener(_onChanged);
+    XtreamCatalog.loaded.removeListener(_onChanged);
     _scrollController.dispose();
     super.dispose();
   }
@@ -161,7 +212,306 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
   }
 
   @override
-  Widget build(BuildContext context) =>
+  Widget build(BuildContext context) {
+    if (!vjodPagesDrawn) return _buildMoonfin(context);
+    return RequestInitialFocus(targetNode: _backNode, child: _buildVjod());
+  }
+
+  bool get _series => widget.mediaType == 'tv';
+
+  Widget _buildVjod() => VjodPageFrame(
+    activeRoute: Destinations.explorer,
+    glow: const VjodExplorerGlow(),
+    builder: (context) {
+      final items = _vm?.state.items ?? const <SeerrDiscoverItem>[];
+      // Au doigt, le haut défile avec la liste : fixe, il prenait la moitié du
+      // Fold fermé.
+      final scrolls = PlatformDetection.useMobileUi && items.isNotEmpty;
+      final header = _vjodHeader(context, side: scrolls ? 0 : null);
+      return QuickReturnWrapper(
+        scrollController: _scrollController,
+        topFocusNode: items.isEmpty ? null : _posters.of(items.first.id),
+        child: scrolls
+            ? _vjodGrid(context, header: header)
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [header, Expanded(child: _vjodBody(context))],
+              ),
+      );
+    },
+  );
+
+  Widget _vjodHeader(BuildContext context, {double? side}) {
+    final l10n = AppLocalizations.of(context);
+    final (scale: s, side: _, :narrow) = vjodPageMetrics(context);
+    final vm = _vm;
+    final state = vm?.state ?? const SeerrBrowseState();
+    final sort = vjodText(context, fr: 'Trier', en: 'Sort', ru: 'Сортировка', zh: '排序');
+    // Ce qui réduit la liste depuis « Plus » se lit sur le bouton.
+    final narrowing = [
+      if (state.letterFilter.isNotEmpty) state.letterFilter,
+      if (state.hasDiscoverFilters) vjodText(context, fr: 'filtré', en: 'filtered', ru: 'фильтр', zh: '已筛选'),
+    ].join(', ');
+    return VjodPageHeader(
+      title: widget.filterName ?? l10n.browse,
+      side: side,
+      backNode: _backNode,
+      onBack: () => context.popOrHome(),
+      filters: VjodSegmented(
+        scale: s,
+        options: [
+          l10n.all,
+          vjodText(context, fr: 'Sur le serveur', en: 'On the server', ru: 'На сервере', zh: '服务器上'),
+          l10n.seerrRequestedStatus,
+        ],
+        selected: state.filter.index,
+        onSelect: (i) => vm?.setFilter(SeerrBrowseFilter.values[i]),
+      ),
+      buttons: [
+        VjodPageHeader.button(
+          label: narrow || vm == null || !vm.sortApplies ? sort : '$sort : ${_sortName(context, vm)}',
+          icon: Icons.sort_rounded,
+          scale: s,
+          onTap: () => unawaited(_pickSort()),
+        ),
+        VjodPageHeader.button(
+          label: narrowing.isEmpty ? l10n.more : '${l10n.more} : $narrowing',
+          icon: Icons.more_horiz_rounded,
+          scale: s,
+          onTap: () => unawaited(_openMore()),
+        ),
+      ],
+    );
+  }
+
+  String _sortName(BuildContext context, SeerrBrowseViewModel vm) => _say(context, vm.state.sortBy.label);
+
+  Future<void> _pickSort() async {
+    final vm = _vm;
+    if (vm == null) return;
+    final current = vm.sortApplies ? vm.state.sortBy.value : null;
+    final picked = await showVjodActionSheet(
+      context,
+      title: vjodText(context, fr: 'Trier', en: 'Sort', ru: 'Сортировка', zh: '排序'),
+      current: current,
+      actions: [
+        for (final option in vm.sortOptions)
+          VjodSheetAction(
+            option.value,
+            option.value == current ? Icons.check_rounded : Icons.sort_rounded,
+            _say(context, option.label),
+          ),
+      ],
+    );
+    if (!mounted || picked == null) return;
+    vm.setSortBy(vm.sortOptions.firstWhere((o) => o.value == picked));
+  }
+
+  /// « Plus » : les filtres fins et la première lettre.
+  Future<void> _openMore() async {
+    final vm = _vm;
+    if (vm == null) return;
+    final l10n = AppLocalizations.of(context);
+    final byLetter = vjodText(
+      context,
+      fr: 'Première lettre du titre',
+      en: 'First letter of the title',
+      ru: 'Первая буква названия',
+      zh: '标题首字母',
+    );
+    final picked = await showVjodActionSheet(
+      context,
+      title: l10n.more,
+      actions: [
+        VjodSheetAction('filter', Icons.filter_list_rounded, l10n.sortAndFilter),
+        VjodSheetAction('letter', Icons.sort_by_alpha_rounded, byLetter),
+        if (vm.narrowed) VjodSheetAction('clear', Icons.filter_list_off_rounded, l10n.clearFilters),
+      ],
+    );
+    if (!mounted) return;
+    switch (picked) {
+      case 'filter':
+        _showSortDialog(context);
+      case 'letter':
+        final letter = vm.state.letterFilter;
+        final chosen = await showVjodActionSheet(
+          context,
+          title: byLetter,
+          current: letter.isEmpty ? 'all' : letter,
+          actions: [
+            for (final l in ['all', '#', for (var c = 65; c <= 90; c++) String.fromCharCode(c)])
+              VjodSheetAction(
+                l,
+                l == (letter.isEmpty ? 'all' : letter) ? Icons.check_rounded : Icons.sort_by_alpha_rounded,
+                l == 'all' ? l10n.all : l,
+              ),
+          ],
+        );
+        if (mounted && chosen != null) vm.setLetterFilter(chosen == 'all' ? '' : chosen);
+      case 'clear':
+        vm.clearAll();
+    }
+  }
+
+  Widget _vjodBody(BuildContext context) {
+    final vm = _vm;
+    final (scale: s, side: _, narrow: _) = vjodPageMetrics(context);
+    if (vm == null || ((vm.state.isLoading || vm.state.isLoadingMore) && vm.state.items.isEmpty)) {
+      return VjodTitlesSkeleton(series: _series);
+    }
+    final l10n = AppLocalizations.of(context);
+    // Le bouton s'en va pendant la lecture : la sélection reste sur la page.
+    void from(VoidCallback read) {
+      if (PlatformDetection.isTV) _backNode.requestFocus();
+      read();
+    }
+
+    if (vm.state.error case final error?) {
+      return Center(
+        child: VjodRetry(
+          art: VjodEmptyArt.server,
+          title: vjodText(
+            context,
+            fr: 'Ce rayon ne s’ouvre pas',
+            en: 'This shelf won’t open',
+            ru: 'Раздел не открывается',
+            zh: '无法打开此分类',
+          ),
+          message: describeError(error, l10n),
+          onRetry: () => from(vm.load),
+          scale: s,
+        ),
+      );
+    }
+    if (vm.state.items.isEmpty) {
+      // On ne lit que quelques pages d'un coup : la suite est à un appui.
+      final more = vm.state.canLoadMore;
+      return VjodEmpty(
+        art: _series ? VjodEmptyArt.serie : VjodEmptyArt.film,
+        title: l10n.noResults,
+        message: vm.narrowed
+            ? vjodText(
+                context,
+                fr: 'Aucun titre de ce rayon ne correspond à tes choix.',
+                en: 'Nothing on this shelf matches your choices.',
+                ru: 'Ничего не подходит под твой выбор.',
+                zh: '此分类中没有符合条件的内容。',
+              )
+            : vjodText(
+                context,
+                fr: 'Ce rayon est vide pour le moment.',
+                en: 'This shelf is empty for now.',
+                ru: 'Здесь пока пусто.',
+                zh: '此分类暂无内容。',
+              ),
+        action: more
+            ? vjodText(context, fr: 'Chercher plus loin', en: 'Look further', ru: 'Искать дальше', zh: '继续查找')
+            : vm.narrowed
+            ? vjodText(context, fr: 'Tout voir', en: 'See everything', ru: 'Показать всё', zh: '查看全部')
+            : null,
+        onAction: more
+            ? () => from(vm.loadMore)
+            : vm.narrowed
+            ? () => from(vm.clearAll)
+            : null,
+        scale: s,
+      );
+    }
+    return _vjodGrid(context);
+  }
+
+  Widget _vjodGrid(BuildContext context, {Widget? header}) {
+    final l10n = AppLocalizations.of(context);
+    final (scale: s, :side, narrow: _) = vjodPageMetrics(context);
+    final state = _vm!.state;
+    final items = state.items;
+    return LayoutBuilder(
+      builder: (context, box) => VjodCardPage(
+        controller: _scrollController,
+        margin: side,
+        // La rangée du dessous existe avant que la télécommande y descende.
+        cacheExtent: 700 * s,
+        parts: [
+          ?header,
+          vjodTitleShelves(
+            context,
+            room: box.maxWidth - 2 * side,
+            series: _series,
+            nodes: _posters,
+            count: items.length,
+            at: (i) => _vjodTitle(context, items[i], near: i >= items.length - 10),
+          ),
+          // Un seul et même bouton, avant, pendant et après la lecture : la
+          // télécommande garde sa place dessus.
+          if (_moreByHand && state.currentPage < state.totalPages)
+            Padding(
+              padding: EdgeInsets.only(top: 24 * s),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (state.moreError case final error?)
+                    Padding(
+                      padding: EdgeInsets.only(bottom: 14 * s),
+                      child: Text(
+                        describeError(error, l10n),
+                        style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 16 * s),
+                      ),
+                    ),
+                  VjodPageHeader.button(
+                    label: state.moreError != null ? l10n.retry : l10n.showMore,
+                    icon: state.moreError != null ? Icons.refresh_rounded : Icons.expand_more_rounded,
+                    scale: s,
+                    node: _moreNode,
+                    onTap: () => unawaited(_vm?.loadMore()),
+                  ),
+                ],
+              ),
+            ),
+          if (state.isLoadingMore)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          SizedBox(height: bottomContentInset(context)),
+        ],
+      ),
+    );
+  }
+
+  VjodTitle _vjodTitle(BuildContext context, SeerrDiscoverItem item, {required bool near}) {
+    final type = item.mediaType ?? widget.mediaType ?? 'movie';
+    final date = item.releaseDate ?? item.firstAirDate ?? '';
+    final availability = catalogueAvailability(
+      seerrStatus: item.shownStatus,
+      hasIptv: providerCopyNow(series: type == 'tv', tmdbId: '${item.id}') != null,
+      askedHere: ForYouService.instance.isRequested(type, item.id),
+    );
+    // Comme dans Films et Séries : les titres pas encore là sont plus sombres,
+    // et seul ce qui est demandé le dit.
+    final (label, color) = vjodAvailabilityLabel(context, availability);
+    final asked = availability == CatalogueAvailability.requested;
+    return VjodTitle(
+      id: item.id,
+      imageUrl: item.posterPath == null ? null : '$_tmdbPosterBase${item.posterPath}',
+      title: item.displayTitle,
+      detail: vjodNoteAndYear(
+        item.voteAverage,
+        date.length >= 4 ? date.substring(0, 4) : null,
+        AppLocalizations.of(context).localeName,
+      ),
+      dimmed: catalogueFilterKeeps(3, availability),
+      label: asked ? label : null,
+      labelColor: color,
+      onFocus: () {
+        if (near && _vm?.state.moreError == null) unawaited(_vm?.loadMore());
+      },
+      onTap: () => unawaited(
+        context.push(Destinations.seerrMedia('${item.id}', mediaType: type, title: item.displayTitle)),
+      ),
+    );
+  }
+
+  Widget _buildMoonfin(BuildContext context) =>
       RequestInitialFocus(
         child: QuickReturnWrapper(
           scrollController: _scrollController,
@@ -1105,7 +1455,7 @@ class _SeerrSortDialogState extends State<_SeerrSortDialog> {
                   vm.sortApplies && s.sortBy.value.split('.').first == base;
               final isAsc = s.sortBy.value.endsWith('.asc');
               return _radioTile(
-                label: option.label,
+                label: _say(context, option.label),
                 selected: isSelected,
                 trailing: isSelected
                     ? Icon(
@@ -1166,7 +1516,7 @@ class _SeerrSortDialogState extends State<_SeerrSortDialog> {
         _sectionHeader(l10n.seriesStatus),
         for (final status in SeerrTvStatus.values)
           _checkTile(
-            label: status.displayName,
+            label: _say(context, status.displayName),
             checked: s.tvStatuses.contains(status),
             onTap: () => vm.toggleTvStatus(status),
           ),
@@ -1175,7 +1525,7 @@ class _SeerrSortDialogState extends State<_SeerrSortDialog> {
       _sectionHeader(l10n.seerrReleased),
       for (final window in SeerrReleaseWindow.values)
         _radioTile(
-          label: window.displayName,
+          label: _say(context, window.displayName),
           selected: s.released == window,
           onTap: () => vm.setReleased(window),
         ),
@@ -1183,7 +1533,7 @@ class _SeerrSortDialogState extends State<_SeerrSortDialog> {
       _sectionHeader(l10n.seerrMinRating),
       for (final rating in SeerrMinRating.values)
         _radioTile(
-          label: rating.displayName,
+          label: _say(context, rating.displayName),
           selected: s.minRating == rating,
           onTap: () => vm.setMinRating(rating),
         ),
@@ -1191,7 +1541,7 @@ class _SeerrSortDialogState extends State<_SeerrSortDialog> {
       _sectionHeader(l10n.seerrMinVotes),
       for (final votes in SeerrMinVotes.values)
         _radioTile(
-          label: votes.displayName,
+          label: _say(context, votes.displayName),
           selected: s.minVotes == votes,
           onTap: () => vm.setMinVotes(votes),
         ),
@@ -1199,7 +1549,7 @@ class _SeerrSortDialogState extends State<_SeerrSortDialog> {
       _sectionHeader(l10n.seerrRuntime),
       for (final runtime in SeerrRuntimeFilter.values)
         _radioTile(
-          label: runtime.displayName,
+          label: _say(context, runtime.displayName),
           selected: s.runtime == runtime,
           onTap: () => vm.setRuntime(runtime),
         ),

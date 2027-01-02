@@ -47,8 +47,8 @@ import '../detail/playlist_sort_filter_bar.dart';
 import 'library_header_styles.dart';
 import 'library_old_list_notice.dart';
 import 'vjod_library_page.dart';
-import '../../widgets/navigation_layout.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
+import '../../widgets/vjod/vjod_page.dart';
 import '../../widgets/vjod/vjod_shelf.dart';
 import '../../widgets/vjod/vjod_sources_panel.dart';
 import '../../../util/vjod_text.dart';
@@ -1207,60 +1207,34 @@ class _LibraryBrowseScreenState extends State<LibraryBrowseScreen>
 
   Widget _buildVjodPage(BuildContext context) {
     final series = _vjodSeries;
-    return Scaffold(
-      backgroundColor: AppColorScheme.background,
-      body: NavigationLayout(
-        activeRoute: series ? vjodSeriesLibraryRoute : vjodFilmsLibraryRoute,
-        // Le haut de la page ne défile pas : le menu reste au-dessus de lui.
-        pinTopToolbar: true,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            VjodFicheGlow(series: series),
-            Builder(
-              builder: (context) {
-                _navInset = bottomContentInset(context);
-                // La barre du haut passe devant la page : sa place est gardée.
-                final media = MediaQuery.of(context);
-                final onTop = _prefs.get(UserPreferences.navbarPosition) == NavbarPosition.top;
-                final bar = !onTop
-                    ? 0.0
-                    : PlatformDetection.isTV
-                    ? 95.0
-                    : PlatformDetection.useMobileUi
-                    ? 60.0
-                    : 80.0;
-                return MediaQuery(
-                  data: media.copyWith(
-                    padding: media.padding.copyWith(top: media.padding.top + bar),
-                  ),
-                  child: LibrarySiblingSwitcher(
-                    libraryId: widget.libraryId,
-                    child: Builder(
-                      builder: (context) => Column(
-                        children: [
-                          VjodLibraryHeader(
-                            model: _headerModel(context, true),
-                            series: series,
-                            onBack: () => context.popOrHome(),
-                            onSort: () => unawaited(_pickVjodSort()),
-                          ),
-                          Expanded(child: _quickReturn(_buildGridArea(context))),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
+    return VjodPageFrame(
+      activeRoute: series ? vjodSeriesLibraryRoute : vjodFilmsLibraryRoute,
+      glow: VjodFicheGlow(series: series),
+      overlay: _isJumpingToLetter
+          ? const ColoredBox(
+              color: Colors.black45,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          : null,
+      builder: (context) {
+        _navInset = bottomContentInset(context);
+        return LibrarySiblingSwitcher(
+          libraryId: widget.libraryId,
+          child: Builder(
+            builder: (context) => Column(
+              children: [
+                VjodLibraryHeader(
+                  model: _headerModel(context, true),
+                  series: series,
+                  onBack: () => context.popOrHome(),
+                  onSort: () => unawaited(_pickVjodSort()),
+                ),
+                Expanded(child: _quickReturn(_buildGridArea(context))),
+              ],
             ),
-            if (_isJumpingToLetter)
-              const ColoredBox(
-                color: Colors.black45,
-                child: Center(child: CircularProgressIndicator()),
-              ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 

@@ -35,6 +35,7 @@ import '../../navigation/destinations.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/vjod/provider_play.dart';
 import '../../widgets/vjod/vjod_action_sheet.dart';
+import '../../widgets/vjod/vjod_page.dart';
 import '../../widgets/vjod/vjod_shelf.dart';
 import '../../widgets/vjod/vjod_sources_panel.dart' show VjodFicheGlow;
 import '../../widgets/vjod/vjod_card_lines.dart';
@@ -46,7 +47,6 @@ import '../vjod_tv/ma_tv_player_screen.dart';
 import '../vjod_tv/ma_tv_replay_screen.dart' show playReplay;
 import '../vjod_tv/ma_tv_widgets.dart' show maTvRoute;
 import '../../navigation/tab_scroll_memory.dart';
-import '../../widgets/vjod/vjod_source_color.dart';
 
 const _tmdbPoster = 'https://image.tmdb.org/t/p/w342';
 
@@ -635,25 +635,10 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
     if (filter != null) _pickFilter(filter);
   }
 
-  /// D'où vient un titre, quand la liste mélange tout (« Bientôt »).
-  (String, Color) _labelOf(AppLocalizations l10n, String onServer, CatalogueAvailability a) => switch (a) {
-    CatalogueAvailability.server => (onServer, AppColorScheme.statusAvailable),
-    CatalogueAvailability.iptv => ('IPTV', vjodIptvColor),
-    CatalogueAvailability.requested => (l10n.seerrTagRequested, AppColorScheme.statusRequested),
-    CatalogueAvailability.toRequest => (l10n.vjodToRequest, AppColorScheme.accent),
-  };
-
   String _detailOf(SeerrDiscoverItem item, String locale) {
     final date = item.releaseDate ?? item.firstAirDate ?? '';
-    return _noteAndYear(item.voteAverage, date.length >= 4 ? date.substring(0, 4) : null, locale);
+    return vjodNoteAndYear(item.voteAverage, date.length >= 4 ? date.substring(0, 4) : null, locale);
   }
-
-  /// « ★ 8,1 · 2024 ».
-  String _noteAndYear(double? note, String? year, String locale) => [
-    if (note != null && note > 0)
-      '★ ${note.toStringAsFixed(1).replaceAll('.', locale.startsWith('fr') ? ',' : '.')}',
-    ?year,
-  ].join(' · ');
 
   void _open(SeerrDiscoverItem item) {
     context.push(
@@ -937,7 +922,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
         bool labels = false,
       }) => posters(list.length, first: first, (i) {
         final (item, a) = list[i];
-        final (label, color) = _labelOf(l10n, onServer, a);
+        final (label, color) = vjodAvailabilityLabel(context, a);
         return (
           id: item.id,
           image: item.posterPath == null ? null : '$_tmdbPoster${item.posterPath}',
@@ -1074,7 +1059,7 @@ class _CatalogueScreenState extends State<CatalogueScreen> {
               id: item.id,
               image: tag == null ? null : images.getPrimaryImageUrl(item.id, maxWidth: 342, tag: tag),
               title: item.name,
-              detail: _noteAndYear(item.communityRating, item.productionYear?.toString(), l10n.localeName),
+              detail: vjodNoteAndYear(item.communityRating, item.productionYear?.toString(), l10n.localeName),
               dimmed: false,
               label: null,
               color: null,
