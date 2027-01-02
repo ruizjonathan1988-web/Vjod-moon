@@ -128,7 +128,7 @@ void main() {
     await wait(tester, 5);
     expect(find.byIcon(Icons.arrow_downward), findsNothing);
     final before = seerr.asked.length;
-    await tester.tap(find.text('Popularity'));
+    await tester.tap(find.text('Popularité'));
     await wait(tester);
     expect(seerr.asked.length, greaterThan(before));
     expect(
@@ -140,7 +140,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.sort).first);
     await wait(tester, 5);
     expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
-    await tester.tap(find.text('Popularity'));
+    await tester.tap(find.text('Popularité'));
     await wait(tester);
     expect(seerr.asked.last[#sortBy], 'popularity.asc');
   });

@@ -892,6 +892,8 @@ final appRouter = GoRouter(
       builder: (context, state) {
         final params = state.uri.queryParameters;
         return SeerrBrowseScreen(
+          // Un rayon par adresse : la liste change avec elle.
+          key: ValueKey(state.uri),
           filterId: params['filterId'],
           filterName: params['filterName'],
           mediaType: params['mediaType'],
