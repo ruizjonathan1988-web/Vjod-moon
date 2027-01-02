@@ -1,4 +1,4 @@
-"""Draws the VJOD icons (iPad app and Safari home-screen version) from
+"""Draws the VJOD icons (iPad and Windows apps, Safari home-screen version) from
 assets/images/vjod_logo.png: the red logo centred on black.
 
 Run from the repository root: python3 tool/vjod_icons.py
@@ -40,3 +40,8 @@ icon(192, 0.62).save(web / "Icon-maskable-192.png")
 icon(512, 0.62).save(web / "Icon-maskable-512.png")
 icon(180).save(web / "apple-touch-icon.png")
 icon(32).save(ROOT / "web/favicon.png")
+
+icon(256).save(
+    ROOT / "windows/runner/resources/app_icon.ico",
+    sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)],
+)
