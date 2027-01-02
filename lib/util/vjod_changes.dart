@@ -15,6 +15,14 @@ class VjodRelease {
 }
 
 const vjodReleases = <VjodRelease>[
+  VjodRelease('6.4', [
+    '« Ma liste » réunit tout ce que tu mets de côté, sur ton serveur ou pas encore, et remplace Favoris (thèmes VJOD et Écrin).',
+    'Explorer : les rayons ont les mêmes affiches et les mêmes boutons que Films et Séries (thèmes VJOD et Écrin).',
+    'Fiche d’une série : la liste des épisodes s’ouvre sur celui où tu en es.',
+    'À la télécommande, la touche haut mène à l’onglet ouvert, plus toujours à Accueil.',
+    'Explorer garde tes collections de Noël et d’Halloween hors saison, et « Sur le serveur » recharge moins de titres quand tu y reviens.',
+    'Android : à partir de la mise à jour suivante, VJOD prend tout seul un fichier plus léger, fait pour ton appareil.',
+  ]),
   VjodRelease('6.3', [
     'Films et Séries : le filtre « Sur le serveur » montre tous les titres que ton profil peut voir, avec un seul bouton pour les trier. Les affiches des films ont la même taille que celles des séries.',
     '« Toute ma bibliothèque » prend le style des onglets Films et Séries (thèmes VJOD et Écrin, affichage classique).',
