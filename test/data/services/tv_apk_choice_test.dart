@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moonfin/data/services/app_update_service.dart';
 
@@ -32,6 +34,17 @@ void main() {
     expect(selectPhoneApkName(names, arm64: false), 'moonfin-fold.apk');
     expect(selectPhoneApkName(['moonfin-fold.apk', 'moonfin-tv.apk'], arm64: true), 'moonfin-fold.apk');
     expect(selectPhoneApkName(['moonfin-tv.apk', 'moonfin-tv-arm64.maj'], arm64: true), isNull);
+  });
+
+  test('VJOD sait installer lui-même chaque fichier qu’il choisit', () {
+    for (final (arm32, arm64) in [(true, false), (false, true), (false, false)]) {
+      expect(isAndroidInstallFile('/v/${selectTvApkName(names, arm32: arm32, arm64: arm64)}'), isTrue);
+      expect(isAndroidInstallFile('/v/${selectPhoneApkName(names, arm64: arm64)}'), isTrue);
+    }
+    expect(isAndroidInstallFile('/v/vjod-mac.dmg'), isFalse);
+    // La fenêtre de mise à jour s'y fie, sans refaire son propre tri.
+    final dialog = File('lib/ui/widgets/app_update_dialog.dart').readAsStringSync();
+    expect(dialog, contains('isAndroidInstallFile(update.downloadUri.path)'));
   });
 
   test('les versions déjà installées ne voient pas les nouveaux fichiers', () {

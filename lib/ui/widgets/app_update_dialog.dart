@@ -532,7 +532,7 @@ bool _installsApkInApp(DesktopUpdateInfo update) =>
     !kIsWeb &&
     Platform.isAndroid &&
     update.downloadUri.isScheme('https') &&
-    update.downloadUri.path.toLowerCase().endsWith('.apk');
+    isAndroidInstallFile(update.downloadUri.path);
 
 /// The update dialog's scrolling list of changes and its install button,
 /// found by the tests.

@@ -288,6 +288,11 @@ class AppUpdateService {
     bool suppressIfAlreadyNotified,
   ) async {
     await _ensureAbiKnown();
+    if (_noArm) {
+      // Android would refuse the file, downloaded again every hour.
+      debugPrint('[Mise à jour] aucun fichier pour ce processeur de PC');
+      return const DesktopUpdateCheckResult(status: DesktopUpdateCheckStatus.upToDate);
+    }
     final asset = _selectAsset(release.assets);
     final published = DateTime.tryParse(asset?.updatedAt ?? '');
     DateTime? installed;
@@ -493,12 +498,16 @@ class AppUpdateService {
   static bool _arm64 = false;
   static bool _abiKnown = false;
 
+  /// A PC processor without ARM translation: no file of the release runs there.
+  static bool _noArm = false;
+
   static Future<void> _ensureAbiKnown() async {
     if (_abiKnown || !Platform.isAndroid) return;
     try {
       final info = await DeviceInfoPlugin().androidInfo;
       _arm32 = info.supported64BitAbis.isEmpty;
       _arm64 = info.supportedAbis.firstOrNull == 'arm64-v8a';
+      _noArm = info.supportedAbis.isNotEmpty && !info.supportedAbis.any((a) => a.startsWith('arm'));
       _abiKnown = true;
     } catch (e) {
       debugPrint('[Mise à jour] processeur inconnu, fichier complet : $e');
@@ -623,6 +632,13 @@ class _ReleaseAsset {
 /// the versions of VJOD that don't know them never pick them.
 const phoneArm64Asset = 'moonfin-fold-arm64.maj';
 const tvArm64Asset = 'moonfin-tv-arm64.maj';
+
+/// Whether the release file [name] is an APK this app can install by itself:
+/// the full ones (.apk) and the small ones above (.maj).
+bool isAndroidInstallFile(String name) {
+  final lower = name.toLowerCase();
+  return lower.endsWith('.apk') || lower.endsWith('.maj');
+}
 
 /// The phone file to install from the release's [names]: the small one on a
 /// recent phone ([arm64]) when it is there, the full one otherwise. Null when
