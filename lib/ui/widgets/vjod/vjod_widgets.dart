@@ -157,6 +157,18 @@ class VjodNavItem {
     this.section,
     this.trailing = false,
   });
+
+  /// Le même onglet, que la barre du haut peut viser par [node].
+  VjodNavItem withFocus(FocusNode node) => VjodNavItem(
+    label: label,
+    onTap: onTap,
+    icon: icon,
+    selected: selected,
+    badge: badge,
+    focusNode: node,
+    section: section,
+    trailing: trailing,
+  );
 }
 
 /// A narrow screen, like a closed foldable: the tabs move to a bar at the
