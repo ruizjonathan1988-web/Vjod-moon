@@ -163,6 +163,9 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
 
   final _avatarFocus = FocusNode();
   final _homeFocus = FocusNode(debugLabel: 'TopToolbarHome');
+
+  /// L'onglet ouvert, quand ce n'est pas l'Accueil (barre de VJOD).
+  final _openTabFocus = FocusNode(debugLabel: 'TopToolbarOpenTab');
   final _settingsFocus = FocusNode(debugLabel: 'TopToolbarSettings');
   final _serverMessagesFocus = FocusNode(
     debugLabel: 'TopToolbarServerMessages',
@@ -217,8 +220,10 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     // Guarded so a stale registration from a torn-down toolbar is a safe
     // no-op instead of focusing a disposed node.
     _focusNavbarCallback = () {
-      if (!mounted || _homeFocus.context == null) return;
-      _homeFocus.requestFocus();
+      if (!mounted) return;
+      final target = _openTabNode ?? _homeFocus;
+      if (target.context == null) return;
+      target.requestFocus();
     };
     _focusAvatarCallback = () {
       if (!mounted || _avatarFocus.context == null) return;
@@ -400,6 +405,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     _toolbarScopeNode.dispose();
     _avatarFocus.dispose();
     _homeFocus.dispose();
+    _openTabFocus.dispose();
     _settingsFocus.dispose();
     _serverMessagesFocus.dispose();
     _friendsFocus.dispose();
@@ -599,6 +605,26 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
     if (primary.skipTraversal) return;
     if (_isInsideToolbar(primary)) return;
     _previousFocus = primary;
+  }
+
+  /// Le point d'arrêt de l'onglet ouvert, s'il est dessiné.
+  FocusNode? get _openTabNode =>
+      (_openTabFocus.context?.mounted ?? false) && _isLaidOutFocusNode(_openTabFocus)
+      ? _openTabFocus
+      : null;
+
+  /// La touche haut, depuis la page, prend ce qui est juste au-dessus :
+  /// « Accueil » le plus souvent. On arrive plutôt sur l'onglet ouvert, son
+  /// voisin est à une touche. Seulement avec la flèche : refermer le menu du
+  /// profil doit rendre la main à l'avatar.
+  void _landOnOpenTab() {
+    final target = _openTabNode;
+    if (target == null || target.hasFocus) return;
+    final up = HardwareKeyboard.instance.logicalKeysPressed
+        .contains(LogicalKeyboardKey.arrowUp);
+    if (up && !_isDescendantOf(FocusManager.instance.primaryFocus, _musicBarFocusNode)) {
+      target.requestFocus();
+    }
   }
 
   bool _isInsideToolbar(FocusNode node) {
@@ -889,6 +915,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
             onFocusChange: (hasFocus) {
               _toolbarHadFocus = hasFocus;
               TopToolbar.isFocusedNotifier.value = hasFocus;
+              if (hasFocus) _landOnOpenTab();
             },
             onKeyEvent: (_, event) {
               if (event is KeyDownEvent &&
@@ -948,8 +975,9 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
                     _musicBarFocusNode,
                   );
                   if (insideMusicBar) {
-                    if (_homeFocus.canRequestFocus) {
-                      _homeFocus.requestFocus();
+                    final openTab = _openTabNode;
+                    if (openTab != null || _homeFocus.canRequestFocus) {
+                      (openTab ?? _homeFocus).requestFocus();
                       return KeyEventResult.handled;
                     }
                     FocusNode? targetNode;
@@ -1361,6 +1389,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
         TopToolbar.vjodBottomTabs.value = published;
       });
     }
+    final openTab = tabs.indexWhere((t) => t.selected && t.focusNode == null);
     return VjodNavBar(
       scale: s,
       section: _isActive(Destinations.sport)
@@ -1395,7 +1424,10 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
               scale: s,
               use24Hour: _prefs.get(UserPreferences.use24HourClock),
             ),
-      tabs: narrow ? const [] : tabs,
+      tabs: narrow ? const [] : [
+        for (final (i, t) in tabs.indexed)
+          i == openTab ? t.withFocus(_openTabFocus) : t,
+      ],
       hiddenTabs: narrow ? tabs : const [],
       searchHint: vjodText(
         context,
