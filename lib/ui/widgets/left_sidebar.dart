@@ -53,6 +53,7 @@ import '../../data/services/media_server_client_factory.dart';
 import '../navigation/app_router.dart';
 import 'offline_aware_image.dart';
 import 'paced_network_image.dart';
+import 'vjod/vjod_page.dart' show vjodFavoritesName;
 import 'adaptive/sf_symbol.dart';
 
 const _kExpandedWidthDesktop = 240.0;
@@ -1096,7 +1097,7 @@ class _LeftSidebarState extends State<LeftSidebar> with RouteAware {
                   _SidebarItem(
                     key: const ValueKey('sidebar-favorites'),
                     icon: Icons.favorite_rounded,
-                    label: l10n.favorites,
+                    label: vjodFavoritesName(context),
                     baseColor: nextMainSidebarColor(),
                     showLabel: _showLabels,
                     onPressed: () {
