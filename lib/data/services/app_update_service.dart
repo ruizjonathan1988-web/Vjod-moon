@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -459,12 +459,14 @@ class AppUpdateService {
 
     switch (AppDistribution.channel) {
       case DistributionChannel.apk:
-        return _firstWhere(assets, '.apk', excludeSubstring: 'tv') ??
-            _firstByExtension(assets, const ['.apk']);
+        // A recent phone takes the small file when there is one.
+        final pick = selectPhoneApkName([for (final a in assets) a.name], arm64: _arm64);
+        if (pick != null) return assets.firstWhere((a) => a.name == pick);
+        return _firstByExtension(assets, const ['.apk']);
       case DistributionChannel.androidTvApk:
-        // A 32-bit box (old Fire TV stick) takes the light APK when there is one.
+        // Each box takes the small file made for it when there is one.
         final names = [for (final a in assets) a.name];
-        final pick = selectTvApkName(names, arm32: _arm32 ?? false);
+        final pick = selectTvApkName(names, arm32: _arm32, arm64: _arm64);
         if (pick != null) return assets.firstWhere((a) => a.name == pick);
         return _firstWhere(assets, '.apk', requireSubstring: 'tv') ??
             _firstByExtension(assets, const ['.apk']);
@@ -484,17 +486,22 @@ class AppUpdateService {
     }
   }
 
-  /// Whether this Android device runs 32-bit only, read once before the
-  /// first update check (see [_ensureAbiKnown]).
-  static bool? _arm32;
+  /// This Android device's processor, read once before the first update check
+  /// (see [_ensureAbiKnown]). Both false when unknown: the full file, which
+  /// runs everywhere, is then the one to take.
+  static bool _arm32 = false;
+  static bool _arm64 = false;
+  static bool _abiKnown = false;
 
   static Future<void> _ensureAbiKnown() async {
-    if (_arm32 != null || !Platform.isAndroid) return;
+    if (_abiKnown || !Platform.isAndroid) return;
     try {
       final info = await DeviceInfoPlugin().androidInfo;
       _arm32 = info.supported64BitAbis.isEmpty;
-    } catch (_) {
-      _arm32 = false;
+      _arm64 = info.supportedAbis.firstOrNull == 'arm64-v8a';
+      _abiKnown = true;
+    } catch (e) {
+      debugPrint('[Mise à jour] processeur inconnu, fichier complet : $e');
     }
   }
 
@@ -611,11 +618,27 @@ class _ReleaseAsset {
   });
 }
 
-/// The TV APK to install from the release's [names]: the light 32-bit one
-/// (« -arm32 ») on a 32-bit box, the full one anywhere else. Null when
+/// The small update files for recent devices (64-bit ARM). They are APKs under
+/// another extension: nobody installs them by hand from the release page, and
+/// the versions of VJOD that don't know them never pick them.
+const phoneArm64Asset = 'moonfin-fold-arm64.maj';
+const tvArm64Asset = 'moonfin-tv-arm64.maj';
+
+/// The phone file to install from the release's [names]: the small one on a
+/// recent phone ([arm64]) when it is there, the full one otherwise. Null when
 /// neither is there.
 @visibleForTesting
-String? selectTvApkName(List<String> names, {required bool arm32}) {
+String? selectPhoneApkName(List<String> names, {required bool arm64}) {
+  if (arm64 && names.contains(phoneArm64Asset)) return phoneArm64Asset;
+  return names.where((n) => n.toLowerCase().endsWith('.apk') && !n.toLowerCase().contains('tv')).firstOrNull;
+}
+
+/// The TV file to install from the release's [names]: the small one made for
+/// this box ([arm32] or [arm64]) when it is there, the full one otherwise.
+/// Null when neither is there.
+@visibleForTesting
+String? selectTvApkName(List<String> names, {required bool arm32, bool arm64 = false}) {
+  if (arm64 && names.contains(tvArm64Asset)) return tvArm64Asset;
   bool tv(String n) => n.toLowerCase().endsWith('.apk') && n.toLowerCase().contains('tv');
   final light = names.where((n) => tv(n) && n.toLowerCase().contains('arm32'));
   final full = names.where((n) => tv(n) && !n.toLowerCase().contains('arm32'));

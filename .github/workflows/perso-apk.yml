@@ -11,9 +11,9 @@ permissions:
   contents: write
 
 # A newer push replaces the run under way, so an older build can never
-# publish over a newer one.
+# publish over a newer one. A trial on another branch never stops it.
 concurrency:
-  group: perso-apk
+  group: perso-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -67,9 +67,11 @@ jobs:
 
       # "Moonfin Beta" on the phone.
       - name: APK telephone
+        env:
+          VJOD_ABIS: arm64-v8a,armeabi-v7a
         run: |
           set +e
-          bash tool/retry_net.sh build-phone.txt flutter build apk --release --flavor mobile-beta --split-debug-info=build/symbols/fold --dart-define=DISTRIBUTION_CHANNEL=apk --dart-define=VJOD_SERVEUR=${{ secrets.VJOD_SERVEUR }} --dart-define=VJOD_ROMM=${{ secrets.VJOD_ROMM }} --dart-define=VJOD_BUILD=$(TZ=Europe/Paris date +%Y-%m-%dT%H:%M) --dart-define=VJOD_COMMIT=${GITHUB_SHA::7}
+          bash tool/retry_net.sh build-phone.txt flutter build apk --release --flavor mobile-beta --target-platform android-arm,android-arm64 -P disable-abi-filtering=true --split-debug-info=build/symbols/fold --dart-define=DISTRIBUTION_CHANNEL=apk --dart-define=VJOD_SERVEUR=${{ secrets.VJOD_SERVEUR }} --dart-define=VJOD_ROMM=${{ secrets.VJOD_ROMM }} --dart-define=VJOD_BUILD=$(TZ=Europe/Paris date +%Y-%m-%dT%H:%M) --dart-define=VJOD_COMMIT=${GITHUB_SHA::7}
           status=$?
           if [ $status -ne 0 ]; then
             grep -E "Error|error:|\.dart:[0-9]+|FAILURE|What went wrong" -A2 build-phone.txt | head -40 | while IFS= read -r line; do echo "::error::$line"; done
@@ -77,10 +79,24 @@ jobs:
           tail -5 build-phone.txt
           exit $status
 
+      # The full file for a first install, whatever the phone; the small one
+      # that VJOD takes by itself to update a recent phone. Its name doesn't
+      # end in .apk: nobody installs it by hand, and the versions that don't
+      # know it never pick it.
+      - name: Fichiers du téléphone
+        run: |
+          set -e
+          mv build/app/outputs/flutter-apk/*-release.apk moonfin-fold.apk
+          tool/apk_par_appareil.sh --verifie moonfin-fold.apk arm64-v8a armeabi-v7a
+          tool/apk_par_appareil.sh moonfin-fold.apk moonfin-fold-arm64.maj arm64-v8a
+
       - uses: actions/upload-artifact@v4
         with:
           name: moonfin-fold
-          path: build/app/outputs/flutter-apk/*-release.apk
+          path: |
+            moonfin-fold.apk
+            moonfin-fold-arm64.maj
+          if-no-files-found: error
 
       # Symbols to read this exact build's crash traces (flutter symbolize).
       - uses: actions/upload-artifact@v4
@@ -117,9 +133,10 @@ jobs:
       - name: APK TV
         env:
           MOONFIN_TEST_ID_SUFFIX: .perso
+          VJOD_ABIS: arm64-v8a,armeabi-v7a
         run: |
           set +e
-          bash tool/retry_net.sh build-tv.txt flutter build apk --release --flavor androidTv --split-debug-info=build/symbols/tv --dart-define=MOONFIN_FORCE_TV=true --dart-define=DISTRIBUTION_CHANNEL=android_tv_apk --dart-define=VJOD_SERVEUR=${{ secrets.VJOD_SERVEUR }} --dart-define=VJOD_ROMM=${{ secrets.VJOD_ROMM }} --dart-define=VJOD_BUILD=$(TZ=Europe/Paris date +%Y-%m-%dT%H:%M) --dart-define=VJOD_COMMIT=${GITHUB_SHA::7}
+          bash tool/retry_net.sh build-tv.txt flutter build apk --release --flavor androidTv --target-platform android-arm,android-arm64 -P disable-abi-filtering=true --split-debug-info=build/symbols/tv --dart-define=MOONFIN_FORCE_TV=true --dart-define=DISTRIBUTION_CHANNEL=android_tv_apk --dart-define=VJOD_SERVEUR=${{ secrets.VJOD_SERVEUR }} --dart-define=VJOD_ROMM=${{ secrets.VJOD_ROMM }} --dart-define=VJOD_BUILD=$(TZ=Europe/Paris date +%Y-%m-%dT%H:%M) --dart-define=VJOD_COMMIT=${GITHUB_SHA::7}
           status=$?
           if [ $status -ne 0 ]; then
             grep -E "Error|error:|\.dart:[0-9]+|FAILURE|What went wrong" -A2 build-tv.txt | head -40 | while IFS= read -r line; do echo "::error::$line"; done
@@ -127,47 +144,32 @@ jobs:
           tail -5 build-tv.txt
           exit $status
 
+      # The full file for a first install, whatever the box, then the small
+      # ones VJOD picks by itself to update: 32-bit boxes (old Fire TV sticks)
+      # and recent ones (see « Fichiers du téléphone » for the .maj name).
+      - name: Fichiers de la télé
+        run: |
+          set -e
+          mv build/app/outputs/flutter-apk/*-release.apk moonfin-tv.apk
+          tool/apk_par_appareil.sh --verifie moonfin-tv.apk arm64-v8a armeabi-v7a
+          tool/apk_par_appareil.sh moonfin-tv.apk moonfin-tv-arm32.apk armeabi-v7a
+          tool/apk_par_appareil.sh moonfin-tv.apk moonfin-tv-arm64.maj arm64-v8a
+
       - uses: actions/upload-artifact@v4
         with:
           name: moonfin-tv
-          path: build/app/outputs/flutter-apk/*-release.apk
+          path: |
+            moonfin-tv.apk
+            moonfin-tv-arm32.apk
+            moonfin-tv-arm64.maj
+          if-no-files-found: error
 
-      - run: cp build/app/outputs/flutter-apk/*-release.apk moonfin-tv.apk
-
-      # The light APK for old Fire TV sticks: 32-bit only, two to three times
-      # smaller. A failure here never holds back the full one.
-      - name: APK TV allégé (vieilles Fire TV, 32 bits)
-        continue-on-error: true
-        env:
-          MOONFIN_TEST_ID_SUFFIX: .perso
-          VJOD_TV_ABIS: armeabi-v7a
-        run: |
-          set +e
-          rm -f build/app/outputs/flutter-apk/*-release.apk
-          bash tool/retry_net.sh build-tv32.txt flutter build apk --release --flavor androidTv --target-platform android-arm --split-debug-info=build/symbols/tv32 --dart-define=MOONFIN_FORCE_TV=true --dart-define=DISTRIBUTION_CHANNEL=android_tv_apk --dart-define=VJOD_SERVEUR=${{ secrets.VJOD_SERVEUR }} --dart-define=VJOD_ROMM=${{ secrets.VJOD_ROMM }} --dart-define=VJOD_BUILD=$(TZ=Europe/Paris date +%Y-%m-%dT%H:%M) --dart-define=VJOD_COMMIT=${GITHUB_SHA::7}
-          status=$?
-          if [ $status -ne 0 ]; then
-            grep -E "Error|error:|FAILURE|What went wrong" -A2 build-tv32.txt | head -20 | while IFS= read -r line; do echo "::warning::$line"; done
-            exit $status
-          fi
-          cp build/app/outputs/flutter-apk/*-release.apk moonfin-tv-arm32.apk
-          ls -la moonfin-tv.apk moonfin-tv-arm32.apk
-
-      # Handed over only when it was built (see « publier »).
-      - uses: actions/upload-artifact@v4
-        with:
-          name: moonfin-tv-arm32
-          path: moonfin-tv-arm32.apk
-          if-no-files-found: ignore
-
-      # Symbols of both TV builds (the 32-bit one may be missing if its build failed).
+      # Symbols of the TV build, for both processors.
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: symboles-tv-${{ github.sha }}
-          path: |
-            build/symbols/tv
-            build/symbols/tv32
+          path: build/symbols/tv
           if-no-files-found: warn
           retention-days: 90
 
@@ -176,8 +178,10 @@ jobs:
   # Published in one go, once both APKs are built: the release has a single
   # title for all the devices, and a new title over an old APK made the device
   # reinstall the same version every hour. A failed build publishes nothing.
+  # From another branch than perso, the files are built and checked, no more.
   publier:
     needs: [phone, tv]
+    if: github.ref == 'refs/heads/perso'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -192,8 +196,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          cp apk/moonfin-fold/*.apk moonfin-fold.apk
-          cp apk/moonfin-tv/*.apk moonfin-tv.apk
+          fichiers=(moonfin-fold.apk moonfin-tv.apk moonfin-tv-arm32.apk moonfin-fold-arm64.maj moonfin-tv-arm64.maj)
+          mv apk/moonfin-fold/* apk/moonfin-tv/* .
+          ls -l "${fichiers[@]}"
           # Everything since the version everyone has (perso-latest), so validating
           # tells the whole household what changed, not just the last step.
           since=$(gh release view perso-latest --repo "$GITHUB_REPOSITORY" --json name -q .name 2>/dev/null | sed -n 's/^VJOD \([0-9.]*\).*/\1/p' || true)
@@ -205,15 +210,7 @@ jobs:
           gh release create perso-beta --repo "$GITHUB_REPOSITORY" --title "VJOD essai" --notes "Version d'essai : appareils réglés sur « Versions d'essai » seulement, en attendant la validation sur la page Ma TV." --prerelease || true
           # Each APK carries its own number (its label), which the app trusts
           # over the title.
-          gh release upload perso-beta "moonfin-fold.apk#$title" "moonfin-tv.apk#$title" --repo "$GITHUB_REPOSITORY" --clobber
-          present=$(gh release view perso-beta --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
-          if [ -d apk/moonfin-tv-arm32 ]; then
-            cp apk/moonfin-tv-arm32/*.apk moonfin-tv-arm32.apk
-            gh release upload perso-beta "moonfin-tv-arm32.apk#$title" --repo "$GITHUB_REPOSITORY" --clobber
-          elif grep -qx moonfin-tv-arm32.apk <<< "$present"; then
-            # No light APK this time: the old one goes, a 32-bit box takes the full one.
-            gh release delete-asset perso-beta moonfin-tv-arm32.apk --repo "$GITHUB_REPOSITORY" --yes
-          fi
+          gh release upload perso-beta "${fichiers[@]/%/#$title}" --repo "$GITHUB_REPOSITORY" --clobber
           gh release upload perso-beta nouveautes.txt --repo "$GITHUB_REPOSITORY" --clobber
           # The title last, once every file is there.
           gh release edit perso-beta --repo "$GITHUB_REPOSITORY" --title "$title" --notes "Nouvelle version. Les nouveautés s'affichent dans l'appli."
@@ -223,6 +220,7 @@ jobs:
   # update when it was built from another one. A failure here never touches
   # the APKs.
   mac:
+    if: github.ref == 'refs/heads/perso'
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -272,6 +270,7 @@ jobs:
   # AltStore signs it with the user's free Apple account. A failure here never
   # touches the APKs or the Mac.
   ipad:
+    if: github.ref == 'refs/heads/perso'
     runs-on: macos-26
     timeout-minutes: 90
     steps:
