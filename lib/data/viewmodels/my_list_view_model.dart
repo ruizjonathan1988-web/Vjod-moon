@@ -34,10 +34,22 @@ enum MyListKind {
   final List<String> itemTypes;
 }
 
-/// Seerr est réglé, mais ne répond pas.
+/// Seerr est réglé, mais ne répond pas, ou a oublié ce profil.
 class SeerrSilent implements Exception {
+  final bool signedOut;
+  const SeerrSilent({this.signedOut = false});
+
   @override
-  String toString() => 'Seerr ne répond pas';
+  String toString() => signedOut ? 'Session Seerr expirée' : 'Seerr ne répond pas';
+}
+
+/// Ce qu'est devenu un titre retiré.
+enum MyListRemoval {
+  done,
+
+  /// Retiré du serveur, mais Seerr, muet, l'a peut-être aussi.
+  seerrUnknown,
+  failed,
 }
 
 /// Un titre de la liste : sur le serveur, chez Seerr, ou les deux.
@@ -121,6 +133,10 @@ class MyListViewModel extends ChangeNotifier {
   bool _wishedFailed = false;
   bool get wishedFailed => _wishedFailed;
 
+  /// La panne vient d'une session expirée : réessayer n'y changera rien.
+  bool _signedOut = false;
+  bool get signedOut => _wishedFailed && _signedOut;
+
   late LibrarySortBy _sort;
   LibrarySortBy get sort => _sort;
 
@@ -140,6 +156,9 @@ class MyListViewModel extends ChangeNotifier {
   int _ticket = 0;
   bool _reading = false;
 
+  /// La lecture de Seerr en cours.
+  Future<void>? _wishedReading;
+
   /// La page était sous une autre : ce qui a changé depuis arrive sans vider
   /// l'écran. Ce qu'une source ne redonne pas reste affiché, et chacune se
   /// montre dès qu'elle a répondu.
@@ -155,12 +174,16 @@ class MyListViewModel extends ChangeNotifier {
       if (ticket == _ticket) _show();
     }
 
-    await Future.wait([shown(_loadServer(ticket)), shown(_loadWished(ticket))]);
+    final wished = _wishedReading = _loadWished(ticket);
+    unawaited(wished.whenComplete(() {
+      if (identical(_wishedReading, wished)) _wishedReading = null;
+    }));
+    await Future.wait([shown(_loadServer(ticket)), shown(wished)]);
     if (ticket != _ticket) return;
     _reading = false;
     _loading = false;
     _show();
-    await _completeWished(ticket);
+    if (!_disposed) await _completeWished(ticket);
   }
 
   /// Ce qui filtre la liste a changé (âge d'un titre enfin connu).
@@ -242,6 +265,7 @@ class MyListViewModel extends ChangeNotifier {
       if (ticket != _ticket) return;
       vjodLogError('Ma liste : titres pas sur le serveur', e);
       _wishedFailed = true;
+      _signedOut = e is SeerrSilent && e.signedOut;
     }
   }
 
@@ -257,7 +281,7 @@ class MyListViewModel extends ChangeNotifier {
       final found = <SeerrDiscoverItem, SeerrDiscoverItem>{};
       try {
         final seerr = await _seerr();
-        if (seerr == null || ticket != _ticket) return;
+        if (seerr == null || ticket != _ticket || _disposed) return;
         await mapBounded<SeerrDiscoverItem, void>(bare.skip(from).take(_batch).toList(), 4, (item) async {
           if (ticket != _ticket) return;
           try {
@@ -331,27 +355,55 @@ class MyListViewModel extends ChangeNotifier {
     _entries = all;
   }
 
-  /// Retire un titre, des deux côtés s'il y est deux fois. Vrai quand c'est
-  /// fait ; sinon il revient à sa place.
-  Future<bool> remove(MyListEntry entry) async {
+  /// Le genre du titre chez Seerr, null quand il ne peut pas y être.
+  static String? _seerrTypeOf(MyListEntry entry) => entry.server?.tmdbId == null
+      ? null
+      : switch (entry.kind) {
+          MyListKind.films => 'movie',
+          MyListKind.series => 'tv',
+          _ => null,
+        };
+
+  /// Le même titre du serveur, dans la liste de Seerr telle qu'on la connaît.
+  SeerrDiscoverItem? _atSeerr(MyListEntry entry) {
+    final type = _seerrTypeOf(entry);
+    if (type == null) return null;
+    for (final w in _wished) {
+      if ('${w.id}' == '${entry.server!.tmdbId}' && (w.mediaType == 'tv' ? 'tv' : 'movie') == type) return w;
+    }
+    return null;
+  }
+
+  /// Retire un titre, des deux côtés s'il y est deux fois. Un
+  /// refus le ramène à sa place.
+  Future<MyListRemoval> remove(MyListEntry entry) async {
     _removed = {..._removed, entry.id};
     _rebuild();
     notifyListeners();
     try {
-      if (entry.wished case final wished?) {
+      // Seerr n'avait pas encore répondu quand l'affiche a été choisie.
+      var wished = entry.wished ?? _atSeerr(entry);
+      while (wished == null && _wishedReading != null) {
+        await _wishedReading;
+        wished = _atSeerr(entry);
+      }
+      if (wished != null) {
         final seerr = await _seerr();
         if (seerr == null) throw StateError('Seerr absent');
         await seerr.removeFromWatchlist(tmdbId: wished.id, mediaType: entry.seerrType);
-        _wished = [for (final w in _wished) if (w.id != wished.id || w.mediaType != wished.mediaType) w];
+        final gone = '${wished.mediaType} ${wished.id}';
+        _wished = [for (final w in _wished) if ('${w.mediaType} ${w.id}' != gone) w];
       }
       if (entry.server case final server?) {
         await _mutations.setFavorite(server.id, isFavorite: false);
         _server = [for (final s in _server) if (s.id != server.id) s];
       }
-      return true;
+      return wished == null && _wishedFailed && _seerrTypeOf(entry) != null
+          ? MyListRemoval.seerrUnknown
+          : MyListRemoval.done;
     } catch (e) {
       vjodLogError('Ma liste : retirer ${entry.id}', e);
-      return false;
+      return MyListRemoval.failed;
     } finally {
       _removed = {..._removed}..remove(entry.id);
       _show();
@@ -376,8 +428,8 @@ class MyListViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    // La lecture en cours va au bout : un retrait peut attendre sa réponse.
     _disposed = true;
-    _ticket++;
     userDataSync.removeListener(_onUserData);
     super.dispose();
   }

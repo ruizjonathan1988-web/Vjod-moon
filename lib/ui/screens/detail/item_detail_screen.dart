@@ -253,6 +253,28 @@ void _deleteItemInBackground(
   );
 }
 
+/// « Ma liste » chez Seerr. Un refus se dit : sinon le bouton revenait seul à
+/// son état d'avant.
+Future<void> _toggleWatchlist(BuildContext context, SeerrMediaDetailViewModel seerr) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final failed = seerr.state.onUserWatchlist
+      ? vjodText(
+          context,
+          fr: 'Ce titre est toujours dans ta liste : Seerr n’a pas répondu.',
+          en: 'This title is still on your list: Seerr didn’t answer.',
+          ru: 'Он остаётся в списке: Seerr не ответил.',
+          zh: '仍在清单中：Seerr 没有响应。',
+        )
+      : vjodText(
+          context,
+          fr: 'Ce titre n’est pas ajouté à ta liste : Seerr n’a pas répondu.',
+          en: 'This title wasn’t added to your list: Seerr didn’t answer.',
+          ru: 'Не добавлено в список: Seerr не ответил.',
+          zh: '未加入清单：Seerr 没有响应。',
+        );
+  if (!await seerr.toggleWatchlist()) messenger?.showSnackBar(SnackBar(content: Text(failed)));
+}
+
 Future<bool> _showDeleteConfirmationDialog(
   BuildContext context, {
   required String title,
@@ -7580,7 +7602,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
           // deux listes d'un seul appui.
           onPressed: listedAtSeerr
               ? () {
-                  seerr?.toggleWatchlist();
+                  if (seerr != null) unawaited(_toggleWatchlist(context, seerr));
                   if (item.isFavorite) viewModel.toggleFavorite();
                 }
               : viewModel.toggleFavorite,
@@ -7696,7 +7718,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
           icon: _DetailActionButtonState._vjodButtons
               ? (onWatchlist ? Icons.check_rounded : Icons.add_rounded)
               : (onWatchlist ? Icons.bookmark : Icons.bookmark_border),
-          onPressed: () => seerr.toggleWatchlist(),
+          onPressed: () => unawaited(_toggleWatchlist(context, seerr)),
           isActive: onWatchlist,
           activeColor: AppColorScheme.accent,
         ),

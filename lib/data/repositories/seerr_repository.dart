@@ -66,6 +66,11 @@ class SeerrRepository {
   /// apart from "set up but not signed in".
   bool get serverReportsEnabled => _serverReportsEnabled;
 
+  /// Ce profil s'était connecté à Seerr, et ne l'est plus : sa session a expiré.
+  /// Faux pour qui ne s'y est jamais connecté, ou s'en est déconnecté.
+  bool get signInLost => 
+      _serverReportsEnabled && !_isAvailable && (_store.getBool(_lastConnectionSuccessKey) ?? false);
+
   SeerrRepository(this._store, this._session, this._client);
 
   String _userKey(String key) {
@@ -170,6 +175,8 @@ class SeerrRepository {
       _isAvailable = false;
       _serverReportsEnabled = false;
     }
+    // Une session ouverte ailleurs compte aussi : voir [signInLost].
+    if (_isAvailable) await _store.setBool(_lastConnectionSuccessKey, true);
   }
 
   void _initClient(MoonfinProxyConfig proxyConfig) {
@@ -247,6 +254,7 @@ class SeerrRepository {
           status.seerrUserId.toString(),
         );
       }
+      await _store.setBool(_lastConnectionSuccessKey, true);
       _isAvailable = true;
     } else {
       _isAvailable = false;
@@ -385,6 +393,7 @@ class SeerrRepository {
     await _store.setString(_moonfinDisplayNameKey, '');
     await _store.setString(_moonfinUserIdKey, '');
     await _store.setBool(_enabledKey, false);
+    await _store.setBool(_lastConnectionSuccessKey, false);
     await _store.setString(_authMethodKey, 'moonfin');
     await _store.setBool(_moonfinModeKey, true);
 

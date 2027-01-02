@@ -74,7 +74,7 @@ import '../../util/focus/dpad_keys.dart';
 import '../../util/focus/input_mode_tracker.dart';
 import '../navigation/app_router.dart';
 import 'adaptive/sf_symbol.dart';
-import 'vjod/vjod_page.dart' show vjodFavoritesName, vjodPagesDrawn;
+import 'vjod/vjod_page.dart' show vjodExplorerShelfRoute, vjodFavoritesName, vjodPagesDrawn;
 import 'vjod/vjod_widgets.dart';
 import 'vjod/vjod_phone_tabs.dart';
 import 'vjod/vjod_section.dart';
@@ -1316,7 +1316,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
           label: vjodText(context, fr: 'Explorer', en: 'Explore', ru: 'Обзор', zh: '探索'),
           icon: Icons.explore_outlined,
           section: VjodSection.explorer,
-          selected: _isActive(Destinations.explorer),
+          selected: _isActive(Destinations.explorer) || _isActive(vjodExplorerShelfRoute),
           onTap: () {
             if (_isActive(Destinations.explorer)) return;
             context.navigateTopLevel(Destinations.explorer);

@@ -318,6 +318,16 @@ void main() {
     await goAway(tester);
   });
 
+  testWidgets('sortir de la liste échoue : la fiche le dit', (tester) async {
+    when(() => repo.removeFromWatchlist(tmdbId: 42, mediaType: 'tv')).thenThrow(StateError('coupure'));
+    await open(tester, wished: true);
+    await press(tester, find.text('Dans ma liste'));
+    expect(find.textContaining('toujours dans ta liste'), findsOneWidget);
+    expect(seerr.state.onUserWatchlist, isTrue);
+    await tester.pump(const Duration(seconds: 5));
+    await goAway(tester);
+  });
+
   testWidgets('une saison déjà demandée se dit, et n’est pas cochée', (tester) async {
     await open(
       tester,

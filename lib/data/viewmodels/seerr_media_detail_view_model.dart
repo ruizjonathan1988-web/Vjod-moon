@@ -922,11 +922,12 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
     _syncStatusPolling();
   }
 
-  Future<void> toggleWatchlist() async {
+  /// Faux quand Seerr a refusé ou n'a pas répondu : rien n'a changé.
+  Future<bool> toggleWatchlist() async {
     final s = _state;
-    if (s.isTogglingWatchlist) return;
+    if (s.isTogglingWatchlist) return true;
     final tmdbId = s.tmdbId;
-    if (tmdbId == 0) return;
+    if (tmdbId == 0) return true;
     final mediaType = s.isMovie ? 'movie' : 'tv';
     final wasOnWatchlist = s.onUserWatchlist;
 
@@ -955,6 +956,7 @@ class SeerrMediaDetailViewModel extends ChangeNotifier {
       watchlistError: error,
     );
     notifyListeners();
+    return error == null;
   }
 
   bool get canManageRequests => _state.canManageRequests;

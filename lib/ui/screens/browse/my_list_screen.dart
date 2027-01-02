@@ -53,6 +53,9 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
   final _posters = VjodPosterNodes();
   PageRoute<dynamic>? _route;
 
+  /// Seerr a échoué : lui redemander si ce profil y est connecté.
+  bool _askAgain = false;
+
   /// La sorte choisie, ou null pour tout voir.
   MyListKind? _only;
 
@@ -113,12 +116,16 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
     // Seerr ne dit pas l'âge des titres : rien de lui en mode enfant.
     if (_kids || !getIt.isRegistered<SeerrRepository>()) return null;
     final seerr = await getIt.getAsync<SeerrRepository>();
-    await seerr.ensureInitialized();
+    // Après une panne, sa dernière réponse ne vaut plus : la session a pu expirer.
+    final again = _askAgain;
+    _askAgain = false;
+    await seerr.ensureInitialized(force: again);
     if (seerr.isAvailable) return seerr;
+    if (seerr.signInLost) throw const SeerrSilent(signedOut: true);
     // Un serveur sans Seerr, ou un profil qui n'y est pas connecté : ce n'est
     // pas une panne.
     if (seerr.serverReportsEnabled || !getIt<PluginSyncService>().seerrAvailable) return null;
-    throw SeerrSilent();
+    throw const SeerrSilent();
   }
 
   void _onChanged() {
@@ -127,6 +134,7 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
 
   /// Le bouton pressé s'en va : la sélection reste sur la page.
   void _retry() {
+    _askAgain = _vm.wishedFailed;
     if (PlatformDetection.isTV) _backNode.requestFocus();
     unawaited(_vm.load());
   }
@@ -296,6 +304,14 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
           en: 'Some titles are missing: the server did not send them all.',
           ru: 'Не хватает части списка: сервер прислал не всё.',
           zh: '部分内容缺失：服务器未全部返回。',
+        )
+      : _vm.signedOut
+      ? vjodText(
+          context,
+          fr: 'Il manque les titres qui ne sont pas sur le serveur : ta connexion à Seerr a expiré. Reconnecte-la dans les paramètres.',
+          en: 'Titles the server doesn’t have are missing: your Seerr sign-in has expired. Sign in again in the settings.',
+          ru: 'Нет названий, которых нет на сервере: вход в Seerr устарел. Войди снова в настройках.',
+          zh: '缺少服务器上没有的内容：Seerr 登录已过期，请在设置中重新登录。',
         )
       : vjodText(
           context,
@@ -469,9 +485,21 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
       ru: '«${entry.title}» остаётся в списке: сервер не ответил.',
       zh: '“${entry.title}”仍在清单中：服务器没有响应。',
     );
+    final unknown = vjodText(
+      context,
+      fr: '« ${entry.title} » est retiré du serveur. S’il est aussi chez Seerr, il reviendra quand Seerr répondra.',
+      en: '“${entry.title}” is off the server’s list. If Seerr has it too, it will come back when Seerr answers.',
+      ru: '«${entry.title}» убран на сервере. Если он есть и в Seerr, он вернётся, когда Seerr ответит.',
+      zh: '“${entry.title}”已从服务器清单移除。如果 Seerr 中也有，Seerr 恢复后它会再次出现。',
+    );
     final removal = _vm.remove(entry);
     if (last && _scroll.hasClients) _scroll.jumpTo(0);
     if (PlatformDetection.isTV) (next == null ? _backNode : _posters.of(next.id)).requestFocus();
-    if (!await removal) messenger?.showSnackBar(SnackBar(content: Text(failed)));
+    final said = switch (await removal) {
+      MyListRemoval.done => null,
+      MyListRemoval.seerrUnknown => unknown,
+      MyListRemoval.failed => failed,
+    };
+    if (said != null) messenger?.showSnackBar(SnackBar(content: Text(said)));
   }
 }
