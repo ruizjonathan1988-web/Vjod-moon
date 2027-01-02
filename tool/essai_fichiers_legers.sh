@@ -6,8 +6,7 @@ echo "RESULTAT processeurs : $(adb shell getprop ro.product.cpu.abilist)"
 ouvre() {
   local quoi=$1 pkg=$2
   adb logcat -c
-  local act=$(adb shell cmd package resolve-activity --brief -c "$3" -a android.intent.action.MAIN "$pkg" | tail -1 | tr -d '\r')
-  adb shell am start -n "$act" >/dev/null
+  echo "RESULTAT ouverture $quoi : $(adb shell am start -W -n "$pkg/org.moonfin.androidtv.MainActivity" | tr -d "\r" | xargs)"
   sleep 60
   local pid=$(adb shell pidof "$pkg" | tr -d '\r')
   echo "RESULTAT $quoi : pid=${pid:-MORT} abi=$(adb shell dumpsys package "$pkg" | sed -n 's/.*primaryCpuAbi=//p' | head -1 | tr -d '\r') installé=$(adb shell dumpsys package "$pkg" | sed -n 's/.*firstInstallTime=//p' | head -1 | tr -d '\r') fichiers=$(adb shell "du -sk /data/app/*/$pkg-*" | cut -f1 | xargs)Ko temoin=$(adb shell cat "/data/data/$pkg/files/temoin" 2>&1 | tr -d '\r') plantages=$(adb logcat -d | grep -cE "FATAL EXCEPTION|Fatal signal")"
