@@ -92,11 +92,13 @@ android {
         // the server, so an uninstall can lose real game progress. A distinct id
         // installs alongside instead and touches nothing.
         val testIdSuffix = System.getenv("MOONFIN_TEST_ID_SUFFIX").orEmpty()
-        val mobileAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
-        // VJOD: VJOD_TV_ABIS=armeabi-v7a builds the light APK for old Fire TV
-        // sticks (32-bit only, two to three times smaller). Unset: unchanged.
-        val tvAbis = System.getenv("VJOD_TV_ABIS")?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+        // VJOD: VJOD_ABIS=arm64-v8a,armeabi-v7a leaves the PC processors out.
+        // It needs « -P disable-abi-filtering=true », otherwise Flutter puts
+        // every processor back. Unset: unchanged.
+        val abis = System.getenv("VJOD_ABIS")?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
             ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        val mobileAbis = abis
+        val tvAbis = abis
         create("mobile") {
             dimension = "device"
             applicationId = baseAppId

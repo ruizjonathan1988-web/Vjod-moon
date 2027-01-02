@@ -28,7 +28,7 @@ jobs:
           mkdir essai && cd essai
           etat() { gh release view perso-beta --repo "$REPO" --json name,assets -q '.name, (.assets[] | [.name, .label // "", .updatedAt] | @tsv)'; }
           etat > avant.tsv
-          gh release download perso-beta --repo "$REPO" --pattern '*.apk'
+          gh release download perso-beta --repo "$REPO" --pattern '*.apk' --pattern '*.maj'
           gh release download perso-beta --repo "$REPO" --pattern 'nouveautes.txt' || true
           ls -la
           title=$(gh release view perso-beta --repo "$REPO" --json name -q .name)
@@ -50,7 +50,8 @@ jobs:
           # le titre ferait réinstaller la même version en boucle : on ne valide pas.
           gh release view perso-beta --repo "$REPO" --json assets -q '.assets[] | [.name, .label // ""] | @tsv' > libelles.tsv
           fichiers=()
-          for f in *.apk; do
+          shopt -s nullglob
+          for f in *.apk *.maj; do
             libelle=$(awk -F '\t' -v f="$f" '$1 == f { print $2 }' libelles.tsv)
             if [ -n "$libelle" ] && [ "$libelle" != "$title" ]; then
               echo "::error::$f est en « $libelle » alors que la version d'essai est « $title » : relancer « APK perso » avant de valider."
@@ -60,11 +61,14 @@ jobs:
           done
           gh release create perso-latest --repo "$REPO" --title "$title" --notes "$notes" --prerelease || true
           gh release upload perso-latest "${fichiers[@]}" --repo "$REPO" --clobber
-          # L'allégé 32 bits, absent de l'essai, ne reste pas dans son ancienne version.
+          # Un petit fichier absent de l'essai ne reste pas dans son ancienne version :
+          # l'appareil prend alors le fichier complet.
           presents=$(gh release view perso-latest --repo "$REPO" --json assets -q '.assets[].name')
-          if [ ! -f moonfin-tv-arm32.apk ] && grep -qx moonfin-tv-arm32.apk <<< "$presents"; then
-            gh release delete-asset perso-latest moonfin-tv-arm32.apk --repo "$REPO" --yes
-          fi
+          for f in moonfin-tv-arm32.apk moonfin-tv-arm64.maj moonfin-fold-arm64.maj; do
+            if [ ! -f "$f" ] && grep -qxF "$f" <<< "$presents"; then
+              gh release delete-asset perso-latest "$f" --repo "$REPO" --yes
+            fi
+          done
           if [ -f nouveautes.txt ]; then gh release upload perso-latest nouveautes.txt --repo "$REPO" --clobber; fi
           gh release edit perso-latest --repo "$REPO" --title "$title" --notes "$notes"
           echo "Validée : $title"
