@@ -1,4 +1,6 @@
 // Un rayon d'Explorer prend le style des onglets Films et Séries.
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +11,7 @@ import 'package:moonfin/data/services/seerr/seerr_api_models.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/ui/navigation/route_lifecycle_observer.dart';
 import 'package:moonfin/ui/screens/seerr/seerr_browse_screen.dart';
+import 'package:moonfin/ui/widgets/overlay_sheet.dart';
 import 'package:moonfin/ui/widgets/vjod/vjod_shelf.dart';
 import 'package:moonfin/util/platform_detection.dart';
 import 'package:moonfin_design/moonfin_design.dart';
@@ -69,6 +72,25 @@ SeerrDiscoverPage _twelve(int page, {int of = 1}) => SeerrDiscoverPage(
 
 void main() {
   late _Seerr seerr;
+
+  // La police des essais, bien plus large, ferait déborder ce qui tient.
+  setUpAll(() async {
+    for (final (family, file) in [
+      ('Roboto', 'Roboto-Regular'),
+      ('Roboto', 'Roboto-Bold'),
+      ('Anton', 'Anton-Regular'),
+    ]) {
+      final bytes = File('assets/fonts/$file.ttf').readAsBytesSync();
+      await (FontLoader(family)..addFont(Future.value(ByteData.sublistView(bytes)))).load();
+    }
+  });
+
+  /// `setUpBottomNav` impose le téléphone : il faut demander la télé.
+  void tele() {
+    PlatformDetection.setTvMode(true);
+    PlatformDetection.setInterfaceLayout(InterfaceLayout.tv);
+    expect(PlatformDetection.isTV, isTrue);
+  }
 
   setUp(() async {
     await setUpBottomNav();
@@ -136,7 +158,7 @@ void main() {
   }
 
   testWidgets('télécommande : du bouton Retour aux affiches, et retour', (tester) async {
-    PlatformDetection.setTvMode(true);
+    tele();
     await open(tester);
     expect(focused(), 'vjod_browse_back');
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -156,7 +178,7 @@ void main() {
   });
 
   testWidgets('la suite arrive avant la fin, et la sélection ne bouge pas', (tester) async {
-    PlatformDetection.setTvMode(true);
+    tele();
     seerr.answer = (page) => _twelve(page, of: 3);
     await open(tester);
     final before = seerr.asked.length;
@@ -213,7 +235,7 @@ void main() {
   });
 
   testWidgets('service muet : on le dit, et « Réessayer » relit', (tester) async {
-    PlatformDetection.setTvMode(true);
+    tele();
     seerr.answer = (page) => throw StateError('coupure');
     await open(tester);
     expect(find.text('CE RAYON NE S’OUVRE PAS'), findsOneWidget);
@@ -239,15 +261,46 @@ void main() {
     expect(find.text('Réessayer'), findsNothing);
   });
 
+  testWidgets('télécommande : « Réessayer » sous la liste garde la sélection', (tester) async {
+    tele();
+    seerr.answer = (page) => page == 1 ? _twelve(1, of: 2) : throw StateError('coupure');
+    await open(tester);
+    for (var i = 0; i < 6 && focused() != 'vjod_browse_more'; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await settle(tester);
+    }
+    expect(focused(), 'vjod_browse_more');
+    final before = seerr.asked.length;
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(seerr.asked.length, before + 1);
+    expect(focused(), 'vjod_browse_more');
+  });
+
+  testWidgets('télécommande : Retour remonte en haut, sur la première affiche', (tester) async {
+    tele();
+    await open(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await settle(tester);
+    final first = focused();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await settle(tester);
+    expect(InlineBackInterceptor.handleBack(), isTrue);
+    await settle(tester);
+    expect(focused(), first);
+  });
+
   for (final (name, size, text, language) in [
     ('Fold fermé', const Size(344, 850), 1.0, 'fr'),
     ('Fold fermé, gros texte, russe', const Size(344, 850), 1.6, 'ru'),
     ('Fold ouvert, gros texte', const Size(704, 845), 1.6, 'fr'),
     ('télé', const Size(1150, 647), 1.0, 'fr'),
+    ('télé, gros texte, russe', const Size(1150, 647), 1.6, 'ru'),
+    ('télé, très gros texte', const Size(1280, 720), 2.0, 'fr'),
   ]) {
     for (final type in ['movie', 'tv']) {
       testWidgets('$name, $type : rien ne déborde, même avec un long nom', (tester) async {
-        PlatformDetection.setTvMode(name == 'télé');
+        if (name.startsWith('télé')) tele();
         await open(
           tester,
           size: size,
@@ -258,6 +311,9 @@ void main() {
         );
         expect(tester.takeException(), isNull);
         expect(find.text('Titre 101'), findsOneWidget);
+        // Le titre reste lisible.
+        final title = find.textContaining('SUPER-HÉROS');
+        expect(tester.getRect(title).height, greaterThan(14));
       });
     }
   }

@@ -133,6 +133,8 @@ class VjodPageHeader extends StatelessWidget {
     final side = this.side ?? pageSide;
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 1000;
+    // En gros texte, les filtres ne laissaient plus rien au titre.
+    final filtersBeside = width >= 1000 * MediaQuery.textScalerOf(context).scale(1);
 
     final back = Semantics(
       button: true,
@@ -157,6 +159,22 @@ class VjodPageHeader extends StatelessWidget {
     Widget shrink(Widget child, Alignment alignment) =>
         FittedBox(fit: BoxFit.scaleDown, alignment: alignment, child: child);
 
+    // Sans place à côté du titre, filtres et boutons passent dessous ensemble,
+    // et un long titre se lit sur deux lignes.
+    final under = filters != null && !filtersBeside;
+    final name = Text(
+      title.toUpperCase(),
+      maxLines: under ? 2 : 1,
+      overflow: under ? TextOverflow.ellipsis : null,
+      style: vjodDisplay((under && narrow ? 40 : 48) * s, height: under ? 1.15 : 1),
+    );
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final (i, button) in buttons.indexed) ...[if (i > 0) SizedBox(width: 8 * s), button],
+      ],
+    );
+
     return Padding(
       padding: EdgeInsets.fromLTRB(side, MediaQuery.paddingOf(context).top + 12, side, 8 * s),
       child: Column(
@@ -167,41 +185,49 @@ class VjodPageHeader extends StatelessWidget {
               back,
               const SizedBox(width: 16),
               Expanded(
-                child: shrink(
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(title.toUpperCase(), maxLines: 1, style: vjodDisplay(48 * s)),
-                      if (count case final count? when !narrow) ...[
-                        SizedBox(width: 16 * s),
-                        Text(count, style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 18 * s)),
-                      ],
-                    ],
-                  ),
-                  Alignment.centerLeft,
-                ),
+                child: under
+                    ? name
+                    : shrink(
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            name,
+                            if (count case final count? when !narrow) ...[
+                              SizedBox(width: 16 * s),
+                              Text(count, style: TextStyle(color: vjodInk.withValues(alpha: 0.65), fontSize: 18 * s)),
+                            ],
+                          ],
+                        ),
+                        Alignment.centerLeft,
+                      ),
               ),
-              if (filters case final filters? when wide) ...[SizedBox(width: 16 * s), filters],
-              SizedBox(width: 12 * s),
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: (width - 2 * side) * 0.55),
-                child: shrink(
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (final (i, button) in buttons.indexed) ...[if (i > 0) SizedBox(width: 8 * s), button],
-                    ],
-                  ),
-                  Alignment.centerRight,
+              if (!under) ...[
+                if (filters case final filters?) ...[SizedBox(width: 16 * s), filters],
+                SizedBox(width: 12 * s),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: (width - 2 * side) * 0.55),
+                  child: shrink(actions, Alignment.centerRight),
                 ),
-              ),
+              ],
               if (search case final search? when wide) ...[
                 SizedBox(width: 16 * s),
                 SizedBox(width: 300 * s, child: search),
               ],
             ],
           ),
-          if (filters case final filters? when !wide) ...[const SizedBox(height: 10), filters],
+          if (under) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12 * s,
+                runSpacing: 8 * s,
+                children: [filters!, shrink(actions, Alignment.centerLeft)],
+              ),
+            ),
+          ],
           if (search case final search? when !wide) ...[const SizedBox(height: 10), search],
           if (below case final below?) ...[SizedBox(height: 8 * s), below],
         ],

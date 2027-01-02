@@ -117,6 +117,7 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
 
   // La page au style de l'appli.
   final _backNode = FocusNode(debugLabel: 'vjod_browse_back');
+  final _moreNode = FocusNode(debugLabel: 'vjod_browse_more');
   final _posters = VjodPosterNodes();
 
   @override
@@ -166,6 +167,7 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
   void dispose() {
     _allLetterFocusNode.dispose();
     _backNode.dispose();
+    _moreNode.dispose();
     _posters.dispose();
     _vm?.removeListener(_onChanged);
     _vm?.dispose();
@@ -439,31 +441,36 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
             count: items.length,
             at: (i) => _vjodTitle(context, items[i], near: i >= items.length - 10),
           ),
-          if (state.isLoadingMore && !_moreByHand)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: CircularProgressIndicator()),
-            ),
-          // Reste pendant la lecture : la télécommande garde sa place dessus.
+          // Un seul et même bouton, avant, pendant et après la lecture : la
+          // télécommande garde sa place dessus.
           if (_moreByHand && state.currentPage < state.totalPages)
             Padding(
               padding: EdgeInsets.only(top: 24 * s),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: state.moreError != null
-                    ? VjodRetry(
-                        message: describeError(state.moreError!, l10n),
-                        alignment: CrossAxisAlignment.start,
-                        scale: s,
-                        onRetry: () => unawaited(_vm?.loadMore()),
-                      )
-                    : VjodPageHeader.button(
-                        label: l10n.showMore,
-                        icon: Icons.expand_more_rounded,
-                        scale: s,
-                        onTap: () => unawaited(_vm?.loadMore()),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (state.moreError case final error?)
+                    Padding(
+                      padding: EdgeInsets.only(bottom: 14 * s),
+                      child: Text(
+                        describeError(error, l10n),
+                        style: TextStyle(color: vjodInk.withValues(alpha: 0.7), fontSize: 16 * s),
                       ),
+                    ),
+                  VjodPageHeader.button(
+                    label: state.moreError != null ? l10n.retry : l10n.showMore,
+                    icon: state.moreError != null ? Icons.refresh_rounded : Icons.expand_more_rounded,
+                    scale: s,
+                    node: _moreNode,
+                    onTap: () => unawaited(_vm?.loadMore()),
+                  ),
+                ],
               ),
+            ),
+          if (state.isLoadingMore)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: CircularProgressIndicator()),
             ),
           SizedBox(height: bottomContentInset(context)),
         ],
