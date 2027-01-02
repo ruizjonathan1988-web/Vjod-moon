@@ -183,7 +183,7 @@ class MyListViewModel extends ChangeNotifier {
     _reading = false;
     _loading = false;
     _show();
-    await _completeWished(ticket);
+    if (!_disposed) await _completeWished(ticket);
   }
 
   /// Ce qui filtre la liste a changé (âge d'un titre enfin connu).
@@ -281,7 +281,7 @@ class MyListViewModel extends ChangeNotifier {
       final found = <SeerrDiscoverItem, SeerrDiscoverItem>{};
       try {
         final seerr = await _seerr();
-        if (seerr == null || ticket != _ticket) return;
+        if (seerr == null || ticket != _ticket || _disposed) return;
         await mapBounded<SeerrDiscoverItem, void>(bare.skip(from).take(_batch).toList(), 4, (item) async {
           if (ticket != _ticket) return;
           try {
@@ -428,8 +428,8 @@ class MyListViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    // La lecture en cours va au bout : un retrait peut attendre sa réponse.
     _disposed = true;
-    _ticket++;
     userDataSync.removeListener(_onUserData);
     super.dispose();
   }

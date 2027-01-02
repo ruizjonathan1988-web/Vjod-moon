@@ -128,12 +128,20 @@ class _Seerr extends Fake implements SeerrRepository {
   bool signInLost = false;
 
   @override
-  Future<void> ensureInitialized({bool force = false}) async {}
+  Future<void> ensureInitialized({bool force = false}) async {
+    if (force) onForced?.call();
+  }
+
+  void Function()? onForced;
+
+  /// Seerr refuse de donner la liste, sans que la session soit vue perdue.
+  bool breaks = false;
 
   /// Deux par page.
   @override
   Future<SeerrDiscoverPage> getWatchlist({int page = 1}) async {
     await held?.future;
+    if (breaks) throw StateError('401');
     return SeerrDiscoverPage(
       page: page,
       totalPages: (wished.length / 2).ceil(),
@@ -325,6 +333,31 @@ void main() {
       expect(find.text('TA LISTE EST VIDE'), findsNothing);
     });
   }
+
+  testWidgets('session expirée appli ouverte : « Réessayer » finit par le dire', (tester) async {
+    seerr
+      ..breaks = true
+      ..onForced = () => seerr
+        ..down = true
+        ..enabled = true
+        ..signInLost = true;
+    await open(tester);
+    expect(find.textContaining('Seerr ne répond pas'), findsOneWidget);
+    await tester.tap(find.text('Réessayer'));
+    await settle(tester);
+    expect(find.textContaining('connexion à Seerr a expiré'), findsOneWidget);
+  });
+
+  testWidgets('page quittée avant la réponse de Seerr : retiré des deux quand même', (tester) async {
+    seerr.held = Completer<void>();
+    await open(tester);
+    await removeFromMenu(tester, 'Zorro');
+    await tester.pumpWidget(const SizedBox());
+    seerr.held!.complete();
+    await settle(tester);
+    expect(seerr.removed, ['movie 11']);
+    expect(client.userLibraryApi.removed, ['f1']);
+  });
 
   testWidgets('retiré pendant une panne de Seerr : on prévient qu’il peut revenir', (tester) async {
     seerr.down = true;

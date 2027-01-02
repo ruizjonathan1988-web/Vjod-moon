@@ -254,6 +254,7 @@ class SeerrRepository {
           status.seerrUserId.toString(),
         );
       }
+      await _store.setBool(_lastConnectionSuccessKey, true);
       _isAvailable = true;
     } else {
       _isAvailable = false;

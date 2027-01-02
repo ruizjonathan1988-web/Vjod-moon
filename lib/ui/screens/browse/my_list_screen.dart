@@ -53,6 +53,9 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
   final _posters = VjodPosterNodes();
   PageRoute<dynamic>? _route;
 
+  /// Seerr a échoué : lui redemander si ce profil y est connecté.
+  bool _askAgain = false;
+
   /// La sorte choisie, ou null pour tout voir.
   MyListKind? _only;
 
@@ -113,7 +116,10 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
     // Seerr ne dit pas l'âge des titres : rien de lui en mode enfant.
     if (_kids || !getIt.isRegistered<SeerrRepository>()) return null;
     final seerr = await getIt.getAsync<SeerrRepository>();
-    await seerr.ensureInitialized();
+    // Après une panne, sa dernière réponse ne vaut plus : la session a pu expirer.
+    final again = _askAgain;
+    _askAgain = false;
+    await seerr.ensureInitialized(force: again);
     if (seerr.isAvailable) return seerr;
     if (seerr.signInLost) throw const SeerrSilent(signedOut: true);
     // Un serveur sans Seerr, ou un profil qui n'y est pas connecté : ce n'est
@@ -128,6 +134,7 @@ class _MyListScreenState extends State<MyListScreen> with RouteAware {
 
   /// Le bouton pressé s'en va : la sélection reste sur la page.
   void _retry() {
+    _askAgain = _vm.wishedFailed;
     if (PlatformDetection.isTV) _backNode.requestFocus();
     unawaited(_vm.load());
   }
