@@ -220,7 +220,7 @@ class _SeerrBrowseScreenState extends State<SeerrBrowseScreen> {
   bool get _series => widget.mediaType == 'tv';
 
   Widget _buildVjod() => VjodPageFrame(
-    activeRoute: Destinations.explorer,
+    activeRoute: vjodExplorerShelfRoute,
     glow: const VjodExplorerGlow(),
     builder: (context) {
       final items = _vm?.state.items ?? const <SeerrDiscoverItem>[];

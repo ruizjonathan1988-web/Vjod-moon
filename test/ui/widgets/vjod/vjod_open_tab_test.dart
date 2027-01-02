@@ -9,15 +9,19 @@ import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/sport_preferences.dart';
 import 'package:moonfin/ui/navigation/destinations.dart';
 import 'package:moonfin/ui/widgets/navigation_layout.dart';
+import 'package:go_router/go_router.dart';
 import 'package:moonfin/ui/widgets/top_toolbar.dart';
+import 'package:moonfin/ui/widgets/vjod/vjod_page.dart' show vjodExplorerShelfRoute;
 import 'package:moonfin/util/platform_detection.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
 import '../bottom_nav/bottom_nav_fakes.dart';
 
+bool _seerr = false;
+
 class _Plugin extends ChangeNotifier implements PluginSyncService {
   @override
-  bool get seerrAvailable => false;
+  bool get seerrAvailable => _seerr;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -47,11 +51,13 @@ void main() {
     final button = FocusNode(debugLabel: 'page');
     addTearDown(button.dispose);
     await tester.pumpWidget(
-      MaterialApp(
+      MaterialApp.router(
         locale: const Locale('fr'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
+        routerConfig: GoRouter(routes: [
+          GoRoute(path: Destinations.explorer, builder: (_, _) => const Text('EXPLORER OUVERT')),
+          GoRoute(path: '/', builder: (_, _) => Scaffold(
           body: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -62,7 +68,8 @@ void main() {
               ),
             ],
           ),
-        ),
+        )),
+        ]),
       ),
     );
     await tester.pump(const Duration(seconds: 1));
@@ -92,6 +99,18 @@ void main() {
     NavigationLayout.focusNavbarNotifier.value!();
     await tester.pump();
     expect(held(), 'TopToolbarHome');
+  });
+
+  testWidgets('dans un rayon, « OK » sur l’onglet Explorer y ramène', (tester) async {
+    _seerr = true;
+    addTearDown(() => _seerr = false);
+    await open(tester, vjodExplorerShelfRoute);
+    NavigationLayout.focusNavbarNotifier.value!();
+    await tester.pump();
+    expect(held(), 'TopToolbarOpenTab');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('EXPLORER OUVERT'), findsOneWidget);
   });
 
   testWidgets('rendre la main à l’avatar ne passe pas par l’onglet', (tester) async {

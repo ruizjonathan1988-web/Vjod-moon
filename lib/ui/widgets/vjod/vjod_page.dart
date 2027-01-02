@@ -19,6 +19,9 @@ import 'vjod_shelf.dart';
 import 'vjod_source_color.dart';
 import 'vjod_widgets.dart';
 
+/// Un rayon d'Explorer : son onglet est allumé, et y appuyer ramène à Explorer.
+const vjodExplorerShelfRoute = '/explorer/rayon';
+
 /// Les deux thèmes de la maison dessinent ces pages ; les autres gardent
 /// celles de Moonfin.
 bool get vjodPagesDrawn =>

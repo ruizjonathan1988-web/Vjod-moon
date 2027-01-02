@@ -123,6 +123,10 @@ class _Seerr extends Fake implements SeerrRepository {
   @override
   bool get serverReportsEnabled => enabled;
 
+  /// La session de ce profil a expiré.
+  @override
+  bool signInLost = false;
+
   @override
   Future<void> ensureInitialized({bool force = false}) async {}
 
@@ -308,6 +312,47 @@ void main() {
     expect(films(tester), ['Été brûlant', 'Zorro']);
     expect(find.textContaining('Seerr'), findsNothing);
   });
+
+  for (final favorites in [true, false]) {
+    testWidgets('session Seerr expirée (favoris : $favorites) : on le dit', (tester) async {
+      seerr
+        ..down = true
+        ..enabled = true
+        ..signInLost = true;
+      if (!favorites) client.itemsApi.favorites = [];
+      await open(tester);
+      expect(find.textContaining('connexion à Seerr a expiré'), findsOneWidget);
+      expect(find.text('TA LISTE EST VIDE'), findsNothing);
+    });
+  }
+
+  testWidgets('retiré pendant une panne de Seerr : on prévient qu’il peut revenir', (tester) async {
+    seerr.down = true;
+    await open(tester);
+    await removeFromMenu(tester, 'Zorro');
+    expect(client.userLibraryApi.removed, ['f1']);
+    expect(find.textContaining('S’il est aussi chez Seerr, il reviendra'), findsOneWidget);
+  });
+
+  for (final during in [true, false]) {
+    testWidgets('Seerr répond ${during ? 'après le retrait' : 'pendant que le menu est ouvert'} : retiré des deux', (tester) async {
+      seerr.held = Completer<void>();
+      client.userLibraryApi.onRemoved = (id) =>
+          client.itemsApi.favorites = [for (final f in client.itemsApi.favorites) if (f['Id'] != id) f];
+      await open(tester);
+      await tester.longPress(find.text('Zorro'));
+      await settle(tester);
+      if (!during) seerr.held!.complete();
+      await settle(tester);
+      await tester.tap(find.text('Retirer de ma liste'));
+      await settle(tester);
+      if (during) seerr.held!.complete();
+      await settle(tester);
+      expect(seerr.removed, ['movie 11']);
+      expect(client.userLibraryApi.removed, ['f1']);
+      expect(films(tester), ['Comète', 'Été brûlant']);
+    });
+  }
 
   testWidgets('Seerr muet et aucun favori : une panne, pas une liste vide', (tester) async {
     seerr.down = true;
