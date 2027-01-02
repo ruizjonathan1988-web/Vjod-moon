@@ -63,6 +63,19 @@ void main() {
     expect(find.text('[13]'), findsOneWidget);
   });
 
+  testWidgets('au retour du lecteur, la suite remplace l’épisode retenu', (tester) async {
+    await tester.pumpWidget(page(11));
+    await tester.pump();
+    await key(tester, LogicalKeyboardKey.arrowDown);
+    await key(tester, LogicalKeyboardKey.arrowRight);
+    await tester.pumpWidget(page(15));
+    await tester.pump();
+    expect(find.text('[13]'), findsOneWidget, reason: 'la sélection ne saute pas toute seule');
+    await key(tester, LogicalKeyboardKey.arrowUp);
+    await key(tester, LogicalKeyboardKey.arrowDown);
+    expect(find.text('[16]'), findsOneWidget);
+  });
+
   testWidgets('« À suivre » arrivé après coup place la ligne', (tester) async {
     await tester.pumpWidget(page(0));
     await tester.pump();

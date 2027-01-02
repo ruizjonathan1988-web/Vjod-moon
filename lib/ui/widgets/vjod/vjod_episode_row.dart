@@ -38,9 +38,9 @@ class _VjodEpisodeRowState extends State<VjodEpisodeRow> {
     super.didUpdateWidget(old);
     // « À suivre » arrive souvent après les épisodes, et avance au retour du
     // lecteur.
-    if (old.start != widget.start && !_inside) {
+    if (old.start != widget.start) {
       _last = null;
-      _placeSoon();
+      if (!_inside) _placeSoon();
     }
   }
 
